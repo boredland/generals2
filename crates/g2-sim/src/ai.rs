@@ -421,8 +421,15 @@ impl Ai {
         let fleeing = self.protect_constructors(world, &mine, cc.map(|c| c.pos), out);
         let idle_constructor = mine
             .iter()
-            .find(|e| rules.def(e.def).is_constructor() && e.order == Order::Idle && !fleeing.contains(&e.id))
+            .find(|e| {
+                // One mending a building is as good as idle: anything to build comes first.
+                rules.def(e.def).is_constructor()
+                    && matches!(e.order, Order::Idle | Order::Repair { .. })
+                    && !fleeing.contains(&e.id)
+            })
             .map(|e| e.id);
+        // Before the decisions below, so an order to build given this second replaces it.
+        self.mend(world, &mine, idle_constructor, out);
         let count =
             |role: fn(BuildingRole) -> bool| mine.iter().filter(|e| rules.def(e.def).role().is_some_and(role)).count();
 
@@ -800,6 +807,24 @@ impl Ai {
             }
         }
         sent
+    }
+
+    /// Normal's and Hard's repairs: a constructor with nothing else to do mends the nearest of
+    /// our finished buildings below three quarters of its hit points that hasn't been hit for
+    /// 10 s, and stays on it until it is whole. Easy leaves its buildings as they are.
+    fn mend(&self, world: &World, mine: &[&Entity], idle: Option<EntityId>, out: &mut Vec<CommandKind>) {
+        let Some(c) = idle.filter(|_| self.level.judges()).and_then(|id| world.entity(id)) else { return };
+        if c.order != Order::Idle || c.inside.is_some() {
+            return;
+        }
+        let hurt = mine
+            .iter()
+            .filter(|b| b.hp < world.max_hp(b) * 3 / 4 && world.repairs_at(c.id, b.id))
+            .filter(|b| b.last_hit.is_none_or(|h| world.tick() >= h + 10 * THINK_INTERVAL))
+            .min_by_key(|b| (b.pos.distance(c.pos), b.id));
+        if let Some(b) = hurt {
+            out.push(CommandKind::Repair { units: vec![c.id], target: b.id });
+        }
     }
 
     /// Constructors in danger get away; returns the ones sent off. `Normal` moves one away as

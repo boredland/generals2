@@ -1,6 +1,8 @@
 //! The AI levels against each other on a fixed sample of maps, and the slower levels' pace
 //! against a player who is still building.
 
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
 use g2_rules::rules;
 use g2_sim::world::Event;
 use g2_sim::{AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, World, record, verify_replay};
@@ -27,25 +29,42 @@ fn player(faction: Faction, ai: Option<AiLevel>) -> PlayerSetup {
 /// state hash, replay exactly.
 #[test]
 fn each_ai_level_beats_the_one_below_and_replays_exactly() {
-    for (strong, weak, need) in [(AiLevel::Hard, AiLevel::Normal, 45), (AiLevel::Normal, AiLevel::Easy, 45)] {
-        let mut wins = 0;
-        for name in ["Crater Ridge", "zh:Tournament Desert", "gen:Alpine Assault"] {
-            let map = g2_maps::resolve(name).unwrap();
+    let levels = [(AiLevel::Hard, AiLevel::Normal, 45), (AiLevel::Normal, AiLevel::Easy, 45)];
+    let mut matches = Vec::new();
+    for name in ["Crater Ridge", "zh:Tournament Desert", "gen:Alpine Assault"] {
+        let map = g2_maps::resolve(name).unwrap();
+        for (pair, _) in levels.iter().enumerate() {
             for f0 in Faction::ALL {
                 for f1 in Faction::ALL {
                     for seat in [PlayerId(0), PlayerId(1)] {
-                        let level = |i: usize| if i == seat.0 as usize { strong } else { weak };
-                        let players = vec![player(f0, Some(level(0))), player(f1, Some(level(1)))];
-                        let s = MatchSetup { map: map.clone(), seed: 1, players };
-                        let (end, replay) = record(World::new(&s, rules()), &s, 30 * 60 * 20, |_| {});
-                        wins += usize::from(end.winner() == Some(seat));
-                        if f0 == f1 && name == "Crater Ridge" {
-                            assert_eq!(verify_replay(&replay, map.clone(), rules()), Ok(end.state_hash()), "{f0:?}");
-                        }
+                        matches.push((pair, name, map.clone(), [f0, f1], seat));
                     }
                 }
             }
         }
+    }
+    // Each match is its own, so they are shared out over the machine's cores.
+    let (next, wins) = (AtomicUsize::new(0), [AtomicUsize::new(0), AtomicUsize::new(0)]);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()).min(matches.len()) {
+            s.spawn(|| {
+                while let Some((pair, name, map, [f0, f1], seat)) = matches.get(next.fetch_add(1, Relaxed)) {
+                    let (strong, weak, _) = levels[*pair];
+                    let level = |i: u8| if i == seat.0 { strong } else { weak };
+                    let players = vec![player(*f0, Some(level(0))), player(*f1, Some(level(1)))];
+                    let s = MatchSetup { map: map.clone(), seed: 1, players };
+                    let (end, replay) = record(World::new(&s, rules()), &s, 30 * 60 * 20, |_| {});
+                    wins[*pair].fetch_add(usize::from(end.winner() == Some(*seat)), Relaxed);
+                    if f0 == f1 && *name == "Crater Ridge" {
+                        assert_eq!(verify_replay(&replay, map.clone(), rules()), Ok(end.state_hash()), "{f0:?}");
+                    }
+                }
+            });
+        }
+    });
+    for ((strong, weak, need), wins) in levels.into_iter().zip(wins) {
+        let wins = wins.into_inner();
+        println!("{strong:?} against {weak:?}: {wins} of 54");
         assert!(wins >= need, "{strong:?} won only {wins} of 54 against {weak:?}");
     }
 }

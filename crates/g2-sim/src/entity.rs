@@ -66,6 +66,11 @@ pub enum Order {
         slot: u8,
         dropped: bool,
     },
+    /// Walk to the building `target` and work there: a constructor mends it while it is
+    /// damaged; any other unit is mended itself (`World::repairs_at`). Idle once done.
+    Repair {
+        target: EntityId,
+    },
     /// Close on bridge `bridge` (`MapDef::bridges` index) and fire at it until it falls.
     AttackBridge {
         bridge: u16,

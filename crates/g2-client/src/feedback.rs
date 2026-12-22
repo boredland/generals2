@@ -47,6 +47,7 @@ impl Marks {
             CommandKind::Gather { pile, .. } => (Kind::Use, Some(pile)),
             CommandKind::Garrison { container, .. } => (Kind::Use, Some(container)),
             CommandKind::Construct { site, .. } => (Kind::Use, Some(site)),
+            CommandKind::Repair { target, .. } => (Kind::Use, Some(target)),
             CommandKind::SetRally { .. } => (Kind::Rally, None),
             _ => return,
         };

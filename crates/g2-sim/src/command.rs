@@ -51,6 +51,18 @@ pub enum CommandKind {
     CancelConstruction {
         site: EntityId,
     },
+    /// Sells the finished building `building` for `world::SELL_PERCENT` of its price: it goes
+    /// at once, whatever it was making refunded in full and everyone inside stepping out.
+    Sell {
+        building: EntityId,
+    },
+    /// Sends `units` to repair at `target`, a finished building of the player's: constructors
+    /// mend a damaged one, and any other damaged unit has itself mended there if it is a
+    /// building that trains its kind.
+    Repair {
+        units: Vec<EntityId>,
+        target: EntityId,
+    },
     /// Queue the research of `upgrade` at a building that offers it.
     Research {
         producer: EntityId,
@@ -168,6 +180,10 @@ pub enum Reject {
     AlreadyResearched,
     /// No unit can go in: none is infantry, the container is full, an enemy's, or holds none.
     CannotGarrison,
+    /// Nothing to mend: the building is whole, or trains none of the damaged units.
+    CannotRepair,
+    /// The building can't be sold: unfinished, a civilian one, or a bunker.
+    CannotSell,
 }
 
 /// What a unit ability is aimed at (`AbilityKind::aim`).

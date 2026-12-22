@@ -192,6 +192,7 @@ pub(crate) fn action(sim: &Sim, id: EntityId, moved: Option<f32>) -> Action {
         Order::Construct { site } if sim.world.entity(site).is_some_and(|s| s.construction.is_some()) => {
             Action::Attacking
         }
+        Order::Repair { .. } if sim.world.rules.def(e.def).is_constructor() => Action::Attacking,
         Order::Gather { phase: GatherPhase::Loading { .. } | GatherPhase::Unloading { .. }, .. } => Action::Attacking,
         _ => Action::Idle,
     }

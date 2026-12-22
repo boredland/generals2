@@ -394,6 +394,10 @@ fn hash_order(h: &mut Fnv, o: Order) {
             h.u64(8);
             id(h, target);
         }
+        Order::Repair { target } => {
+            h.u64(10);
+            id(h, target);
+        }
         Order::Cast { slot, aim } => {
             h.u64(9);
             h.u64(slot as u64);
