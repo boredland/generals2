@@ -131,9 +131,7 @@ fn play(
             node.image = handle;
         }
         if let Some(prev) = p.shown {
-            for i in prev..now {
-                p.loaded[i] = None;
-            }
+            p.loaded.iter_mut().take(now).skip(prev).for_each(|f| *f = None);
         }
         p.shown = Some(now);
     }
@@ -294,7 +292,7 @@ mod tests {
             panic!("the intro never ended in 600 updates");
         };
         fn music_on(app: &mut App) -> bool {
-            let Some(music) = app.world().get_resource::<crate::audio::Music>().map(|m| m.0.clone()) else {
+            let Some(music) = app.world().get_resource::<crate::audio::Music>().and_then(|m| m.menu.clone()) else {
                 panic!("the import has no menu music")
             };
             app.world_mut().query::<&AudioPlayer<crate::audio::Sound>>().iter(app.world()).any(|p| p.0 == music)

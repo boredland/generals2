@@ -62,11 +62,13 @@ mod menu;
 mod mission_hud;
 mod models;
 mod movie;
+mod music;
 mod net;
 mod portmap;
 mod procanim;
 mod profile;
 mod rig;
+mod saves;
 mod select;
 mod settings;
 mod sim;
@@ -74,6 +76,7 @@ mod surface;
 mod terrain;
 mod thumbs;
 mod tooltip;
+mod training;
 mod utfwin;
 mod view;
 
@@ -231,9 +234,10 @@ fn parse_args() -> Result<Args, String> {
                     Some("missions") => menu::Screen::Missions,
                     Some("lobby") => menu::Screen::Lobby,
                     Some("netgame") => menu::Screen::NetGame,
+                    Some("files") => menu::Screen::Files,
                     other => {
                         return Err(format!(
-                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|lobby|netgame, got {other:?}"
+                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|lobby|netgame|files, got {other:?}"
                         ));
                     }
                 })
@@ -562,6 +566,7 @@ fn windowed(
     )
     .insert_resource(sim)
     .insert_resource(ui)
+    .insert_resource(saves::Library::at_home())
     .add_plugins((
         SimPlugin,
         menu::MenuPlugin { blocking: false },
@@ -570,12 +575,14 @@ fn windowed(
         camera::CameraPlugin,
         input::InputPlugin,
         (hud::HudPlugin, thumbs::ThumbsPlugin),
-        (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin),
+        (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin, training::TrainingPlugin),
         audio::SoundPlugin,
         movie::MoviePlugin,
         rig::RigPlugin,
     ))
-    .add_systems(Startup, spawn_camera);
+    .add_systems(Startup, spawn_camera)
+    .add_systems(Last, saves::autosave_on_exit)
+    .add_systems(Update, settings::apply_window);
     if let Some(path) = record {
         app.insert_resource(sim::RecordTo(path)).add_systems(Last, sim::save_replay_on_exit);
     }
@@ -729,7 +736,7 @@ mod headless {
             (crate::hud::HudPlugin, crate::thumbs::ThumbsPlugin),
             crate::tooltip::TooltipPlugin,
             crate::alerts::AlertsPlugin,
-            crate::mission_hud::MissionHudPlugin,
+            (crate::mission_hud::MissionHudPlugin, crate::training::TrainingPlugin),
             crate::rig::RigPlugin,
         ))
         .insert_resource(hits)

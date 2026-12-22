@@ -231,13 +231,7 @@ pub fn poll(world: &mut World) {
         Polled::Started(sim) => {
             let (map, seed) = (sim.setup.map.name.clone(), sim.setup.seed);
             world.insert_resource(Net::Idle);
-            crate::menu::swap_world(world, *sim);
-            let mut ui = world.resource_mut::<Ui>();
-            ui.config.map = map;
-            ui.config.seed = seed;
-            ui.earned = None;
-            ui.screen = Screen::Match;
-            ui.paused = false;
+            crate::menu::enter(world, *sim, |ui| (ui.config.map, ui.config.seed) = (map, seed));
         }
         // Back to the game list, saying why, as Generals' lobby does when a host leaves.
         Polled::Failed(why) => {

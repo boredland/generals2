@@ -908,7 +908,7 @@ fn grid_icons(
     let Some(server) = server else { return };
     let menu = build_menu(&sim, &sel);
     for (e, cell, mut vis, img) in &mut cells {
-        let want = menu.get(cell.0).and_then(|slot| slot.icon(sim.world.rules));
+        let want = menu.get(cell.0).and_then(Option::as_ref).and_then(|slot| slot.icon(sim.world.rules));
         match want {
             Some(icon) => {
                 let handle = crate::alpha_hud::image(&server, icon);
@@ -967,7 +967,7 @@ fn meters(sim: Res<Sim>, sel: Res<Selection>, mut bars: Query<(&Meter, &mut Node
                 f
             }),
             Meter::Queue => training.map_or(0.0, |(_, f)| f),
-            Meter::Grid(i) => match (training, menu.get(i)) {
+            Meter::Grid(i) => match (training, menu.get(i).and_then(Option::as_ref)) {
                 (Some((item, f)), Some(&slot)) if slot.is(item) => f,
                 _ => 0.0,
             },
@@ -1016,10 +1016,12 @@ fn grid_faces(
     let queue = sel.0.first().and_then(|&id| world.entity(id)).map_or(&[][..], |e| &e.queue[..]);
     // An upgrade being researched here is paid for: its button stays lit, whatever the credits.
     let researching = |slot: Slot| matches!(slot, Slot::Upgrade(_)) && queue.iter().any(|p| slot.is(p.item));
-    let usable = |i: usize| menu.get(i).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits);
+    let usable = |i: usize| {
+        menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits)
+    };
     let mut states = [Face::Off; 9];
     for (button, cursor, mut img) in &mut faces {
-        let slot = menu.get(button.0).copied();
+        let slot = menu.get(button.0).copied().flatten();
         // A headless shot's `--hover-slot` lights its button as the cursor would.
         let over = cursor.cursor_over() || forced.as_ref().is_some_and(|f| f.0 == button.0);
         let face = match slot {
@@ -1038,7 +1040,7 @@ fn grid_faces(
         }
     }
     for (glyph, mut img, mut vis) in &mut glyphs {
-        let Some(&slot) = menu.get(glyph.0) else {
+        let Some(&slot) = menu.get(glyph.0).and_then(Option::as_ref) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -1056,7 +1058,7 @@ fn grid_faces(
             art.icon(match slot {
                 Slot::Def(d) => Icon::of_def(world.rules.def(d)),
                 Slot::Upgrade(_) => Icon::Upgrade,
-                Slot::Cancel => Icon::Building,
+                Slot::Cancel | Slot::Sell => Icon::Building,
             })
         });
         if img.image != want {
@@ -1068,7 +1070,10 @@ fn grid_faces(
         vis.set_if_neq(Visibility::Inherited);
     }
     for (count, mut t) in &mut counts {
-        let n = menu.get(count.0).map_or(0, |&slot| queue.iter().filter(|p| slot.is(p.item)).count());
+        let n = menu
+            .get(count.0)
+            .and_then(Option::as_ref)
+            .map_or(0, |&slot| queue.iter().filter(|p| slot.is(p.item)).count());
         let want = if n > 0 { format!("{n}") } else { String::new() };
         if t.0 != want {
             t.0 = want;
@@ -1223,6 +1228,8 @@ pub(crate) enum Slot {
     Def(g2_sim::DefId),
     Upgrade(g2_sim::defs::UpgradeId),
     Cancel,
+    /// Selling the building, always the grid's last cell; asks for a second click.
+    Sell,
 }
 
 impl Slot {
@@ -1231,6 +1238,7 @@ impl Slot {
             Slot::Def(d) => rules.def(d).name,
             Slot::Upgrade(u) => rules.upgrade(u).name,
             Slot::Cancel => "Cancel construction",
+            Slot::Sell => "Sell building",
         }
     }
 
@@ -1239,7 +1247,7 @@ impl Slot {
         match self {
             Slot::Def(d) => crate::alpha_hud::icon_for(rules.def(d).name).map(|(icon, _)| icon),
             Slot::Upgrade(u) => crate::alpha_hud::upgrade_icon(rules.upgrade(u).name),
-            Slot::Cancel => None,
+            Slot::Cancel | Slot::Sell => None,
         }
     }
 
@@ -1257,7 +1265,7 @@ impl Slot {
         match self {
             Slot::Def(d) => Some(Product::Unit(d)),
             Slot::Upgrade(u) => Some(Product::Upgrade(u)),
-            Slot::Cancel => None,
+            Slot::Cancel | Slot::Sell => None,
         }
     }
 }
@@ -1266,23 +1274,30 @@ impl Slot {
 /// units first (with the local player's general's), then its upgrades not yet researched or
 /// queued anywhere else. One queued at this building keeps its button until it is done, so
 /// the button shows its progress and a right click on it cancels it, as a unit's does.
-pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Slot> {
+pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Option<Slot>> {
     let world = &sim.world;
-    let focus = sel.0.first().and_then(|&id| world.entity(id));
-    focus.map_or_else(Vec::new, |e| {
-        let d = world.rules.def(e.def);
-        let offers = world.offers_of(sim.local, e.def).into_iter().map(Slot::Def);
-        if !e.is_complete() {
-            if e.owner == Some(sim.local) && e.construction.is_some() { vec![Slot::Cancel] } else { Vec::new() }
-        } else if d.is_constructor() {
-            offers.collect()
-        } else {
-            let research =
-                d.researches.iter().filter(|&&u| queued_here(e, u) || !world.researched_or_queued(sim.local, u));
-            offers.chain(research.map(|&u| Slot::Upgrade(u))).collect()
-        }
-    })
+    let Some(e) = sel.0.first().and_then(|&id| world.entity(id)) else { return Vec::new() };
+    let d = world.rules.def(e.def);
+    let ours = e.owner == Some(sim.local);
+    if !e.is_complete() {
+        return if ours && e.construction.is_some() { vec![Some(Slot::Cancel)] } else { Vec::new() };
+    }
+    let mut menu: Vec<Option<Slot>> =
+        world.offers_of(sim.local, e.def).into_iter().map(|d| Some(Slot::Def(d))).collect();
+    if d.is_constructor() {
+        return menu;
+    }
+    let open = |u| queued_here(e, u) || !world.researched_or_queued(sim.local, u);
+    menu.extend(d.researches.iter().filter(|&&u| open(u)).map(|&u| Some(Slot::Upgrade(u))));
+    if ours && world.sale_price(e.id).is_some() {
+        menu.resize(menu.len().max(GRID_CELLS - 1), None);
+        menu.push(Some(Slot::Sell));
+    }
+    menu
 }
+
+/// Cells in the build grid; the last is Sell's at a building.
+const GRID_CELLS: usize = 9;
 
 /// Whether `upgrade` is in `building`'s own production queue.
 pub(crate) fn queued_here(building: &g2_sim::Entity, upgrade: g2_sim::defs::UpgradeId) -> bool {
@@ -1294,13 +1309,17 @@ fn slot_cost(sim: &Sim, slot: Slot) -> i64 {
     match slot {
         Slot::Def(d) => sim.world.cost_for(sim.local, d).credits,
         Slot::Upgrade(u) => sim.world.rules.upgrade(u).cost.credits,
-        Slot::Cancel => 0,
+        Slot::Cancel | Slot::Sell => 0,
     }
 }
 
-/// What cancelling the selected foundation pays back: its price in full.
+/// What cancelling the selected foundation pays back, its price in full, or selling the
+/// selected building.
 pub(crate) fn refund(sim: &Sim, sel: &Selection) -> Option<i64> {
-    let e = sel.0.first().and_then(|&id| sim.world.entity(id)).filter(|e| e.construction.is_some())?;
+    let e = sel.0.first().and_then(|&id| sim.world.entity(id))?;
+    if e.construction.is_none() {
+        return sim.world.sale_price(e.id);
+    }
     Some(sim.world.cost_for(sim.local, e.def).credits)
 }
 
@@ -1513,19 +1532,21 @@ fn update_fields(
                 })
             }
             Field::GridCell(i) => {
-                t.0 = menu.get(*i).map_or(String::new(), |&slot| {
+                t.0 = menu.get(*i).and_then(Option::as_ref).map_or(String::new(), |&slot| {
                     let name = slot.name(rules);
                     match slot {
                         Slot::Def(_) => name.split_once(' ').map_or(name, |(_, rest)| rest),
                         Slot::Upgrade(_) => name,
                         Slot::Cancel => "Cancel",
+                        Slot::Sell if sim.selling == focus.map(|e| e.id) => "Sure?",
+                        Slot::Sell => "Sell",
                     }
                     .to_owned()
                 })
             }
             Field::GridCost(i) => {
-                let slot = menu.get(*i).copied();
-                if slot == Some(Slot::Cancel) {
+                let slot = menu.get(*i).copied().flatten();
+                if matches!(slot, Some(Slot::Cancel | Slot::Sell)) {
                     t.0 = refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}"));
                     color.set_if_neq(TextColor(MONEY));
                 } else {
@@ -1535,8 +1556,8 @@ fn update_fields(
                 }
             }
             Field::GridTag(i) => {
-                t.0 = match menu.get(*i) {
-                    Some(Slot::Cancel) => refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}")),
+                t.0 = match menu.get(*i).and_then(Option::as_ref) {
+                    Some(Slot::Cancel | Slot::Sell) => refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}")),
                     Some(&slot) => format!("${}", slot_cost(&sim, slot)),
                     None => String::new(),
                 }
@@ -1825,6 +1846,22 @@ mod tests {
         assert_eq!(super::cargo_pips(40, 40), 5, "a GLA worker's full 40-credit load");
     }
 
+    /// Every building's units and upgrades leave the last cell of the build grid free for Sell,
+    /// whichever general the player has.
+    #[test]
+    fn sell_always_has_the_last_cell_to_itself() {
+        let rules = g2_rules::rules();
+        for (i, d) in rules.defs.iter().enumerate().filter(|(_, d)| d.is_building()) {
+            let maker = g2_sim::DefId(i as u16);
+            let generals =
+                std::iter::once(None).chain((0..rules.generals.len()).map(|g| Some(g2_sim::defs::GeneralId(g as u16))));
+            for general in generals {
+                let entries = rules.offers_for(general, maker).len() + d.researches.len();
+                assert!(entries < super::GRID_CELLS, "{}: {entries} entries", d.name);
+            }
+        }
+    }
+
     /// An upgrade being researched keeps its build-grid button at the building researching
     /// it, so the button shows its progress and a right click on it can cancel it; the button
     /// goes once the research is done.
@@ -1836,7 +1873,7 @@ mod tests {
         let barracks = sim.world.entities().find(|e| e.def == GLA_BARRACKS).unwrap().id;
         let sel = crate::input::Selection(vec![barracks]);
         let fuses = super::Slot::Upgrade(sim.world.rules.def(GLA_BARRACKS).researches[0]);
-        assert!(super::build_menu(&sim, &sel).contains(&fuses), "offered before");
+        assert!(super::build_menu(&sim, &sel).contains(&Some(fuses)), "offered before");
         let super::Slot::Upgrade(upgrade) = fuses else { unreachable!() };
         sim.world.submit(sim.local, CommandKind::Research { producer: barracks, upgrade });
         for _ in 0..=g2_sim::world::INPUT_DELAY + 30 {
@@ -1844,11 +1881,11 @@ mod tests {
         }
         let e = sim.world.entity(barracks).unwrap();
         assert!(e.queue.first().is_some_and(|p| fuses.is(p.item) && p.progress_halves > 0), "researching");
-        assert!(super::build_menu(&sim, &sel).contains(&fuses), "still on the grid while researching");
+        assert!(super::build_menu(&sim, &sel).contains(&Some(fuses)), "still on the grid while researching");
         while !sim.world.player(sim.local).upgrades.contains(&upgrade) {
             sim.world.step();
         }
-        assert!(!super::build_menu(&sim, &sel).contains(&fuses), "gone once researched");
+        assert!(!super::build_menu(&sim, &sel).contains(&Some(fuses)), "gone once researched");
     }
 
     /// A window resize rebuilds the HUD in place: after the first build and after each

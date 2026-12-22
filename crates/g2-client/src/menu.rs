@@ -26,6 +26,7 @@ use crate::hud::clock;
 use g2_sim::ai::{ai_perks, ai_rank};
 
 use crate::profile::{MAX_RANK, Profile, Refused, match_experience, promotion_cost};
+use crate::saves;
 use crate::settings::Settings;
 use crate::sim::Sim;
 
@@ -142,6 +143,20 @@ pub enum Act {
     NetAccept,
     /// Host: start the accepted game.
     NetStart,
+    /// The main menu's TRAINING: a first match with step-by-step instructions (`training.rs`).
+    StartTraining,
+    /// The in-game menu's SAVE GAME.
+    SaveGame,
+    /// The main menu's LOAD GAME and REPLAYS: the files page on that list.
+    OpenFiles(saves::Kind),
+    /// A file of the list.
+    PickFile(usize),
+    /// The files page further along its list, or back.
+    FilePage(i32),
+    /// LOAD or WATCH: opens the picked file.
+    OpenPicked,
+    /// DELETE: asks first, and deletes the picked file on the second click.
+    DeletePicked,
 }
 
 /// A combo cell whose list of choices is open (`Ui::combo`).
@@ -172,6 +187,9 @@ pub enum Opt {
     PanSpeed,
     ZoomSpeed,
     ZoomModifier,
+    Fullscreen,
+    Sound,
+    Music,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -191,6 +209,10 @@ pub enum Screen {
     Lobby,
     /// Generals' LAN game options: the hosted or joined game's seats, map and mode.
     NetGame,
+    /// Saved games or replays (`Ui::files`).
+    Files,
+    /// A saved game on its way back (`saves::Loading`).
+    Loading,
 }
 
 /// One skirmish player: slot 0 is the human at the keyboard, the rest are AI.
@@ -275,6 +297,19 @@ impl SkirmishConfig {
         Ok(sim)
     }
 
+    /// The skirmish page's settings for a match like `sim` (a saved one brought back).
+    fn of(sim: &Sim) -> SkirmishConfig {
+        SkirmishConfig {
+            map: sim.setup.map.name.to_owned(),
+            slots: (sim.setup.players.iter())
+                .map(|p| Slot { faction: p.faction, general: p.general, ai: p.ai, team: p.team })
+                .collect(),
+            credits: sim.setup.players[0].starting_credits,
+            fog: sim.fog,
+            seed: sim.setup.seed,
+        }
+    }
+
     fn clamp_slots(&mut self, starts: usize) {
         while self.slots.len() > starts.max(2) {
             self.slots.pop();
@@ -320,6 +355,28 @@ pub struct Ui {
     pub lobby: crate::lobby::Form,
     /// The combo cell whose list of choices is open, if any.
     pub combo: Option<Combo>,
+    /// The match running is the training match: PLAY AGAIN starts it over.
+    pub in_training: bool,
+    /// What the files page shows.
+    pub files: Files,
+    /// The speed the match ran at when the in-game menu opened, for when it closes.
+    pub speed: u32,
+    /// Percent of a saved game played through so far, on the loading page.
+    pub loading: u32,
+    /// The last word on a save made from the in-game menu, until it closes.
+    pub notice: Option<String>,
+}
+
+/// The files page: a list, its page, the file picked, whether DELETE was clicked once, and why
+/// the last file couldn't be opened.
+#[derive(Default)]
+pub struct Files {
+    pub kind: saves::Kind,
+    pub list: Vec<saves::Entry>,
+    pub page: usize,
+    pub picked: Option<usize>,
+    pub deleting: bool,
+    pub refused: Option<String>,
 }
 
 impl Default for Ui {
@@ -340,6 +397,11 @@ impl Default for Ui {
             in_mission: false,
             lobby: crate::lobby::Form::default(),
             combo: None,
+            in_training: false,
+            files: Files::default(),
+            speed: 1,
+            loading: 0,
+            notice: None,
         }
     }
 }
@@ -408,6 +470,8 @@ impl Plugin for MenuPlugin {
             .init_resource::<MatchEpoch>()
             .init_resource::<crate::importer::Import>()
             .init_resource::<crate::lobby::Net>()
+            .init_resource::<saves::Library>()
+            .init_resource::<crate::training::Training>()
             .add_message::<bevy::input::keyboard::KeyboardInput>()
             .insert_resource(MapListChannel(std::sync::Mutex::new(rx)))
             .add_systems(Startup, load_fonts)
@@ -419,6 +483,8 @@ impl Plugin for MenuPlugin {
                     interact,
                     apply,
                     crate::lobby::poll,
+                    poll_loading,
+                    saves::autosave,
                     watch_winner,
                     award_experience,
                     poll_import,
@@ -510,9 +576,16 @@ fn interact(
             pending.0.push(match (ui.screen, ui.paused) {
                 (Screen::Setup | Screen::NetGame, _) if ui.map_select.is_some() => Act::CancelMapList,
                 (Screen::Options, _) => Act::CancelOptions,
-                (Screen::Setup | Screen::Controls | Screen::Generals | Screen::Alpha | Screen::Missions, _) => {
-                    Act::BackToMain
-                }
+                (
+                    Screen::Setup
+                    | Screen::Controls
+                    | Screen::Generals
+                    | Screen::Alpha
+                    | Screen::Missions
+                    | Screen::Files
+                    | Screen::Loading,
+                    _,
+                ) => Act::BackToMain,
                 (Screen::Lobby, _) => Act::LeaveLobby,
                 (Screen::NetGame, _) => Act::LeaveGame,
                 (Screen::Match, false) => Act::Pause,
@@ -527,6 +600,9 @@ fn interact(
     }
     if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Missions {
         pending.0.push(Act::StartMission);
+    }
+    if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Files && ui.files.picked.is_some() {
+        pending.0.push(Act::OpenPicked);
     }
 }
 
@@ -565,7 +641,9 @@ fn hide_hud(ui: Res<Ui>, mut roots: Query<&mut Visibility, HudRoots>) {
         | Screen::End
         | Screen::Missions
         | Screen::Lobby
-        | Screen::NetGame => true,
+        | Screen::NetGame
+        | Screen::Files
+        | Screen::Loading => true,
     };
     for mut v in &mut roots {
         v.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
@@ -602,15 +680,7 @@ fn apply_one(world: &mut World, act: Act) {
                 return;
             }
             match Sim::mission(id, difficulty, None, 1) {
-                Ok(sim) => {
-                    swap_world(world, sim);
-                    let mut ui = world.resource_mut::<Ui>();
-                    ui.in_mission = true;
-                    ui.earned = None;
-                    ui.screen = Screen::Match;
-                    ui.paused = false;
-                    world.resource_mut::<Sim>().speed = 1;
-                }
+                Ok(sim) => enter(world, sim, |ui| ui.in_mission = true),
                 Err(e) => error!("cannot start mission: {e}"),
             }
         }
@@ -623,18 +693,56 @@ fn apply_one(world: &mut World, act: Act) {
             let general = config.slots[0].general;
             let (perks, rank) = (profile.slotted(general), general.map_or(1, |g| profile.progress(g).rank));
             match config.build(&perks, rank) {
-                Ok(sim) => {
-                    swap_world(world, sim);
-                    let mut ui = world.resource_mut::<Ui>();
-                    ui.in_mission = false;
-                    ui.config = config;
-                    ui.earned = None;
-                    ui.screen = Screen::Match;
-                    ui.paused = false;
-                    world.resource_mut::<Sim>().speed = 1;
-                }
+                Ok(sim) => enter(world, sim, |ui| ui.config = config),
                 Err(e) => world.resource_mut::<Ui>().start_refused = Some(e),
             }
+        }
+        Act::StartTraining => match crate::training::config().build(&[], 1) {
+            Ok(sim) => {
+                enter(world, sim, |ui| ui.in_training = true);
+                world.insert_resource(crate::training::Training::begin());
+            }
+            Err(e) => error!("cannot start the training match: {e}"),
+        },
+        Act::OpenPicked => {
+            let files = &world.resource::<Ui>().files;
+            let Some(entry) = files.picked.and_then(|i| files.list.get(i)) else { return };
+            let path = entry.path.clone();
+            match files.kind {
+                saves::Kind::Save => {
+                    world.insert_resource(saves::Loading::start(path));
+                    let mut ui = world.resource_mut::<Ui>();
+                    ui.loading = 0;
+                    ui.screen = Screen::Loading;
+                }
+                saves::Kind::Replay => match saves::watch(&path) {
+                    Ok(sim) => enter(world, sim, |_| {}),
+                    Err(e) => world.resource_mut::<Ui>().files.refused = Some(e),
+                },
+            }
+        }
+        Act::DeletePicked => {
+            let mut ui = world.resource_mut::<Ui>();
+            let files = &mut ui.files;
+            let Some(entry) = files.picked.and_then(|i| files.list.get(i)) else { return };
+            if !files.deleting {
+                files.deleting = true;
+                return;
+            }
+            let gone = std::fs::remove_file(&entry.path).map_err(|e| format!("It can't be deleted: {e}"));
+            let kind = files.kind;
+            open_files(world, kind);
+            world.resource_mut::<Ui>().files.refused = gone.err();
+        }
+        Act::OpenFiles(kind) => open_files(world, kind),
+        Act::SaveGame => {
+            let sim = world.resource::<Sim>();
+            let said = if saves::savable(sim) {
+                world.resource::<saves::Library>().save(sim, false).map_or_else(|e| e, |()| "Game saved.".to_owned())
+            } else {
+                "This match can't be saved.".to_owned()
+            };
+            world.resource_mut::<Ui>().notice = Some(said);
         }
         // Everything below only edits `Ui` and the live `Sim`. The two borrow the world
         // mutably, so arms touch them one at a time.
@@ -656,7 +764,19 @@ fn apply_one(world: &mut World, act: Act) {
                     s.ai = Some(AiLevel::Onslaught);
                 }
             }
+            Act::PickFile(i) => {
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.files.picked, ui.files.deleting, ui.files.refused) = (Some(i), false, None);
+            }
+            Act::FilePage(d) => {
+                let files = &mut world.resource_mut::<Ui>().files;
+                let pages = files.list.len().div_ceil(FILES_PER_PAGE).max(1);
+                files.page = files.page.saturating_add_signed(d as isize).min(pages - 1);
+                (files.picked, files.deleting) = (None, false);
+            }
             Act::BackToMain => {
+                // A saved game still loading is dropped; its thread ends on its own.
+                world.remove_resource::<saves::Loading>();
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Main;
                 ui.map_select = None;
@@ -666,9 +786,11 @@ fn apply_one(world: &mut World, act: Act) {
                 world.resource_mut::<Sim>().speed = 0;
             }
             Act::QuitToMenu => {
+                saves::leave(world.resource::<Sim>(), world.resource::<saves::Library>());
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Main;
                 ui.paused = false;
+                ui.notice = None;
                 let mut sim = world.resource_mut::<Sim>();
                 sim.speed = 0;
                 // Leaving a network match ends it: the other player sees the link close, and
@@ -681,15 +803,19 @@ fn apply_one(world: &mut World, act: Act) {
             // Online the menu opens over a running match: the clock is shared, so stopping it
             // here would only stall the other player.
             Act::Pause => {
-                world.resource_mut::<Ui>().paused = true;
+                let speed = world.resource::<Sim>().speed;
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.paused, ui.notice, ui.speed) = (true, None, speed.max(1));
                 let mut sim = world.resource_mut::<Sim>();
                 if sim.online.is_none() {
                     sim.speed = 0;
                 }
             }
             Act::Resume => {
-                world.resource_mut::<Ui>().paused = false;
-                world.resource_mut::<Sim>().speed = 1;
+                let mut ui = world.resource_mut::<Ui>();
+                ui.paused = false;
+                let speed = ui.speed;
+                world.resource_mut::<Sim>().speed = speed;
             }
             Act::Surrender => {
                 world.resource_mut::<Ui>().paused = false;
@@ -853,8 +979,67 @@ fn apply_one(world: &mut World, act: Act) {
                     world.resource_mut::<Ui>().map_select = None;
                 }
             }
-            Act::Start | Act::StartMission | Act::QuitGame => unreachable!("handled above"),
+            Act::Start
+            | Act::StartMission
+            | Act::QuitGame
+            | Act::StartTraining
+            | Act::OpenPicked
+            | Act::DeletePicked
+            | Act::OpenFiles(_)
+            | Act::SaveGame => unreachable!("handled above"),
         },
+    }
+}
+
+/// Starts playing (or watching) `sim`: swaps it in and shows it running. `set` marks what kind
+/// of match it is; one that isn't marked is a skirmish.
+pub(crate) fn enter(world: &mut World, sim: Sim, set: impl FnOnce(&mut Ui)) {
+    swap_world(world, sim);
+    world.resource_mut::<Sim>().speed = 1;
+    let mut ui = world.resource_mut::<Ui>();
+    (ui.in_mission, ui.in_training, ui.earned) = (false, false, None);
+    (ui.screen, ui.paused, ui.notice) = (Screen::Match, false, None);
+    set(&mut ui);
+}
+
+/// Shows the files page on `kind`'s list, read afresh, the newest file picked.
+fn open_files(world: &mut World, kind: saves::Kind) {
+    let list = world.resource::<saves::Library>().list(kind);
+    let mut ui = world.resource_mut::<Ui>();
+    let picked = (!list.is_empty()).then_some(0);
+    ui.files = Files { kind, list, picked, ..default() };
+    ui.screen = Screen::Files;
+}
+
+/// Follows a saved game being played through, and enters it once it is back: as the mission or
+/// the skirmish it was, so PLAY AGAIN and a mission's win work as in the match it continues.
+fn poll_loading(world: &mut World) {
+    let Some(loading) = world.get_resource::<saves::Loading>() else { return };
+    let (done, percent) = (loading.poll(), loading.percent());
+    match done {
+        None => {
+            if world.resource::<Ui>().loading != percent {
+                world.resource_mut::<Ui>().loading = percent;
+            }
+        }
+        Some(result) => {
+            world.remove_resource::<saves::Loading>();
+            match result {
+                Ok(sim) => {
+                    let mission = sim.world.mission().map(|r| (r.id, r.difficulty));
+                    let config = SkirmishConfig::of(&sim);
+                    enter(world, sim, |ui| match mission {
+                        Some(m) => (ui.in_mission, (ui.mission, ui.difficulty)) = (true, m),
+                        None => ui.config = config,
+                    });
+                }
+                Err(e) => {
+                    let mut ui = world.resource_mut::<Ui>();
+                    ui.screen = Screen::Files;
+                    ui.files.refused = Some(e);
+                }
+            }
+        }
     }
 }
 
@@ -874,15 +1059,21 @@ pub(crate) fn swap_world(world: &mut World, sim: Sim) {
     world.insert_resource(crate::select::Groups::default());
     world.insert_resource(crate::feedback::Marks::default());
     world.insert_resource(crate::input::PowerAim::default());
+    world.insert_resource(crate::training::Training::default());
     world.resource_mut::<MatchEpoch>().0 += 1;
 }
 
 /// The match is over: freeze it and show the results. A network match needs the router's
 /// forward no more.
-fn watch_winner(mut sim: ResMut<Sim>, mut ui: ResMut<Ui>) {
-    if ui.screen == Screen::Match && sim.world.winner().is_some() {
+fn watch_winner(mut sim: ResMut<Sim>, mut ui: ResMut<Ui>, library: Res<saves::Library>) {
+    if ui.screen == Screen::Match && (sim.world.winner().is_some() || sim.playback_over()) {
         ui.screen = Screen::End;
         ui.paused = false;
+        if sim.playback.is_none()
+            && let Err(e) = library.keep_replay(&sim)
+        {
+            error!("replay: {e}");
+        }
         if let Some(online) = &mut sim.online {
             online.end_forward();
         }
@@ -892,7 +1083,8 @@ fn watch_winner(mut sim: ResMut<Sim>, mut ui: ResMut<Ui>) {
 /// A finished match earns the local human's general experience in their profile, once.
 /// Watching AIs, or playing without a general, earns nothing.
 fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profile>) {
-    if ui.screen != Screen::End || ui.earned.is_some() || sim.world.is_ai(sim.local) {
+    let watched = sim.world.is_ai(sim.local) || sim.playback.is_some();
+    if ui.screen != Screen::End || ui.earned.is_some() || watched {
         return;
     }
     // A mission won is saved, with its difficulty, so the next one opens.
@@ -910,6 +1102,7 @@ fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profi
 }
 
 const MAPS_PER_PAGE: usize = 12;
+const FILES_PER_PAGE: usize = 11;
 
 /// Generals' skirmish page has eight player rows.
 const MAX_PLAYERS: usize = 8;
@@ -1135,7 +1328,9 @@ fn rebuild(
                         Screen::Main => main_menu(c, &kit),
                         Screen::Controls => controls(c, &kit),
                         Screen::Setup => setup(c, &kit, &ui, &profile, maps, map_image),
-                        Screen::Match => pause(c, &kit),
+                        Screen::Match => pause(c, &kit, &sim, &ui),
+                        Screen::Files => files(c, &kit, &ui.files),
+                        Screen::Loading => loading(c, &kit, ui.loading),
                         Screen::End => end_screen(c, &kit, &sim, &ui),
                         Screen::Generals => generals(c, &kit, &ui, &profile),
                         Screen::Alpha => alpha(c, &kit, &import.status()),
@@ -1354,20 +1549,23 @@ fn logo(c: &mut ChildSpawnerCommands, kit: &Kit, r: Node) {
 fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     logo(c, kit, rect(504.0, 16.0, 791.0, 110.0));
     let items = [
+        ("TRAINING", Act::StartTraining),
         ("MISSIONS", Act::OpenMissions),
         ("SKIRMISH", Act::OpenSetup),
         ("ONSLAUGHT", Act::OpenOnslaught),
         ("NETWORK", Act::OpenLobby),
+        ("LOAD GAME", Act::OpenFiles(saves::Kind::Save)),
+        ("REPLAYS", Act::OpenFiles(saves::Kind::Replay)),
         ("GENERALS", Act::OpenGenerals),
         ("2013 ALPHA", Act::OpenAlpha),
         ("OPTIONS", Act::OpenOptions),
         ("CONTROLS", Act::ShowControls),
         ("EXIT GAME", Act::QuitGame),
     ];
-    frame(c, rect(532.0, 108.0, 756.0, 120.0 + 40.0 * items.len() as f32), BOX, GOLD);
+    frame(c, rect(532.0, 108.0, 756.0, 120.0 + 36.0 * items.len() as f32), BOX, GOLD);
     for (k, (s, act)) in items.into_iter().enumerate() {
-        let y = 116.0 + 40.0 * k as f32;
-        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + 36.0), 16.0);
+        let y = 116.0 + 36.0 * k as f32;
+        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + 32.0), 16.0);
     }
 }
 
@@ -1417,7 +1615,10 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
     page(c, kit, "CONTROLS");
     for (k, (keys, what)) in [
         ("Left click, drag; double click", "Select; a double click adds every one of its kind on screen"),
-        ("Right click", "Context order: attack, gather, build, move; on the ground with a factory: rally point"),
+        (
+            "Right click",
+            "Context order: attack, gather, build, repair, move; with a factory on the ground: rally point",
+        ),
         ("Ctrl + right click", "Attack-move"),
         ("Click / right-click the grid", "Build, train, research; right-click cancels one (full refund)"),
         ("Ctrl + 0-9, 0-9", "Make a control group, select it (twice: go there)"),
@@ -1425,9 +1626,9 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Z, X", "Select all units on screen, select more of the selected kinds"),
         ("Wheel, ] / [, .", "Zoom toward the cursor, zoom in / out, toggle closest view"),
         ("WASD, edge, middle drag", "Pan the battlefield; Q / E rotate"),
-        ("T, R, E", "Deploy or transform; Particle Accelerator; evacuate"),
+        ("T, R / F / C, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
         ("G, F1-F6", "General's power, faction support powers, perk powers"),
-        ("Tab, V", "Next collector; go to the last attack"),
+        ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
         ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
     ]
     .into_iter()
@@ -1442,26 +1643,92 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
 
 /// The in-game menu, as Generals' `QuitMenu.wnd`: the logo over a column of buttons, Options
 /// among them.
-fn pause(c: &mut ChildSpawnerCommands, kit: &Kit) {
-    frame(c, rect(252.0, 100.0, 552.0, 380.0), DIALOG, GOLD);
-    logo(c, kit, rect(262.0, 101.0, 550.0, 180.0));
-    for (k, (s, act)) in [
-        ("OPTIONS", Act::OpenOptions),
-        ("SURRENDER", Act::Surrender),
-        ("EXIT TO MAIN MENU", Act::QuitToMenu),
-        ("RETURN TO GAME", Act::Resume),
+fn pause(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
+    // A match shared with another machine can't be saved, and one only watched not lost.
+    let saving = saves::savable(sim).then_some(("SAVE GAME", Act::SaveGame));
+    let losing = sim.playback.is_none().then_some(("SURRENDER", Act::Surrender));
+    let items: Vec<(&str, Act)> = [
+        saving,
+        Some(("OPTIONS", Act::OpenOptions)),
+        losing,
+        Some(("EXIT TO MAIN MENU", Act::QuitToMenu)),
+        Some(("RETURN TO GAME", Act::Resume)),
     ]
     .into_iter()
-    .enumerate()
-    {
+    .flatten()
+    .collect();
+    let end = 183.0 + 48.0 * items.len() as f32;
+    frame(c, rect(252.0, 100.0, 552.0, end + if ui.notice.is_some() { 32.0 } else { 6.0 }), DIALOG, GOLD);
+    logo(c, kit, rect(262.0, 101.0, 550.0, 180.0));
+    if let Some(said) = &ui.notice {
+        label(c, kit, said, rect(262.0, end, 542.0, end + 26.0), 13.0, GOLD, true);
+    }
+    for (k, (s, act)) in items.into_iter().enumerate() {
         let y = 183.0 + 48.0 * k as f32;
         button(c, kit, s, act, Look::Button, rect(288.0, y, 512.0, y + 40.0), 16.0);
     }
 }
 
+/// The files page, in Generals' `SaveLoad.wnd` manner: a list of saved games or replays, the
+/// newest first, and what can be done with the picked one along the bottom.
+fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
+    let (name, open, none) = match f.kind {
+        saves::Kind::Save => ("LOAD GAME", "LOAD", "No saved games yet: SAVE GAME is in the in-game menu (Esc)."),
+        saves::Kind::Replay => ("REPLAYS", "WATCH", "No replays yet: every finished match is kept here."),
+    };
+    page(c, kit, name);
+    let columns = [(66.0, 270.0), (276.0, 520.0), (526.0, 600.0), (606.0, 736.0)];
+    for (s, (x0, x1)) in ["Match", "Sides", "Played", "Saved"].into_iter().zip(columns) {
+        heading(c, kit, s, rect(x0, 88.0, x1, 110.0));
+    }
+    frame(c, rect(58.0, 112.0, 745.0, 466.0), BOX, RUST);
+    if f.list.is_empty() {
+        label(c, kit, none, rect(70.0, 240.0, 735.0, 280.0), 14.0, INK_OFF, true);
+    }
+    for (row, (i, e)) in f.list.iter().enumerate().skip(f.page * FILES_PER_PAGE).take(FILES_PER_PAGE).enumerate() {
+        let y = 116.0 + 31.0 * row as f32;
+        let on = f.picked == Some(i);
+        button(c, kit, "", Act::PickFile(i), Look::Row { on }, rect(62.0, y, 741.0, y + 29.0), 12.0);
+        let r = &e.replay_of;
+        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::rules().missions.get(id.0 as usize)?, d))) {
+            Some((m, d)) => format!("{} ({})", m.name, d.name()),
+            None => map_title(&r.map),
+        };
+        let what = if e.auto { format!("Autosave: {what}") } else { what };
+        let sides: Vec<&str> = r.sides.iter().map(|&s| faction_tag(s)).collect();
+        for (s, (x0, x1)) in [what, sides.join(" / "), clock(r.ticks), saves::ago(e.modified)].iter().zip(columns) {
+            c.spawn(Node { align_items: AlignItems::Center, overflow: Overflow::clip(), ..rect(x0, y, x1, y + 29.0) })
+                .with_child((kit.text(s, 12.0, WHITE, false), TextLayout::default().with_no_wrap()));
+        }
+    }
+    if let Some(why) = &f.refused {
+        label(c, kit, why, rect(66.0, 470.0, 740.0, 498.0), 13.0, INK, true);
+    }
+    if f.list.len() > FILES_PER_PAGE {
+        button(c, kit, "<", Act::FilePage(-1), Look::Button, rect(58.0, 509.0, 90.0, 545.0), 16.0);
+        button(c, kit, ">", Act::FilePage(1), Look::Button, rect(96.0, 509.0, 128.0, 545.0), 16.0);
+    }
+    if f.picked.is_some() {
+        button(c, kit, open, Act::OpenPicked, Look::Button, rect(146.0, 509.0, 317.0, 545.0), 16.0);
+        let ask = if f.deleting { "REALLY DELETE?" } else { "DELETE" };
+        button(c, kit, ask, Act::DeletePicked, Look::Button, rect(330.0, 509.0, 501.0, 545.0), 16.0);
+    }
+    button(c, kit, "BACK", Act::BackToMain, Look::Button, rect(530.0, 509.0, 701.0, 545.0), 16.0);
+}
+
+/// A saved game being played through to where it was left.
+fn loading(c: &mut ChildSpawnerCommands, kit: &Kit, percent: u32) {
+    frame(c, rect(222.0, 230.0, 582.0, 350.0), DIALOG, GOLD);
+    label(c, kit, &format!("Loading the saved game: {percent}%"), rect(232.0, 238.0, 572.0, 268.0), 14.0, WHITE, true);
+    frame(c, rect(242.0, 274.0, 562.0, 290.0), BOX, RUST);
+    let full = 243.0 + 318.0 * percent.min(100) as f32 / 100.0;
+    c.spawn((rect(243.0, 275.0, full, 289.0), BackgroundColor(GOLD)));
+    button(c, kit, "CANCEL", Act::BackToMain, Look::Button, rect(332.0, 302.0, 472.0, 336.0), 16.0);
+}
+
 /// An options cell's choices in list order, and which of them the settings hold.
 fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
-    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, ZOOM_SPEEDS};
+    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, VOLUMES, ZOOM_SPEEDS};
     fn of<T: Copy + PartialEq>(all: &[T], v: T, name: fn(T) -> &'static str) -> (Vec<String>, usize) {
         (all.iter().map(|&x| name(x).to_owned()).collect(), all.iter().position(|&x| x == v).unwrap_or(0))
     }
@@ -1471,7 +1738,14 @@ fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
         let at = ticks.iter().position(|&t| (t - v).abs() < 1e-3).unwrap_or(0);
         ((1..=7).map(|i| format!("{i} of 7")).collect(), at)
     };
+    let volume = |v: u8| {
+        let name = |&p: &u8| if p == 0 { "Off".to_owned() } else { format!("{p}%") };
+        (VOLUMES.iter().map(name).collect(), VOLUMES.iter().position(|&p| p == v).unwrap_or(0))
+    };
     match opt {
+        Opt::Fullscreen => on(s.fullscreen),
+        Opt::Sound => volume(s.sound),
+        Opt::Music => volume(s.music),
         Opt::Camera => of(&Battlefield::ALL, s.camera, |b| match b {
             Battlefield::Close => "Close",
             Battlefield::Medium => "Medium",
@@ -1504,13 +1778,16 @@ fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
 
 /// Sets option `opt` to its `i`th choice (`option_choices`' order).
 fn set_option(s: &mut Settings, opt: Opt, i: usize) {
-    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, ZOOM_SPEEDS};
+    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, VOLUMES, ZOOM_SPEEDS};
     fn pick<T: Copy>(all: &[T], i: usize, v: &mut T) {
         if let Some(&x) = all.get(i) {
             *v = x;
         }
     }
     match opt {
+        Opt::Fullscreen => s.fullscreen = i == 1,
+        Opt::Sound => pick(&VOLUMES, i, &mut s.sound),
+        Opt::Music => pick(&VOLUMES, i, &mut s.music),
         Opt::Camera => pick(&Battlefield::ALL, i, &mut s.camera),
         Opt::Scheme => pick(&[Scheme::Classic, Scheme::Modern], i, &mut s.scheme),
         Opt::Pan => pick(&Pan::ALL, i, &mut s.pan),
@@ -1534,7 +1811,10 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
     c.spawn(Node { align_items: AlignItems::Center, ..rect(152.0, 21.0, 640.0, 54.0) })
         .with_child(kit.text("OPTIONS", 26.0, GOLD, true));
     c.spawn((rect(140.0, 56.0, 641.0, 57.0), BackgroundColor(GOLD)));
-    let rows: [(&str, Opt); 9] = [
+    let rows: [(&str, Opt); 12] = [
+        ("Fullscreen", Opt::Fullscreen),
+        ("Sound Volume", Opt::Sound),
+        ("Music Volume", Opt::Music),
         ("Battlefield Camera", Opt::Camera),
         ("Control Scheme", Opt::Scheme),
         ("Pan Behaviour", Opt::Pan),
@@ -1546,14 +1826,14 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
         ("Zoom Modifier", Opt::ZoomModifier),
     ];
     frame(c, rect(151.0, 69.0, 635.0, 376.0), BOX, RUST);
-    heading(c, kit, "Control Options", rect(161.0, 72.0, 600.0, 96.0));
+    heading(c, kit, "Display, Sound and Control Options", rect(161.0, 72.0, 600.0, 96.0));
     for (k, &(name, opt)) in rows.iter().enumerate() {
-        let y = 100.0 + 30.0 * k as f32;
-        label(c, kit, name, rect(168.0, y, 400.0, y + 24.0), 14.0, WHITE, false);
+        let y = 98.0 + 23.0 * k as f32;
+        label(c, kit, name, rect(168.0, y, 400.0, y + 21.0), 13.0, WHITE, false);
         let (names, at) = option_choices(s, opt);
         let value = names[at].clone();
         let choices = names.into_iter().enumerate().map(|(i, n)| (n, Act::SetOption(opt, i as u8), i == at)).collect();
-        combo(c, kit, ui, &value, Combo::Option(opt), choices, (420.0, y + 1.0, 615.0, y + 23.0));
+        combo(c, kit, ui, &value, Combo::Option(opt), choices, (420.0, y + 1.0, 615.0, y + 21.0));
     }
     // OpenRA's control scheme description, for the scheme, pan button and zoom modifier set.
     let (select, order) = match s.scheme {
@@ -2064,7 +2344,7 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
     let world = &sim.world;
     let winner = world.winner();
     // Watching two AIs play (the local player is one of them) has no victory to claim.
-    let watched = world.is_ai(sim.local);
+    let watched = world.is_ai(sim.local) || sim.playback.is_some();
     // A side wins together: an ally who fell before the end won too, as in Generals.
     let headline = match winner {
         // A mission's result is the mission's, whoever played the seat.
@@ -2139,13 +2419,17 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
         ..rect(71.0, 389.0, 733.0, 506.0)
     })
     .with_children(|info| {
-        let map = world.mission().map_or(ui.config.map.as_str(), |r| r.def.map);
+        let map = &sim.setup.map.name;
         info.spawn(kit.text(
             &format!("{}  |  seed {}  |  {}", map_title(map), sim.setup.seed, clock(world.tick())),
             13.0,
             GOLD,
             true,
         ));
+        if sim.playback.as_ref().is_some_and(|p| p.strayed) {
+            let why = "The replay stops here: it was recorded by another version of the game, whose rules differ.";
+            info.spawn(kit.text(why, 13.0, INK, false));
+        }
         if let Some((g, xp)) = ui.earned {
             info.spawn(kit.text(&format!("{} earned {xp} XP.", world.rules.general(g).name), 13.0, WHITE, false));
         }
@@ -2162,14 +2446,21 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
             }
         }
     });
+    button(c, kit, "MAIN MENU", Act::QuitToMenu, Look::Button, rect(620.0, 552.0, 748.0, 588.0), 16.0);
+    if sim.playback.is_some() {
+        let back = Act::OpenFiles(saves::Kind::Replay);
+        button(c, kit, "REPLAYS", back, Look::Button, rect(68.0, 552.0, 241.0, 588.0), 16.0);
+        return;
+    }
     let (again, other, other_label) = if ui.in_mission {
         (Act::StartMission, Act::OpenMissions, "MISSIONS")
+    } else if ui.in_training {
+        (Act::StartTraining, Act::OpenMissions, "MISSIONS")
     } else {
         (Act::Start, Act::ChangeSetup, "CHANGE SETUP")
     };
     button(c, kit, "PLAY AGAIN", again, Look::Button, rect(68.0, 552.0, 241.0, 588.0), 16.0);
     button(c, kit, other_label, other, Look::Button, rect(252.0, 552.0, 425.0, 588.0), 16.0);
-    button(c, kit, "MAIN MENU", Act::QuitToMenu, Look::Button, rect(620.0, 552.0, 748.0, 588.0), 16.0);
 }
 
 /// The Generals page, in the skirmish page's frame: one general's portrait and career box on
@@ -2520,6 +2811,10 @@ mod tests {
         assert!(app.world().resource::<Ui>().paused);
         act(&mut app, Act::Resume);
         assert_eq!(app.world().resource::<Sim>().speed, 1);
+        app.world_mut().resource_mut::<Sim>().speed = 4;
+        act(&mut app, Act::Pause);
+        act(&mut app, Act::Resume);
+        assert_eq!(app.world().resource::<Sim>().speed, 4, "a fast match goes on as fast");
         act(&mut app, Act::Surrender);
         for _ in 0..8 {
             app.world_mut().resource_mut::<Sim>().world.step();

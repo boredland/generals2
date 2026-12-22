@@ -1,6 +1,6 @@
 //! Sound, synthesized here at startup unless the player imported the 2013 alpha
 //! (`alpha.rs`): then its effects replace the synthesized cues one for one, units answer in
-//! the alpha's voices, and the menu plays its music. Each synthesized cue is a fraction of a
+//! the alpha's voices, and the menu plays its music in place of ours (`music.rs`). Each synthesized cue is a fraction of a
 //! second of filtered noise, sine sweeps and envelopes, rendered once into a sample buffer
 //! and replayed through `bevy_audio`.
 //!
@@ -13,11 +13,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bevy::audio::{AddAudioSource, AudioPlayer, ChannelCount, Decodable, PlaybackSettings, SampleRate, Volume};
+use bevy::audio::{
+    AddAudioSource, AudioPlayer, AudioSink, AudioSinkPlayback, ChannelCount, Decodable, PlaybackSettings, SampleRate,
+    Volume,
+};
 use bevy::prelude::*;
 use g2_sim::world::Event;
 
 use crate::camera::RtsCamera;
+use crate::music::Track;
 use crate::sim::Sim;
 
 /// Output sample rate of every sound, synthesized or imported.
@@ -37,11 +41,14 @@ impl Plugin for SoundPlugin {
         // but never played: each test app opening its own sound device at once crashed
         // Windows test runs.
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
-            app.add_audio_source::<Sound>();
+            app.add_audio_source::<Sound>()
+                .add_systems(Startup, compose)
+                .add_systems(Update, take_music.before(play_music));
         } else {
             app.init_asset::<Sound>();
         }
         app.init_resource::<Muted>()
+            .init_resource::<Music>()
             .add_systems(Startup, load_sounds)
             // Before the menu applies its queued actions, so each one is heard as a click.
             .add_systems(
@@ -294,14 +301,16 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
         .map(|(key, v)| (key, v.into_iter().map(|sound| sounds.add(sound)).collect()))
         .collect();
     commands.insert_resource(Voices(voices));
-    if let Some(music) = alpha.music {
-        commands.insert_resource(Music(sounds.add(music)));
-    }
+    commands.insert_resource(Music { menu: alpha.music.map(|m| sounds.add(m)), battle: None });
 }
 
-/// The menu's music, when the alpha supplies one.
-#[derive(Resource)]
-pub struct Music(pub Handle<Sound>);
+/// The menus' and the match's music, once there is any: the alpha's menu music when imported,
+/// else our own as it is synthesized.
+#[derive(Resource, Default)]
+pub struct Music {
+    pub menu: Option<Handle<Sound>>,
+    pub battle: Option<Handle<Sound>>,
+}
 
 fn pan_of_slot(k: usize) -> f32 {
     (k as f32 / (PANS - 1) as f32 * 2.0 - 1.0) * MAX_PAN
@@ -331,6 +340,7 @@ fn play_cues(
     pending: Option<Res<crate::menu::Pending>>,
     bank: Option<Res<Bank>>,
     muted: Res<Muted>,
+    settings: Option<Res<crate::settings::Settings>>,
     cam: Query<&RtsCamera>,
     mut turn: Local<usize>,
 ) {
@@ -338,7 +348,8 @@ fn play_cues(
     let orders = core::mem::take(&mut sim.bypass_change_detection().unheard_orders) as usize;
     cues.extend(std::iter::repeat_n((Cue::Click, None), orders + pending.map_or(0, |p| p.0.len())));
     let Some(bank) = bank else { return };
-    if muted.0 {
+    let volume = settings.map_or(1.0, |s| f32::from(s.sound) / 100.0);
+    if muted.0 || volume <= 0.0 {
         return;
     }
     // The camera's focus and its right-hand direction on the ground: placed cues pan by how
@@ -367,7 +378,7 @@ fn play_cues(
         *turn = turn.wrapping_add(1);
         commands.spawn((
             AudioPlayer(variations[*turn % variations.len()][slot].clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain * cue.level())),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain * cue.level() * volume)),
         ));
     }
 }
@@ -378,11 +389,13 @@ const SPEECH_GAP: f32 = 1.5;
 /// The alpha's voice lines, when imported: a unit acknowledges an order to move or attack,
 /// and a new unit announces itself. One line at a time: within `SPEECH_GAP` of the last
 /// line the next request passes silently.
+#[allow(clippy::too_many_arguments)]
 fn speak(
     mut commands: Commands,
     mut sim: ResMut<Sim>,
     voices: Option<Res<Voices>>,
     muted: Res<Muted>,
+    settings: Option<Res<crate::settings::Settings>>,
     time: Res<Time>,
     mut quiet_until: Local<f32>,
     mut turn: Local<usize>,
@@ -392,7 +405,8 @@ fn speak(
     let (answering, rolled_out, selected) = (sim.answering.take(), sim.rolled_out.take(), sim.selected.take());
     let Some(voices) = voices.filter(|v| !v.0.is_empty()) else { return };
     let now = time.elapsed_secs();
-    if muted.0 || now < *quiet_until {
+    let volume = settings.map_or(1.0, |s| f32::from(s.sound) / 100.0);
+    if muted.0 || volume <= 0.0 || now < *quiet_until {
         return;
     }
     let rules = sim.world.rules;
@@ -408,37 +422,82 @@ fn speak(
     let Some(lines) = line.and_then(|key| voices.0.get(&key)) else { return };
     *turn = turn.wrapping_add(1);
     let handle = lines[*turn % lines.len()].clone();
-    commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.8))));
+    commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.8 * volume))));
     *quiet_until = now + SPEECH_GAP;
 }
 
+/// The music playing: which track, at what volume it was last set.
 #[derive(Component)]
-struct MenuMusic;
+struct NowPlaying(Track, f32);
 
-/// The alpha's menu music while a menu covers the battlefield (main menu, setup, end
-/// screen), stopped in a match: its intro once, then its loop (the sound repeats itself).
-/// Silent without an import.
+/// The two tracks' synthesis (`music.rs`), under way on its own thread.
+#[derive(Resource)]
+struct Composing(std::sync::Mutex<std::sync::mpsc::Receiver<(Track, Sound)>>);
+
+fn compose(mut commands: Commands) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for track in [Track::Menu, Track::Match] {
+            let _ = tx.send((track, crate::music::render(track)));
+        }
+    });
+    commands.insert_resource(Composing(std::sync::Mutex::new(rx)));
+}
+
+/// Takes the finished tracks; an imported menu music is kept over ours.
+fn take_music(composing: Res<Composing>, mut music: ResMut<Music>, mut sounds: ResMut<Assets<Sound>>) {
+    while let Ok((track, sound)) = composing.0.lock().unwrap().try_recv() {
+        let slot = match track {
+            Track::Menu => &mut music.menu,
+            Track::Match => &mut music.battle,
+        };
+        if slot.is_none() {
+            *slot = Some(sounds.add(sound));
+        }
+    }
+}
+
+/// The menu's track while a menu covers the battlefield (main menu, setup, end screen), the
+/// match's during one, each looping (the sound repeats itself), at the music volume of the
+/// options, which applies as it is changed.
 fn play_music(
     mut commands: Commands,
-    music: Option<Res<Music>>,
+    music: Res<Music>,
     ui: Option<Res<crate::menu::Ui>>,
     muted: Res<Muted>,
-    playing: Query<Entity, With<MenuMusic>>,
+    settings: Option<Res<crate::settings::Settings>>,
+    mut playing: Query<(Entity, &mut NowPlaying, Option<&mut AudioSink>)>,
     movie: Option<Res<crate::movie::Playing>>,
 ) {
-    let Some(music) = music else { return };
+    let track = match ui {
+        Some(u) if u.screen != crate::menu::Screen::Match && !u.paused => Track::Menu,
+        _ => Track::Match,
+    };
+    let (handle, level) = match track {
+        Track::Menu => (&music.menu, 0.8),
+        Track::Match => (&music.battle, 0.5),
+    };
+    let volume = level * settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
     // The intro movie has its own soundtrack; the music starts once it is over.
-    let want = !muted.0 && movie.is_none() && ui.is_some_and(|u| u.screen != crate::menu::Screen::Match);
-    match (want, playing.iter().next()) {
-        (true, None) => {
+    let want = handle.as_ref().filter(|_| !muted.0 && movie.is_none() && volume > 0.0);
+    match (want, playing.iter_mut().next()) {
+        (Some(_), Some((_, mut now, sink))) if now.0 == track => {
+            if now.1 != volume
+                && let Some(mut sink) = sink
+            {
+                sink.set_volume(Volume::Linear(volume));
+                now.1 = volume;
+            }
+        }
+        (Some(handle), None) => {
             commands.spawn((
-                AudioPlayer(music.0.clone()),
-                PlaybackSettings::ONCE.with_volume(Volume::Linear(0.5)),
-                MenuMusic,
+                AudioPlayer(handle.clone()),
+                PlaybackSettings::ONCE.with_volume(Volume::Linear(volume)),
+                NowPlaying(track, volume),
             ));
         }
-        (false, Some(e)) => commands.entity(e).despawn(),
-        _ => {}
+        (_, Some((e, ..))) => commands.entity(e).despawn(),
+        (None, None) => {}
     }
 }
 
@@ -485,6 +544,7 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
             Event::Delivered { player, depot, .. } if player == me => {
                 out.push((Cue::Cash, world.entity(depot).map(|d| d.pos)));
             }
+            Event::Sold { player, at, .. } if player == me => out.push((Cue::Cash, Some(at))),
             Event::Rejected { player, .. } if player == me => out.push((Cue::Refused, None)),
             Event::Promoted { player, at, .. } if player == me => out.push((Cue::Promoted, Some(at))),
             Event::Garrisoned { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
