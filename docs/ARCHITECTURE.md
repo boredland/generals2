@@ -34,7 +34,7 @@ flowchart LR
 
 Input reaches the sim only as `Command { tick, player, kind }`. `World::submit` schedules a command `INPUT_DELAY` (2) ticks ahead, which leaves room for lockstep networking later. Invalid commands produce a `Reject` event and change nothing.
 
-A replay is `{ map name, seed, players, length, human commands, (tick, state_hash) every 30 ticks }` in a small versioned little-endian format (`replay.rs`). AI commands are not stored: the AI is part of the sim and re-runs identically. `verify_replay` re-simulates a replay and returns the first checkpoint whose hash differs.
+A replay is `{ map name, seed, players, length, human commands, (tick, state_hash) every 30 ticks }` in a small versioned little-endian format (`replay.rs`). AI commands are not stored: the AI is part of the sim and re-runs identically. `verify_replay` re-simulates a replay and returns the first checkpoint whose hash differs. A saved game (`crates/g2-client/src/saves.rs`) is a replay too: loading runs it to its last tick and plays on from there.
 
 ## Client frame
 

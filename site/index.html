@@ -173,6 +173,12 @@
         three difficulties.</p>
     </div>
     <div class="card">
+      <h3>Learn it, save it, watch it again</h3>
+      <p>A guided <b>training</b> match teaches the game one step at a time. <b>Save</b> a match and pick
+        it up later (it autosaves too), or watch any of your last 30 as a <b>replay</b>, at up to eight
+        times the speed.</p>
+    </div>
+    <div class="card">
       <h3>Together or against each other</h3>
       <p>A <b>LAN lobby</b> finds games on your network, and hosting asks your router to forward the
         port so a friend can join over the <b>internet</b>, with no server in between. Play head to
@@ -202,7 +208,7 @@
     <div class="card">
       <h3>Sound from scratch</h3>
       <p>Every sound is synthesized in code: rifle cracks, cannon thumps, artillery, blasts,
-        kills, chimes for your finished units and buildings, panned to where they happen on screen.
+        kills, chimes for your finished units and buildings, panned to where they happen on screen, and the music.
         No sound files. A fight you can't see stays silent, so the fog gives nothing away.</p>
     </div>
     <div class="card">
@@ -236,7 +242,7 @@
       <figcaption>The same moment with a copy of the 2013 alpha imported: the alpha's models and bottom bar, fed by the same simulation.</figcaption>
     </figure>
     <figure>
-      <img src="img/menu.png" alt="The Open RTS main menu over an APA base: a gold-framed column of Missions, Skirmish, Onslaught, Network, Generals, 2013 Alpha, Options, Controls and Exit Game">
+      <img src="img/menu.png" alt="The Open RTS main menu over an APA base: a gold-framed column of Training, Missions, Skirmish, Onslaught, Network, Load Game, Replays, Generals, 2013 Alpha, Options, Controls and Exit Game">
       <figcaption>The main menu, laid out as Command &amp; Conquer: Generals&#39; own, over the frozen battlefield.</figcaption>
     </figure>
     <figure>
@@ -280,17 +286,17 @@
   <h2 id="controls">Controls</h2>
   <table>
     <tr><th>Select</th><td>Left click / drag; Shift adds to the selection</td></tr>
-    <tr><th>Orders</th><td>Right click: enemy → attack, supply → gather, foundation → help build, ground → move.
+    <tr><th>Orders</th><td>Right click: enemy → attack, supply → gather, foundation → help build, damaged building → repair, ground → move. <b>H</b> stops.
       Ctrl + right click attack-moves.</td></tr>
     <tr><th>Build</th><td>Constructor selected: click a build-grid button, click places, Esc cancels;
       a selected foundation's Cancel cell removes it for a full refund</td></tr>
     <tr><th>Produce</th><td>Building selected: click a build-grid button to queue units, right click it to cancel one
-      (Backspace: the last queued); right click the ground sets a rally point</td></tr>
+      (Backspace: the last queued); right click the ground sets a rally point; the Sell cell, clicked twice, sells the building for half its price</td></tr>
     <tr><th>Groups</th><td>Ctrl + <b>1–0</b> makes a control group, <b>1–0</b> selects it (twice: jump to it);
       <b>Z</b> selects everything on screen, <b>X</b> every unit of the selected kinds, <b>V</b> jumps to the latest alert</td></tr>
     <tr><th>Camera</th><td>WASD / arrows / screen edge to pan, wheel zooms, Q/E rotates, click the minimap to jump</td></tr>
     <tr><th>Game</th><td>Space pauses, <b>+ / −</b> or the buttons top left set the game speed, Esc or MENU opens the menu, F10 surrenders, <b>M</b> mutes</td></tr>
-    <tr><th>Extras</th><td><b>G</b> arms your general's power, <b>F1–F6</b> your support powers (click to aim), <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector</td></tr>
+    <tr><th>Extras</th><td><b>G</b> arms your general's power, <b>F1–F6</b> your support powers (click to aim), <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
   </table>
 
   <h2 id="build">Build and run</h2>
@@ -317,7 +323,7 @@ cargo test --workspace</pre>
         maps (85 original, one built in) with destructible bridges and hills that block fire, three
         factions with a hero each, fog, stealth, tunnels, artillery, helicopters, garrisons,
         upgrades, veterancy, unit abilities, synthesized sound, fourteen generals with their own
-        units, powers and a perk tree you rank up by playing, replays, moddable rules and a
+        units, powers and a perk tree you rank up by playing, a training match, saved games, replays, music, moddable rules and a
         deterministic core.</p>
     </div>
     <div class="card">
@@ -325,7 +331,8 @@ cargo test --workspace</pre>
       <p>A relay for players whose routers can't forward a port, the heroes' passive abilities,
         art of its own beyond procedural shapes and textures; the alpha's music and voices only
         play from an imported copy. The balance is measured, not designed: placeholders are tuned
-        until the AIs' matches come out even. Nobody has played it in a window yet.</p>
+        until the AIs' matches come out even. It has been
+        played in a window only on a virtual display, not yet on a real screen with sound.</p>
     </div>
     <div class="card">
       <h3>The 2013 alpha</h3>
