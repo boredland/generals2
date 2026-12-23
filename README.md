@@ -324,7 +324,7 @@ The main menu and the pause menu open **Options**, OpenRA's camera and input set
 
 | Setting | Values (default first), as OpenRA's |
 |---|---|
-| Battlefield Camera | Close, Medium, Far. The default view, which is also the furthest out: Close is the game's own framing (a command center about a fifth of the screen wide), Medium shows 1.4 and Far 2 times as much, from the midpoints of OpenRA's Close/Medium/Far window heights (480-600, 600-900, 900-1300). The wheel zooms in to half the default view; a spectator (`--spectate`) may also zoom out to twice it, as OpenRA's observers may. Haze and the sun's shadow range stretch with the view |
+| Battlefield Camera | Close, Medium, Far. The default view: Close is the game's own framing (a command center about a fifth of the screen wide), Medium shows 1.4 and Far 2 times as much, from the midpoints of OpenRA's Close/Medium/Far window heights (480-600, 600-900, 900-1300). The wheel zooms in to half the default view and out to four times the Close one, whatever the setting. Haze and the sun's shadow range stretch with the view |
 | Control Scheme | Modern (left click selects, right click orders, middle button pans), Classic (left click orders the selection unless it is on one of your own units or buildings, which it selects; right click deselects; right button pans). OpenRA's third, Other RTS, differs from Modern only in confirming order modes picked from buttons, which this game doesn't have |
 | Pan Behaviour | Joystick (the view runs toward the cursor, faster the further it is dragged), Standard (the battlefield follows the cursor), Inverted, Disabled. A drag shorter than 8 pixels is a click |
 | Alternate Mouse Panning | Off, On: pan with the other button (middle under Classic, right under Modern) |
