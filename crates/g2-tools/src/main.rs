@@ -8,7 +8,8 @@
 //!   g2-tools movement [scenes | play [--map NAME]...] how units get along on the move: staged scenes, Normal-vs-Normal play
 //!   g2-tools summary <file.g2rp>                      print the final economy of a replay
 //!   g2-tools maps                                     list importable Generals / Zero Hour maps
-//!   g2-tools alpha DIR [import [OUT] | dump SUBSTR]   index a 2013 alpha install you own; import decodes it into the client cache, dump prints matching ebx assets' fields
+//!   g2-tools map-index                                the skirmish maps' names and starts, for the browser build (scripts/build-web.sh)
+//!   g2-tools alpha DIR [import [OUT] [--wanted] | dump SUBSTR]   index a 2013 alpha install you own; import decodes it into the client cache, dump prints matching ebx assets' fields
 //!
 //! `--map` takes "Crater Ridge" (built in, the default) or `<gen|zh>:<name>` from `maps`.
 //! `--factions` entries may name a general: `eu:bulldog,gla:junkyard`. AI levels: easy,
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
         Some("artillery") => artillery(&args[1..]),
         Some("movement") => movement(&args[1..]),
         Some("maps") => maps(),
+        Some("map-index") => map_index(),
         Some("alpha") => alpha(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
@@ -52,7 +54,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | alpha DIR [import [OUT] | dump SUBSTRING]>";
+const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
 
 fn level(s: &str) -> Result<AiLevel, String> {
     match s.to_ascii_lowercase().as_str() {
@@ -311,14 +313,17 @@ fn alpha(args: &[String]) -> Result<(), String> {
         Some("dump") => return dump(&a, args.get(2).ok_or(USAGE)?),
         _ => return Ok(()),
     }
-    let out = match args.get(2) {
+    let out = match args.get(2).filter(|a| !a.starts_with("--")) {
         Some(p) => std::path::PathBuf::from(p),
         None => import::default_cache().ok_or("no data folder for the cache: set G2_ALPHA_CACHE")?,
     };
     let t0 = Instant::now();
-    let report = import::import(&a, &out, import::Parts::default(), &mut |part| {
-        println!("{part} ({:.0} s)", t0.elapsed().as_secs_f32());
-    })
+    let mut progress = |part: &str| println!("{part} ({:.0} s)", t0.elapsed().as_secs_f32());
+    let report = if args.iter().any(|a| a == "--wanted") {
+        import::import_wanted(&a, &out, &import::Wanted::game(), &mut progress)
+    } else {
+        import::import(&a, &out, import::Parts::default(), &mut progress)
+    }
     .map_err(|e| e.to_string())?;
     print!("{}", report.summary());
     println!("written to {} in {:.0} s", out.display(), t0.elapsed().as_secs_f32());
@@ -1003,4 +1008,11 @@ fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
         }
     }
     out
+}
+
+/// The index a browser build lists its maps from (`g2_maps::INDEX`); Crater Ridge is built in.
+fn map_index() -> Result<(), String> {
+    let maps = g2_maps::skirmish_maps(&g2_maps::vendored_root());
+    print!("{}", g2_maps::index_text(&maps[1..]));
+    Ok(())
 }

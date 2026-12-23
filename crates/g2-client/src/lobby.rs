@@ -1,37 +1,34 @@
-//! The network lobby behind the menu's NETWORK pages: finding games on the local network,
-//! hosting one, joining one, and the game options both players agree on before the match.
+//! The network lobby behind the menu's NETWORK pages: the open games, hosting one, joining one
+//! from the list or by its code, and the game options both players agree on before the match.
 //!
-//! Generals' LAN lobby (`LANAPI.cpp` in EA's GPL release) works the same way: the lobby page
-//! lists games heard on UDP port 8086, a host waits for players with its game options open,
-//! players change their own seat and accept, and any change the host makes clears every accept.
-//! Here a lobby `Query` is broadcast and every host answers it, instead of each host
-//! announcing itself every 10 seconds, so the list fills as soon as the page opens.
+//! Generals' LAN lobby (`LANAPI.cpp` in EA's GPL release) works the same way once two players
+//! have met: a host waits for players with its game options open, players change their own seat
+//! and accept, and any change the host makes clears every accept. Here they meet in a room on
+//! the multiplayer server (`wire.rs`), which also keeps the list of open games.
 //!
-//! Nothing blocks the frame: sockets are non-blocking and polled once a frame, the connect runs
-//! on its own thread, and the TCP link is `net::Link`'s, whose threads read and write.
+//! Nothing blocks the frame: the list and the link are looked at once a frame.
 
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use g2_sim::net::{BEACON_PORT, Beacon, GAME_PORT, Message, PROTOCOL, Seat, build_id};
+use g2_sim::net::{Message, PROTOCOL, Seat, build_id};
 use g2_sim::{Faction, GeneralId, MapDef, PlayerId, PlayerSetup, Replay};
 
 use crate::menu::{Act, Screen, Ui};
-use crate::net::{COOP_TEAM, Link, Online};
-use crate::portmap::{Addresses, Forward, PortMap, Router};
+use crate::net::{COOP_TEAM, Heard, Link, Online};
 use crate::profile::Profile;
 use crate::sim::Sim;
+use crate::wire::{self, Socket};
 
 /// A text field of the lobby pages.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Entry {
     Name,
-    Port,
-    Address,
+    Code,
 }
 
 impl Entry {
@@ -39,8 +36,7 @@ impl Entry {
     fn takes(self, c: char) -> bool {
         match self {
             Entry::Name => !c.is_control(),
-            Entry::Port => c.is_ascii_digit(),
-            Entry::Address => c.is_ascii_alphanumeric() || ".:-[]".contains(c),
+            Entry::Code => c.is_ascii_alphanumeric(),
         }
     }
 
@@ -48,8 +44,7 @@ impl Entry {
     fn max(self) -> usize {
         match self {
             Entry::Name => NAME_LENGTH,
-            Entry::Port => 5,
-            Entry::Address => 64,
+            Entry::Code => CODE_LENGTH,
         }
     }
 }
@@ -59,11 +54,10 @@ impl Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
     pub name: String,
-    pub port: String,
-    pub address: String,
+    pub code: String,
     pub typing: Option<Entry>,
-    /// The game picked in the list, by its place in `Discovery::games`.
-    pub picked: Option<usize>,
+    /// The game picked in the list, by its code.
+    pub picked: Option<String>,
     pub faction: Faction,
     pub general: Option<GeneralId>,
     pub map: String,
@@ -76,8 +70,7 @@ impl Default for Form {
     fn default() -> Self {
         Form {
             name: default_name(),
-            port: GAME_PORT.to_string(),
-            address: String::new(),
+            code: String::new(),
             typing: None,
             picked: None,
             faction: Faction::Eu,
@@ -93,17 +86,21 @@ impl Form {
     pub fn text(&self, e: Entry) -> &str {
         match e {
             Entry::Name => &self.name,
-            Entry::Port => &self.port,
-            Entry::Address => &self.address,
+            Entry::Code => &self.code,
         }
     }
 
     fn text_mut(&mut self, e: Entry) -> &mut String {
         match e {
             Entry::Name => &mut self.name,
-            Entry::Port => &mut self.port,
-            Entry::Address => &mut self.address,
+            Entry::Code => &mut self.code,
         }
+    }
+
+    /// Puts `typed` into a field, as far as the field takes it.
+    pub fn enter(&mut self, e: Entry, typed: &str) {
+        let taken = typed.trim().chars().filter(|&c| e.takes(c)).take(e.max());
+        *self.text_mut(e) = if e == Entry::Code { taken.collect::<String>().to_uppercase() } else { taken.collect() };
     }
 
     fn name_or_default(&self) -> String {
@@ -125,11 +122,15 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
         ui.lobby.typing = None;
     }
     let form = ui.lobby.clone();
+    if crate::platform::WEB && matches!(act, Act::HostGame | Act::JoinGame | Act::JoinByCode) {
+        // Without storage they are asked again next time.
+        let _ = crate::platform::write(Path::new(NAME_FILE), form.name_or_default().as_bytes());
+    }
     let mut net = world.remove_resource::<Net>().unwrap_or_default();
     let mut note = None;
     match act {
         Act::OpenLobby | Act::LeaveGame => {
-            net = Net::Browsing(Discovery::lan());
+            net = Net::Browsing(Discovery::new());
             let mut ui = world.resource_mut::<Ui>();
             if act == Act::OpenLobby {
                 // The side the skirmish page last had, as the player left it.
@@ -143,17 +144,27 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
             net = Net::Idle;
             world.resource_mut::<Ui>().screen = Screen::Main;
         }
+        // On a touch screen the browser asks, with its own keyboard.
+        Act::Type(Some(e)) if world.get_resource::<crate::touch::Touch>().is_some_and(|t| t.active) => {
+            let question = match e {
+                Entry::Name => "Your name in the game:",
+                Entry::Code => "The code of the game to join:",
+            };
+            if let Some(typed) = crate::platform::ask(question, form.text(e)) {
+                world.resource_mut::<Ui>().lobby.enter(e, &typed);
+            }
+        }
         Act::Type(e) => world.resource_mut::<Ui>().lobby.typing = e,
-        Act::PickGame(i) => world.resource_mut::<Ui>().lobby.picked = Some(i),
+        Act::PickGame(i) => {
+            if let Net::Browsing(d) = &net {
+                world.resource_mut::<Ui>().lobby.picked = d.games.get(i).map(|g| g.at.code.clone());
+            }
+        }
         Act::HostGame => {
-            let port = if form.port.is_empty() { Ok(GAME_PORT) } else { form.port.parse::<u16>() };
             let seed = world.resource::<Ui>().config.seed;
             let offer =
                 Offer { map: form.map.clone(), coop: form.coop, seed, own: pick(world, form.faction, form.general) };
-            let opened = port
-                .map_err(|_| format!("{:?} is no port", form.port))
-                .and_then(|p| Host::open(p, Some(BEACON_PORT), form.name_or_default(), offer, Router::lan()));
-            match opened {
+            match Host::open(form.name_or_default(), offer) {
                 Ok(h) => {
                     net = Net::Hosting(Box::new(h));
                     world.resource_mut::<Ui>().screen = Screen::NetGame;
@@ -161,25 +172,34 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 Err(e) => note = Some(e),
             }
         }
-        Act::JoinGame | Act::DirectConnect => {
-            let addr = match (&net, act) {
-                (_, Act::DirectConnect) if form.address.is_empty() => Err("type the host's address first".to_owned()),
-                (_, Act::DirectConnect) => Ok(form.address.clone()),
-                (Net::Browsing(d), _) => match form.picked.and_then(|i| d.games.get(i)) {
+        Act::JoinGame | Act::JoinByCode => {
+            let code = match (&net, act) {
+                (_, Act::JoinByCode) if form.code.chars().count() != CODE_LENGTH => {
+                    Err(format!("a game's code has {CODE_LENGTH} letters and digits: the host's page shows it"))
+                }
+                (_, Act::JoinByCode) => Ok(form.code.to_uppercase()),
+                (Net::Browsing(d), _) => match d.games.iter().find(|g| Some(&g.at.code) == form.picked.as_ref()) {
                     Some(g) if !g.compatible => Err("that game runs a different version".to_owned()),
-                    Some(g) if !g.open => Err("that game is full".to_owned()),
-                    Some(g) => Ok(g.addr.to_string()),
+                    Some(g) if !g.at.open => Err("that game is full".to_owned()),
+                    Some(g) => Ok(g.at.code.clone()),
                     None => Err("pick a game in the list first".to_owned()),
                 },
                 _ => Err("pick a game in the list first".to_owned()),
             };
-            match addr {
-                Ok(a) => {
+            match code {
+                Ok(code) => {
                     let own = pick(world, form.faction, form.general);
-                    net = Net::Joined(Box::new(Guest::connect(&a, form.name_or_default(), own)));
+                    net = Net::Joined(Box::new(Guest::connect(&code, form.name_or_default(), own)));
                     world.resource_mut::<Ui>().screen = Screen::NetGame;
                 }
                 Err(e) => note = Some(e),
+            }
+        }
+        Act::InviteFriend => {
+            if let Net::Hosting(h) = &net
+                && let Some(code) = &h.code
+            {
+                crate::platform::invite(code);
             }
         }
         Act::NetMode(_) | Act::NetMap(_) | Act::NetSide(..) | Act::NetAccept | Act::NetStart => {
@@ -231,21 +251,23 @@ pub fn poll(world: &mut World) {
         Polled::Started(sim) => {
             let (map, seed) = (sim.setup.map.name.clone(), sim.setup.seed);
             world.insert_resource(Net::Idle);
-            crate::menu::swap_world(world, *sim);
-            let mut ui = world.resource_mut::<Ui>();
-            ui.config.map = map;
-            ui.config.seed = seed;
-            ui.earned = None;
-            ui.screen = Screen::Match;
-            ui.paused = false;
+            crate::menu::enter(world, *sim, |ui| (ui.config.map, ui.config.seed) = (map, seed));
         }
         // Back to the game list, saying why, as Generals' lobby does when a host leaves.
         Polled::Failed(why) => {
-            world.insert_resource(Net::Browsing(Discovery::lan()));
+            world.insert_resource(Net::Browsing(Discovery::new()));
             let mut ui = world.resource_mut::<Ui>();
             ui.lobby.note = Some(why);
             ui.screen = Screen::Lobby;
         }
+    }
+}
+
+/// Whoever opened the page by a hosted game's link (`?join=CODE`) goes straight to that game.
+pub fn follow_invitation(mut ui: ResMut<Ui>, mut pending: ResMut<crate::menu::Pending>) {
+    if let Some(code) = crate::platform::invitation() {
+        ui.lobby.enter(Entry::Code, &code);
+        pending.0.extend([Act::OpenLobby, Act::JoinByCode]);
     }
 }
 
@@ -339,9 +361,8 @@ impl Net {
         match self {
             Net::Hosting(h) => h.log.clone(),
             Net::Joined(g) => match &g.offered {
-                None if g.link.is_none() => vec![format!("Connecting to {}...", g.addr)],
-                None => vec![format!("Connected to {}, waiting for the game...", g.addr)],
-                Some(o) => vec![format!("Joined {}'s game at {}.", o.host, g.addr)],
+                None => vec![format!("Joining game {}...", g.code)],
+                Some(o) => vec![format!("Joined {}'s game.", o.host)],
             },
             _ => Vec::new(),
         }
@@ -350,66 +371,28 @@ impl Net {
 
 /// Generals' `g_lanPlayerNameLength`: 12 characters.
 pub const NAME_LENGTH: usize = 12;
-/// A lobby asks for games this often...
-const ASK_EVERY: Duration = Duration::from_secs(2);
-/// ...and forgets one unheard for three questions. Generals forgets a game after twice its
-/// 10-second announcement interval; asking is quicker, so the list follows sooner.
-const FORGET_AFTER: Duration = Duration::from_secs(6);
+/// As `CODE_LENGTH` in `server/protocol.js`.
+pub const CODE_LENGTH: usize = 5;
+/// A lobby asks for the open games this often.
+const ASK_EVERY: Duration = Duration::from_secs(4);
 
-/// The player name to start with: the account's, as Generals takes the login name.
+/// This build as the server lists it: only games of the same build can be joined.
+fn build() -> String {
+    format!("{:x}-{PROTOCOL}", build_id(g2_rules::rules()))
+}
+
+/// Where a browser keeps the player's name between visits.
+const NAME_FILE: &str = "name";
+
+/// The player name to start with: the one typed before in this browser; else the account's, as Generals takes the login name.
 pub fn default_name() -> String {
+    if let Ok(name) = crate::platform::read_to_string(Path::new(NAME_FILE))
+        && crate::platform::WEB
+    {
+        return name.chars().take(NAME_LENGTH).collect();
+    }
     let name = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "Player".into());
     name.chars().take(NAME_LENGTH).collect()
-}
-
-/// Where a game hosted on `port` can be joined from, for the host to send the other player:
-/// the router's public address once it forwards the port, the LAN address, and a public IPv6
-/// address. Each line is marked when it is a warning (no forward, or one no one can reach).
-pub fn address_lines(port: u16, forward: Option<&Forward>, own: &Addresses) -> Vec<(String, bool)> {
-    let lan = own.lan.map(|ip| format!("{ip}"));
-    let manual = format!(
-        "To play over the internet, forward TCP port {port} to {} in the router's settings.",
-        lan.as_deref().unwrap_or("this machine")
-    );
-    let mut lines = Vec::new();
-    match forward {
-        None => {}
-        Some(Forward::Asking) => lines.push((format!("Asking the router to forward port {port}..."), false)),
-        Some(Forward::Open { via, external: Some(ip), port: outside }) if crate::portmap::behind_another_nat(*ip) => {
-            lines.push((
-                format!(
-                    "The router forwards port {outside} ({via}), but its own address {ip} is behind another \
-                     router or the provider's NAT: players on the internet can't reach it."
-                ),
-                true,
-            ))
-        }
-        Some(Forward::Open { via, external: Some(ip), port: outside }) => lines.push((
-            format!(
-                "Internet: {} (the router forwards it, {via}): send this to the other player.",
-                sock(*ip, *outside)
-            ),
-            false,
-        )),
-        Some(Forward::Open { via, external: None, port: outside }) => lines
-            .push((format!("The router forwards port {outside} ({via}) but didn't say its public address."), false)),
-        Some(Forward::Closed(why)) => lines.push((format!("No port forward from the router: {why}. {manual}"), true)),
-    }
-    if let Some(ip) = own.lan {
-        lines.push((format!("Local network: {}", sock(ip.into(), port)), false));
-    }
-    if let Some(ip) = own.ipv6 {
-        lines.push((
-            format!("IPv6: {} (needs no forward, if the firewalls let port {port} in)", sock(ip.into(), port)),
-            false,
-        ));
-    }
-    lines
-}
-
-/// `ip:port`, an IPv6 address in brackets, as DIRECT CONNECT takes it.
-fn sock(ip: std::net::IpAddr, port: u16) -> String {
-    SocketAddr::new(ip, port).to_string()
 }
 
 /// What the lobby is doing: nothing (another page), looking for games, hosting one, or seated
@@ -449,85 +432,50 @@ impl Net {
     }
 }
 
-/// A game heard on the local network.
-#[derive(Clone, Debug, PartialEq)]
+/// An open game in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
-    /// Where to connect: the answer's sender, at the game's port.
-    pub addr: SocketAddr,
-    pub name: String,
-    pub map: String,
-    pub coop: bool,
-    /// Its joiner seat is free.
-    pub open: bool,
+    pub at: wire::Listed,
     /// Same protocol and build as this one: only these can be joined.
     pub compatible: bool,
-    heard: Instant,
 }
 
-/// The lobby page's game list: asks every `ASK_EVERY` and keeps who answered.
+/// The lobby page's game list: asks the server every `ASK_EVERY`.
 pub struct Discovery {
-    socket: Option<UdpSocket>,
-    /// Where questions go: the local network's broadcast address and this machine, on the
-    /// beacon port (tests ask one host's own port).
-    targets: Vec<SocketAddr>,
+    server: wire::Games,
     asked: Option<Instant>,
+    /// The server has answered at least once.
+    pub answered: bool,
+    /// Why the last question got no answer.
+    pub trouble: Option<String>,
     pub games: Vec<Found>,
 }
 
 impl Discovery {
-    /// Asks the local network on `BEACON_PORT`, and this machine (a broadcast doesn't come back
-    /// to the sender's own host on every system).
-    pub fn lan() -> Discovery {
-        Discovery::asking(vec![
-            SocketAddr::from(([255, 255, 255, 255], BEACON_PORT)),
-            SocketAddr::from(([127, 0, 0, 1], BEACON_PORT)),
-        ])
+    pub fn new() -> Discovery {
+        Discovery { server: wire::Games, asked: None, answered: false, trouble: None, games: Vec::new() }
     }
 
-    pub fn asking(targets: Vec<SocketAddr>) -> Discovery {
-        let socket = UdpSocket::bind(("0.0.0.0", 0)).ok().filter(|s| {
-            // Without broadcast (a sandbox) only this machine's games show; joining by
-            // address still works.
-            let _ = s.set_broadcast(true);
-            s.set_nonblocking(true).is_ok()
-        });
-        Discovery { socket, targets, asked: None, games: Vec::new() }
-    }
-
-    /// Asks again when due, takes in answers and forgets the silent; whether the list changed.
+    /// Asks again when due and takes in the answer; whether there is something new to show.
     pub fn poll(&mut self) -> bool {
-        let Some(socket) = &self.socket else { return false };
         let now = Instant::now();
         if self.asked.is_none_or(|t| now - t >= ASK_EVERY) {
-            let query = Beacon::Query { protocol: PROTOCOL }.encode();
-            for t in &self.targets {
-                let _ = socket.send_to(&query, t);
-            }
             self.asked = Some(now);
+            self.server.ask();
         }
-        let mut changed = false;
-        let mut buf = [0u8; 1500];
-        while let Ok((n, from)) = socket.recv_from(&mut buf) {
-            let Some(Beacon::Game { protocol, build, port, name, map, coop, open }) = Beacon::decode(&buf[..n]) else {
-                continue;
-            };
-            let addr = SocketAddr::new(from.ip(), port);
-            let compatible = protocol == PROTOCOL && build == build_id(g2_rules::rules());
-            let found = Found { addr, name, map, coop, open, compatible, heard: now };
-            match self.games.iter_mut().find(|g| g.addr == addr) {
-                Some(g) => {
-                    changed |= *g != Found { heard: g.heard, ..found.clone() };
-                    *g = found;
-                }
-                None => {
-                    self.games.push(found);
-                    changed = true;
-                }
+        let Some(answer) = self.server.poll() else { return false };
+        let before = (self.answered, self.trouble.clone(), self.games.clone());
+        self.answered = true;
+        match answer {
+            Ok(list) => {
+                let own = build();
+                self.trouble = None;
+                self.games = list.into_iter().map(|at| Found { compatible: at.build == own, at }).collect();
             }
+            // The games known stay on the page.
+            Err(e) => self.trouble = Some(e),
         }
-        let before = self.games.len();
-        self.games.retain(|g| now - g.heard < FORGET_AFTER);
-        changed || self.games.len() != before
+        before != (self.answered, self.trouble.clone(), self.games.clone())
     }
 }
 
@@ -574,101 +522,49 @@ fn joiner_default(host: Faction) -> Pick {
     Pick::plain(Faction::ALL.into_iter().find(|&f| f != host).unwrap_or(Faction::Gla))
 }
 
-/// The other player, seated in a hosted game.
-struct Seated {
-    link: Link,
-    seat: Option<Seat>,
-}
-
 /// A hosted game, open for one joiner.
 pub struct Host {
-    /// IPv6 and IPv4, on one port (`net::listen`).
-    listeners: Vec<TcpListener>,
-    pub port: u16,
-    /// Answers lobby questions; `None` when the beacon port is taken (another host on this
-    /// machine): the game is then joined by address.
-    beacon: Option<UdpSocket>,
+    link: Link,
+    /// What another player joins by, once the server has given one.
+    pub code: Option<String>,
     pub name: String,
     offer: Offer,
     map: MapDef,
     /// Bumped on every change to `offer`.
     revision: u32,
-    guest: Option<Seated>,
+    /// The other player is there, and their seat once they sent it.
+    here: bool,
+    seat: Option<Seat>,
     /// `Hello` sent; waiting for the joiner's `Join`.
     starting: bool,
-    /// The router's forward of the port, for players on the internet; it goes with the match
-    /// once it starts, and is removed when the game closes.
-    forward: Option<PortMap>,
-    /// This machine's own addresses, for the page.
-    addresses: Addresses,
     /// System lines for the page, newest last, as Generals' chat window shows who came and went.
     pub log: Vec<String>,
 }
 
 impl Host {
-    /// Listens on `port` (0: any free one) and answers lobby questions on `beacon`; with a
-    /// `router`, asks it to forward the port.
-    pub fn open(
-        port: u16,
-        beacon: Option<u16>,
-        name: String,
-        offer: Offer,
-        router: Option<Router>,
-    ) -> Result<Host, String> {
-        let (listeners, port) = crate::net::listen(port).map_err(|e| e.replace("listen", "host"))?;
-        for l in &listeners {
-            l.set_nonblocking(true).map_err(|e| e.to_string())?;
-        }
-        let listed = beacon.and_then(|b| UdpSocket::bind(("0.0.0.0", b)).ok());
-        let unlisted = beacon.is_some() && listed.is_none();
-        let beacon = listed;
-        if let Some(b) = &beacon {
-            b.set_nonblocking(true).map_err(|e| e.to_string())?;
-        }
+    /// Opens a room for the game; its code comes with a later `poll`.
+    pub fn open(name: String, offer: Offer) -> Result<Host, String> {
         let (map, _) = crate::net::resolve_map(&offer.map)?;
-        let mut log = vec![format!("Hosting on port {port}.")];
-        if unlisted {
-            log.push("Not listed on the local network (its port is taken): join by address.".into());
-        }
-        let forward = router.map(|r| PortMap::request(port, r));
-        let addresses = Addresses::of_this_machine();
         Ok(Host {
-            listeners,
-            port,
-            beacon,
+            link: Link::new(Socket::host()),
+            code: None,
             name,
             offer,
             map,
             revision: 0,
-            guest: None,
+            here: false,
+            seat: None,
             starting: false,
-            forward,
-            addresses,
-            log,
+            log: Vec::new(),
         })
     }
 
-    /// Waits up to `d` for the router's answer (a headless render has no frames to poll in).
-    pub fn wait_for_router(&mut self, d: Duration) {
-        if let Some(f) = &mut self.forward {
-            f.wait(d);
+    /// Lists the game as it is now.
+    fn list(&self) {
+        if self.code.is_some() {
+            let o = &self.offer;
+            self.link.tell(&format!("game\t{}\t{}\t{}\t{}", self.name, o.map, o.coop as u8, build()));
         }
-    }
-
-    /// The app is quitting: the forward goes now, waiting for the router.
-    pub fn drop_forward(&mut self) {
-        self.forward = None;
-    }
-
-    /// The page's lines on where the game can be reached, each marked when it is a warning.
-    pub fn addresses(&self) -> Vec<(String, bool)> {
-        address_lines(self.port, self.forward.as_ref().map(PortMap::state), &self.addresses)
-    }
-
-    /// The beacon's port, if listed (tests listen on any free one).
-    #[cfg(test)]
-    pub fn beacon_port(&self) -> Option<u16> {
-        self.beacon.as_ref().and_then(|b| b.local_addr().ok()).map(|a| a.port())
     }
 
     pub fn offer(&self) -> &Offer {
@@ -692,16 +588,17 @@ impl Host {
         self.offer = next;
         self.revision += 1;
         self.send_offer();
+        self.list();
         Ok(())
     }
 
     /// The joiner's name and seat, once they sent one.
     pub fn guest(&self) -> Option<&Seat> {
-        self.guest.as_ref().and_then(|g| g.seat.as_ref())
+        self.seat.as_ref()
     }
 
     pub fn has_guest(&self) -> bool {
-        self.guest.is_some()
+        self.here
     }
 
     /// Whether the joiner accepted the game as it stands now.
@@ -741,15 +638,14 @@ impl Host {
         }
         let setup = self.setup();
         crate::net::check_shape(&setup)?;
-        let guest = self.guest.as_ref().expect("a ready guest");
-        guest.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::rules()), setup });
+        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::rules()), setup });
         self.starting = true;
         Ok(())
     }
 
     fn send_offer(&self) {
-        if let Some(g) = &self.guest {
-            g.link.send(&Message::Lobby {
+        if self.here {
+            self.link.send(&Message::Lobby {
                 protocol: PROTOCOL,
                 build: build_id(g2_rules::rules()),
                 setup: self.setup(),
@@ -760,96 +656,59 @@ impl Host {
     }
 
     fn poll(&mut self) -> Polled {
-        let mut changed = self.forward.as_mut().is_some_and(PortMap::poll);
-        if let Some(b) = &self.beacon {
-            let mut buf = [0u8; 1500];
-            while let Ok((n, from)) = b.recv_from(&mut buf) {
-                if let Some(Beacon::Query { .. }) = Beacon::decode(&buf[..n]) {
-                    let game = Beacon::Game {
-                        protocol: PROTOCOL,
-                        build: build_id(g2_rules::rules()),
-                        port: self.port,
-                        name: self.name.clone(),
-                        map: self.offer.map.clone(),
-                        coop: self.offer.coop,
-                        open: self.guest.is_none(),
-                    };
-                    let _ = b.send_to(&game.encode(), from);
-                }
-            }
-        }
-        while let Some((stream, peer)) = self.listeners.iter().find_map(|l| l.accept().ok()) {
-            // One joiner: a second connection is closed at once, which its lobby reports.
-            if self.guest.is_some() || stream.set_nonblocking(false).is_err() {
-                continue;
-            }
-            let peer = crate::net::shown(peer);
-            match Link::new(stream) {
-                Ok(link) => {
-                    self.guest = Some(Seated { link, seat: None });
-                    self.log.push(format!("{peer} connected."));
-                    self.send_offer();
-                    changed = true;
-                }
-                Err(e) => self.log.push(format!("{peer} could not connect: {e}")),
-            }
-        }
-        while let Some(g) = &mut self.guest {
-            match g.link.try_recv() {
+        let mut changed = false;
+        loop {
+            match self.link.poll() {
                 Ok(None) => break,
-                Ok(Some(Message::Seat(mut s))) => {
-                    s.name = s.name.chars().take(NAME_LENGTH).collect();
-                    let before = g.seat.clone();
-                    g.seat = Some(s.clone());
-                    let (setup, map) = (self.setup(), &self.map);
-                    if let Err(e) = setup.check(map, g2_rules::rules()) {
+                Ok(Some(Heard::Code(code))) => {
+                    self.code = Some(code);
+                    self.list();
+                }
+                Ok(Some(Heard::Peer)) => {
+                    self.here = true;
+                    self.send_offer();
+                }
+                Ok(Some(Heard::Gone(why))) => self.lose(why),
+                Ok(Some(Heard::Message(Message::Seat(mut s)))) => {
+                    s.name = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
+                    let before = self.seat.replace(s.clone());
+                    if let Err(e) = self.setup().check(&self.map, g2_rules::rules()) {
                         // A seat this build can't play (a mod's general): the old one stays.
-                        let g = self.guest.as_mut().unwrap();
-                        g.seat = before;
+                        self.seat = before;
                         self.log.push(format!("{} picked a seat this game can't use: {e}", s.name));
                     } else if before.as_ref().is_none_or(|b| b.name != s.name) {
                         self.log.push(format!("{} joined.", s.name));
                     }
-                    changed = true;
                 }
-                Ok(Some(Message::Join { protocol, build })) if self.starting => {
+                Ok(Some(Heard::Message(Message::Join { protocol, build }))) if self.starting => {
                     if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
-                        return self.lose("the other player runs a different game version".into());
+                        self.lose("the other player runs a different game version".into());
+                        return Polled::Changed;
                     }
-                    let setup = self.setup();
-                    let g = self.guest.take().unwrap();
-                    return match crate::net::match_sim(&setup, PlayerId(0)) {
+                    self.link.tell("started");
+                    return match crate::net::match_sim(&self.setup(), PlayerId(0)) {
                         Ok(mut sim) => {
-                            let online = Online::new(g.link, PlayerId(0), PlayerId(1));
-                            sim.online = Some(online.with_forward(self.forward.take()));
+                            // The room goes with the match; this one, never opened, is dropped.
+                            let link = std::mem::replace(&mut self.link, Link::closed());
+                            sim.online = Some(Online::new(link, PlayerId(0), PlayerId(1)));
                             Polled::Started(Box::new(sim))
                         }
                         Err(e) => Polled::Failed(e),
                     };
                 }
-                Ok(Some(m)) => return self.lose(format!("the other player sent {m:?} in the lobby")),
-                Err(e) => return self.lose(e),
+                Ok(Some(Heard::Message(m))) => self.lose(format!("the other player sent {m:?} in the lobby")),
+                Err(e) => return Polled::Failed(e),
             }
+            changed = true;
         }
         if changed { Polled::Changed } else { Polled::Quiet }
     }
 
-    /// The joiner is gone; the game stays open for the next one.
-    fn lose(&mut self, why: String) -> Polled {
-        self.guest = None;
-        self.starting = false;
+    /// The joiner is gone, or has to go; the game stays open for the next one.
+    fn lose(&mut self, why: String) {
+        self.link.tell("kick");
+        (self.here, self.seat, self.starting) = (false, None, false);
         self.log.push(format!("{why}."));
-        Polled::Changed
-    }
-}
-
-impl Drop for Host {
-    /// The game closed (BACK, or the lobby left): the router's forward goes on a thread, so the
-    /// frame doesn't wait for the router. A match that started took the forward with it.
-    fn drop(&mut self) {
-        if let Some(f) = self.forward.take() {
-            f.release();
-        }
     }
 }
 
@@ -863,24 +722,15 @@ pub struct Offered {
 
 /// Seated in someone else's game.
 pub struct Guest {
-    pub addr: String,
-    /// The connect thread's result; in a `Mutex` only so the lobby is a `Resource` (`Sync`).
-    connecting: Option<std::sync::Mutex<Receiver<Result<TcpStream, String>>>>,
-    link: Option<Link>,
+    pub code: String,
+    link: Link,
     pub offered: Option<Offered>,
     pub seat: Seat,
 }
 
 impl Guest {
-    /// Connects to `addr` on a thread: a name or an IPv4 or IPv6 address, with a port or
-    /// Generals' 8088 (`net::with_port`).
-    pub fn connect(addr: &str, name: String, pick: Pick) -> Guest {
-        let addr = crate::net::with_port(addr);
-        let (tx, rx) = channel();
-        let target = addr.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(crate::net::connect(&target));
-        });
+    /// Joins the game with `code`; what comes of it comes with later polls.
+    pub fn connect(code: &str, name: String, pick: Pick) -> Guest {
         let seat = Seat {
             name,
             faction: pick.faction,
@@ -889,7 +739,7 @@ impl Guest {
             rank: pick.rank,
             ready: None,
         };
-        Guest { addr, connecting: Some(std::sync::Mutex::new(rx)), link: None, offered: None, seat }
+        Guest { code: code.to_owned(), link: Link::new(Socket::join(code)), offered: None, seat }
     }
 
     /// Whether the offer as it stands is accepted.
@@ -920,34 +770,18 @@ impl Guest {
     }
 
     fn send_seat(&self) {
-        if let Some(l) = &self.link {
-            l.send(&Message::Seat(self.seat.clone()));
-        }
+        self.link.send(&Message::Seat(self.seat.clone()));
     }
 
     fn poll(&mut self) -> Polled {
-        if let Some(rx) = &mut self.connecting {
-            let polled = rx.get_mut().unwrap().try_recv();
-            match polled {
-                Err(TryRecvError::Empty) => return Polled::Quiet,
-                Err(TryRecvError::Disconnected) => return Polled::Failed(format!("can't reach {}", self.addr)),
-                Ok(Err(e)) => return Polled::Failed(e),
-                Ok(Ok(stream)) => {
-                    self.connecting = None;
-                    match Link::new(stream) {
-                        Ok(link) => self.link = Some(link),
-                        Err(e) => return Polled::Failed(e.to_string()),
-                    }
-                    self.send_seat();
-                }
-            }
-        }
-        let Some(link) = &self.link else { return Polled::Quiet };
         let mut changed = false;
         loop {
-            match link.try_recv() {
+            match self.link.poll() {
                 Ok(None) => break,
-                Ok(Some(Message::Lobby { protocol, build, setup, revision, name })) => {
+                Ok(Some(Heard::Peer)) => self.send_seat(),
+                Ok(Some(Heard::Gone(why))) => return Polled::Failed(why.replace("the other player", "the host")),
+                Ok(Some(Heard::Code(_))) => {}
+                Ok(Some(Heard::Message(Message::Lobby { protocol, build, setup, revision, name }))) => {
                     if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
@@ -957,11 +791,11 @@ impl Guest {
                     self.offered = Some(Offered { setup, revision, host: name.chars().take(NAME_LENGTH).collect() });
                     changed = true;
                 }
-                Ok(Some(Message::Hello { protocol, build, setup })) => {
+                Ok(Some(Heard::Message(Message::Hello { protocol, build, setup }))) => {
                     if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
-                    let link = self.link.take().unwrap();
+                    let link = std::mem::replace(&mut self.link, Link::closed());
                     return match crate::net::match_sim(&setup, PlayerId(1)) {
                         Ok(mut sim) => {
                             crate::net::accept(&link);
@@ -972,8 +806,8 @@ impl Guest {
                         Err(e) => Polled::Failed(e),
                     };
                 }
-                Ok(Some(m)) => return Polled::Failed(format!("the host sent {m:?} in the lobby")),
-                Err(e) => return Polled::Failed(e.replace("the other player", "the host")),
+                Ok(Some(Heard::Message(m))) => return Polled::Failed(format!("the host sent {m:?} in the lobby")),
+                Err(e) => return Polled::Failed(e),
             }
         }
         if changed { Polled::Changed } else { Polled::Quiet }
@@ -1000,41 +834,68 @@ mod tests {
                     Polled::Failed(e) => panic!("while waiting for {what}: {e}"),
                 }
             }
-            // Spinning without a pause starved the socket threads on the macOS CI runner.
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// A lobby's question finds a host on the beacon port it asks, with the game's map, mode
-    /// and whether its seat is free.
+    /// The list shows a hosted game with its map and mode, and whether its seat is free; it
+    /// goes when the host does.
     #[test]
     fn a_lobby_finds_a_hosted_game() {
-        let host = Host::open(0, Some(0), "Hoster".into(), offer(true), None).unwrap();
-        let beacon = host.beacon_port().unwrap();
-        let mut net = Net::Hosting(Box::new(host));
-        let mut d = Discovery::asking(vec![SocketAddr::from(([127, 0, 0, 1], beacon))]);
-        let started = Instant::now();
-        while d.games.is_empty() {
-            assert!(started.elapsed() < Duration::from_secs(10), "no game found");
-            net.poll();
+        let mut host = Host::open("Hoster".into(), offer(true)).unwrap();
+        host.poll();
+        let code = host.code.clone().expect("a code");
+        let mut d = Discovery::new();
+        let mut look = || {
             d.poll();
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let Net::Hosting(h) = &net else { unreachable!() };
-        let g = &d.games[0];
+            d.games.iter().find(|g| g.at.code == code).cloned()
+        };
+        let g = look().expect("listed");
         assert_eq!(
-            (g.name.as_str(), g.map.as_str(), g.coop, g.open, g.compatible),
+            (g.at.name.as_str(), g.at.map.as_str(), g.at.coop, g.at.open, g.compatible),
             ("Hoster", "Crater Ridge", true, true, true)
         );
-        assert_eq!(g.addr.port(), h.port);
+        let guest = Guest::connect(&code, "Joiner".into(), Pick::plain(Faction::Apa));
+        assert!(!look().expect("still listed").at.open, "its seat is taken");
+        drop(guest);
+        assert!(look().expect("still listed").at.open, "and free again");
+        drop(host);
+        assert_eq!(look(), None);
+    }
+
+    /// Codes no game has, and games with both seats taken, end the attempt with a reason; a
+    /// joiner who leaves frees the seat for the next, and a host who leaves ends the joiner's.
+    #[test]
+    fn seats_are_refused_freed_and_closed() {
+        let failed = |g: &mut Guest| match g.poll() {
+            Polled::Failed(why) => why,
+            _ => panic!("not refused"),
+        };
+        let mut host = Host::open("Hoster".into(), offer(false)).unwrap();
+        host.poll();
+        let code = host.code.clone().unwrap();
+        let join = |code: &str, name: &str| Guest::connect(code, name.into(), Pick::plain(Faction::Apa));
+        assert_eq!(failed(&mut join("NONE1", "Lost")), "no such game");
+        let mut first = join(&code, "First");
+        until(&mut host, &mut first, "seated", |h, _| h.guest().is_some());
+        assert_eq!(failed(&mut join(&code, "Late")), "that game is full");
+        drop(first);
+        host.poll();
+        assert!(!host.has_guest() && host.guest().is_none());
+        let mut second = join(&code, "Second");
+        until(&mut host, &mut second, "seated", |h, g| h.guest().is_some() && g.offered.is_some());
+        assert_eq!(host.guest().unwrap().name, "Second");
+        drop(host);
+        assert_eq!(failed(&mut second), "the host left");
     }
 
     /// The host's change clears the joiner's accept; the joiner's pick reaches the host's
     /// match; only an accepted game starts, and then both sides hold the same co-op match.
     #[test]
     fn accepting_and_starting_a_coop_game() {
-        let mut host = Host::open(0, None, "Hoster".into(), offer(false), None).unwrap();
-        let mut guest = Guest::connect(&format!("127.0.0.1:{}", host.port), "Joiner".into(), Pick::plain(Faction::Apa));
+        let mut host = Host::open("Hoster".into(), offer(false)).unwrap();
+        host.poll();
+        let mut guest = Guest::connect(host.code.as_ref().unwrap(), "Joiner".into(), Pick::plain(Faction::Apa));
         until(&mut host, &mut guest, "seated", |h, g| h.guest().is_some() && g.offered.is_some());
         assert_eq!(host.setup().players[1].faction, Faction::Apa);
         assert!(host.start().is_err(), "not accepted yet");

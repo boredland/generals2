@@ -12,9 +12,27 @@ g2-maps.workspace = true
 g2-frostbite.workspace = true
 bevy.workspace = true
 roxmltree = "0.21"
-# The system's file dialog for picking the alpha's CnC.exe. On Linux it asks the desktop
-# portal over D-Bus (libdbus loaded at run time), falling back to zenity: no GTK to link.
-rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+
+# The browser build: WebGL 2, the page's storage and the server's map files (`platform.rs`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { workspace = true, features = ["webgl2", "web"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "BinaryType",
+    "CloseEvent",
+    "History",
+    "Location",
+    "MessageEvent",
+    "Storage",
+    "UrlSearchParams",
+    "WebSocket",
+    "Window",
+    "XmlHttpRequest",
+    "XmlHttpRequestEventTarget",
+    "XmlHttpRequestResponseType",
+] }
 
 [lints]
 workspace = true

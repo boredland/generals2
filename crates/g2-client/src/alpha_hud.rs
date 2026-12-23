@@ -24,9 +24,9 @@ pub struct Layout {
 
 impl Layout {
     pub fn load(cache: &Cache) -> Option<Layout> {
-        let ui = cache.0.join("ui");
-        let images = utfwin::image_index(&ui.join("images"));
-        let xml = std::fs::read_to_string(ui.join("layouts/bottomBarUI.layout")).ok()?;
+        let names = cache.names("ui/images/");
+        let images = utfwin::image_index(names.iter().filter_map(|n| n.strip_prefix("ui/images/")).map(Into::into));
+        let xml = String::from_utf8(cache.read("ui/layouts/bottomBarUI.layout")?).ok()?;
         match utfwin::parse(&xml, &images) {
             Ok(bottom_bar) => Some(Layout { bottom_bar }),
             Err(e) => {
@@ -545,6 +545,25 @@ impl Ctx<'_, '_, '_> {
     }
 }
 
+/// Every image the HUD and the menus name themselves, besides the layout's own.
+#[cfg(test)]
+pub fn images() -> std::collections::BTreeSet<String> {
+    let r = g2_rules::rules();
+    let powers = (r.generals.iter().flat_map(|g| g.power.iter().chain(g.power_levels)))
+        .chain(r.support.iter().map(|(_, p)| p))
+        .chain(r.perks.iter().filter_map(|k| k.adds_power.as_ref()));
+    let general = |i: usize| g2_sim::GeneralId(i as u16);
+    let faces = (0..r.generals.len()).map(|i| crate::front::portrait(r.general(general(i)).faction, Some(general(i))));
+    (r.defs.iter().filter_map(|d| icon_for(d.name)).flat_map(|(a, b)| [a, b]))
+        .chain(r.upgrades.iter().filter_map(|u| upgrade_icon(u.name)))
+        .chain(powers.filter_map(|p| power_icon(p.name)))
+        .chain(Faction::ALL.map(general_portrait))
+        .map(str::to_owned)
+        .chain(Faction::ALL.map(|f| crate::front::portrait(f, None)))
+        .chain(faces)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,8 +601,7 @@ mod tests {
         for name in ["Power Proxy 2", "Power Proxy 6"] {
             assert!(layout.bottom_bar.find(name).is_some(), "{name}");
         }
-        let images = cache.0.join("ui/images");
-        let exists = |rel: &str| images.join(format!("{rel}.png")).is_file();
+        let exists = |rel: &str| cache.has(&format!("ui/images/{rel}.png"));
         for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
             let (icon, portrait) = icon_for(def.name).unwrap();
             assert!(exists(icon), "{}: {icon}", def.name);

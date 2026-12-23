@@ -26,6 +26,7 @@ use crate::hud::clock;
 use g2_sim::ai::{ai_perks, ai_rank};
 
 use crate::profile::{MAX_RANK, Profile, Refused, match_experience, promotion_cost};
+use crate::saves;
 use crate::settings::Settings;
 use crate::sim::Sim;
 
@@ -93,9 +94,7 @@ pub enum Act {
     BuyPerk(PerkId),
     SlotPerk(PerkId),
     UnslotPerk(PerkId),
-    /// The alpha page: importing the player's copy of the 2013 alpha.
-    OpenAlpha,
-    /// Opens the file dialog to find the alpha's `CnC.exe`, then imports it.
+    /// Opens the page's panel for importing the player's copy of the 2013 alpha.
     ImportAlpha,
     /// The options page, from the main menu or the in-game menu (it returns to either).
     OpenOptions,
@@ -129,7 +128,10 @@ pub enum Act {
     /// JOIN GAME: joins the game picked in the list.
     JoinGame,
     /// DIRECT CONNECT: joins the game at the address field's `host:port`.
-    DirectConnect,
+    /// Join the game whose code is typed in.
+    JoinByCode,
+    /// Send the hosted game's link to someone.
+    InviteFriend,
     /// The game options' BACK: leave the game (closing it, for the host), back to the lobby.
     LeaveGame,
     /// Host: versus (`false`) or co-op Onslaught (`true`).
@@ -142,6 +144,20 @@ pub enum Act {
     NetAccept,
     /// Host: start the accepted game.
     NetStart,
+    /// The main menu's TRAINING: a first match with step-by-step instructions (`training.rs`).
+    StartTraining,
+    /// The in-game menu's SAVE GAME.
+    SaveGame,
+    /// The main menu's LOAD GAME and REPLAYS: the files page on that list.
+    OpenFiles(saves::Kind),
+    /// A file of the list.
+    PickFile(usize),
+    /// The files page further along its list, or back.
+    FilePage(i32),
+    /// LOAD or WATCH: opens the picked file.
+    OpenPicked,
+    /// DELETE: asks first, and deletes the picked file on the second click.
+    DeletePicked,
 }
 
 /// A combo cell whose list of choices is open (`Ui::combo`).
@@ -172,6 +188,10 @@ pub enum Opt {
     PanSpeed,
     ZoomSpeed,
     ZoomModifier,
+    Fullscreen,
+    HudSize,
+    Sound,
+    Music,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -183,7 +203,6 @@ pub enum Screen {
     Match,
     End,
     Generals,
-    Alpha,
     Options,
     /// The campaign: missions down the left, the picked one's briefing and objectives.
     Missions,
@@ -191,6 +210,10 @@ pub enum Screen {
     Lobby,
     /// Generals' LAN game options: the hosted or joined game's seats, map and mode.
     NetGame,
+    /// Saved games or replays (`Ui::files`).
+    Files,
+    /// A saved game on its way back (`saves::Loading`).
+    Loading,
 }
 
 /// One skirmish player: slot 0 is the human at the keyboard, the rest are AI.
@@ -275,6 +298,19 @@ impl SkirmishConfig {
         Ok(sim)
     }
 
+    /// The skirmish page's settings for a match like `sim` (a saved one brought back).
+    fn of(sim: &Sim) -> SkirmishConfig {
+        SkirmishConfig {
+            map: sim.setup.map.name.to_owned(),
+            slots: (sim.setup.players.iter())
+                .map(|p| Slot { faction: p.faction, general: p.general, ai: p.ai, team: p.team })
+                .collect(),
+            credits: sim.setup.players[0].starting_credits,
+            fog: sim.fog,
+            seed: sim.setup.seed,
+        }
+    }
+
     fn clamp_slots(&mut self, starts: usize) {
         while self.slots.len() > starts.max(2) {
             self.slots.pop();
@@ -320,6 +356,28 @@ pub struct Ui {
     pub lobby: crate::lobby::Form,
     /// The combo cell whose list of choices is open, if any.
     pub combo: Option<Combo>,
+    /// The match running is the training match: PLAY AGAIN starts it over.
+    pub in_training: bool,
+    /// What the files page shows.
+    pub files: Files,
+    /// The speed the match ran at when the in-game menu opened, for when it closes.
+    pub speed: u32,
+    /// Percent of a saved game played through so far, on the loading page.
+    pub loading: u32,
+    /// The last word on a save made from the in-game menu, until it closes.
+    pub notice: Option<String>,
+}
+
+/// The files page: a list, its page, the file picked, whether DELETE was clicked once, and why
+/// the last file couldn't be opened.
+#[derive(Default)]
+pub struct Files {
+    pub kind: saves::Kind,
+    pub list: Vec<saves::Entry>,
+    pub page: usize,
+    pub picked: Option<usize>,
+    pub deleting: bool,
+    pub refused: Option<String>,
 }
 
 impl Default for Ui {
@@ -340,6 +398,11 @@ impl Default for Ui {
             in_mission: false,
             lobby: crate::lobby::Form::default(),
             combo: None,
+            in_training: false,
+            files: Files::default(),
+            speed: 1,
+            loading: 0,
+            notice: None,
         }
     }
 }
@@ -393,7 +456,7 @@ impl Plugin for MenuPlugin {
         if self.blocking {
             let _ = tx.send(g2_maps::skirmish_maps(&g2_maps::vendored_root()));
         } else {
-            std::thread::spawn(move || {
+            crate::platform::background(move || {
                 let _ = tx.send(g2_maps::skirmish_maps(&g2_maps::vendored_root()));
             });
         }
@@ -406,8 +469,9 @@ impl Plugin for MenuPlugin {
         app.init_resource::<Ui>()
             .init_resource::<Pending>()
             .init_resource::<MatchEpoch>()
-            .init_resource::<crate::importer::Import>()
             .init_resource::<crate::lobby::Net>()
+            .init_resource::<saves::Library>()
+            .init_resource::<crate::training::Training>()
             .add_message::<bevy::input::keyboard::KeyboardInput>()
             .insert_resource(MapListChannel(std::sync::Mutex::new(rx)))
             .add_systems(Startup, load_fonts)
@@ -419,9 +483,10 @@ impl Plugin for MenuPlugin {
                     interact,
                     apply,
                     crate::lobby::poll,
+                    poll_loading,
+                    saves::autosave,
                     watch_winner,
                     award_experience,
-                    poll_import,
                     rebuild,
                     hover,
                     hide_hud,
@@ -430,27 +495,6 @@ impl Plugin for MenuPlugin {
                     .in_set(MenuSet)
                     .run_if(resource_exists::<Sim>),
             );
-        app.add_systems(Last, release_forwards_on_exit);
-    }
-}
-
-/// On any app exit (the menu's Quit, closing the window), the router's forward of a hosted
-/// game or a network match goes before the process does.
-fn release_forwards_on_exit(
-    mut exits: MessageReader<AppExit>,
-    sim: Option<ResMut<Sim>>,
-    net: Option<ResMut<crate::lobby::Net>>,
-) {
-    if exits.read().next().is_none() {
-        return;
-    }
-    if let Some(online) = sim.and_then(|s| s.into_inner().online.as_mut()) {
-        online.drop_forward();
-    }
-    if let Some(mut net) = net
-        && let crate::lobby::Net::Hosting(h) = &mut *net
-    {
-        h.drop_forward();
     }
 }
 
@@ -460,18 +504,6 @@ fn poll_maps(mut commands: Commands, rx: Option<Res<MapListChannel>>, done: Opti
     }
     if let Ok(maps) = rx.expect("map channel").0.lock().unwrap().try_recv() {
         commands.insert_resource(MapList(maps));
-    }
-}
-
-/// The alpha page redraws when the import moves on: the worker thread only writes `Import`.
-fn poll_import(import: Res<crate::importer::Import>, mut ui: ResMut<Ui>, mut seen: Local<crate::importer::Status>) {
-    if ui.screen != Screen::Alpha {
-        return;
-    }
-    let now = import.status();
-    if *seen != now {
-        *seen = now;
-        ui.set_changed();
     }
 }
 
@@ -510,14 +542,21 @@ fn interact(
             pending.0.push(match (ui.screen, ui.paused) {
                 (Screen::Setup | Screen::NetGame, _) if ui.map_select.is_some() => Act::CancelMapList,
                 (Screen::Options, _) => Act::CancelOptions,
-                (Screen::Setup | Screen::Controls | Screen::Generals | Screen::Alpha | Screen::Missions, _) => {
-                    Act::BackToMain
-                }
+                (
+                    Screen::Setup
+                    | Screen::Controls
+                    | Screen::Generals
+                    | Screen::Missions
+                    | Screen::Files
+                    | Screen::Loading,
+                    _,
+                ) => Act::BackToMain,
                 (Screen::Lobby, _) => Act::LeaveLobby,
                 (Screen::NetGame, _) => Act::LeaveGame,
                 (Screen::Match, false) => Act::Pause,
                 (Screen::Match, true) => Act::Resume,
                 (Screen::End, _) => Act::QuitToMenu,
+                (Screen::Main, _) if crate::platform::WEB => return,
                 (Screen::Main, _) => Act::QuitGame,
             });
         }
@@ -527,6 +566,9 @@ fn interact(
     }
     if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Missions {
         pending.0.push(Act::StartMission);
+    }
+    if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Files && ui.files.picked.is_some() {
+        pending.0.push(Act::OpenPicked);
     }
 }
 
@@ -561,11 +603,12 @@ fn hide_hud(ui: Res<Ui>, mut roots: Query<&mut Visibility, HudRoots>) {
         | Screen::Controls
         | Screen::Setup
         | Screen::Generals
-        | Screen::Alpha
         | Screen::End
         | Screen::Missions
         | Screen::Lobby
-        | Screen::NetGame => true,
+        | Screen::NetGame
+        | Screen::Files
+        | Screen::Loading => true,
     };
     for mut v in &mut roots {
         v.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
@@ -602,15 +645,7 @@ fn apply_one(world: &mut World, act: Act) {
                 return;
             }
             match Sim::mission(id, difficulty, None, 1) {
-                Ok(sim) => {
-                    swap_world(world, sim);
-                    let mut ui = world.resource_mut::<Ui>();
-                    ui.in_mission = true;
-                    ui.earned = None;
-                    ui.screen = Screen::Match;
-                    ui.paused = false;
-                    world.resource_mut::<Sim>().speed = 1;
-                }
+                Ok(sim) => enter(world, sim, |ui| ui.in_mission = true),
                 Err(e) => error!("cannot start mission: {e}"),
             }
         }
@@ -623,25 +658,62 @@ fn apply_one(world: &mut World, act: Act) {
             let general = config.slots[0].general;
             let (perks, rank) = (profile.slotted(general), general.map_or(1, |g| profile.progress(g).rank));
             match config.build(&perks, rank) {
-                Ok(sim) => {
-                    swap_world(world, sim);
-                    let mut ui = world.resource_mut::<Ui>();
-                    ui.in_mission = false;
-                    ui.config = config;
-                    ui.earned = None;
-                    ui.screen = Screen::Match;
-                    ui.paused = false;
-                    world.resource_mut::<Sim>().speed = 1;
-                }
+                Ok(sim) => enter(world, sim, |ui| ui.config = config),
                 Err(e) => world.resource_mut::<Ui>().start_refused = Some(e),
             }
+        }
+        Act::StartTraining => match crate::training::config().build(&[], 1) {
+            Ok(sim) => {
+                enter(world, sim, |ui| ui.in_training = true);
+                world.insert_resource(crate::training::Training::begin());
+            }
+            Err(e) => error!("cannot start the training match: {e}"),
+        },
+        Act::OpenPicked => {
+            let files = &world.resource::<Ui>().files;
+            let Some(entry) = files.picked.and_then(|i| files.list.get(i)) else { return };
+            let path = entry.path.clone();
+            match files.kind {
+                saves::Kind::Save => {
+                    world.insert_resource(saves::Loading::start(path));
+                    let mut ui = world.resource_mut::<Ui>();
+                    ui.loading = 0;
+                    ui.screen = Screen::Loading;
+                }
+                saves::Kind::Replay => match saves::watch(&path) {
+                    Ok(sim) => enter(world, sim, |_| {}),
+                    Err(e) => world.resource_mut::<Ui>().files.refused = Some(e),
+                },
+            }
+        }
+        Act::DeletePicked => {
+            let mut ui = world.resource_mut::<Ui>();
+            let files = &mut ui.files;
+            let Some(entry) = files.picked.and_then(|i| files.list.get(i)) else { return };
+            if !files.deleting {
+                files.deleting = true;
+                return;
+            }
+            let gone = crate::platform::remove(&entry.path).map_err(|e| format!("It can't be deleted: {e}"));
+            let kind = files.kind;
+            open_files(world, kind);
+            world.resource_mut::<Ui>().files.refused = gone.err();
+        }
+        Act::OpenFiles(kind) => open_files(world, kind),
+        Act::SaveGame => {
+            let sim = world.resource::<Sim>();
+            let said = if saves::savable(sim) {
+                world.resource::<saves::Library>().save(sim, false).map_or_else(|e| e, |()| "Game saved.".to_owned())
+            } else {
+                "This match can't be saved.".to_owned()
+            };
+            world.resource_mut::<Ui>().notice = Some(said);
         }
         // Everything below only edits `Ui` and the live `Sim`. The two borrow the world
         // mutably, so arms touch them one at a time.
         _ => match act {
             Act::ShowControls => world.resource_mut::<Ui>().screen = Screen::Controls,
-            Act::OpenAlpha => world.resource_mut::<Ui>().screen = Screen::Alpha,
-            Act::ImportAlpha => world.resource::<crate::importer::Import>().start(),
+            Act::ImportAlpha => crate::platform::import_alpha(),
             Act::OpenSetup => {
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Setup;
@@ -656,7 +728,19 @@ fn apply_one(world: &mut World, act: Act) {
                     s.ai = Some(AiLevel::Onslaught);
                 }
             }
+            Act::PickFile(i) => {
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.files.picked, ui.files.deleting, ui.files.refused) = (Some(i), false, None);
+            }
+            Act::FilePage(d) => {
+                let files = &mut world.resource_mut::<Ui>().files;
+                let pages = files.list.len().div_ceil(FILES_PER_PAGE).max(1);
+                files.page = files.page.saturating_add_signed(d as isize).min(pages - 1);
+                (files.picked, files.deleting) = (None, false);
+            }
             Act::BackToMain => {
+                // A saved game still loading is dropped; its thread ends on its own.
+                world.remove_resource::<saves::Loading>();
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Main;
                 ui.map_select = None;
@@ -666,30 +750,32 @@ fn apply_one(world: &mut World, act: Act) {
                 world.resource_mut::<Sim>().speed = 0;
             }
             Act::QuitToMenu => {
+                saves::leave(world.resource::<Sim>(), world.resource::<saves::Library>());
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Main;
                 ui.paused = false;
+                ui.notice = None;
                 let mut sim = world.resource_mut::<Sim>();
                 sim.speed = 0;
-                // Leaving a network match ends it: the other player sees the link close, and
-                // the router's forward goes without the frame waiting for the router.
-                if let Some(online) = &mut sim.online {
-                    online.end_forward();
-                }
+                // Leaving a network match ends it: the other player sees the link close.
                 sim.online = None;
             }
             // Online the menu opens over a running match: the clock is shared, so stopping it
             // here would only stall the other player.
             Act::Pause => {
-                world.resource_mut::<Ui>().paused = true;
+                let speed = world.resource::<Sim>().speed;
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.paused, ui.notice, ui.speed) = (true, None, speed.max(1));
                 let mut sim = world.resource_mut::<Sim>();
                 if sim.online.is_none() {
                     sim.speed = 0;
                 }
             }
             Act::Resume => {
-                world.resource_mut::<Ui>().paused = false;
-                world.resource_mut::<Sim>().speed = 1;
+                let mut ui = world.resource_mut::<Ui>();
+                ui.paused = false;
+                let speed = ui.speed;
+                world.resource_mut::<Sim>().speed = speed;
             }
             Act::Surrender => {
                 world.resource_mut::<Ui>().paused = false;
@@ -837,7 +923,8 @@ fn apply_one(world: &mut World, act: Act) {
             | Act::PickGame(_)
             | Act::HostGame
             | Act::JoinGame
-            | Act::DirectConnect
+            | Act::JoinByCode
+            | Act::InviteFriend
             | Act::LeaveGame
             | Act::NetMode(_)
             | Act::NetMap(_)
@@ -853,8 +940,67 @@ fn apply_one(world: &mut World, act: Act) {
                     world.resource_mut::<Ui>().map_select = None;
                 }
             }
-            Act::Start | Act::StartMission | Act::QuitGame => unreachable!("handled above"),
+            Act::Start
+            | Act::StartMission
+            | Act::QuitGame
+            | Act::StartTraining
+            | Act::OpenPicked
+            | Act::DeletePicked
+            | Act::OpenFiles(_)
+            | Act::SaveGame => unreachable!("handled above"),
         },
+    }
+}
+
+/// Starts playing (or watching) `sim`: swaps it in and shows it running. `set` marks what kind
+/// of match it is; one that isn't marked is a skirmish.
+pub(crate) fn enter(world: &mut World, sim: Sim, set: impl FnOnce(&mut Ui)) {
+    swap_world(world, sim);
+    world.resource_mut::<Sim>().speed = 1;
+    let mut ui = world.resource_mut::<Ui>();
+    (ui.in_mission, ui.in_training, ui.earned) = (false, false, None);
+    (ui.screen, ui.paused, ui.notice) = (Screen::Match, false, None);
+    set(&mut ui);
+}
+
+/// Shows the files page on `kind`'s list, read afresh, the newest file picked.
+fn open_files(world: &mut World, kind: saves::Kind) {
+    let list = world.resource::<saves::Library>().list(kind);
+    let mut ui = world.resource_mut::<Ui>();
+    let picked = (!list.is_empty()).then_some(0);
+    ui.files = Files { kind, list, picked, ..default() };
+    ui.screen = Screen::Files;
+}
+
+/// Follows a saved game being played through, and enters it once it is back: as the mission or
+/// the skirmish it was, so PLAY AGAIN and a mission's win work as in the match it continues.
+fn poll_loading(world: &mut World) {
+    let Some(loading) = world.get_resource::<saves::Loading>() else { return };
+    let (done, percent) = (loading.poll(), loading.percent());
+    match done {
+        None => {
+            if world.resource::<Ui>().loading != percent {
+                world.resource_mut::<Ui>().loading = percent;
+            }
+        }
+        Some(result) => {
+            world.remove_resource::<saves::Loading>();
+            match result {
+                Ok(sim) => {
+                    let mission = sim.world.mission().map(|r| (r.id, r.difficulty));
+                    let config = SkirmishConfig::of(&sim);
+                    enter(world, sim, |ui| match mission {
+                        Some(m) => (ui.in_mission, (ui.mission, ui.difficulty)) = (true, m),
+                        None => ui.config = config,
+                    });
+                }
+                Err(e) => {
+                    let mut ui = world.resource_mut::<Ui>();
+                    ui.screen = Screen::Files;
+                    ui.files.refused = Some(e);
+                }
+            }
+        }
     }
 }
 
@@ -874,17 +1020,20 @@ pub(crate) fn swap_world(world: &mut World, sim: Sim) {
     world.insert_resource(crate::select::Groups::default());
     world.insert_resource(crate::feedback::Marks::default());
     world.insert_resource(crate::input::PowerAim::default());
+    world.insert_resource(crate::training::Training::default());
     world.resource_mut::<MatchEpoch>().0 += 1;
 }
 
 /// The match is over: freeze it and show the results. A network match needs the router's
 /// forward no more.
-fn watch_winner(mut sim: ResMut<Sim>, mut ui: ResMut<Ui>) {
-    if ui.screen == Screen::Match && sim.world.winner().is_some() {
+fn watch_winner(sim: Res<Sim>, mut ui: ResMut<Ui>, library: Res<saves::Library>) {
+    if ui.screen == Screen::Match && (sim.world.winner().is_some() || sim.playback_over()) {
         ui.screen = Screen::End;
         ui.paused = false;
-        if let Some(online) = &mut sim.online {
-            online.end_forward();
+        if sim.playback.is_none()
+            && let Err(e) = library.keep_replay(&sim)
+        {
+            error!("replay: {e}");
         }
     }
 }
@@ -892,7 +1041,8 @@ fn watch_winner(mut sim: ResMut<Sim>, mut ui: ResMut<Ui>) {
 /// A finished match earns the local human's general experience in their profile, once.
 /// Watching AIs, or playing without a general, earns nothing.
 fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profile>) {
-    if ui.screen != Screen::End || ui.earned.is_some() || sim.world.is_ai(sim.local) {
+    let watched = sim.world.is_ai(sim.local) || sim.playback.is_some();
+    if ui.screen != Screen::End || ui.earned.is_some() || watched {
         return;
     }
     // A mission won is saved, with its difficulty, so the next one opens.
@@ -910,6 +1060,7 @@ fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profi
 }
 
 const MAPS_PER_PAGE: usize = 12;
+const FILES_PER_PAGE: usize = 11;
 
 /// Generals' skirmish page has eight player rows.
 const MAX_PLAYERS: usize = 8;
@@ -1028,17 +1179,37 @@ fn load_fonts(mut commands: Commands, fonts: Option<ResMut<Assets<Font>>>) {
 }
 
 /// Fonts and art for this rebuild: general portraits come from the alpha when imported.
+/// The small canvas's width over the 4:3 one's (16:9), and its type's size over the layouts'.
+const SMALL_STRETCH: f32 = 4.0 / 3.0;
+const SMALL_TYPE: f32 = 1.22;
+
 struct Kit<'a> {
     fonts: Option<&'a MenuFonts>,
     server: Option<&'a AssetServer>,
     alpha: bool,
+    /// Fingers play (`touch.rs`): the help is theirs.
+    touch: bool,
+    /// A window as low as a phone's: a wider canvas with bigger type, else it is unreadable.
+    small: bool,
 }
 
 impl Kit<'_> {
+    /// How much wider than 4:3 the canvas is.
+    fn stretch(&self) -> f32 {
+        if self.small { SMALL_STRETCH } else { 1.0 }
+    }
+
+    /// A square of the layouts, still square on the wide canvas: around the same middle.
+    fn square(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Node {
+        let (mid, half) = ((x0 + x1) / 2.0, (x1 - x0) / 2.0 / self.stretch());
+        rect(mid - half, y0, mid + half, y1)
+    }
+
     /// `size` is in the layouts' pixels: the canvas is the window's height, so text scales
     /// with it.
     fn text(&self, s: &str, size: f32, color: Color, bold: bool) -> impl Bundle {
-        let mut font = TextFont { font_size: FontSize::Vh(size / 6.0), ..default() };
+        let mut font =
+            TextFont { font_size: FontSize::Vh(if self.small { size * SMALL_TYPE } else { size } / 6.0), ..default() };
         if let Some(f) = self.fonts {
             font.font = (if bold { f.bold.clone() } else { f.regular.clone() }).into();
         }
@@ -1065,11 +1236,18 @@ fn rebuild(
     server: Option<Res<AssetServer>>,
     mut images: Option<ResMut<Assets<Image>>>,
     mut preview: Local<Option<(String, Option<Handle<Image>>)>>,
-    import: Res<crate::importer::Import>,
     net: Res<crate::lobby::Net>,
+    touch: Option<Res<crate::touch::Touch>>,
+    (window, mut was_small): (Query<&Window>, Local<bool>),
     old: Query<Entity, With<MenuUi>>,
 ) {
+    let small = window.iter().next().is_some_and(|w| {
+        let s = w.size();
+        s.y < crate::hud::COMPACT && s.x >= s.y * 4.0 / 3.0 * SMALL_STRETCH
+    });
+    let resized = std::mem::replace(&mut *was_small, small) != small;
     if !ui.is_changed()
+        && !resized
         && !profile.is_changed()
         && !settings.is_changed()
         && !fonts.as_ref().is_some_and(|f| f.is_added())
@@ -1099,7 +1277,13 @@ fn rebuild(
     }
     let map_image = preview.as_ref().and_then(|(_, h)| h.clone());
     let maps = maps.as_ref().map(|m| m.0.as_slice());
-    let kit = Kit { fonts: fonts.as_deref(), server: server.as_deref(), alpha: cache.is_some() };
+    let kit = Kit {
+        fonts: fonts.as_deref(),
+        server: server.as_deref(),
+        alpha: cache.is_some(),
+        touch: touch.is_some_and(|t| t.active),
+        small,
+    };
     // The in-game menu sits on the match as Generals' does, and so do the options opened from
     // it; every other screen is framed by the ruler, the battlefield behind it standing in for
     // Generals' shell map.
@@ -1126,7 +1310,8 @@ fn rebuild(
                 }
             };
             side(root);
-            root.spawn(Node { height: percent(100), aspect_ratio: Some(4.0 / 3.0), flex_shrink: 0.0, ..default() })
+            let aspect = 4.0 / 3.0 * kit.stretch();
+            root.spawn(Node { height: percent(100), aspect_ratio: Some(aspect), flex_shrink: 0.0, ..default() })
                 .with_children(|c| {
                     if ruled {
                         ruler(c);
@@ -1135,10 +1320,11 @@ fn rebuild(
                         Screen::Main => main_menu(c, &kit),
                         Screen::Controls => controls(c, &kit),
                         Screen::Setup => setup(c, &kit, &ui, &profile, maps, map_image),
-                        Screen::Match => pause(c, &kit),
+                        Screen::Match => pause(c, &kit, &sim, &ui),
+                        Screen::Files => files(c, &kit, &ui.files),
+                        Screen::Loading => loading(c, &kit, ui.loading),
                         Screen::End => end_screen(c, &kit, &sim, &ui),
                         Screen::Generals => generals(c, &kit, &ui, &profile),
-                        Screen::Alpha => alpha(c, &kit, &import.status()),
                         Screen::Options => options(c, &kit, &ui, &settings, ui.paused),
                         Screen::Missions => missions(c, &kit, &ui, &profile, map_image),
                         Screen::Lobby => lobby(c, &kit, &ui, &net),
@@ -1257,11 +1443,12 @@ fn combo(
     if !open {
         return;
     }
-    const ROW: f32 = 17.0;
+    // A fingertip needs taller rows, as far as the longest list still fits the canvas.
+    let (row, size) = if kit.touch { ((588.0 / choices.len() as f32).min(30.0), 15.0) } else { (17.0, 12.0) };
     // At least wide enough for the longest choice ("Global Liberation Army", a general with
     // its faction tag), kept on the canvas.
     const WIDE: f32 = 170.0;
-    let h = ROW * choices.len() as f32 + 2.0;
+    let h = row * choices.len() as f32 + 2.0;
     let top = if y1 + h <= 596.0 { y1 } else { (y0 - h).max(4.0) };
     let right = (x0 + (x1 - x0).max(WIDE)).min(796.0);
     let left = (right - (x1 - x0).max(WIDE)).max(4.0);
@@ -1279,7 +1466,7 @@ fn combo(
                 Look::Row { on },
                 RelativeCursorPosition::default(),
                 Node {
-                    height: percent(100.0 * ROW / h),
+                    height: percent(100.0 * row / h),
                     flex_shrink: 0.0,
                     padding: UiRect::horizontal(px(4)),
                     align_items: AlignItems::Center,
@@ -1289,7 +1476,7 @@ fn combo(
                 BackgroundColor(Look::Row { on }.fill(false)),
                 BorderColor::all(Color::NONE),
             ))
-            .with_child((kit.text(&label, 12.0, WHITE, false), TextLayout::default().with_no_wrap()));
+            .with_child((kit.text(&label, size, WHITE, false), TextLayout::default().with_no_wrap()));
         }
     });
 }
@@ -1354,70 +1541,57 @@ fn logo(c: &mut ChildSpawnerCommands, kit: &Kit, r: Node) {
 fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     logo(c, kit, rect(504.0, 16.0, 791.0, 110.0));
     let items = [
+        ("TRAINING", Act::StartTraining),
         ("MISSIONS", Act::OpenMissions),
         ("SKIRMISH", Act::OpenSetup),
         ("ONSLAUGHT", Act::OpenOnslaught),
         ("NETWORK", Act::OpenLobby),
+        ("LOAD GAME", Act::OpenFiles(saves::Kind::Save)),
+        ("REPLAYS", Act::OpenFiles(saves::Kind::Replay)),
         ("GENERALS", Act::OpenGenerals),
-        ("2013 ALPHA", Act::OpenAlpha),
+        ("2013 ALPHA", Act::ImportAlpha),
         ("OPTIONS", Act::OpenOptions),
         ("CONTROLS", Act::ShowControls),
         ("EXIT GAME", Act::QuitGame),
     ];
-    frame(c, rect(532.0, 108.0, 756.0, 120.0 + 40.0 * items.len() as f32), BOX, GOLD);
-    for (k, (s, act)) in items.into_iter().enumerate() {
-        let y = 116.0 + 40.0 * k as f32;
-        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + 36.0), 16.0);
-    }
-}
-
-/// The alpha page: what importing the player's copy of the 2013 alpha does, where it goes,
-/// and how far an import is.
-fn alpha(c: &mut ChildSpawnerCommands, kit: &Kit, status: &crate::importer::Status) {
-    use crate::importer::Status;
-    page(c, kit, "2013 ALPHA");
-    let cache = g2_frostbite::import::default_cache();
-    let imported = cache.as_ref().is_some_and(|d| d.join("manifest.txt").is_file());
-    let about = "If you have the 2013 closed alpha of Generals 2 (\"Generals2 F2P\"), the game can use \
-                 its unit and building models, sound effects, unit voices and menu music, and the \
-                 Generals page its portraits. Pick the alpha's CnC.exe: its files are decoded into a \
-                 folder on this computer (about 4 GB, a few minutes). Nothing is uploaded or shared, \
-                 and the game plays the same either way.";
-    c.spawn((Node { padding: UiRect::all(px(6)), ..rect(64.0, 92.0, 740.0, 200.0) },))
-        .with_child(kit.text(about, 14.0, WHITE, false));
-    let folder = cache.as_ref().map_or("none: set G2_ALPHA_CACHE".to_owned(), |d| d.display().to_string());
-    let (state, colour) = match status {
-        Status::Idle if imported => ("Imported. Import again to replace it.".to_owned(), GOLD),
-        Status::Idle => ("Not imported.".to_owned(), INK_OFF),
-        Status::Choosing => ("Pick the alpha's CnC.exe in the file dialog...".to_owned(), INK_HOT),
-        Status::Importing(part) => (format!("Importing: {part}..."), INK_HOT),
-        Status::Done { .. } => ("Imported. Restart the game to use it.".to_owned(), GOLD),
-        Status::Failed(why) => (format!("Import failed: {why}"), INK),
+    // The page imports the alpha, and is left by closing it.
+    let here = |a: &Act| match a {
+        Act::ImportAlpha => crate::platform::WEB,
+        Act::QuitGame => !crate::platform::WEB,
+        _ => true,
     };
-    frame(c, rect(58.0, 210.0, 745.0, 493.0), BOX, RUST);
-    let mut lines = vec![("Folder", folder), ("Status", state.clone())];
-    if let Status::Done { summary, .. } = status {
-        lines.push(("Written", summary.clone()));
+    let items: Vec<_> = items.into_iter().filter(|(_, a)| here(a)).collect();
+    let pitch = (432.0 / items.len() as f32).min(48.0);
+    frame(c, rect(532.0, 108.0, 756.0, 120.0 + pitch * items.len() as f32), BOX, GOLD);
+    for (k, (s, act)) in items.into_iter().enumerate() {
+        let y = 116.0 + pitch * k as f32;
+        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + pitch - 4.0), 16.0);
     }
-    for (k, (name, value)) in lines.iter().enumerate() {
-        let y = 222.0 + 44.0 * k as f32;
-        label(c, kit, name, rect(70.0, y, 170.0, y + 40.0), 13.0, GOLD, false);
-        let ink = if *name == "Status" { colour } else { WHITE };
-        c.spawn((Node { align_items: AlignItems::Center, ..rect(170.0, y, 735.0, y + 40.0) },))
-            .with_child(kit.text(value, 13.0, ink, false));
-    }
-    let busy = matches!(status, Status::Choosing | Status::Importing(_));
-    if !busy {
-        button(c, kit, "FIND CNC.EXE", Act::ImportAlpha, Look::Button, rect(94.0, 509.0, 268.0, 545.0), 16.0);
-    }
-    button(c, kit, "BACK", Act::BackToMain, Look::Button, rect(530.0, 509.0, 701.0, 545.0), 16.0);
 }
 
 fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
     page(c, kit, "CONTROLS");
-    for (k, (keys, what)) in [
+    let touch = [
+        ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
+        ("Double tap", "Select every one of its kind on screen"),
+        ("Drag", "Look around"),
+        ("Hold still, then drag", "Draw a box: selects every unit in it"),
+        ("Pinch", "Zoom; two fingers also look around"),
+        ("Tap the grid", "Build, train, research; holding a cell cancels one (full refund)"),
+        ("Drag a building or a power", "Lifting the finger sets it down; CANCEL puts it away"),
+        ("Tap the minimap", "Go there"),
+        ("ARMY, BUILDER", "Select every unit that fights; the next idle constructor"),
+        ("ATTACK, then tap", "Attack-move: fight whatever is on the way"),
+        ("STOP, DEPLOY, UNLOAD", "And the unit abilities: shown when the selection has them"),
+        ("DESELECT", "Select nothing, so the next tap selects instead of ordering"),
+        ("MENU, top left", "Save, options, leave; beside it pause and the match's speed"),
+    ];
+    let keyboard = [
         ("Left click, drag; double click", "Select; a double click adds every one of its kind on screen"),
-        ("Right click", "Context order: attack, gather, build, move; on the ground with a factory: rally point"),
+        (
+            "Right click",
+            "Context order: attack, gather, build, repair, move; with a factory on the ground: rally point",
+        ),
         ("Ctrl + right click", "Attack-move"),
         ("Click / right-click the grid", "Build, train, research; right-click cancels one (full refund)"),
         ("Ctrl + 0-9, 0-9", "Make a control group, select it (twice: go there)"),
@@ -1425,14 +1599,12 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Z, X", "Select all units on screen, select more of the selected kinds"),
         ("Wheel, ] / [, .", "Zoom toward the cursor, zoom in / out, toggle closest view"),
         ("WASD, edge, middle drag", "Pan the battlefield; Q / E rotate"),
-        ("T, R, E", "Deploy or transform; Particle Accelerator; evacuate"),
+        ("T, R / F / C, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
         ("G, F1-F6", "General's power, faction support powers, perk powers"),
-        ("Tab, V", "Next collector; go to the last attack"),
+        ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
         ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    for (k, (keys, what)) in if kit.touch { touch } else { keyboard }.into_iter().enumerate() {
         let y = 94.0 + 31.0 * k as f32;
         label(c, kit, keys, rect(72.0, y, 290.0, y + 28.0), 14.0, GOLD, false);
         label(c, kit, what, rect(300.0, y, 745.0, y + 28.0), 14.0, WHITE, false);
@@ -1442,26 +1614,92 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
 
 /// The in-game menu, as Generals' `QuitMenu.wnd`: the logo over a column of buttons, Options
 /// among them.
-fn pause(c: &mut ChildSpawnerCommands, kit: &Kit) {
-    frame(c, rect(252.0, 100.0, 552.0, 380.0), DIALOG, GOLD);
-    logo(c, kit, rect(262.0, 101.0, 550.0, 180.0));
-    for (k, (s, act)) in [
-        ("OPTIONS", Act::OpenOptions),
-        ("SURRENDER", Act::Surrender),
-        ("EXIT TO MAIN MENU", Act::QuitToMenu),
-        ("RETURN TO GAME", Act::Resume),
+fn pause(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
+    // A match shared with another machine can't be saved, and one only watched not lost.
+    let saving = saves::savable(sim).then_some(("SAVE GAME", Act::SaveGame));
+    let losing = sim.playback.is_none().then_some(("SURRENDER", Act::Surrender));
+    let items: Vec<(&str, Act)> = [
+        saving,
+        Some(("OPTIONS", Act::OpenOptions)),
+        losing,
+        Some(("EXIT TO MAIN MENU", Act::QuitToMenu)),
+        Some(("RETURN TO GAME", Act::Resume)),
     ]
     .into_iter()
-    .enumerate()
-    {
+    .flatten()
+    .collect();
+    let end = 183.0 + 48.0 * items.len() as f32;
+    frame(c, rect(252.0, 100.0, 552.0, end + if ui.notice.is_some() { 32.0 } else { 6.0 }), DIALOG, GOLD);
+    logo(c, kit, rect(262.0, 101.0, 550.0, 180.0));
+    if let Some(said) = &ui.notice {
+        label(c, kit, said, rect(262.0, end, 542.0, end + 26.0), 13.0, GOLD, true);
+    }
+    for (k, (s, act)) in items.into_iter().enumerate() {
         let y = 183.0 + 48.0 * k as f32;
         button(c, kit, s, act, Look::Button, rect(288.0, y, 512.0, y + 40.0), 16.0);
     }
 }
 
+/// The files page, in Generals' `SaveLoad.wnd` manner: a list of saved games or replays, the
+/// newest first, and what can be done with the picked one along the bottom.
+fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
+    let (name, open, none) = match f.kind {
+        saves::Kind::Save => ("LOAD GAME", "LOAD", "No saved games yet: SAVE GAME is in the in-game menu."),
+        saves::Kind::Replay => ("REPLAYS", "WATCH", "No replays yet: every finished match is kept here."),
+    };
+    page(c, kit, name);
+    let columns = [(66.0, 270.0), (276.0, 520.0), (526.0, 600.0), (606.0, 736.0)];
+    for (s, (x0, x1)) in ["Match", "Sides", "Played", "Saved"].into_iter().zip(columns) {
+        heading(c, kit, s, rect(x0, 88.0, x1, 110.0));
+    }
+    frame(c, rect(58.0, 112.0, 745.0, 466.0), BOX, RUST);
+    if f.list.is_empty() {
+        label(c, kit, none, rect(70.0, 240.0, 735.0, 280.0), 14.0, INK_OFF, true);
+    }
+    for (row, (i, e)) in f.list.iter().enumerate().skip(f.page * FILES_PER_PAGE).take(FILES_PER_PAGE).enumerate() {
+        let y = 116.0 + 31.0 * row as f32;
+        let on = f.picked == Some(i);
+        button(c, kit, "", Act::PickFile(i), Look::Row { on }, rect(62.0, y, 741.0, y + 29.0), 12.0);
+        let r = &e.replay_of;
+        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::rules().missions.get(id.0 as usize)?, d))) {
+            Some((m, d)) => format!("{} ({})", m.name, d.name()),
+            None => map_title(&r.map),
+        };
+        let what = if e.auto { format!("Autosave: {what}") } else { what };
+        let sides: Vec<&str> = r.sides.iter().map(|&s| faction_tag(s)).collect();
+        for (s, (x0, x1)) in [what, sides.join(" / "), clock(r.ticks), saves::ago(e.modified)].iter().zip(columns) {
+            c.spawn(Node { align_items: AlignItems::Center, overflow: Overflow::clip(), ..rect(x0, y, x1, y + 29.0) })
+                .with_child((kit.text(s, 12.0, WHITE, false), TextLayout::default().with_no_wrap()));
+        }
+    }
+    if let Some(why) = &f.refused {
+        label(c, kit, why, rect(66.0, 470.0, 740.0, 498.0), 13.0, INK, true);
+    }
+    if f.list.len() > FILES_PER_PAGE {
+        button(c, kit, "<", Act::FilePage(-1), Look::Button, rect(58.0, 509.0, 90.0, 545.0), 16.0);
+        button(c, kit, ">", Act::FilePage(1), Look::Button, rect(96.0, 509.0, 128.0, 545.0), 16.0);
+    }
+    if f.picked.is_some() {
+        button(c, kit, open, Act::OpenPicked, Look::Button, rect(146.0, 509.0, 317.0, 545.0), 16.0);
+        let ask = if f.deleting { "REALLY DELETE?" } else { "DELETE" };
+        button(c, kit, ask, Act::DeletePicked, Look::Button, rect(330.0, 509.0, 501.0, 545.0), 16.0);
+    }
+    button(c, kit, "BACK", Act::BackToMain, Look::Button, rect(530.0, 509.0, 701.0, 545.0), 16.0);
+}
+
+/// A saved game being played through to where it was left.
+fn loading(c: &mut ChildSpawnerCommands, kit: &Kit, percent: u32) {
+    frame(c, rect(222.0, 230.0, 582.0, 350.0), DIALOG, GOLD);
+    label(c, kit, &format!("Loading the saved game: {percent}%"), rect(232.0, 238.0, 572.0, 268.0), 14.0, WHITE, true);
+    frame(c, rect(242.0, 274.0, 562.0, 290.0), BOX, RUST);
+    let full = 243.0 + 318.0 * percent.min(100) as f32 / 100.0;
+    c.spawn((rect(243.0, 275.0, full, 289.0), BackgroundColor(GOLD)));
+    button(c, kit, "CANCEL", Act::BackToMain, Look::Button, rect(332.0, 302.0, 472.0, 336.0), 16.0);
+}
+
 /// An options cell's choices in list order, and which of them the settings hold.
 fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
-    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, ZOOM_SPEEDS};
+    use crate::settings::{Battlefield, HudSize, Modifier, PAN_SPEEDS, Pan, Scheme, VOLUMES, ZOOM_SPEEDS};
     fn of<T: Copy + PartialEq>(all: &[T], v: T, name: fn(T) -> &'static str) -> (Vec<String>, usize) {
         (all.iter().map(|&x| name(x).to_owned()).collect(), all.iter().position(|&x| x == v).unwrap_or(0))
     }
@@ -1471,7 +1709,19 @@ fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
         let at = ticks.iter().position(|&t| (t - v).abs() < 1e-3).unwrap_or(0);
         ((1..=7).map(|i| format!("{i} of 7")).collect(), at)
     };
+    let volume = |v: u8| {
+        let name = |&p: &u8| if p == 0 { "Off".to_owned() } else { format!("{p}%") };
+        (VOLUMES.iter().map(name).collect(), VOLUMES.iter().position(|&p| p == v).unwrap_or(0))
+    };
     match opt {
+        Opt::Fullscreen => on(s.fullscreen),
+        Opt::HudSize => of(&HudSize::ALL, s.hud, |h| match h {
+            HudSize::Small => "Small",
+            HudSize::Normal => "Normal",
+            HudSize::Large => "Large",
+        }),
+        Opt::Sound => volume(s.sound),
+        Opt::Music => volume(s.music),
         Opt::Camera => of(&Battlefield::ALL, s.camera, |b| match b {
             Battlefield::Close => "Close",
             Battlefield::Medium => "Medium",
@@ -1504,13 +1754,17 @@ fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
 
 /// Sets option `opt` to its `i`th choice (`option_choices`' order).
 fn set_option(s: &mut Settings, opt: Opt, i: usize) {
-    use crate::settings::{Battlefield, Modifier, PAN_SPEEDS, Pan, Scheme, ZOOM_SPEEDS};
+    use crate::settings::{Battlefield, HudSize, Modifier, PAN_SPEEDS, Pan, Scheme, VOLUMES, ZOOM_SPEEDS};
     fn pick<T: Copy>(all: &[T], i: usize, v: &mut T) {
         if let Some(&x) = all.get(i) {
             *v = x;
         }
     }
     match opt {
+        Opt::Fullscreen => s.fullscreen = i == 1,
+        Opt::HudSize => pick(&HudSize::ALL, i, &mut s.hud),
+        Opt::Sound => pick(&VOLUMES, i, &mut s.sound),
+        Opt::Music => pick(&VOLUMES, i, &mut s.music),
         Opt::Camera => pick(&Battlefield::ALL, i, &mut s.camera),
         Opt::Scheme => pick(&[Scheme::Classic, Scheme::Modern], i, &mut s.scheme),
         Opt::Pan => pick(&Pan::ALL, i, &mut s.pan),
@@ -1534,7 +1788,11 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
     c.spawn(Node { align_items: AlignItems::Center, ..rect(152.0, 21.0, 640.0, 54.0) })
         .with_child(kit.text("OPTIONS", 26.0, GOLD, true));
     c.spawn((rect(140.0, 56.0, 641.0, 57.0), BackgroundColor(GOLD)));
-    let rows: [(&str, Opt); 9] = [
+    let rows: [(&str, Opt); 13] = [
+        ("Fullscreen", Opt::Fullscreen),
+        ("HUD Size", Opt::HudSize),
+        ("Sound Volume", Opt::Sound),
+        ("Music Volume", Opt::Music),
         ("Battlefield Camera", Opt::Camera),
         ("Control Scheme", Opt::Scheme),
         ("Pan Behaviour", Opt::Pan),
@@ -1546,14 +1804,14 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
         ("Zoom Modifier", Opt::ZoomModifier),
     ];
     frame(c, rect(151.0, 69.0, 635.0, 376.0), BOX, RUST);
-    heading(c, kit, "Control Options", rect(161.0, 72.0, 600.0, 96.0));
+    heading(c, kit, "Display, Sound and Control Options", rect(161.0, 72.0, 600.0, 96.0));
     for (k, &(name, opt)) in rows.iter().enumerate() {
-        let y = 100.0 + 30.0 * k as f32;
-        label(c, kit, name, rect(168.0, y, 400.0, y + 24.0), 14.0, WHITE, false);
+        let y = 97.0 + 21.3 * k as f32;
+        label(c, kit, name, rect(168.0, y, 400.0, y + 20.0), 13.0, WHITE, false);
         let (names, at) = option_choices(s, opt);
         let value = names[at].clone();
         let choices = names.into_iter().enumerate().map(|(i, n)| (n, Act::SetOption(opt, i as u8), i == at)).collect();
-        combo(c, kit, ui, &value, Combo::Option(opt), choices, (420.0, y + 1.0, 615.0, y + 23.0));
+        combo(c, kit, ui, &value, Combo::Option(opt), choices, (420.0, y + 1.0, 615.0, y + 20.0));
     }
     // OpenRA's control scheme description, for the scheme, pan button and zoom modifier set.
     let (select, order) = match s.scheme {
@@ -1576,6 +1834,16 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
         lines.push(format!("- Pan the battlefield using the <{pan_button}> mouse button{edge}"));
     } else if s.edge_pan {
         lines.push("- Pan the battlefield using the screen edge".to_owned());
+    }
+    if kit.touch {
+        lines = [
+            "- Tap to select, and again to give the selected units an order",
+            "- Drag to look around, pinch to zoom",
+            "- Hold a finger still, then drag, to select many",
+            "- The settings for scheme, panning and zoom are a mouse's",
+        ]
+        .map(str::to_owned)
+        .to_vec();
     }
     frame(c, rect(151.0, 384.0, 635.0, 516.0), BOX, RUST);
     for (k, line) in lines.iter().enumerate() {
@@ -1660,7 +1928,7 @@ fn setup(
     heading(c, kit, "Map Preview", rect(545.0, 87.0, 709.0, 111.0));
     frame(c, rect(545.0, 114.0, 709.0, 250.0), Color::BLACK, RUST);
     if let Some(img) = preview {
-        c.spawn((ImageNode::new(img), rect(560.0, 115.0, 694.0, 249.0)));
+        c.spawn((ImageNode::new(img), kit.square(560.0, 115.0, 694.0, 249.0)));
     }
     label(
         c,
@@ -1743,34 +2011,44 @@ fn map_select(
     current: &str,
     pick: fn(usize) -> Act,
 ) {
-    heading(c, kit, "Select a map", rect(221.0, 89.0, 726.0, 112.0));
-    frame(c, rect(223.0, 111.0, 726.0, 303.0), DIALOG, GOLD);
+    // Generals' dialog is small; under a finger it fills the page instead. Both are laid out in
+    // the layout's coordinates, and `k` is how much larger its text is.
+    let k = if kit.touch { 1.5 } else { 1.0 };
+    let at = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let x = |x: f32| if kit.touch { 40.0 + (x - 221.0) * 1.42 } else { x };
+        let y = |y: f32| if kit.touch { 42.0 + (y - 89.0) * 2.4 } else { y };
+        rect(x(x0), y(y0), x(x1), y(y1))
+    };
+    heading(c, kit, "Select a map", at(221.0, 89.0, 726.0, 112.0));
+    frame(c, at(223.0, 111.0, 726.0, 303.0), DIALOG, GOLD);
     let Some(maps) = maps else {
-        label(c, kit, "loading maps...", rect(230.0, 144.0, 574.0, 297.0), 12.0, WHITE, true);
+        label(c, kit, "loading maps...", at(230.0, 144.0, 574.0, 297.0), 12.0 * k, WHITE, true);
         return;
     };
     let pages = maps.len().div_ceil(MAPS_PER_PAGE).max(1);
     let page = ui.map_page.min(pages - 1);
-    fixed(c, kit, &format!("Official Maps ({})", maps.len()), rect(230.0, 118.0, 400.0, 139.0), WHITE);
-    label(c, kit, &format!("page {} of {pages}", page + 1), rect(406.0, 118.0, 574.0, 139.0), 11.0, INK_OFF, true);
-    frame(c, rect(230.0, 144.0, 574.0, 297.0), BOX, RUST);
-    for (k, (i, m)) in maps.iter().enumerate().skip(page * MAPS_PER_PAGE).take(MAPS_PER_PAGE).enumerate() {
-        let y = 146.0 + 12.4 * k as f32;
+    fixed(c, kit, &format!("Official Maps ({})", maps.len()), at(230.0, 118.0, 400.0, 139.0), WHITE);
+    label(c, kit, &format!("page {} of {pages}", page + 1), at(406.0, 118.0, 574.0, 139.0), 11.0 * k, INK_OFF, true);
+    frame(c, at(230.0, 144.0, 574.0, 297.0), BOX, RUST);
+    for (line, (i, m)) in maps.iter().enumerate().skip(page * MAPS_PER_PAGE).take(MAPS_PER_PAGE).enumerate() {
+        let y = 146.0 + 12.4 * line as f32;
         let row = format!("{} ({})", map_title(&m.name), m.starts);
-        button(c, kit, &row, pick(i), Look::Row { on: m.name == current }, rect(232.0, y, 572.0, y + 12.4), 11.0);
+        button(c, kit, &row, pick(i), Look::Row { on: m.name == current }, at(232.0, y, 572.0, y + 12.4), 11.0 * k);
     }
     // The scroll bar pages: Generals' red track between two arrows, the thumb where the page is.
-    c.spawn((rect(576.0, 156.0, 588.0, 285.0), BackgroundColor(Color::srgb_u8(170, 20, 10))));
+    c.spawn((at(576.0, 156.0, 588.0, 285.0), BackgroundColor(Color::srgb_u8(170, 20, 10))));
     let thumb = 156.0 + 117.0 * page as f32 / (pages - 1).max(1) as f32;
-    c.spawn((rect(576.0, thumb, 588.0, thumb + 12.0), BackgroundColor(GOLD)));
-    button(c, kit, "\u{25b2}", Act::MapPage(-1), Look::Button, rect(576.0, 144.0, 588.0, 156.0), 8.0);
-    button(c, kit, "\u{25bc}", Act::MapPage(1), Look::Button, rect(576.0, 285.0, 588.0, 297.0), 8.0);
-    frame(c, rect(591.0, 120.0, 716.0, 235.0), Color::BLACK, RUST);
+    c.spawn((at(576.0, thumb, 588.0, thumb + 12.0), BackgroundColor(GOLD)));
+    button(c, kit, "\u{25b2}", Act::MapPage(-1), Look::Button, at(576.0, 144.0, 588.0, 156.0), 8.0 * k);
+    button(c, kit, "\u{25bc}", Act::MapPage(1), Look::Button, at(576.0, 285.0, 588.0, 297.0), 8.0 * k);
+    frame(c, at(591.0, 120.0, 716.0, 235.0), Color::BLACK, RUST);
     if let Some(img) = preview {
-        c.spawn((ImageNode::new(img), rect(597.0, 121.0, 710.0, 234.0)));
+        // Square on the canvas either way.
+        let picture = if kit.touch { kit.square(574.0, 142.0, 734.0, 302.0) } else { at(597.0, 121.0, 710.0, 234.0) };
+        c.spawn((ImageNode::new(img), picture));
     }
-    button(c, kit, "ACCEPT", Act::ToggleMapList, Look::Button, rect(590.0, 240.0, 718.0, 267.0), 14.0);
-    button(c, kit, "BACK", Act::CancelMapList, Look::Button, rect(590.0, 272.0, 718.0, 298.0), 14.0);
+    button(c, kit, "ACCEPT", Act::ToggleMapList, Look::Button, at(590.0, 240.0, 718.0, 267.0), 14.0 * k);
+    button(c, kit, "BACK", Act::CancelMapList, Look::Button, at(590.0, 272.0, 718.0, 298.0), 14.0 * k);
 }
 
 /// A text field, as the layouts' entry fields: its text, a caret while typing, and a click
@@ -1804,16 +2082,14 @@ fn side_name(faction: Faction, general: Option<GeneralId>, short: bool) -> Strin
     }
 }
 
-/// The LAN lobby, as Generals' `LanLobbyMenu.wnd`: the player name entry top left, the
-/// players and games lists side by side with the picked game's info beside them, the chat
-/// window (here what happened, and the direct-connect address and the port a hosted game
-/// listens on, which Generals asks in its own dialog) and HOST, JOIN, DIRECT CONNECT and BACK
-/// along the bottom.
+/// The lobby, as Generals' `LanLobbyMenu.wnd`: the player name entry top left, the open games
+/// with the picked game's info beside them, the chat window (here what happened, the side to
+/// play and a game's code to join by) and HOST, JOIN and BACK along the bottom.
 fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::Net) {
     use crate::lobby::Entry;
     frame(c, rect(41.0, 41.0, 759.0, 558.0), PANEL, GOLD);
     c.spawn(Node { align_items: AlignItems::Center, ..rect(47.0, 43.0, 655.0, 76.0) }).with_child(kit.text(
-        "LAN LOBBY",
+        "NETWORK LOBBY",
         26.0,
         GOLD,
         true,
@@ -1821,54 +2097,49 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
     c.spawn((rect(41.0, 75.0, 759.0, 76.0), BackgroundColor(GOLD)));
     label(c, kit, "Player Name:", rect(52.0, 80.0, 213.0, 104.0), 13.0, GOLD, false);
     entry(c, kit, ui, Entry::Name, rect(217.0, 81.0, 417.0, 106.0));
-    // The players in the lobby: this one, and the hosts heard (each sits in their own game).
-    let games = match net {
-        crate::lobby::Net::Browsing(d) => d.games.as_slice(),
-        _ => &[],
+    let (games, state) = match net {
+        crate::lobby::Net::Browsing(d) => {
+            let state = match &d.trouble {
+                Some(why) => why.as_str(),
+                None if !d.answered => "Asking the server...",
+                None => "No open games right now. Host one, and send the other player its link.",
+            };
+            (d.games.as_slice(), state)
+        }
+        _ => (&[][..], ""),
     };
-    heading(c, kit, "Players", rect(53.0, 103.0, 309.0, 131.0));
-    frame(c, rect(53.0, 131.0, 274.0, 311.0), BOX, RUST);
-    let players = std::iter::once(ui.lobby.name.clone()).chain(games.iter().map(|g| g.name.clone()));
-    for (k, name) in players.take(14).enumerate() {
-        let y = 134.0 + 12.4 * k as f32;
-        label(c, kit, &name, rect(58.0, y, 270.0, y + 12.4), 11.0, if k == 0 { GOLD } else { WHITE }, false);
-    }
-    heading(c, kit, "Games", rect(275.0, 103.0, 515.0, 131.0));
-    frame(c, rect(277.0, 131.0, 517.0, 311.0), BOX, RUST);
-    for (i, g) in games.iter().take(14).enumerate() {
-        let y = 133.0 + 12.4 * i as f32;
-        let row = format!("{}{}", g.name, if g.compatible { "" } else { " (other version)" });
-        button(
-            c,
-            kit,
-            &row,
-            Act::PickGame(i),
-            Look::Row { on: ui.lobby.picked == Some(i) },
-            rect(279.0, y, 515.0, y + 12.4),
-            11.0,
-        );
+    // Rows a finger can hit on touch.
+    let (pitch, size) = if kit.touch { (29.0, 13.0) } else { (17.8, 12.0) };
+    heading(c, kit, "Open Games", rect(53.0, 103.0, 515.0, 131.0));
+    frame(c, rect(53.0, 131.0, 517.0, 311.0), BOX, RUST);
+    for (i, g) in games.iter().take((178.0 / pitch) as usize).enumerate() {
+        let y = 132.0 + pitch * i as f32;
+        let full = if g.at.open { "" } else { " (full)" };
+        let state = if g.compatible { full } else { " (other version)" };
+        let row = format!("{}: {}{state}", g.at.name, map_title(&g.at.map));
+        let on = ui.lobby.picked.as_ref() == Some(&g.at.code);
+        button(c, kit, &row, Act::PickGame(i), Look::Row { on }, rect(55.0, y, 515.0, y + pitch), size);
     }
     if games.is_empty() {
-        label(c, kit, "No games found on this network yet.", rect(280.0, 135.0, 515.0, 160.0), 11.0, INK_OFF, true);
+        label(c, kit, state, rect(62.0, 135.0, 508.0, 175.0), 12.0, INK_OFF, true);
     }
     heading(c, kit, "Game Info", rect(521.0, 103.0, 709.0, 127.0));
-    let info: Vec<(&str, String)> = match ui.lobby.picked.and_then(|i| games.get(i)) {
+    let info: Vec<(&str, String)> = match games.iter().find(|g| Some(&g.at.code) == ui.lobby.picked.as_ref()) {
         Some(g) => vec![
-            ("Host", g.name.clone()),
-            ("Map", map_title(&g.map)),
-            ("Mode", (if g.coop { "Co-op Onslaught" } else { "Versus" }).to_owned()),
-            ("Players", (if g.open { "1 of 2" } else { "2 of 2" }).to_owned()),
-            ("Address", g.addr.to_string()),
+            ("Host", g.at.name.clone()),
+            ("Map", map_title(&g.at.map)),
+            ("Mode", (if g.at.coop { "Co-op Onslaught" } else { "Versus" }).to_owned()),
+            ("Players", (if g.at.open { "1 of 2" } else { "2 of 2" }).to_owned()),
+            ("Code", g.at.code.clone()),
         ],
         None => vec![("", "Click a game to see it here.".to_owned())],
     };
     stats(c, kit, (525.0, 590.0, 753.0), 132.0, &info);
-    // The chat window's place: what happened, the address to connect to and the port to host on.
+    // The chat window's place: what happened, the side to play and the code to join by.
     frame(c, rect(52.0, 315.0, 751.0, 462.0), BOX, RUST);
     let mut lines = vec![
-        "Games on this local network appear in the list. HOST opens one for a second player (and asks your \
-         router to forward its port, for players on the internet); JOIN takes the picked game; DIRECT CONNECT \
-         reaches a host by its address or name, with its port (8088 if left out); IPv6 as [address]:port."
+        "HOST opens a game for one more player: anyone can take its seat from this list, or by its code or \
+         link. JOIN takes the picked game."
             .to_owned(),
     ];
     lines.extend(ui.lobby.note.as_ref().map(|n| format!("Can't do that: {n}")));
@@ -1883,21 +2154,19 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
             t.spawn(kit.text(l, 12.0, if k == 0 { WHITE } else { INK_HOT }, false));
         }
     });
-    label(c, kit, "Host port:", rect(62.0, 404.0, 162.0, 428.0), 13.0, GOLD, false);
-    entry(c, kit, ui, Entry::Port, rect(166.0, 405.0, 246.0, 428.0));
-    label(c, kit, "Side:", rect(262.0, 404.0, 312.0, 428.0), 13.0, GOLD, false);
+    label(c, kit, "Side:", rect(62.0, 404.0, 212.0, 428.0), 13.0, GOLD, false);
     let sides = side_choices((ui.lobby.faction, ui.lobby.general), Act::NetSide);
     let side = side_name(ui.lobby.faction, ui.lobby.general, false);
-    combo(c, kit, ui, &side, Combo::NetSide, sides, (316.0, 405.0, 516.0, 428.0));
-    label(c, kit, "Direct connect to:", rect(62.0, 432.0, 212.0, 456.0), 13.0, GOLD, false);
-    entry(c, kit, ui, Entry::Address, rect(216.0, 433.0, 516.0, 456.0));
-    button(c, kit, "HOST", Act::HostGame, Look::Button, rect(54.0, 507.0, 225.0, 543.0), 16.0);
-    button(c, kit, "JOIN", Act::JoinGame, Look::Button, rect(228.0, 507.0, 399.0, 543.0), 16.0);
-    button(c, kit, "DIRECT CONNECT", Act::DirectConnect, Look::Button, rect(402.0, 507.0, 574.0, 543.0), 16.0);
-    button(c, kit, "BACK", Act::LeaveLobby, Look::Button, rect(576.0, 507.0, 747.0, 543.0), 16.0);
+    combo(c, kit, ui, &side, Combo::NetSide, sides, (216.0, 402.0, 516.0, 428.0));
+    label(c, kit, "Join by code:", rect(62.0, 432.0, 212.0, 458.0), 13.0, GOLD, false);
+    entry(c, kit, ui, Entry::Code, rect(216.0, 432.0, 366.0, 458.0));
+    button(c, kit, "JOIN BY CODE", Act::JoinByCode, Look::Button, rect(372.0, 432.0, 516.0, 458.0), 13.0);
+    button(c, kit, "HOST", Act::HostGame, Look::Button, rect(54.0, 507.0, 282.0, 543.0), 16.0);
+    button(c, kit, "JOIN", Act::JoinGame, Look::Button, rect(287.0, 507.0, 515.0, 543.0), 16.0);
+    button(c, kit, "BACK", Act::LeaveLobby, Look::Button, rect(519.0, 507.0, 747.0, 543.0), 16.0);
 }
 
-/// The LAN game options, as Generals' `LanGameOptionsMenu.wnd`: the accept marks and the
+/// The game options, as Generals' `LanGameOptionsMenu.wnd`: the accept marks and the
 /// player, colour, faction and team columns, the map preview with its name and the host's
 /// SELECT MAP (the map list over the page, as the skirmish page's), the chat window (here the
 /// mode and what happened) and START GAME (the host; the joiner's is ACCEPT) and BACK.
@@ -1963,7 +2232,7 @@ fn net_game(
     heading(c, kit, "Map Preview", rect(547.0, 94.0, 711.0, 118.0));
     frame(c, rect(549.0, 121.0, 711.0, 257.0), Color::BLACK, RUST);
     if let Some(img) = preview {
-        c.spawn((ImageNode::new(img), rect(562.0, 122.0, 698.0, 256.0)));
+        c.spawn((ImageNode::new(img), kit.square(562.0, 122.0, 698.0, 256.0)));
     }
     label(c, kit, &map_title(&setup.map), rect(539.0, 259.0, 723.0, 287.0), 12.0, WHITE, true);
     if host {
@@ -1987,14 +2256,14 @@ fn net_game(
         "Versus: destroy every base building of the other player (defences don't count)."
     };
     label(c, kit, about, rect(323.0, 200.0, 535.0, 300.0), 11.0, WHITE, false);
-    // The chat window's place: where the game can be joined from (the host's), who came and
-    // went, and the rank the local general plays at. Lines wrap; the addresses always show, the
-    // rest from the newest back as far as there is room.
+    // The chat window's place: the code the game is joined by (the host's), who came and
+    // went, and the rank the local general plays at. Lines wrap, the newest back as far as there
+    // is room.
     frame(c, rect(78.0, 324.0, 714.0, 469.0), BOX, RUST);
     let own = rows.iter().find(|r| r.own);
-    let addresses = match net {
-        crate::lobby::Net::Hosting(h) => h.addresses(),
-        _ => Vec::new(),
+    let code = match net {
+        crate::lobby::Net::Hosting(h) => h.code.as_deref(),
+        _ => None,
     };
     let mut lines = net.log();
     if let Some(g) = own.and_then(|r| r.general) {
@@ -2015,9 +2284,7 @@ fn net_game(
         .to_owned(),
     );
     lines.extend(ui.lobby.note.as_ref().map(|n| format!("Can't do that: {n}")));
-    // A warning about the forward takes two rows.
-    let room = 7usize.saturating_sub(addresses.iter().map(|&(_, warn)| 1 + warn as usize).sum());
-    let shown = lines.len().saturating_sub(room.max(2));
+    let shown = lines.len().saturating_sub(if host { 5 } else { 7 });
     c.spawn(Node {
         flex_direction: FlexDirection::Column,
         row_gap: px(3),
@@ -2026,15 +2293,12 @@ fn net_game(
         ..rect(79.0, 325.0, 713.0, 468.0)
     })
     .with_children(|t| {
-        for (l, warn) in &addresses {
-            let ink = if *warn {
-                INK_HOT
-            } else if l.starts_with("Internet") {
-                GOLD
-            } else {
-                WHITE
+        if host {
+            let line = match code {
+                Some(code) => format!("Code: {code}   The other player joins with it, or with the link INVITE sends."),
+                None => "Opening the game on the server...".to_owned(),
             };
-            t.spawn(kit.text(l, 12.0, ink, false));
+            t.spawn(kit.text(&line, 14.0, GOLD, false));
         }
         for l in &lines[shown..] {
             t.spawn(kit.text(l, 12.0, if l.starts_with("Can't") { INK_HOT } else { WHITE }, false));
@@ -2042,6 +2306,9 @@ fn net_game(
     });
     if host {
         button(c, kit, "START GAME", Act::NetStart, Look::Button, rect(94.0, 509.0, 268.0, 545.0), 16.0);
+        if code.is_some() {
+            button(c, kit, "INVITE", Act::InviteFriend, Look::Button, rect(312.0, 509.0, 486.0, 545.0), 16.0);
+        }
     } else {
         let accepted = rows.get(1).is_some_and(|r| r.ready);
         button(
@@ -2064,7 +2331,7 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
     let world = &sim.world;
     let winner = world.winner();
     // Watching two AIs play (the local player is one of them) has no victory to claim.
-    let watched = world.is_ai(sim.local);
+    let watched = world.is_ai(sim.local) || sim.playback.is_some();
     // A side wins together: an ally who fell before the end won too, as in Generals.
     let headline = match winner {
         // A mission's result is the mission's, whoever played the seat.
@@ -2139,13 +2406,17 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
         ..rect(71.0, 389.0, 733.0, 506.0)
     })
     .with_children(|info| {
-        let map = world.mission().map_or(ui.config.map.as_str(), |r| r.def.map);
+        let map = &sim.setup.map.name;
         info.spawn(kit.text(
             &format!("{}  |  seed {}  |  {}", map_title(map), sim.setup.seed, clock(world.tick())),
             13.0,
             GOLD,
             true,
         ));
+        if sim.playback.as_ref().is_some_and(|p| p.strayed) {
+            let why = "The replay stops here: it was recorded by another version of the game, whose rules differ.";
+            info.spawn(kit.text(why, 13.0, INK, false));
+        }
         if let Some((g, xp)) = ui.earned {
             info.spawn(kit.text(&format!("{} earned {xp} XP.", world.rules.general(g).name), 13.0, WHITE, false));
         }
@@ -2162,14 +2433,21 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
             }
         }
     });
+    button(c, kit, "MAIN MENU", Act::QuitToMenu, Look::Button, rect(620.0, 552.0, 748.0, 588.0), 16.0);
+    if sim.playback.is_some() {
+        let back = Act::OpenFiles(saves::Kind::Replay);
+        button(c, kit, "REPLAYS", back, Look::Button, rect(68.0, 552.0, 241.0, 588.0), 16.0);
+        return;
+    }
     let (again, other, other_label) = if ui.in_mission {
         (Act::StartMission, Act::OpenMissions, "MISSIONS")
+    } else if ui.in_training {
+        (Act::StartTraining, Act::OpenMissions, "MISSIONS")
     } else {
         (Act::Start, Act::ChangeSetup, "CHANGE SETUP")
     };
     button(c, kit, "PLAY AGAIN", again, Look::Button, rect(68.0, 552.0, 241.0, 588.0), 16.0);
     button(c, kit, other_label, other, Look::Button, rect(252.0, 552.0, 425.0, 588.0), 16.0);
-    button(c, kit, "MAIN MENU", Act::QuitToMenu, Look::Button, rect(620.0, 552.0, 748.0, 588.0), 16.0);
 }
 
 /// The Generals page, in the skirmish page's frame: one general's portrait and career box on
@@ -2288,7 +2566,7 @@ fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile,
     ));
     frame(c, rect(604.0, 114.0, 745.0, 255.0), Color::BLACK, RUST);
     if let Some(img) = preview {
-        c.spawn((ImageNode::new(img), rect(605.0, 115.0, 744.0, 254.0)));
+        c.spawn((ImageNode::new(img), kit.square(605.0, 115.0, 744.0, 254.0)));
     }
     label(c, kit, &map_title(picked.map), rect(598.0, 256.0, 751.0, 280.0), 12.0, WHITE, true);
     let won = rules.missions.iter().filter(|m| profile.won(m.key)).count();
@@ -2520,6 +2798,10 @@ mod tests {
         assert!(app.world().resource::<Ui>().paused);
         act(&mut app, Act::Resume);
         assert_eq!(app.world().resource::<Sim>().speed, 1);
+        app.world_mut().resource_mut::<Sim>().speed = 4;
+        act(&mut app, Act::Pause);
+        act(&mut app, Act::Resume);
+        assert_eq!(app.world().resource::<Sim>().speed, 4, "a fast match goes on as fast");
         act(&mut app, Act::Surrender);
         for _ in 0..8 {
             app.world_mut().resource_mut::<Sim>().world.step();
@@ -2754,7 +3036,7 @@ mod tests {
         assert_eq!(app.world().resource::<Profile>().progress(BULLDOG).xp, xp + earned, "earned once");
     }
 
-    /// Updates both apps, with a pause for the socket threads, until `done` holds.
+    /// Updates both apps, until `done` holds.
     fn both_until(apps: &mut [App; 2], what: &str, done: impl Fn(&[App; 2]) -> bool) {
         let started = std::time::Instant::now();
         while !done(apps) {
@@ -2762,18 +3044,16 @@ mod tests {
             for a in apps.iter_mut() {
                 a.update();
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 
     /// The NETWORK pages through their acts, two apps on this machine: one types its name and
-    /// hosts co-op Onslaught, the other types the address and connects, picks its side and
+    /// hosts co-op Onslaught, the other types its code and joins, picks its side and
     /// accepts; the host's START GAME then starts the same three-player match on both, the
     /// host as player 0 and the joiner as player 1 on one team.
     #[test]
     fn hosting_and_joining_a_coop_game_through_the_lobby() {
         use bevy::input::keyboard::{Key, KeyboardInput};
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut apps = [app().0, app().0];
         let type_in = |app: &mut App, s: &str| {
             for c in s.chars() {
@@ -2793,7 +3073,7 @@ mod tests {
             act(a, Act::OpenLobby);
             assert_eq!(screen(a), Screen::Lobby);
         }
-        // The host: a name typed (Backspace takes the last letter back), the port, co-op.
+        // The host: a name typed (Backspace takes the last letter back), co-op.
         act(&mut apps[0], Act::Type(Some(crate::lobby::Entry::Name)));
         apps[0].world_mut().resource_mut::<Ui>().lobby.name.clear();
         type_in(&mut apps[0], "Hostx");
@@ -2806,10 +3086,7 @@ mod tests {
             window: Entity::PLACEHOLDER,
         });
         apps[0].update();
-        act(&mut apps[0], Act::Type(Some(crate::lobby::Entry::Port)));
-        apps[0].world_mut().resource_mut::<Ui>().lobby.port.clear();
-        type_in(&mut apps[0], &format!("{port}x"));
-        assert_eq!((lobby(&apps[0]).name.as_str(), lobby(&apps[0]).port), ("Host", port.to_string()), "digits only");
+        assert_eq!(lobby(&apps[0]).name, "Host");
         act(&mut apps[0], Act::HostGame);
         assert_eq!(screen(&apps[0]), Screen::NetGame, "{:?}", lobby(&apps[0]).note);
         act(&mut apps[0], Act::NetMode(true));
@@ -2822,12 +3099,17 @@ mod tests {
         act(&mut apps[0], Act::NetMap(pick));
         assert!(apps[0].world().resource::<Ui>().map_select.is_none(), "a pick closes it");
         assert_eq!(lobby(&apps[0]).map, "zh:Tournament Desert", "and offers that map");
-        // The joiner: no address yet is refused; then typed in, connect.
-        act(&mut apps[1], Act::DirectConnect);
+        // The joiner: no code yet is refused; then typed in (in small letters), joined.
+        apps[0].update();
+        let code = match apps[0].world().resource::<crate::lobby::Net>() {
+            crate::lobby::Net::Hosting(h) => h.code.clone().expect("a code"),
+            _ => unreachable!(),
+        };
+        act(&mut apps[1], Act::JoinByCode);
         assert_eq!((screen(&apps[1]), lobby(&apps[1]).note.is_some()), (Screen::Lobby, true));
-        act(&mut apps[1], Act::Type(Some(crate::lobby::Entry::Address)));
-        type_in(&mut apps[1], &format!("127.0.0.1:{port}"));
-        act(&mut apps[1], Act::DirectConnect);
+        act(&mut apps[1], Act::Type(Some(crate::lobby::Entry::Code)));
+        type_in(&mut apps[1], &format!("{}-X", code.to_lowercase()));
+        act(&mut apps[1], Act::JoinByCode);
         assert_eq!(screen(&apps[1]), Screen::NetGame);
         let joined = |apps: &[App; 2]| match apps[0].world().resource::<crate::lobby::Net>() {
             crate::lobby::Net::Hosting(h) => h.guest().is_some(),
@@ -3023,7 +3305,6 @@ mod tests {
             (Screen::Setup, false, false),
             (Screen::Setup, false, true),
             (Screen::Generals, false, false),
-            (Screen::Alpha, false, false),
             (Screen::Options, false, false),
             (Screen::Missions, false, false),
             (Screen::Lobby, false, false),

@@ -13,6 +13,13 @@ pub const TICKS_PER_SECOND: u32 = 30;
 /// Ticks between a command being issued and taking effect; leaves room for lockstep networking.
 pub const INPUT_DELAY: u32 = 2;
 pub const MAX_QUEUE: usize = 5;
+/// What selling a building pays back, in percent of its price: Zero Hour's `SellPercentage`.
+pub const SELL_PERCENT: i64 = 50;
+/// How much of its full hit points a unit gets back each second at a building that trains it:
+/// Zero Hour's war factory heals a vehicle in 5 s (`TimeForFullHeal = 5000`), its barracks a
+/// squad in 2 s.
+const VEHICLE_MEND_PERCENT: i32 = 20;
+const INFANTRY_MEND_PERCENT: i32 = 50;
 /// Distance tolerance for "has reached" checks, so units pushed apart by separation still arrive.
 pub(crate) const SLACK: Fx = Fx::from_int(1);
 /// Collectors a skirmish start's supply center comes with (`World::spawn_start_economy`): the
@@ -147,6 +154,13 @@ pub enum Event {
         player: PlayerId,
         def: DefId,
         at: Vec2,
+    },
+    /// `player` sold their `def` building at `at` for `credits`. Output only.
+    Sold {
+        player: PlayerId,
+        def: DefId,
+        at: Vec2,
+        credits: i64,
     },
     /// `player` used their power in `slot` at `at`. Output only.
     PowerUsed {
@@ -656,6 +670,11 @@ impl World {
         }
     }
 
+    /// The newest hash checkpoint, `(tick, hash)`: taken before that tick was stepped.
+    pub fn last_checkpoint(&self) -> Option<(u32, u64)> {
+        self.checkpoints.last().copied()
+    }
+
     pub fn is_ai(&self, player: PlayerId) -> bool {
         self.ai.get(player.0 as usize).is_some_and(Option::is_some)
     }
@@ -983,6 +1002,7 @@ impl World {
         self.resolve_bridge_hits();
         // After the shots, so a unit hit this tick has its quiet spell restart before it heals.
         self.update_repairs();
+        self.update_ordered_repairs();
         self.update_bridge_repairs();
         self.separate_units();
         // After separation, so a transport pushed aside carries its passengers along.
@@ -1354,6 +1374,33 @@ impl World {
                 }
                 Ok(())
             }
+            CommandKind::Sell { building } => {
+                self.owned(player, *building)?;
+                let credits = self.sale_price(*building).ok_or(Reject::CannotSell)?;
+                let b = self.entities.get_mut(*building).unwrap();
+                let (def, at) = (b.def, b.pos);
+                for p in core::mem::take(&mut b.queue) {
+                    self.pay(player, p.item, -1);
+                }
+                self.leave_for_good(*building);
+                self.players[player.0 as usize].credits += credits;
+                self.entities.despawn(*building);
+                self.events.push(Event::Sold { player, def, at, credits });
+                Ok(())
+            }
+            CommandKind::Repair { units, target } => {
+                self.owned(player, *target)?;
+                let mut result = Err(Reject::CannotRepair);
+                for u in self.own_units(player, units, |_| true)? {
+                    if self.repairs_at(u, *target) {
+                        let e = self.entities.get_mut(u).unwrap();
+                        e.order = Order::Repair { target: *target };
+                        e.home = None;
+                        result = Ok(());
+                    }
+                }
+                result
+            }
             CommandKind::Stop { units } => {
                 for u in self.own_units(player, units, |_| true)? {
                     let e = self.entities.get_mut(u).unwrap();
@@ -1584,6 +1631,81 @@ impl World {
             .enumerate()
             .map(|(i, &u)| (u, if flies[i] { open[slot_of[i]] } else { slots[slot_of[i]] }))
             .collect()
+    }
+
+    /// What selling `building` pays its owner, or `None` if it can't be sold: only a finished
+    /// building someone built can.
+    pub fn sale_price(&self, building: EntityId) -> Option<i64> {
+        let b = self.entities.get(building).filter(|b| b.is_complete() && b.hp > 0)?;
+        let d = self.rules.def(b.def);
+        let built = d.is_building() && !matches!(d.role(), Some(BuildingRole::Civilian | BuildingRole::Bunker));
+        let owner = b.owner.filter(|_| built)?;
+        Some(self.cost_for(owner, b.def).credits * SELL_PERCENT / 100)
+    }
+
+    /// Everyone in the building about to be sold gets out. Those in a tunnel network stay in it
+    /// while another of its tunnels stands, as when one is destroyed.
+    fn leave_for_good(&mut self, building: EntityId) {
+        let tunnel = self.rules.def(self.entities.get(building).unwrap().def).role() == Some(BuildingRole::Tunnel);
+        match self.tunnels_with(building).into_iter().find(|&t| tunnel && t != building) {
+            Some(other) => {
+                for id in self.entities.ids() {
+                    let e = self.entities.get_mut(id).unwrap();
+                    if e.inside == Some(building) {
+                        e.inside = Some(other);
+                    }
+                }
+            }
+            None => self.evacuate(building),
+        }
+    }
+
+    /// Whether `unit` has something to repair at `target`, a finished building of its owner's:
+    /// a constructor the building itself, while damaged; any damaged unit its own damage, at a
+    /// building that trains its kind.
+    pub fn repairs_at(&self, unit: EntityId, target: EntityId) -> bool {
+        let (Some(u), Some(t)) = (self.entities.get(unit), self.entities.get(target)) else { return false };
+        let Some(owner) = u.owner.filter(|&o| t.owner == Some(o)) else { return false };
+        if !self.rules.def(t.def).is_building() || !t.is_complete() || t.hp <= 0 || u.decoy_until.is_some() {
+            return false;
+        }
+        (self.rules.def(u.def).is_constructor() && t.hp < self.max_hp(t))
+            || (u.hp < self.max_hp(u) && self.offers_of(owner, t.def).contains(&u.def))
+    }
+
+    /// Repairs by order (`Order::Repair`), once a second: each damaged building one of its
+    /// constructors stands at mends at the dozer's rate, however many work on it, and a unit
+    /// standing at a building that trains its kind mends itself.
+    fn update_ordered_repairs(&mut self) {
+        if !self.tick.is_multiple_of(TICKS_PER_SECOND) {
+            return;
+        }
+        let mut mended = Vec::new();
+        for id in self.entities.ids() {
+            let e = self.entities.get(id).unwrap();
+            let Order::Repair { target } = e.order else { continue };
+            if e.hp <= 0 || e.stunned() || !self.repairs_at(id, target) {
+                continue;
+            }
+            let (d, t) = (self.rules.def(e.def), self.entities.get(target).unwrap());
+            if e.pos.distance(t.pos) > d.radius + self.rules.def(t.def).radius + SLACK {
+                continue;
+            }
+            let (whom, percent) = if d.is_constructor() && t.hp < self.max_hp(t) {
+                if mended.contains(&target) {
+                    continue;
+                }
+                mended.push(target);
+                (target, crate::bridge::REPAIR_PERCENT_PER_SECOND)
+            } else if d.armour == crate::defs::Armour::Infantry {
+                (id, INFANTRY_MEND_PERCENT)
+            } else {
+                (id, VEHICLE_MEND_PERCENT)
+            };
+            let max = self.max_hp(self.entities.get(whom).unwrap());
+            let e = self.entities.get_mut(whom).unwrap();
+            e.hp = (e.hp + (max * percent / 100).max(1)).min(max);
+        }
     }
 
     /// The subset of `ids` that are live units owned by `player` and match `filter`.
@@ -2117,6 +2239,15 @@ impl World {
                     (p, order)
                 }
             },
+            Order::Repair { target } => {
+                if self.repairs_at(id, target) {
+                    let at = self.entities.get(target).unwrap().pos;
+                    let (p, _) = self.approach(id, at, self.radius_of(target) + radius, speed);
+                    (p, order)
+                } else {
+                    (pos, Order::Idle)
+                }
+            }
             // The special shot: close to its range, fire once (as `engage` does, with the special
             // weapon and its own recharge), then stop. A target lost (dead, gone into stealth)
             // or a shot already spent drops the order.

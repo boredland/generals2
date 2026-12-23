@@ -934,25 +934,24 @@ pub struct Entry {
     pub path: std::path::PathBuf,
 }
 
-/// Root of the map sources: `$G2_MAPS_DIR` if set (a `CnC_Modding_Support` checkout), else the
-/// maps an installed copy carries beside the running binary (`../share/generals2/maps` in the
-/// AppImage, `maps` next to the Windows exe, `../Resources/maps` in the macOS app), else the
-/// vendored submodule of this workspace.
+/// Root of the map sources: the server's `maps` in a browser; natively `$G2_MAPS_DIR` if set (a
+/// `CnC_Modding_Support` checkout), else the vendored submodule of this workspace.
 pub fn vendored_root() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("G2_MAPS_DIR") {
-        return dir.into();
+    if cfg!(target_arch = "wasm32") {
+        return "maps".into();
     }
-    let installed = std::env::current_exe().ok().and_then(|exe| {
-        let bin = exe.parent()?;
-        ["../share/generals2/maps", "maps", "../Resources/maps"].iter().map(|rel| bin.join(rel)).find(|d| d.is_dir())
-    });
-    installed
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/ea/CnC_Modding_Support"))
+    let vendored = || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/ea/CnC_Modding_Support");
+    std::env::var_os("G2_MAPS_DIR").map_or_else(vendored, Into::into)
 }
 
 /// Every official multiplayer and campaign map under `root` (a `CnC_Modding_Support`
 /// checkout), as `<root>/<Game>/Maps/official/<Name>/<Name>.map`. Sorted by name.
 pub fn catalogue(root: &std::path::Path) -> Vec<Entry> {
+    // A server doesn't list its folders: the index stands in for them.
+    if cfg!(target_arch = "wasm32") {
+        let maps = indexed_maps(root).into_iter();
+        return maps.filter_map(|m| Some(Entry { path: map_path(root, &m.name).ok()?, name: m.name })).collect();
+    }
     let mut out = Vec::new();
     for game in Game::ALL {
         let dir = root.join(game.folder()).join("Maps/official");
@@ -969,9 +968,16 @@ pub fn catalogue(root: &std::path::Path) -> Vec<Entry> {
     out
 }
 
-/// Loads and parses a map file by catalogue name (`zh:Tournament Desert`) from `root`. Names
-/// arrive from replays and the command line, so the folder must be a plain directory name.
+/// Loads and parses a map file by catalogue name (`zh:Tournament Desert`) from `root`.
 pub fn load_file_named(root: &std::path::Path, name: &str) -> Result<MapFile, String> {
+    let path = map_path(root, name)?;
+    let bytes = files::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    load(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Where the map called `name` lies under `root`. Names arrive from replays and the command
+/// line, so the folder must be a plain directory name.
+fn map_path(root: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
     let (prefix, folder) = name.split_once(':').ok_or_else(|| format!("map {name:?}: expected <gen|zh>:<name>"))?;
     let game = Game::ALL
         .into_iter()
@@ -984,9 +990,48 @@ pub fn load_file_named(root: &std::path::Path, name: &str) -> Result<MapFile, St
     if !plain || folder.contains(['/', '\\']) {
         return Err(format!("map {name:?}: not a map name"));
     }
-    let path = root.join(game.folder()).join("Maps/official").join(folder).join(format!("{folder}.map"));
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    load(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(root.join(game.folder()).join("Maps/official").join(folder).join(format!("{folder}.map")))
+}
+
+/// The skirmish maps a browser build finds beside its page, listed when it was packaged
+/// (`g2-tools map-index`), so it doesn't download every map to count its starts.
+pub const INDEX: &str = "index.txt";
+
+/// `INDEX`'s text for `maps`: a line `<starts> <name>` each.
+pub fn index_text(maps: &[SkirmishMap]) -> String {
+    maps.iter().map(|m| format!("{} {}\n", m.starts, m.name)).collect()
+}
+
+fn parse_index(text: &str) -> Vec<SkirmishMap> {
+    let line = |l: &str| {
+        let (starts, name) = l.split_once(' ')?;
+        Some(SkirmishMap { name: name.to_owned(), starts: starts.parse().ok()? })
+    };
+    text.lines().filter_map(line).collect()
+}
+
+fn indexed_maps(root: &std::path::Path) -> Vec<SkirmishMap> {
+    let bytes = files::read(&root.join(INDEX)).unwrap_or_default();
+    parse_index(&String::from_utf8_lossy(&bytes))
+}
+
+/// Reading map files: from the disk, or however the platform's client says.
+pub mod files {
+    use std::io;
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    type Reader = fn(&Path) -> io::Result<Vec<u8>>;
+    static READER: OnceLock<Reader> = OnceLock::new();
+
+    /// Has every map file read by `reader` from here on; the first call counts.
+    pub fn read_with(reader: Reader) {
+        let _ = READER.set(reader);
+    }
+
+    pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+        READER.get().map_or_else(|| std::fs::read(path), |r| r(path))
+    }
 }
 
 /// Loads a map by catalogue name (`zh:Tournament Desert`) from `root`.
@@ -1022,6 +1067,10 @@ pub struct SkirmishMap {
 /// checks it. Unreadable files are skipped.
 pub fn skirmish_maps(root: &std::path::Path) -> Vec<SkirmishMap> {
     let mut out = vec![SkirmishMap { name: "Crater Ridge".to_owned(), starts: 2 }];
+    if cfg!(target_arch = "wasm32") {
+        out.extend(indexed_maps(root));
+        return out;
+    }
     for e in catalogue(root) {
         let Ok(bytes) = std::fs::read(&e.path) else { continue };
         let Ok(map) = load(&bytes) else { continue };
@@ -1036,6 +1085,14 @@ pub fn skirmish_maps(root: &std::path::Path) -> Vec<SkirmishMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_index_keeps_names_and_starts() {
+        let maps = [("gen:Alpine Assault", 2), ("zh:Twilight Flame", 8)];
+        let maps = maps.map(|(name, starts)| SkirmishMap { name: name.to_owned(), starts });
+        assert_eq!(parse_index(&index_text(&maps)), maps);
+        assert!(map_path(std::path::Path::new("maps"), "zh:../x").is_err());
+    }
 
     /// Test data is the vendored EA map sources (git submodules, not part of this repo).
     fn load_official(game: &str, folder: &str, file: &str) -> MapFile {

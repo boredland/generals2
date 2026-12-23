@@ -1,38 +1,147 @@
 //! Optional content from the 2013 closed alpha, used when the player has imported their own
-//! copy (the main menu's 2013 Alpha page, `importer.rs`, or `g2-tools alpha DIR import`): its unit and building models, sound effects, unit
-//! voice responses and menu music. Without the cache everything stays procedural, and the
+//! copy (2013 ALPHA in the main menu, which is `g2-import` in the browser, or `g2-tools alpha DIR
+//! import`): its unit and building models, sound effects, unit voice responses and menu music. Without the cache everything stays procedural, and the
 //! game plays the same either way: this changes looks and sounds only.
 //!
 //! The cache is EA's content decoded on the player's machine. Nothing from it is part of
 //! this project, and the mapping below names asset paths only.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevy::prelude::*;
 use g2_sim::Def;
 
 use crate::audio::{Cue, Sound};
 
-/// Before `DefaultPlugins`: when an import exists, its folder becomes the `alpha://` asset
-/// source and the `Cache` resource. Without one, nothing changes.
+/// Before `DefaultPlugins`: when there is an import, it becomes the `alpha://` asset source
+/// and the `Cache` resource. Without one, nothing changes.
 pub fn register(app: &mut App) {
     let Some(cache) = Cache::find() else { return };
-    let root = cache.0.to_string_lossy().into_owned();
-    app.register_asset_source("alpha", bevy::asset::io::AssetSourceBuilder::platform_default(&root, None))
-        .insert_resource(cache);
+    cache.source(app);
+    app.insert_resource(cache);
 }
 
-/// The imported cache, when there is one with models and sounds in it.
+/// The player's import, when there is one: the folder it is in, or in a browser nothing, as
+/// the page has it open (`web/index.html`, `window.alphaPack`). Names are relative, with slashes.
 #[derive(Resource, Clone)]
-pub struct Cache(pub PathBuf);
+pub struct Cache(#[cfg_attr(target_arch = "wasm32", allow(dead_code))] pub PathBuf);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Cache {
     /// `$G2_ALPHA_CACHE`, else the importer's default folder; `None` when it holds no
     /// import (the client then runs on its own content).
     pub fn find() -> Option<Cache> {
-        let dir = g2_frostbite::import::default_cache()?;
-        dir.join("manifest.txt").is_file().then_some(Cache(dir))
+        let cache = Cache(g2_frostbite::import::default_cache()?);
+        cache.has("manifest.txt").then_some(cache)
+    }
+
+    /// Makes it the app's `alpha://`.
+    pub fn source(&self, app: &mut App) {
+        let root = self.0.to_string_lossy();
+        app.register_asset_source("alpha", bevy::asset::io::AssetSourceBuilder::platform_default(&root, None));
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0.join(name).is_file()
+    }
+
+    /// A list, a layout or a sound, whole.
+    pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(name)).ok()
+    }
+
+    /// Every file under a folder of it, by name, sorted.
+    pub fn names(&self, folder: &str) -> Vec<String> {
+        let files = g2_frostbite::disk::files(&self.0.join(folder)).unwrap_or_default();
+        let name = |p: &PathBuf| Some(p.strip_prefix(&self.0).ok()?.to_string_lossy().replace('\\', "/"));
+        files.iter().filter_map(name).collect()
+    }
+}
+
+/// In a browser: the page opens the pack before it starts the game, with every list, layout
+/// and sound in memory, which are wanted at once; models and pictures are read as the asset
+/// server asks for them.
+#[cfg(target_arch = "wasm32")]
+impl Cache {
+    pub fn find() -> Option<Cache> {
+        let cache = Cache(PathBuf::new());
+        cache.has("manifest.txt").then_some(cache)
+    }
+
+    pub fn source(&self, app: &mut App) {
+        use bevy::asset::io::{AssetSourceBuilder, ErasedAssetReader};
+        app.register_asset_source(
+            "alpha",
+            AssetSourceBuilder::new(|| Box::new(pack::Pack) as Box<dyn ErasedAssetReader>),
+        );
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        pack::ask("has", name).is_some_and(|v| v.is_truthy())
+    }
+
+    pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        pack::bytes(&pack::ask("held", name)?)
+    }
+
+    pub fn names(&self, folder: &str) -> Vec<String> {
+        let list = pack::ask("names", folder).and_then(|v| v.as_string()).unwrap_or_default();
+        list.lines().map(str::to_owned).collect()
+    }
+}
+
+/// The page's side of an import: `window.alphaPack`, an object of functions.
+#[cfg(target_arch = "wasm32")]
+mod pack {
+    use std::path::Path;
+
+    use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
+    use wasm_bindgen::{JsCast, JsValue};
+
+    /// `window.alphaPack[f](name)`.
+    pub fn ask(f: &str, name: &str) -> Option<JsValue> {
+        let alpha = js_sys::Reflect::get(web_sys::window()?.as_ref(), &"alphaPack".into()).ok()?;
+        let f = js_sys::Reflect::get(&alpha, &f.into()).ok()?;
+        f.dyn_ref::<js_sys::Function>()?.call1(&alpha, &name.into()).ok()
+    }
+
+    pub fn bytes(v: &JsValue) -> Option<Vec<u8>> {
+        v.dyn_ref::<js_sys::Uint8Array>().map(js_sys::Uint8Array::to_vec)
+    }
+
+    pub struct Pack;
+
+    impl AssetReader for Pack {
+        async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+            let missing = || AssetReaderError::NotFound(path.to_path_buf());
+            let promise = ask("load", &path.to_string_lossy()).ok_or_else(missing)?;
+            let promise = promise.dyn_into::<js_sys::Promise>().map_err(|_| missing())?;
+            let loaded = wasm_bindgen_futures::JsFuture::from(promise).await.map_err(|_| missing())?;
+            Ok(VecReader::new(bytes(&loaded).ok_or_else(missing)?))
+        }
+
+        async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+            Err::<VecReader, _>(AssetReaderError::NotFound(path.to_path_buf()))
+        }
+
+        async fn read_directory<'a>(&'a self, path: &'a Path) -> Result<Box<PathStream>, AssetReaderError> {
+            Err(AssetReaderError::NotFound(path.to_path_buf()))
+        }
+
+        async fn is_directory<'a>(&'a self, _: &'a Path) -> Result<bool, AssetReaderError> {
+            Ok(false)
+        }
+    }
+}
+
+impl Cache {
+    fn text(&self, name: &str) -> Option<String> {
+        String::from_utf8(self.read(name)?).ok()
+    }
+
+    pub fn wav(&self, name: &str) -> Option<Wav> {
+        read_wav(&self.read(name)?).map_err(|e| warn!("{name}: {e}")).ok()
     }
 
     /// The model for one of our defs: its path in the `alpha` asset source and its bounding
@@ -41,7 +150,7 @@ impl Cache {
         let rel = model_for(def.name)?;
         let asset = format!("_rts/art/{rel}");
         let b = *bounds.get(&asset)?;
-        self.0.join(format!("models/{asset}.glb")).is_file().then(|| (format!("models/{asset}.glb"), b))
+        self.has(&format!("models/{asset}.glb")).then(|| (format!("models/{asset}.glb"), b))
     }
 
     /// The clips of the model drawn for `def`, from the import's `animations/` (see
@@ -50,9 +159,9 @@ impl Cache {
     /// the model has no animated skeleton (or the import predates animations).
     pub fn clips(&self, def: &Def) -> Option<(String, Vec<ClipInfo>)> {
         let model = format!("_rts/art/{}", model_for(def.name)?);
-        let index = std::fs::read_to_string(self.0.join("animations/index.txt")).ok()?;
+        let index = self.text("animations/index.txt")?;
         let skeleton = index.lines().find_map(|l| l.strip_prefix(&model)?.strip_prefix(' '))?;
-        let list = std::fs::read_to_string(self.0.join(format!("animations/{skeleton}.txt"))).ok()?;
+        let list = self.text(&format!("animations/{skeleton}.txt"))?;
         let clips = list
             .lines()
             .filter_map(|l| {
@@ -70,7 +179,7 @@ impl Cache {
 
     /// `models/bounds.txt`: asset path → (min, max).
     pub fn bounds(&self) -> BTreeMap<String, (Vec3, Vec3)> {
-        let text = std::fs::read_to_string(self.0.join("models/bounds.txt")).unwrap_or_default();
+        let text = self.text("models/bounds.txt").unwrap_or_default();
         text.lines()
             .filter_map(|l| {
                 let mut it = l.split(' ');
@@ -82,12 +191,12 @@ impl Cache {
     }
 
     /// Every variation of one sound asset (`<path>.wav` or `<path> N.wav`), in order.
-    fn variations(&self, asset: &str) -> Vec<PathBuf> {
-        let one = self.0.join(format!("{asset}.wav"));
-        if one.is_file() {
+    fn variations(&self, asset: &str) -> Vec<String> {
+        let one = format!("{asset}.wav");
+        if self.has(&one) {
             return vec![one];
         }
-        (0..).map(|i| self.0.join(format!("{asset} {i}.wav"))).take_while(|p| p.is_file()).collect()
+        (0..).map(|i| format!("{asset} {i}.wav")).take_while(|n| self.has(n)).collect()
     }
 }
 
@@ -403,6 +512,11 @@ impl Response {
     }
 }
 
+/// The asset of a voice line, from `voice_for`.
+fn line(folder: &str, unit: &str, r: Response) -> String {
+    format!("sound/vo/eng/waves/unit_responses/{folder}/{unit}_{}", r.suffix())
+}
+
 /// The alpha's sound for each of our cues, by asset path.
 fn effect_for(cue: Cue) -> &'static str {
     match cue {
@@ -437,8 +551,8 @@ pub struct Sounds {
 
 impl Sounds {
     pub fn load(cache: &Cache) -> Sounds {
-        let read = |paths: Vec<PathBuf>| -> Vec<Sound> {
-            paths.iter().filter_map(|p| read_wav(p).ok()).map(Wav::into_sound).collect()
+        let read = |names: Vec<String>| -> Vec<Sound> {
+            names.iter().filter_map(|n| cache.wav(n)).map(Wav::into_sound).collect()
         };
         let mut s = Sounds::default();
         for cue in Cue::ALL {
@@ -450,8 +564,7 @@ impl Sounds {
         for def in g2_rules::rules().defs {
             let Some((folder, unit)) = voice_for(def.name) else { continue };
             for r in Response::ALL {
-                let asset = format!("sound/vo/eng/waves/unit_responses/{folder}/{unit}_{}", r.suffix());
-                let v = read(cache.variations(&asset));
+                let v = read(cache.variations(&line(folder, unit, r)));
                 if !v.is_empty() {
                     s.voices.insert((def.name, r), v);
                 }
@@ -460,7 +573,7 @@ impl Sounds {
         // The track is an intro then a loop: it repeats from the loop's start, or from the top
         // when the file names no loop. Whatever follows the loop (nothing, in the alpha's
         // menu music) is never reached, so it is cut.
-        s.music = cache.variations(MENU_MUSIC).first().and_then(|p| read_wav(p).ok()).map(|mut w| {
+        s.music = cache.variations(MENU_MUSIC).first().and_then(|n| cache.wav(n)).map(|mut w| {
             let (from, to) = w.looped.clone().map_or((0, w.frames()), |l| (l.start, l.end));
             w.samples.truncate(to * usize::from(w.channels));
             w.into_sound().looping(from)
@@ -491,9 +604,8 @@ impl Wav {
 /// A 16-bit PCM WAV, kept at its own rate. Mono and stereo stay as they are; more channels
 /// (two of the alpha's ambience loops are quad) fold to stereo, front and rear summed per
 /// side. A `smpl` chunk's first loop (frames, last one inclusive) is kept.
-pub fn read_wav(path: &Path) -> Result<Wav, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let bad = || format!("{}: not a 16-bit PCM WAV", path.display());
+pub fn read_wav(bytes: &[u8]) -> Result<Wav, &'static str> {
+    let bad = || "not a 16-bit PCM WAV";
     if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
         return Err(bad());
     }
@@ -574,7 +686,7 @@ mod tests {
     fn every_named_clip_is_in_its_models_import() {
         let Some(dir) = std::env::var_os("G2_ALPHA_CACHE") else { return };
         let cache = Cache(PathBuf::from(dir));
-        if !cache.0.join("animations/index.txt").is_file() {
+        if !cache.has("animations/index.txt") {
             return;
         }
         for def in g2_rules::rules().defs.iter().filter(|d| model_for(d.name).is_some()) {
@@ -624,11 +736,44 @@ mod tests {
         // The menu music, stereo at 48 kHz as the alpha has it: its intro segment (175.213 s)
         // once, then its loop segment (150.752 s) repeats.
         let music = s.music.expect("menu music");
-        assert_eq!((music.channels(), music.rate()), (2, 48_000));
+        assert_eq!(music.channels(), 2);
+        assert!([48_000, 24_000].contains(&music.rate()), "a browser's import halves it");
         let from = music.loop_from().expect("music loops");
         let secs = |n: usize| n as f32 / music.rate() as f32;
         assert!((secs(from) - 175.213).abs() < 0.01, "loop starts after the intro, at {} s", secs(from));
         assert!((secs(music.frames() - from) - 150.75).abs() < 0.01, "loop lasts {} s", secs(music.frames() - from));
+    }
+
+    /// `g2_frostbite`'s list of what a browser's import holds is what the tables here name. When
+    /// they change, `G2_WRITE_WANTED=1 cargo test -p g2-client wanted` writes it again.
+    #[test]
+    fn the_wanted_list_is_what_the_game_uses() {
+        let rules = g2_rules::rules();
+        let mut lines = std::collections::BTreeSet::new();
+        let mut want = |kind: &str, name: &str| {
+            lines.insert(format!("{kind} {name}\n"));
+        };
+        for def in rules.defs {
+            if let Some(m) = model_for(def.name) {
+                want("model", &format!("_rts/art/{m}"));
+            }
+            if let Some((folder, unit)) = voice_for(def.name) {
+                Response::ALL.iter().for_each(|&r| want("sound", &line(folder, unit, r)));
+            }
+            Action::ALL.iter().filter_map(|&a| clip_for(def.name, a)).for_each(|c| want("clip", c));
+        }
+        Cue::ALL.iter().for_each(|&c| want("sound", effect_for(c)));
+        want("sound", MENU_MUSIC);
+        crate::alpha_hud::images().iter().for_each(|i| want("image", i));
+        let written: String = lines.into_iter().collect();
+        if std::env::var_os("G2_WRITE_WANTED").is_some() {
+            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../g2-frostbite/src/wanted.txt"), &written).unwrap();
+            return;
+        }
+        let list = include_str!("../../g2-frostbite/src/wanted.txt");
+        assert!(list == written, "out of date: run this test with G2_WRITE_WANTED=1");
+        let read = g2_frostbite::import::Wanted::game();
+        assert_eq!(read.models.len() + read.clips.len() + read.sounds.len() + read.images.len(), list.lines().count());
     }
 
     fn wav(channels: u16, rate: u32, samples: &[i16], looped: Option<(u32, u32)>) -> Vec<u8> {
@@ -662,13 +807,7 @@ mod tests {
     /// stereo by side; a `smpl` loop is kept in frames.
     #[test]
     fn wavs_keep_their_channels_rate_and_loop() {
-        let dir = std::env::temp_dir().join(format!("g2-alpha-wav-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("t.wav");
-        let read = |bytes: Vec<u8>| {
-            std::fs::write(&path, bytes).unwrap();
-            read_wav(&path)
-        };
+        let read = |bytes: Vec<u8>| read_wav(&bytes);
         // Stereo at 48 kHz: frames (L, R) = (16384, 0), (0, -16384), (16384, 16384).
         let w = read(wav(2, 48_000, &[16384, 0, 0, -16384, 16384, 16384], None)).unwrap();
         assert_eq!((w.channels, w.rate, w.frames(), w.looped.clone()), (2, 48_000, 3, None));
@@ -682,6 +821,5 @@ mod tests {
         let w = read(wav(2, 48_000, &[16384, 0, 0, -16384, 16384, 16384], Some((1, 2)))).unwrap();
         assert_eq!(w.looped, Some(1..3));
         assert!(read(b"RIFF....WAVEjunk".to_vec()).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

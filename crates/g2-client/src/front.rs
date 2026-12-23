@@ -61,7 +61,7 @@ pub fn map_preview(name: &str) -> Option<Image> {
         && let Some(entry) = g2_maps::catalogue(&g2_maps::vendored_root()).into_iter().find(|e| e.name == name)
     {
         let tga = entry.path.with_file_name(format!("{folder}.tga"));
-        if let Some(image) = std::fs::read(&tga).ok().and_then(|b| decode_tga(&b)) {
+        if let Some(image) = g2_maps::files::read(&tga).ok().and_then(|b| decode_tga(&b)) {
             return Some(image);
         }
     }

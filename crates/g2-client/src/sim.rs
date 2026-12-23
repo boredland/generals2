@@ -34,6 +34,19 @@ pub struct Sim {
     /// A network match: orders go through the lockstep and the sim steps in time with the
     /// other player's machine. `None` for a match on this machine alone.
     pub online: Option<crate::net::Online>,
+    /// A replay being watched: its orders are already in the world, and ours do nothing.
+    pub playback: Option<Playback>,
+    /// The building whose Sell button was pressed once; a second press sells it.
+    pub selling: Option<g2_sim::EntityId>,
+}
+
+/// The replay behind a match being watched.
+pub struct Playback {
+    /// The tick it was recorded up to.
+    pub length: u32,
+    pub hashes: Vec<(u32, u64)>,
+    /// The match left the recorded one: the replay is another version's.
+    pub strayed: bool,
 }
 
 impl Sim {
@@ -59,7 +72,7 @@ impl Sim {
         Ok(Sim::start(m.setup(rules(), map, seed, player), source, Some((id, difficulty))))
     }
 
-    fn start(
+    pub(crate) fn start(
         setup: MatchSetup,
         source: Option<MapFile>,
         mission: Option<(g2_sim::MissionId, g2_sim::mission::Difficulty)>,
@@ -78,7 +91,14 @@ impl Sim {
             selected: None,
             local: PlayerId(0),
             online: None,
+            playback: None,
+            selling: None,
         }
+    }
+
+    /// Whether the replay being watched has been shown to its end (or has gone astray).
+    pub fn playback_over(&self) -> bool {
+        self.playback.as_ref().is_some_and(|p| p.strayed || self.world.tick() >= p.length)
     }
 
     /// Team colour of `player`.
@@ -171,7 +191,7 @@ impl Sim {
     }
 
     pub fn order(&mut self, kind: CommandKind) {
-        if self.world.is_ai(self.local) {
+        if self.world.is_ai(self.local) || self.playback.is_some() {
             return;
         }
         self.answering = match &kind {
@@ -382,7 +402,11 @@ fn step_sim(
             let over = heard.0.len() - HEARD_MAX;
             heard.0.drain(..over);
         }
-        if sim.world.winner().is_some() {
+        let Sim { playback, world, .. } = &mut *sim;
+        if let Some(p) = playback {
+            p.strayed = crate::saves::strayed(world, &p.hashes);
+        }
+        if sim.world.winner().is_some() || sim.playback_over() {
             sim.speed = 0;
             break;
         }

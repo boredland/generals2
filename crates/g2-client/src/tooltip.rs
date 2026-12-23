@@ -190,6 +190,13 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
             out.push(Line::Info(format!("Removes the foundation and pays back ${back}")));
             return out;
         }
+        Slot::Sell => {
+            let back = crate::hud::refund(sim, sel).unwrap_or(0);
+            out.push(Line::Info(format!("Pays back ${back}, half its price, at once")));
+            out.push(Line::Info("Whatever it is making is refunded in full".into()));
+            out.push(Line::Warn("Click twice to sell".into()));
+            return out;
+        }
     };
     out.push(Line::Info(format!("${cost}  -  {}", seconds(ticks))));
     let focus = sel.0.first().and_then(|&id| world.entity(id));
@@ -242,7 +249,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
             out.push(Line::Info(format!("Improves {}", names.join(", "))));
         }
         // Answered above, before the price line.
-        Slot::Cancel => {}
+        Slot::Cancel | Slot::Sell => {}
     }
     // An upgrade being researched here is paid for already.
     let paid = matches!(slot, Slot::Upgrade(u) if focus.is_some_and(|e| crate::hud::queued_here(e, u)));
@@ -280,6 +287,7 @@ fn show(
     buttons: Query<(&crate::hud::GridButton, &ComputedNode, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>,
     panels: crate::hud::Panels,
     old: Query<Entity, With<Tip>>,
+    scale: Option<Res<crate::hud::HudScale>>,
 ) {
     for e in &old {
         commands.entity(e).despawn();
@@ -303,7 +311,7 @@ fn show(
             }
     });
     let Some((button, node, tf, _)) = hovered else { return };
-    let Some(&slot) = crate::hud::build_menu(&sim, &sel).get(button.0) else { return };
+    let Some(&slot) = crate::hud::build_menu(&sim, &sel).get(button.0).and_then(Option::as_ref) else { return };
     // Boxes in logical pixels: the button's, and the top of the HUD panel under its top edge
     // (our bottom-right panel, or the alpha bar's art around its grid).
     let rect = |n: &ComputedNode, tf: &bevy::ui::UiGlobalTransform| {
@@ -319,9 +327,10 @@ fn show(
         .fold(lo.y, f32::min);
     let mut tip = crate::hud::abs(auto(), px((screen.x - hi.x).max(4.0)), auto(), px(screen.y - top + 6.0));
     tip.flex_direction = FlexDirection::Column;
-    tip.row_gap = px(2);
-    tip.min_width = px(300);
-    tip.max_width = px(360);
+    let k = scale.map_or(1.0, |s| s.over());
+    tip.row_gap = px(2.0 * k);
+    tip.min_width = px(300.0 * k);
+    tip.max_width = px(360.0 * k);
     commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip), GlobalZIndex(20), Tip)).with_children(|p| {
         for line in lines(&sim, &sel, slot) {
             let (s, size, color) = match line {
@@ -329,7 +338,7 @@ fn show(
                 Line::Info(s) => (s, 12.0, TEXT),
                 Line::Warn(s) => (s, 12.0, WARN),
             };
-            p.spawn(crate::hud::text(&s, size, color));
+            p.spawn(crate::hud::text(&s, size * k, color));
         }
     });
 }

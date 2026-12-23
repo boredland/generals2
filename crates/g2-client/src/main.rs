@@ -1,9 +1,7 @@
-//! Generals 2 client.
+//! Open RTS, the client.
 //!
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
 //!             [--perks NAME,..] [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
-//!   g2-client --host PORT [--coop] [match flags as above]   two players over the network: you host
-//!   g2-client --join HOST:PORT [--reveal] [--record FILE]   ...and the other player joins
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
 //!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
@@ -27,22 +25,13 @@
 //! on exit; check it with `g2-tools verify FILE`. Screenshot mode needs a Vulkan adapter but no
 //! window or display server.
 //!
-//! A network match is two humans, the host as player 0 with `--faction`/`--general`, the
-//! joiner as player 1 with `--enemy`/`--enemy-general`, on the host's map and seed: against
-//! each other, or with `--coop` side by side against the Onslaught's waves (a third player of
-//! the first faction neither of them plays, in the order EU, APA, GLA).
-//! Both run the same build. The game runs at one shared speed: no pause and no fast-forward.
-//! The host's router is asked to forward PORT (`portmap.rs`) and the addresses to join at are
-//! printed; `--join` takes a name or an IPv4 or IPv6 address (`[::1]:8088`), 8088 if no port.
-//! The main menu's NETWORK page (`--menu lobby`) sets the same matches up without flags.
+//! The game is played in a browser (`scripts/build-web.sh`, `web/index.html`), where it takes no
+//! flags; built natively it is a development tool: tests, headless renders, trying a match.
+//! Network matches (`lobby.rs`) need the multiplayer server, so they are played in the browser.
 //!
-//! With an imported 2013 alpha (the main menu's 2013 Alpha page or `g2-tools alpha DIR import`, found in `$G2_ALPHA_CACHE` or the
-//! game's data folder: `~/.local/share/generals2/alpha` on Linux), the client draws its models
-//! and plays its sounds, voices and menu music (`alpha.rs`); the match itself is the same either way.
-
-// A release build on Windows is a window, not a console program, so starting it from Explorer
-// opens no console beside the game; its messages (headless runs included) are then not shown.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+//! With an imported 2013 alpha (2013 ALPHA in the main menu; natively `g2-tools alpha DIR
+//! import`, found in `$G2_ALPHA_CACHE` or `~/.local/share/generals2/alpha`), the client draws its
+//! models and plays its sounds, voices and menu music (`alpha.rs`); the match itself is the same either way.
 
 mod alerts;
 mod alpha;
@@ -54,7 +43,6 @@ mod feedback;
 mod front;
 mod fx;
 mod hud;
-mod importer;
 mod input;
 mod lobby;
 mod look;
@@ -62,11 +50,13 @@ mod menu;
 mod mission_hud;
 mod models;
 mod movie;
+mod music;
 mod net;
-mod portmap;
+mod platform;
 mod procanim;
 mod profile;
 mod rig;
+mod saves;
 mod select;
 mod settings;
 mod sim;
@@ -74,8 +64,11 @@ mod surface;
 mod terrain;
 mod thumbs;
 mod tooltip;
+mod touch;
+mod training;
 mod utfwin;
 mod view;
+mod wire;
 
 use bevy::prelude::*;
 use g2_sim::{Faction, GeneralId, PlayerId, PlayerSetup};
@@ -120,12 +113,8 @@ struct Args {
     ticks: u32,
     view: headless::View,
     size: (u32, u32),
-    /// Host a two-player network match on this port: the local player with whoever joins.
-    host: Option<u16>,
-    /// The hosted match is co-op Onslaught: host and joiner on one team against the waves.
+    /// Headless only: the game the `--menu netgame` page shows is co-op Onslaught.
     coop: bool,
-    /// Join the network match hosted at this `host:port`.
-    join: Option<String>,
     /// Play this mission of the campaign instead of a skirmish, at this difficulty.
     mission: Option<g2_sim::MissionId>,
     difficulty: g2_sim::mission::Difficulty,
@@ -162,9 +151,7 @@ fn parse_args() -> Result<Args, String> {
         ticks: 900,
         view: headless::View::Base,
         size: (1280, 720),
-        host: None,
         coop: false,
-        join: None,
         mission: None,
         difficulty: g2_sim::mission::Difficulty::Normal,
         teams: None,
@@ -187,10 +174,7 @@ fn parse_args() -> Result<Args, String> {
                 | "--enemy-general"
                 | "--seed"
                 | "--spectate"
-                | "--host"
-                | "--join"
                 | "--mission"
-                | "--coop"
                 | "--teams"
                 | "--fell-bridge"
         );
@@ -226,14 +210,14 @@ fn parse_args() -> Result<Args, String> {
                     }
                     Some("end") => menu::Screen::End,
                     Some("generals") => menu::Screen::Generals,
-                    Some("alpha") => menu::Screen::Alpha,
                     Some("options") => menu::Screen::Options,
                     Some("missions") => menu::Screen::Missions,
                     Some("lobby") => menu::Screen::Lobby,
                     Some("netgame") => menu::Screen::NetGame,
+                    Some("files") => menu::Screen::Files,
                     other => {
                         return Err(format!(
-                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|lobby|netgame, got {other:?}"
+                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|lobby|netgame|files, got {other:?}"
                         ));
                     }
                 })
@@ -286,8 +270,6 @@ fn parse_args() -> Result<Args, String> {
                 let (w, h) = v.split_once('x').ok_or("--size needs WxH")?;
                 a.size = (w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?);
             }
-            "--host" => a.host = Some(it.next().and_then(|v| v.parse().ok()).ok_or("--host needs a port")?),
-            "--join" => a.join = Some(it.next().ok_or("--join needs host:port")?),
             "--mission" => {
                 let v = it.next().ok_or("--mission needs a number or a key")?;
                 let rules = g2_rules::rules();
@@ -321,26 +303,17 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
-    if (a.host.is_some() || a.join.is_some()) && (a.spectate || a.screenshot.is_some()) {
-        return Err("--host and --join play a match: no --spectate or --screenshot".into());
+    if a.teams.is_some() && a.mission.is_some() {
+        return Err("--teams sets a skirmish: no --mission".into());
     }
-    if a.host.is_some() && a.join.is_some() {
-        return Err("--host or --join, not both".into());
-    }
-    if a.mission.is_some() && (a.host.is_some() || a.join.is_some()) {
-        return Err("--mission is played alone: no --host or --join".into());
-    }
-    if a.teams.is_some() && (a.coop || a.host.is_some() || a.join.is_some() || a.mission.is_some()) {
-        return Err("--teams sets a skirmish: no --coop, --host, --join or --mission".into());
-    }
-    // Headless, `--coop` sets the hosted game the `--menu netgame` page shows.
-    if a.coop && a.host.is_none() && a.screenshot.is_none() {
-        return Err("--coop plays a hosted match: give --host PORT too".into());
+    if a.coop && a.screenshot.is_none() {
+        return Err("--coop goes with --menu netgame and --screenshot".into());
     }
     Ok(a)
 }
 
 fn main() -> AppExit {
+    platform::install();
     // A bad file in `G2_RULES_DIR` is reported here, before any window opens.
     if let Err(e) = g2_rules::try_rules() {
         eprintln!("bad rules file: {e}");
@@ -353,12 +326,7 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    let loaded = match (&args.join, args.host) {
-        (Some(addr), _) => join_sim(addr, args.reveal),
-        (None, Some(port)) => load_sim(&args).and_then(|sim| host_sim(sim, port)),
-        (None, None) => load_sim(&args),
-    };
-    let sim = match loaded {
+    let sim = match load_sim(&args) {
         Ok(sim) => sim,
         Err(e) => {
             eprintln!("{e}");
@@ -388,11 +356,10 @@ fn main() -> AppExit {
                     })
                     .collect();
             }
-            // The lobby pages show a live session: the lobby looking on this network, the game
-            // options a game hosted here (on any free port, unlisted) with its seat open, and
-            // the router's answer to forwarding that port.
+            // The lobby pages show a live session: the lobby looking for games, the game
+            // options a game hosted here with its seat open.
             let net = match ui.screen {
-                menu::Screen::Lobby => lobby::Net::Browsing(lobby::Discovery::lan()),
+                menu::Screen::Lobby => lobby::Net::Browsing(lobby::Discovery::new()),
                 menu::Screen::NetGame => {
                     let offer = lobby::Offer {
                         map: args.map.clone(),
@@ -400,11 +367,8 @@ fn main() -> AppExit {
                         seed: args.seed,
                         own: lobby::Pick::plain(args.factions[0]),
                     };
-                    match lobby::Host::open(0, None, ui.lobby.name.clone(), offer, portmap::Router::lan()) {
-                        Ok(mut h) => {
-                            h.wait_for_router(std::time::Duration::from_secs(4));
-                            lobby::Net::Hosting(Box::new(h))
-                        }
+                    match lobby::Host::open(ui.lobby.name.clone(), offer) {
+                        Ok(h) => lobby::Net::Hosting(Box::new(h)),
                         Err(e) => {
                             eprintln!("{e}");
                             return AppExit::error();
@@ -488,15 +452,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
         g2_sim::AiLevel::Onslaught => g2_sim::AiLevel::Normal,
         level => level,
     };
-    // A hosted match is two humans: the joiner plays the enemy slot, or in co-op the second
-    // defender beside the host, the waves a third player.
-    let enemy = args.host.is_none().then_some(args.ai);
-    let mut players = vec![player(0, spectate.then_some(own))?, player(1, enemy)?];
-    if args.coop {
-        players[0].team = net::COOP_TEAM;
-        players[1].team = net::COOP_TEAM;
-        players.push(net::waves(net::wave_faction(args.factions)));
-    }
+    let mut players = vec![player(0, spectate.then_some(own))?, player(1, Some(args.ai))?];
     if let Some(teams) = &args.teams {
         if map.spawns.len() < teams.len() {
             return Err(format!("{} has {} starts for {} players", args.map, map.spawns.len(), teams.len()));
@@ -519,25 +475,6 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
     Ok(sim)
 }
 
-/// Waits for a player to join, then plays the loaded match as player 0 with them. The router
-/// is asked to forward the port first, and the forward kept until the match ends.
-fn host_sim(mut sim: Sim, port: u16) -> Result<Sim, String> {
-    let (link, forward) = net::host(port, sim.world.replay(&sim.setup), portmap::Router::lan())?;
-    sim.online = Some(net::Online::new(link, PlayerId(0), PlayerId(1)).with_forward(forward));
-    Ok(sim)
-}
-
-/// Joins the match hosted at `addr` as player 1. The match comes from the host; it must be on
-/// a map this build has, unchanged, with generals this build knows (`net::match_sim`).
-fn join_sim(addr: &str, reveal: bool) -> Result<Sim, String> {
-    let (link, setup) = net::join(addr)?;
-    let mut sim = net::match_sim(&setup, PlayerId(1))?;
-    net::accept(&link);
-    sim.fog = !reveal;
-    sim.online = Some(net::Online::new(link, PlayerId(1), PlayerId(0)));
-    Ok(sim)
-}
-
 fn windowed(
     mut sim: Sim,
     record: Option<String>,
@@ -556,12 +493,19 @@ fn windowed(
     }
     let mut app = App::new();
     alpha::register(&mut app);
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin { primary_window: Some(Window { title: "Open RTS".into(), ..default() }), ..default() }),
-    )
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Open RTS".into(),
+            // In a browser the game fills the page's canvas.
+            canvas: Some("#game".into()),
+            fit_canvas_to_parent: true,
+            ..default()
+        }),
+        ..default()
+    }))
     .insert_resource(sim)
     .insert_resource(ui)
+    .insert_resource(saves::Library::at_home())
     .add_plugins((
         SimPlugin,
         menu::MenuPlugin { blocking: false },
@@ -570,12 +514,15 @@ fn windowed(
         camera::CameraPlugin,
         input::InputPlugin,
         (hud::HudPlugin, thumbs::ThumbsPlugin),
-        (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin),
+        (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin, training::TrainingPlugin),
         audio::SoundPlugin,
         movie::MoviePlugin,
         rig::RigPlugin,
+        touch::TouchPlugin,
     ))
-    .add_systems(Startup, spawn_camera);
+    .add_systems(Startup, (spawn_camera, lobby::follow_invitation))
+    .add_systems(Last, saves::autosave_on_exit)
+    .add_systems(Update, settings::apply_window);
     if let Some(path) = record {
         app.insert_resource(sim::RecordTo(path)).add_systems(Last, sim::save_replay_on_exit);
     }
@@ -729,7 +676,7 @@ mod headless {
             (crate::hud::HudPlugin, crate::thumbs::ThumbsPlugin),
             crate::tooltip::TooltipPlugin,
             crate::alerts::AlertsPlugin,
-            crate::mission_hud::MissionHudPlugin,
+            (crate::mission_hud::MissionHudPlugin, crate::training::TrainingPlugin),
             crate::rig::RigPlugin,
         ))
         .insert_resource(hits)
@@ -884,13 +831,6 @@ mod headless {
         if !std::path::Path::new(&path).exists() {
             eprintln!("screenshot was not written to {path}");
             return AppExit::error();
-        }
-        // A game options shot hosted a game and asked the router to forward its port: the
-        // forward goes now, before the process exits (a thread would die with it).
-        if let Some(crate::lobby::Net::Hosting(h)) =
-            apps.main.world_mut().get_resource_mut::<crate::lobby::Net>().as_deref_mut()
-        {
-            h.drop_forward();
         }
         // What the frame costs: every mesh drawn, and the average of 30 more full frames
         // (render, then wait for the GPU), so scenery and model detail can be budgeted.

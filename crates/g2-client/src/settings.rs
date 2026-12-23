@@ -47,6 +47,35 @@ impl Battlefield {
     }
 }
 
+/// How big the HUD is drawn, on top of what the screen's size asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HudSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl HudSize {
+    pub const ALL: [HudSize; 3] = [HudSize::Small, HudSize::Normal, HudSize::Large];
+
+    pub fn factor(self) -> f32 {
+        match self {
+            HudSize::Small => 0.8,
+            HudSize::Normal => 1.0,
+            HudSize::Large => 1.25,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HudSize::Small => "small",
+            HudSize::Normal => "normal",
+            HudSize::Large => "large",
+        }
+    }
+}
+
 /// OpenRA's Control Scheme. Its third, Other RTS, differs from Modern only in how order modes
 /// (attack-move or guard picked from a button, then aimed) are confirmed, and this game has
 /// none: attack-move is Ctrl + click.
@@ -128,6 +157,8 @@ pub const PAN_SPEEDS: [f32; 7] = [10.0, 16.67, 23.33, 30.0, 36.67, 43.33, 50.0];
 /// OpenRA's Zoom Speed slider: exponential from 0.01 to 0.4 in seven ticks; OpenRA's default,
 /// 0.04, is the third.
 pub const ZOOM_SPEEDS: [f32; 7] = [0.01, 0.02, 0.04, 0.07, 0.12, 0.22, 0.4];
+/// The volumes the options page offers, in percent.
+pub const VOLUMES: [u8; 6] = [0, 20, 40, 60, 80, 100];
 
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -142,6 +173,12 @@ pub struct Settings {
     /// Fraction of zoom per wheel notch, compounded (`exp`), so in and out are symmetric.
     pub zoom_speed: f32,
     pub zoom_modifier: Modifier,
+    /// Fill the screen (a borderless window) instead of running in a window.
+    pub fullscreen: bool,
+    pub hud: HudSize,
+    /// How loud the effects and voices, and the music, play, in percent.
+    pub sound: u8,
+    pub music: u8,
     /// Where it is saved; `None` keeps it in memory only (tests, headless runs).
     pub path: Option<PathBuf>,
 }
@@ -158,6 +195,10 @@ impl Default for Settings {
             pan_speed: 30.0,
             zoom_speed: 0.04,
             zoom_modifier: Modifier::None,
+            fullscreen: false,
+            hud: HudSize::default(),
+            sound: 100,
+            music: 60,
             path: None,
         }
     }
@@ -174,7 +215,7 @@ impl Settings {
 
     /// Reads the settings at `path`; a missing file gives the defaults.
     pub fn load(path: Option<PathBuf>) -> Settings {
-        let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let text = path.as_ref().and_then(|p| crate::platform::read_to_string(p).ok()).unwrap_or_default();
         let mut s = Settings { path, ..Settings::default() };
         for line in text.lines() {
             let Some((key, value)) = line.split_once(' ') else { continue };
@@ -186,6 +227,7 @@ impl Settings {
                 _ => None,
             };
             let slider = |range: &[f32; 7]| value.parse::<f32>().ok().filter(|v| (range[0]..=range[6]).contains(v));
+            let volume = value.parse::<u8>().ok().filter(|v| VOLUMES.contains(v));
             match key {
                 "camera" => {
                     if let Some(i) = pick(&Battlefield::ALL.map(Battlefield::name)) {
@@ -212,6 +254,14 @@ impl Settings {
                         s.zoom_modifier = Modifier::ALL[i];
                     }
                 }
+                "fullscreen" => s.fullscreen = on.unwrap_or(s.fullscreen),
+                "hud" => {
+                    if let Some(i) = pick(&HudSize::ALL.map(HudSize::name)) {
+                        s.hud = HudSize::ALL[i];
+                    }
+                }
+                "sound" => s.sound = volume.unwrap_or(s.sound),
+                "music" => s.music = volume.unwrap_or(s.music),
                 _ => {}
             }
         }
@@ -227,7 +277,7 @@ impl Settings {
             Scheme::Modern => "modern",
         };
         let out = format!(
-            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\n",
+            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nsound {}\nmusic {}\n",
             self.camera.name(),
             self.pan.name(),
             on(self.alternate_pan),
@@ -236,11 +286,12 @@ impl Settings {
             self.pan_speed,
             self.zoom_speed,
             self.zoom_modifier.name(),
+            on(self.fullscreen),
+            self.hud.name(),
+            self.sound,
+            self.music,
         );
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(path, out) {
+        if let Err(e) = crate::platform::write(path, out.as_bytes()) {
             eprintln!("settings: can't save {}: {e}", path.display());
         }
     }
@@ -265,6 +316,24 @@ impl Settings {
     }
 }
 
+/// Fullscreen: the window follows the setting, a borderless window over the monitor it is on.
+pub fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    use bevy::window::{MonitorSelection, WindowMode};
+    if !settings.is_changed() {
+        return;
+    }
+    let mode = if settings.fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    };
+    for mut w in &mut windows {
+        if w.mode != mode {
+            w.mode = mode;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,13 +354,17 @@ mod tests {
             pan_speed: PAN_SPEEDS[5],
             zoom_speed: ZOOM_SPEEDS[6],
             zoom_modifier: Modifier::Ctrl,
+            fullscreen: true,
+            hud: HudSize::Large,
+            sound: 40,
+            music: 0,
             path: Some(path.clone()),
         };
         s.save();
         assert_eq!(Settings::load(Some(path.clone())), s);
         std::fs::write(
             &path,
-            "camera huge\npan-speed 900\nzoom-speed fast\nedge-pan maybe\nwhat ever\nscheme classic\n",
+            "camera huge\npan-speed 900\nzoom-speed fast\nedge-pan maybe\nwhat ever\nsound 300\nmusic loud\nscheme classic\n",
         )
         .unwrap();
         let junk = Settings::load(Some(path.clone()));

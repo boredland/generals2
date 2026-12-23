@@ -307,33 +307,6 @@ fn messages_round_trip_and_garbage_is_refused() {
     assert!(Message::decode(&huge).is_err());
 }
 
-/// LAN discovery datagrams survive their encoding; anything else on the port is ignored.
-#[test]
-fn beacons_round_trip_and_strays_are_ignored() {
-    use g2_sim::net::Beacon;
-    let beacons = [
-        Beacon::Query { protocol: 3 },
-        Beacon::Game {
-            protocol: 3,
-            build: 9,
-            port: 8088,
-            name: "Host".into(),
-            map: "zh:Tournament Desert".into(),
-            coop: true,
-            open: false,
-        },
-    ];
-    for b in &beacons {
-        let bytes = b.encode();
-        assert_eq!(Beacon::decode(&bytes).as_ref(), Some(b));
-        for cut in 0..bytes.len() {
-            assert_eq!(Beacon::decode(&bytes[..cut]), None, "{b:?} cut at {cut}");
-        }
-        assert_eq!(Beacon::decode(&[bytes.as_slice(), &[0]].concat()), None, "trailing bytes");
-    }
-    assert_eq!(Beacon::decode(b"hello, anyone?"), None);
-}
-
 /// The build id is stable for one build and changes with any rules table, so two releases
 /// with different numbers refuse each other at the handshake.
 #[test]

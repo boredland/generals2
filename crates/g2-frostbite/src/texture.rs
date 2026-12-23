@@ -83,6 +83,30 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+impl Image {
+    /// Halved, each texel the mean of four, until neither side is over `side`.
+    pub fn within(mut self, side: u32) -> Image {
+        while self.width.max(self.height) > side {
+            let (w, h) = ((self.width / 2).max(1), (self.height / 2).max(1));
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let at = |dx: u32, dy: u32| {
+                        let (x, y) = ((x * 2 + dx).min(self.width - 1), (y * 2 + dy).min(self.height - 1));
+                        ((y * self.width + x) * 4) as usize
+                    };
+                    let from = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+                    rgba.extend(
+                        (0..4).map(|c| (from.iter().map(|&i| u32::from(self.rgba[i + c])).sum::<u32>() / 4) as u8),
+                    );
+                }
+            }
+            self = Image { width: w, height: h, rgba };
+        }
+        self
+    }
+}
+
 /// Decodes a texture res's largest level. Only flat 2D textures: cube and volume maps are
 /// sky and post-process lookups, nothing a unit or building uses.
 pub fn decode(alpha: &Alpha, e: &Entry) -> Result<Image, Error> {
@@ -194,6 +218,15 @@ fn bc4(b: &[u8; 8]) -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_is_halved_until_it_fits() {
+        let rgba = [0u8, 40, 80, 120].iter().flat_map(|&v| [v, v, v, 255]).collect();
+        let small = Image { width: 4, height: 1, rgba }.within(2);
+        assert_eq!((small.width, small.height), (2, 1));
+        assert_eq!(small.rgba, [20, 20, 20, 255, 100, 100, 100, 255]);
+        assert_eq!(small.within(2).width, 2);
+    }
 
     #[test]
     fn bc1_four_colour_block_interpolates_endpoints() {

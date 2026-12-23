@@ -83,7 +83,7 @@ impl Profile {
     /// or name a general or perk `rules` don't have, are dropped, so an old file never breaks
     /// the game.
     pub fn load(path: Option<PathBuf>, rules: &Rules) -> Profile {
-        let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let text = path.as_ref().and_then(|p| crate::platform::read_to_string(p).ok()).unwrap_or_default();
         let mut generals = BTreeMap::new();
         let mut missions = Vec::new();
         for line in text.lines() {
@@ -127,10 +127,7 @@ impl Profile {
                 self.missions.iter().map(|(k, d)| format!("{k}:{}", d.name().to_lowercase())).collect();
             out += &format!("missions {}\n", entries.join(","));
         }
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(path, out) {
+        if let Err(e) = crate::platform::write(path, out.as_bytes()) {
             eprintln!("profile: can't save {}: {e}", path.display());
         }
     }

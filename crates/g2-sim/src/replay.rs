@@ -20,9 +20,9 @@ const MAGIC: &[u8; 4] = b"G2RP";
 /// v17 the `AttackBridge` and `RepairBridge` commands (tags 20, 21), v18 the `Ability`
 /// command's slot and aim (tag 22; tag 19 still decodes, as the first slot used in place), v19
 /// the `Hard` level (AI byte 4; `Normal`, byte 2, before it was what is now `Hard`, and decodes
-/// as that), v20 the `CancelItem` and `CancelConstruction` commands (tags 23, 24). Older
-/// replays still decode.
-pub const VERSION: u16 = 20;
+/// as that), v20 the `CancelItem` and `CancelConstruction` commands (tags 23, 24), v21 the
+/// `Sell` and `Repair` commands (tags 25, 26). Older replays still decode.
+pub const VERSION: u16 = 21;
 /// The first version whose `Normal` is the slower one, not today's `Hard`.
 const HARD_VERSION: u16 = 19;
 /// The first version with the mission field: a u16 after the players, `NO_MISSION` for none.
@@ -411,6 +411,15 @@ impl Writer {
                 self.u8(24);
                 self.id(*site);
             }
+            CommandKind::Sell { building } => {
+                self.u8(25);
+                self.id(*building);
+            }
+            CommandKind::Repair { units, target } => {
+                self.u8(26);
+                self.ids(units);
+                self.id(*target);
+            }
         }
     }
 }
@@ -516,6 +525,8 @@ impl Reader<'_> {
                 CommandKind::CancelItem { producer, item }
             }
             24 => CommandKind::CancelConstruction { site: self.id()? },
+            25 => CommandKind::Sell { building: self.id()? },
+            26 => CommandKind::Repair { units: self.ids()?, target: self.id()? },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

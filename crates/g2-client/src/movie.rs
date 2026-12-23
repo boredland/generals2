@@ -3,11 +3,12 @@
 //! in turn on a full-screen image node at the movie's own rate, with its decoded audio; any
 //! key or click skips it. The menu music waits until it is over.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use bevy::asset::AssetPath;
 use bevy::prelude::*;
+
+use crate::alpha::{Cache, Wav};
 
 /// The movie that opens the game: EA's and the studio's logos, 10.7 s.
 pub const INTRO: &str = "movies/_rts/art/cinematics/mov/cnc_frontend/cnclive_frontend_logos_avi";
@@ -52,26 +53,19 @@ struct Screen;
 struct Soundtrack;
 
 /// Reads the intro's frame list and rate from the import, if it has them.
-pub fn intro(cache: &crate::alpha::Cache) -> Option<(Vec<AssetPath<'static>>, f64, Option<PathBuf>)> {
-    let dir = cache.0.join(format!("{INTRO}.frames"));
-    let fps: f64 = std::fs::read_to_string(dir.join("fps.txt")).ok()?.trim().parse().ok()?;
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.ends_with(".png"))
+pub fn intro(cache: &Cache) -> Option<(Vec<AssetPath<'static>>, f64, Option<Wav>)> {
+    let fps = String::from_utf8(cache.read(&format!("{INTRO}.frames/fps.txt"))?).ok()?;
+    let fps: f64 = fps.trim().parse().ok()?;
+    let names = cache.names(&format!("{INTRO}.frames/"));
+    let frames: Vec<AssetPath<'static>> = (names.into_iter().filter(|n| n.ends_with(".png")))
+        .map(|n| AssetPath::from(n).with_source("alpha").into_owned())
         .collect();
-    names.sort_unstable();
-    let frames: Vec<AssetPath<'static>> = names
-        .iter()
-        .map(|n| AssetPath::from(format!("{INTRO}.frames/{n}")).with_source("alpha").into_owned())
-        .collect();
-    let audio = cache.0.join(format!("{INTRO}.wav"));
-    (!frames.is_empty() && fps > 0.0).then_some((frames, fps, audio.is_file().then_some(audio)))
+    (!frames.is_empty() && fps > 0.0).then(|| (frames, fps, cache.wav(&format!("{INTRO}.wav"))))
 }
 
 fn start(
     mut commands: Commands,
-    cache: Option<Res<crate::alpha::Cache>>,
+    cache: Option<Res<Cache>>,
     ui: Option<Res<crate::menu::Ui>>,
     mut sounds: ResMut<Assets<crate::audio::Sound>>,
     muted: Res<crate::audio::Muted>,
@@ -91,7 +85,7 @@ fn start(
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
     ));
     if !muted.0
-        && let Some(sound) = audio.and_then(|p| crate::alpha::read_wav(&p).ok()).map(crate::alpha::Wav::into_sound)
+        && let Some(sound) = audio.map(Wav::into_sound)
     {
         commands.spawn((AudioPlayer(sounds.add(sound)), PlaybackSettings::DESPAWN, Soundtrack));
     }
@@ -131,9 +125,7 @@ fn play(
             node.image = handle;
         }
         if let Some(prev) = p.shown {
-            for i in prev..now {
-                p.loaded[i] = None;
-            }
+            p.loaded.iter_mut().take(now).skip(prev).for_each(|f| *f = None);
         }
         p.shown = Some(now);
     }
@@ -156,7 +148,7 @@ fn skip(
 
 /// Headless: the intro's frame `i` on the movie screen, held still. False when the import
 /// has no such frame.
-pub fn hold(app: &mut App, cache: &crate::alpha::Cache, i: usize) -> bool {
+pub fn hold(app: &mut App, cache: &Cache, i: usize) -> bool {
     let Some(path) = intro(cache).and_then(|(frames, ..)| frames.get(i).cloned()) else { return false };
     let image = app.world().resource::<AssetServer>().load(path);
     app.world_mut().spawn((
@@ -230,7 +222,7 @@ mod tests {
     fn the_intro_plays_through_then_the_music_starts() {
         use bevy::time::TimeUpdateStrategy;
         let Some(dir) = std::env::var_os("G2_ALPHA_CACHE") else { return };
-        let cache = crate::alpha::Cache(PathBuf::from(dir));
+        let cache = Cache(std::path::PathBuf::from(dir));
         let run = |skip_at: Option<u32>| -> (u32, Vec<usize>, bool, bool, bool) {
             let mut app = App::new();
             app.register_asset_source(
@@ -294,7 +286,7 @@ mod tests {
             panic!("the intro never ended in 600 updates");
         };
         fn music_on(app: &mut App) -> bool {
-            let Some(music) = app.world().get_resource::<crate::audio::Music>().map(|m| m.0.clone()) else {
+            let Some(music) = app.world().get_resource::<crate::audio::Music>().and_then(|m| m.menu.clone()) else {
                 panic!("the import has no menu music")
             };
             app.world_mut().query::<&AudioPlayer<crate::audio::Sound>>().iter(app.world()).any(|p| p.0 == music)

@@ -15,7 +15,10 @@
 //!   over the selection and damaged entities.
 //!
 //! Everything scales with the window's height over 720 lines, so the HUD keeps its share of the
-//! screen (and its text stays legible) at 1080p and above.
+//! screen (and its text stays legible) at 1080p and above, times the player's HUD Size option.
+//! A window as low as a phone on its side gets the compact layout instead (`COMPACT`): the same
+//! zones around a smaller minimap, cells as big as a fingertip, and nothing on the right until
+//! something is selected.
 
 mod art;
 
@@ -125,17 +128,15 @@ pub(crate) enum HudButton {
 /// The speeds the HUD's speed buttons offer, as the +/- keys step them; 0 pauses.
 pub(crate) const SPEEDS: [u32; 5] = [0, 1, 2, 4, 8];
 
-/// Top left: MENU, then (off the network, where the clock is the player's own) pause and the
-/// speeds, the running one lit. `k` scales it as the rest of the HUD; `bold` is its type. MENU
+/// Top left: MENU, then pause and the `speeds` there are, the running one lit. `k` scales it as the rest of the HUD; `bold` is its type. MENU
 /// is a menu button (`menu::Btn`), so the menu's own click handling opens the in-game menu.
-fn hud_buttons(commands: &mut Commands, k: f32, bold: Option<Handle<Font>>, online: bool) {
+fn hud_buttons(commands: &mut Commands, k: f32, bold: Option<Handle<Font>>, speeds: &[u32]) {
     let mut row = abs(px(10.0 * k), auto(), px(6.0 * k), auto());
     row.column_gap = px(4.0 * k);
     commands.spawn((root(), row, HudPanel)).with_children(|r| {
-        let mut buttons = vec![(HudButton::Menu, "MENU  (Esc)".to_owned())];
-        if !online {
-            buttons.extend(SPEEDS.map(|s| (HudButton::Speed(s), if s == 0 { "II".into() } else { format!("x{s}") })));
-        }
+        let mut buttons = vec![(HudButton::Menu, if crate::platform::WEB { "MENU" } else { "MENU  (Esc)" }.to_owned())];
+        let name = |s| if s == 0 { "II".to_owned() } else { format!("x{s}") };
+        buttons.extend(speeds.iter().map(|&s| (HudButton::Speed(s), name(s))));
         for (b, label) in buttons {
             let mut font = TextFont { font_size: FontSize::Px(12.0 * k), ..default() };
             if let Some(f) = &bold {
@@ -219,10 +220,12 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (load_alpha_layout, art::make))
+            .init_resource::<HudScale>()
             .add_systems(
                 Update,
                 spawn.run_if(crate::menu::scene_start.or_eager(resized_in_match)).after(crate::menu::MenuSet),
             )
+            .add_systems(Update, (measure.before(crate::menu::MenuSet), compact_plate.after(spawn)))
             .add_systems(
                 Update,
                 (update_fields, tags, minimap, overlays, popups, grid_icons, selection_portrait, alpha_power_icons)
@@ -232,9 +235,36 @@ impl Plugin for HudPlugin {
     }
 }
 
-/// The window changed size while a match HUD exists: rebuild it for the new size.
-fn resized_in_match(mut resized: MessageReader<bevy::window::WindowResized>, hud: Query<(), With<HudRoot>>) -> bool {
-    resized.read().count() > 0 && !hud.is_empty()
+/// The window's size or the player's HUD Size changed while a match HUD exists: rebuild it (the
+/// alpha's is placed for the window, whatever the scale).
+fn resized_in_match(
+    mut resized: MessageReader<bevy::window::WindowResized>,
+    hud: Query<(), With<HudRoot>>,
+    scale: Res<HudScale>,
+    mut last: Local<Option<HudScale>>,
+) -> bool {
+    let changed = last.replace(*scale).is_some_and(|l| l != *scale);
+    (resized.read().count() > 0 || changed) && !hud.is_empty()
+}
+
+/// Keeps `HudScale` at what the window and the HUD Size option ask for.
+fn measure(
+    window: Query<&Window>,
+    headless: Option<Res<HeadlessScreen>>,
+    settings: Option<Res<crate::settings::Settings>>,
+    mut scale: ResMut<HudScale>,
+) {
+    let screen = screen(&window, headless.as_deref());
+    scale.set_if_neq(HudScale::new(screen, settings.map_or_else(Default::default, |s| s.hud)));
+}
+
+/// What the HUD is laid out on: the window, else the frame rendered without one.
+fn screen(window: &Query<&Window>, headless: Option<&HeadlessScreen>) -> Vec2 {
+    match (window.iter().next(), headless) {
+        (Some(w), _) => w.size(),
+        (None, Some(h)) => h.0,
+        (None, None) => Vec2::new(1280.0, 720.0),
+    }
 }
 
 /// Every node the HUD spawns at the root, so a resize can rebuild the HUD (the alpha's is
@@ -301,14 +331,16 @@ fn popups(
     mut commands: Commands,
     sim: Res<Sim>,
     time: Res<Time>,
+    scale: Res<HudScale>,
     mut deliveries: ResMut<crate::sim::Deliveries>,
     cam: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
     mut live: Query<(Entity, &mut Popup, &mut Node, &mut TextColor)>,
 ) {
+    let k = scale.over();
     for (depot, credits) in deliveries.0.drain(..) {
         commands.spawn((
             abs(px(-100.0), auto(), px(-100.0), auto()),
-            text(&format!("+{credits}"), 13.0, MONEY),
+            text(&format!("+{credits}"), 13.0 * k, MONEY),
             TextShadow { offset: Vec2::splat(1.0), ..default() },
             Popup { depot, age: 0.0 },
         ));
@@ -323,10 +355,16 @@ fn popups(
             continue;
         };
         let t = p.age / POPUP_SECS;
-        node.left = px(screen.x - 14.0);
-        node.top = px(screen.y - 60.0 - t * 24.0);
+        node.left = px(screen.x - 14.0 * k);
+        node.top = px(screen.y - (60.0 + t * 24.0) * k);
         color.0 = MONEY.with_alpha(1.0 - t * t);
     }
+}
+
+/// The scale moved on since what `M` marks was drawn, for modules that draw their own panels once
+/// a match and then have to again.
+pub(crate) fn rescaled<M: Component>(scale: Option<Res<HudScale>>, drawn: Query<(), With<M>>) -> bool {
+    scale.is_some_and(|s| s.is_changed() && !s.is_added()) && !drawn.is_empty()
 }
 
 pub(crate) fn text(s: &str, size: f32, color: Color) -> impl Bundle {
@@ -358,20 +396,79 @@ fn faction_initial(f: Faction) -> &'static str {
 #[derive(Resource)]
 pub struct HeadlessScreen(pub Vec2);
 
-/// Sizes and type for one HUD build: everything is laid out for 1280×720 and scaled by `k`, so
-/// the HUD keeps its share of the screen at any size.
+/// Windows lower than this (logical pixels) get the compact layout: a phone on its side has
+/// 320 to 440, the smallest laptop window worth playing in more than 500.
+pub(crate) const COMPACT: f32 = 500.0;
+
+/// How the HUD is scaled now: for what other modules draw over the battlefield too.
+#[derive(Resource, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct HudScale {
+    pub k: f32,
+    pub compact: bool,
+}
+
+impl Default for HudScale {
+    fn default() -> Self {
+        HudScale { k: 1.0, compact: false }
+    }
+}
+
+impl HudScale {
+    pub fn new(screen: Vec2, size: crate::settings::HudSize) -> HudScale {
+        let compact = screen.y < COMPACT;
+        let k = if compact {
+            // Laid out for 390 lines; the minimap, one power tile and the build grid side by
+            // side must fit whatever is asked for.
+            (screen.y / 390.0 * size.factor()).clamp(0.8, 1.4).min(screen.x / 520.0)
+        } else {
+            // The bottom plates span about 1130 of 1280 columns, so a narrower window scales by
+            // its width; below 0.85 the 11 px labels would drop under 10 px.
+            let fit = (screen.y / 720.0).min(screen.x / 1280.0);
+            (fit * size.factor()).clamp(0.85, 4.0).min(screen.x / 1140.0)
+        };
+        HudScale { k, compact }
+    }
+
+    /// For text and marks over the battlefield: as the HUD, but never smaller than laid out.
+    pub fn over(&self) -> f32 {
+        self.k.max(1.0)
+    }
+}
+
+/// The sizes that differ between the full and the compact layout.
+struct Sizes {
+    minimap: f32,
+    /// A build-tray button.
+    cell: (f32, f32),
+    /// A support-power tile's face.
+    power: f32,
+}
+
+const FULL: Sizes = Sizes { minimap: MINIMAP, cell: (96.0, 48.0), power: 56.0 };
+/// A finger needs about 44 px each way.
+const SMALL: Sizes = Sizes { minimap: 108.0, cell: (88.0, 44.0), power: 46.0 };
+
+impl Sizes {
+    /// The bottom-left plate's width: the minimap, its bezel (5 a side) and the plate's padding.
+    fn left_plate(&self) -> f32 {
+        self.minimap + 10.0 + 24.0
+    }
+}
+
+/// Sizes and type for one HUD build: everything is laid out for 1280x720 (compact: 844x390)
+/// and scaled by `k`, so the HUD keeps its share of the screen at any size.
 struct Pen {
     k: f32,
+    sizes: &'static Sizes,
     regular: Option<Handle<Font>>,
     bold: Option<Handle<Font>>,
 }
 
 impl Pen {
-    fn new(screen: Vec2, fonts: Option<&crate::menu::MenuFonts>) -> Self {
+    fn new(scale: HudScale, fonts: Option<&crate::menu::MenuFonts>) -> Self {
         Pen {
-            // The bottom plates span about 1130 of 1280 columns, so a narrower window scales
-            // by its width; below 0.85 the 11 px labels would drop under 10 px.
-            k: (screen.y / 720.0).min(screen.x / 1280.0).clamp(0.85, 3.0),
+            k: scale.k,
+            sizes: if scale.compact { &SMALL } else { &FULL },
             regular: fonts.map(|f| f.regular.clone()),
             bold: fonts.map(|f| f.bold.clone()),
         }
@@ -396,8 +493,35 @@ fn shadow() -> TextShadow {
     TextShadow { offset: Vec2::splat(1.0), ..default() }
 }
 
-/// The bottom-left plate's width: the minimap, its bezel (5 a side) and the plate's padding.
-const LEFT_PLATE: f32 = MINIMAP + 10.0 + 24.0;
+/// The compact layout's bottom-right plate, there only while something is selected.
+#[derive(Component)]
+struct CompactPlate;
+
+/// Shows the compact layout's selection plate with a selection, and of its build tray only the
+/// rows with something in them.
+fn compact_plate(
+    sim: Res<Sim>,
+    sel: Res<Selection>,
+    scale: Res<HudScale>,
+    mut plates: Query<&mut Visibility, With<CompactPlate>>,
+    mut cells: Query<(&GridButton, &mut Node), Without<GridIcon>>,
+) {
+    if !scale.compact {
+        return;
+    }
+    for mut v in &mut plates {
+        v.set_if_neq(if sel.0.is_empty() { Visibility::Hidden } else { Visibility::Inherited });
+    }
+    let menu = build_menu(&sim, &sel);
+    for (b, mut node) in &mut cells {
+        let row = b.0 / 3 * 3;
+        let used = (row..row + 3).any(|i| menu.get(i).is_some_and(Option::is_some));
+        let display = if used { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn spawn(
@@ -409,48 +533,57 @@ fn spawn(
     fonts: Option<Res<crate::menu::MenuFonts>>,
     window: Query<&Window>,
     headless: Option<Res<HeadlessScreen>>,
+    scale: Res<HudScale>,
     old: Query<Entity, With<HudRoot>>,
 ) {
     for e in &old {
         commands.entity(e).despawn();
     }
     let world = &sim.world;
-    let screen = match (window.iter().next(), headless) {
-        (Some(w), _) => w.size(),
-        (None, Some(h)) => h.0,
-        (None, None) => Vec2::new(1280.0, 720.0),
-    };
+    let screen = screen(&window, headless.as_deref());
+    let (scale, compact) = (*scale, scale.compact);
     let faction = world.player(sim.local).faction;
-    if let (Some(layout), Some(server)) = (layout, server)
+    // The clock is shared online; and a phone has no room for the last speed beside the match bar.
+    let speeds = if sim.online.is_some() { &[] } else { &SPEEDS[..if compact { 4 } else { 5 }] };
+    // The alpha's bar was drawn for a desktop: its buttons are too small for a finger.
+    if !compact
+        && let (Some(layout), Some(server)) = (layout, server)
         && crate::alpha_hud::spawn(&mut commands, &layout, &server, faction, screen)
     {
-        spawn_alpha_extras(&mut commands);
-        hud_buttons(&mut commands, 1.0, fonts.as_ref().map(|f| f.bold.clone()), sim.online.is_some());
+        spawn_alpha_extras(&mut commands, scale.over());
+        hud_buttons(&mut commands, scale.over(), fonts.as_ref().map(|f| f.bold.clone()), speeds);
         return;
     }
     let Some(art) = art else { return };
     let kit = art.kit(faction);
     let trim = art::trim(faction);
-    let pen = Pen::new(screen, fonts.as_deref());
+    let pen = Pen::new(scale, fonts.as_deref());
     let k = pen.k;
     let plate = || art::sliced(kit.plate.clone(), art::PLATE_EDGE, k);
     let well = || art::sliced(kit.well.clone(), art::WELL_EDGE, k);
     // Inside a bottom plate: clear of its bevel and trim, and of the cut corners on top.
-    let plate_pad = UiRect::new(pen.px(12.0), pen.px(12.0), pen.px(13.0), pen.px(9.0));
+    let plate_pad = if compact {
+        UiRect::new(pen.px(8.0), pen.px(8.0), pen.px(9.0), pen.px(6.0))
+    } else {
+        UiRect::new(pen.px(12.0), pen.px(12.0), pen.px(13.0), pen.px(9.0))
+    };
 
     // Top left: the in-match menu and the game speed; top right: neutral project label (no EA
     // trademarks).
-    hud_buttons(&mut commands, k, fonts.as_ref().map(|f| f.bold.clone()), sim.online.is_some());
-    commands.spawn((
-        root(),
-        abs(auto(), pen.px(14.0), pen.px(8.0), auto()),
-        pen.text("OPEN RTS", 12.0, DIM, true),
-        shadow(),
-    ));
+    hud_buttons(&mut commands, if compact { 1.2 * k } else { k }, fonts.as_ref().map(|f| f.bold.clone()), speeds);
+    if !compact {
+        commands.spawn((
+            root(),
+            abs(auto(), pen.px(14.0), pen.px(8.0), auto()),
+            pen.text("OPEN RTS", 12.0, DIM, true),
+            shadow(),
+        ));
+    }
 
     // Top centre: one compact match bar hanging from the top edge, its top rim above the
     // screen: own tag, clock, then every opponent's tag in its team colour (dimmed once
-    // defeated); a general shows after its faction.
+    // defeated); a general shows after its faction, where there is room.
+    let bar = if compact { 230.0 } else { 440.0 };
     commands
         .spawn((
             root(),
@@ -458,8 +591,8 @@ fn spawn(
                 position_type: PositionType::Absolute,
                 top: pen.px(-7.0),
                 left: percent(50),
-                margin: UiRect::left(pen.px(-220.0)),
-                width: pen.px(440.0),
+                margin: UiRect::left(pen.px(-bar / 2.0)),
+                width: pen.px(bar),
                 height: pen.px(38.0),
                 padding: UiRect::new(pen.px(14.0), pen.px(14.0), pen.px(8.0), pen.px(6.0)),
                 justify_content: JustifyContent::Center,
@@ -472,8 +605,10 @@ fn spawn(
         ))
         .with_children(|t| {
             let label = |p: &g2_sim::Player| match p.general {
-                Some(g) => format!("{} {}", faction_initial(p.faction), world.rules.general(g).name.to_uppercase()),
-                None => faction_initial(p.faction).to_owned(),
+                Some(g) if !compact => {
+                    format!("{} {}", faction_initial(p.faction), world.rules.general(g).name.to_uppercase())
+                }
+                _ => faction_initial(p.faction).to_owned(),
             };
             for (i, p) in world.players().iter().enumerate() {
                 let id = g2_sim::PlayerId(i as u8);
@@ -499,7 +634,7 @@ fn spawn(
     // its bezel.
     let mut corner = abs(px(0), auto(), auto(), px(0));
     corner.flex_direction = FlexDirection::Column;
-    corner.width = pen.px(LEFT_PLATE);
+    corner.width = pen.px(pen.sizes.left_plate());
     corner.padding = plate_pad;
     commands.spawn((root(), corner, plate(), HudPanel)).with_children(|p| {
         p.spawn((
@@ -521,9 +656,10 @@ fn spawn(
         .with_children(|h| {
             h.spawn(Node { align_items: AlignItems::Center, column_gap: pen.px(6.0), ..default() }).with_children(
                 |pw| {
-                    pw.spawn((pen.text("PWR 0/0", 12.0, XP, true), Field::Power));
-                    // GLA runs without power: no meter to fill.
-                    if faction.uses_power() {
+                    let size = if compact { 10.0 } else { 12.0 };
+                    pw.spawn((pen.text("PWR 0/0", size, XP, true), Field::Power));
+                    // GLA runs without power: no meter to fill. The compact strip has no room.
+                    if faction.uses_power() && !compact {
                         pw.spawn((
                             Node { width: pen.px(44.0), height: pen.px(6.0), ..default() },
                             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
@@ -536,12 +672,17 @@ fn spawn(
                     }
                 },
             );
-            h.spawn((pen.text("$0", 14.0, MONEY, true), Field::Money));
+            h.spawn((pen.text("$0", if compact { 12.0 } else { 14.0 }, MONEY, true), Field::Money));
         });
         p.spawn((Node { padding: UiRect::all(pen.px(5.0)), ..default() }, well())).with_children(|w| {
             w.spawn((
                 // The fog layer overshoots the map by part of a cell; the bezel's edge cuts it.
-                Node { width: pen.px(MINIMAP), height: pen.px(MINIMAP), overflow: Overflow::clip(), ..default() },
+                Node {
+                    width: pen.px(pen.sizes.minimap),
+                    height: pen.px(pen.sizes.minimap),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
                 BackgroundColor(Color::srgb(0.10, 0.11, 0.08)),
                 MinimapView,
             ));
@@ -552,8 +693,8 @@ fn spawn(
     // tiles, with the line that says what an armed power waits for above them.
     let powers: Vec<(usize, g2_sim::defs::Power)> =
         sim.powers().into_iter().enumerate().filter_map(|(slot, p)| Some((slot, p?))).collect();
-    let tray_left = LEFT_PLATE + 4.0;
-    let mut hint = abs(pen.px(tray_left + 8.0), auto(), auto(), pen.px(118.0));
+    let tray_left = pen.sizes.left_plate() + 4.0;
+    let mut hint = abs(pen.px(tray_left + 8.0), auto(), auto(), pen.px(if compact { 74.0 } else { 118.0 }));
     hint.width = pen.px(420.0);
     commands.spawn((root(), hint)).with_children(|h| {
         h.spawn((pen.text("", 13.0, XP, true), shadow(), Field::Aim));
@@ -574,19 +715,31 @@ fn spawn(
     let mut right = abs(auto(), px(0), auto(), px(0));
     right.column_gap = pen.px(10.0);
     right.padding = plate_pad;
-    commands.spawn((root(), right, plate(), HudPanel)).with_children(|p| {
-        p.spawn(Node { width: pen.px(236.0), column_gap: pen.px(8.0), ..default() }).with_children(|c| {
-            c.spawn((
+    let mut card = Node { width: pen.px(236.0), column_gap: pen.px(8.0), ..default() };
+    if compact {
+        // The card over the tray, without its portrait: the battlefield is what there is to see.
+        right.flex_direction = FlexDirection::Column;
+        right.row_gap = pen.px(3.0);
+        card.width = pen.px(3.0 * pen.sizes.cell.0 + 12.0);
+    }
+    let mut right = commands.spawn((root(), right, plate(), HudPanel));
+    if compact {
+        right.insert((CompactPlate, Visibility::Hidden));
+    }
+    right.with_children(|p| {
+        p.spawn(card).with_children(|c| {
+            let mut bezel = c.spawn((
                 Node {
                     width: pen.px(78.0),
                     height: pen.px(78.0),
                     padding: UiRect::all(pen.px(5.0)),
                     flex_shrink: 0.0,
+                    display: if compact { Display::None } else { Display::Flex },
                     ..default()
                 },
                 well(),
-            ))
-            .with_children(|w| {
+            ));
+            bezel.with_children(|w| {
                 w.spawn((
                     Node {
                         width: percent(100),
@@ -653,7 +806,7 @@ fn spawn(
         p.spawn((
             Node {
                 display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::px(3, 96.0 * k),
+                grid_template_columns: RepeatedGridTrack::px(3, pen.sizes.cell.0 * k),
                 row_gap: pen.px(3.0),
                 column_gap: pen.px(3.0),
                 padding: UiRect::all(pen.px(3.0)),
@@ -675,7 +828,7 @@ fn spawn(
 fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &art::HudArt, kit: &art::Kit, trim: Color, i: usize) {
     g.spawn((
         Node {
-            height: pen.px(48.0),
+            height: pen.px(pen.sizes.cell.1),
             padding: UiRect::new(pen.px(5.0), pen.px(4.0), pen.px(3.0), pen.px(5.0)),
             align_items: AlignItems::Center,
             overflow: Overflow::clip(),
@@ -689,7 +842,8 @@ fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &art::HudArt, kit: 
         // The picture sits to the right, under the name and price where a long name runs
         // over it; a square as tall as the face inside its bevel.
         let mut picture = abs(auto(), pen.px(3.0), pen.px(3.0), auto());
-        (picture.width, picture.height) = (pen.px(GLYPH), pen.px(GLYPH));
+        (picture.width, picture.height) =
+            (pen.px(pen.sizes.cell.1 - 48.0 + GLYPH), pen.px(pen.sizes.cell.1 - 48.0 + GLYPH));
         b.spawn((picture, ImageNode::new(art.icon(Icon::Vehicle)), Visibility::Hidden, GridGlyph(i)));
         b.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_shrink: 1.0, ..default() })
             .with_children(|t| {
@@ -717,8 +871,10 @@ fn power_tile(
     slot: usize,
     power: &g2_sim::defs::Power,
 ) {
+    let face = pen.sizes.power;
+    let named = face >= FULL.power;
     t.spawn(Node {
-        width: pen.px(72.0),
+        width: pen.px(if named { 72.0 } else { face }),
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
         row_gap: pen.px(3.0),
@@ -727,8 +883,8 @@ fn power_tile(
     .with_children(|c| {
         c.spawn((
             Node {
-                width: pen.px(56.0),
-                height: pen.px(56.0),
+                width: pen.px(face),
+                height: pen.px(face),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 ..default()
@@ -740,7 +896,7 @@ fn power_tile(
         ))
         .with_children(|f| {
             f.spawn((
-                Node { width: pen.px(38.0), height: pen.px(38.0), ..default() },
+                Node { width: pen.px(face - 18.0), height: pen.px(face - 18.0), ..default() },
                 ImageNode::new(art.icon(Icon::of_power(&power.kind))),
             ));
             f.spawn((
@@ -757,10 +913,12 @@ fn power_tile(
             foot.justify_content = JustifyContent::Center;
             f.spawn(foot).with_child((pen.text("", 11.0, TEXT, true), shadow(), PowerTimer(slot as u8)));
         });
-        c.spawn((
-            pen.text(&power.name.to_uppercase(), 10.0, INFO, true),
-            TextLayout::default().with_justify(Justify::Center),
-        ));
+        if named {
+            c.spawn((
+                pen.text(&power.name.to_uppercase(), 10.0, INFO, true),
+                TextLayout::default().with_justify(Justify::Center),
+            ));
+        }
     });
 }
 
@@ -823,38 +981,38 @@ fn alpha_power_icons(
 /// the menu key top-left, the general's power and Onslaught waves above the minimap, the
 /// status line top-centre, and the selection's name, state and training queue in the
 /// bottom-right panel's unit area.
-fn spawn_alpha_extras(commands: &mut Commands) {
+fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
     let shadow = || TextShadow { offset: Vec2::splat(1.0), ..default() };
-    let mut corner = abs(px(8), auto(), auto(), percent(36));
+    let mut corner = abs(px(8.0 * k), auto(), auto(), percent(36));
     corner.flex_direction = FlexDirection::Column;
     commands.spawn((root(), corner)).with_children(|p| {
-        p.spawn((text("", 13.0, TEXT), shadow(), Field::GeneralPower));
-        p.spawn((text("", 13.0, XP), shadow(), Field::Waves));
+        p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::GeneralPower));
+        p.spawn((text("", 13.0 * k, XP), shadow(), Field::Waves));
     });
-    let mut status = abs(percent(50), auto(), px(58), auto());
-    status.margin = UiRect::left(px(-200));
-    status.width = px(400);
+    let mut status = abs(percent(50), auto(), px(58.0 * k), auto());
+    status.margin = UiRect::left(px(-200.0 * k));
+    status.width = px(400.0 * k);
     status.justify_content = JustifyContent::Center;
     commands.spawn((root(), status)).with_children(|s| {
-        s.spawn((text("", 14.0, XP), shadow(), Field::Status));
+        s.spawn((text("", 14.0 * k, XP), shadow(), Field::Status));
     });
     // The selection's text sits over the bottom-right panel's unit area (the alpha drew its
     // own unit card there, which this game doesn't have).
     let mut sel = abs(auto(), percent(23), auto(), percent(2));
     sel.flex_direction = FlexDirection::Column;
     sel.width = percent(13);
-    sel.row_gap = px(2);
+    sel.row_gap = px(2.0 * k);
     commands.spawn((root(), sel)).with_children(|p| {
-        p.spawn((text("", 13.0, TEXT), shadow(), Field::SelName));
-        p.spawn((text("", 11.0, DIM), shadow(), Field::SelInfo));
+        p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::SelName));
+        p.spawn((text("", 11.0 * k, DIM), shadow(), Field::SelInfo));
         p.spawn((
-            Node { align_items: AlignItems::Center, column_gap: px(6), display: Display::None, ..default() },
+            Node { align_items: AlignItems::Center, column_gap: px(6.0 * k), display: Display::None, ..default() },
             QueueRow,
         ))
         .with_children(|q| {
-            q.spawn((text("", 11.0, TEXT), Field::Queue));
+            q.spawn((text("", 11.0 * k, TEXT), Field::Queue));
             q.spawn((
-                Node { width: px(60), height: px(6), ..default() },
+                Node { width: px(60.0 * k), height: px(6.0 * k), ..default() },
                 BackgroundColor(Color::srgb(0.05, 0.05, 0.05)),
             ))
             .with_children(|bar| {
@@ -908,7 +1066,7 @@ fn grid_icons(
     let Some(server) = server else { return };
     let menu = build_menu(&sim, &sel);
     for (e, cell, mut vis, img) in &mut cells {
-        let want = menu.get(cell.0).and_then(|slot| slot.icon(sim.world.rules));
+        let want = menu.get(cell.0).and_then(Option::as_ref).and_then(|slot| slot.icon(sim.world.rules));
         match want {
             Some(icon) => {
                 let handle = crate::alpha_hud::image(&server, icon);
@@ -967,7 +1125,7 @@ fn meters(sim: Res<Sim>, sel: Res<Selection>, mut bars: Query<(&Meter, &mut Node
                 f
             }),
             Meter::Queue => training.map_or(0.0, |(_, f)| f),
-            Meter::Grid(i) => match (training, menu.get(i)) {
+            Meter::Grid(i) => match (training, menu.get(i).and_then(Option::as_ref)) {
                 (Some((item, f)), Some(&slot)) if slot.is(item) => f,
                 _ => 0.0,
             },
@@ -1016,10 +1174,12 @@ fn grid_faces(
     let queue = sel.0.first().and_then(|&id| world.entity(id)).map_or(&[][..], |e| &e.queue[..]);
     // An upgrade being researched here is paid for: its button stays lit, whatever the credits.
     let researching = |slot: Slot| matches!(slot, Slot::Upgrade(_)) && queue.iter().any(|p| slot.is(p.item));
-    let usable = |i: usize| menu.get(i).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits);
+    let usable = |i: usize| {
+        menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits)
+    };
     let mut states = [Face::Off; 9];
     for (button, cursor, mut img) in &mut faces {
-        let slot = menu.get(button.0).copied();
+        let slot = menu.get(button.0).copied().flatten();
         // A headless shot's `--hover-slot` lights its button as the cursor would.
         let over = cursor.cursor_over() || forced.as_ref().is_some_and(|f| f.0 == button.0);
         let face = match slot {
@@ -1038,7 +1198,7 @@ fn grid_faces(
         }
     }
     for (glyph, mut img, mut vis) in &mut glyphs {
-        let Some(&slot) = menu.get(glyph.0) else {
+        let Some(&slot) = menu.get(glyph.0).and_then(Option::as_ref) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -1056,7 +1216,7 @@ fn grid_faces(
             art.icon(match slot {
                 Slot::Def(d) => Icon::of_def(world.rules.def(d)),
                 Slot::Upgrade(_) => Icon::Upgrade,
-                Slot::Cancel => Icon::Building,
+                Slot::Cancel | Slot::Sell => Icon::Building,
             })
         });
         if img.image != want {
@@ -1068,7 +1228,10 @@ fn grid_faces(
         vis.set_if_neq(Visibility::Inherited);
     }
     for (count, mut t) in &mut counts {
-        let n = menu.get(count.0).map_or(0, |&slot| queue.iter().filter(|p| slot.is(p.item)).count());
+        let n = menu
+            .get(count.0)
+            .and_then(Option::as_ref)
+            .map_or(0, |&slot| queue.iter().filter(|p| slot.is(p.item)).count());
         let want = if n > 0 { format!("{n}") } else { String::new() };
         if t.0 != want {
             t.0 = want;
@@ -1223,6 +1386,8 @@ pub(crate) enum Slot {
     Def(g2_sim::DefId),
     Upgrade(g2_sim::defs::UpgradeId),
     Cancel,
+    /// Selling the building, always the grid's last cell; asks for a second click.
+    Sell,
 }
 
 impl Slot {
@@ -1231,6 +1396,7 @@ impl Slot {
             Slot::Def(d) => rules.def(d).name,
             Slot::Upgrade(u) => rules.upgrade(u).name,
             Slot::Cancel => "Cancel construction",
+            Slot::Sell => "Sell building",
         }
     }
 
@@ -1239,7 +1405,7 @@ impl Slot {
         match self {
             Slot::Def(d) => crate::alpha_hud::icon_for(rules.def(d).name).map(|(icon, _)| icon),
             Slot::Upgrade(u) => crate::alpha_hud::upgrade_icon(rules.upgrade(u).name),
-            Slot::Cancel => None,
+            Slot::Cancel | Slot::Sell => None,
         }
     }
 
@@ -1257,7 +1423,7 @@ impl Slot {
         match self {
             Slot::Def(d) => Some(Product::Unit(d)),
             Slot::Upgrade(u) => Some(Product::Upgrade(u)),
-            Slot::Cancel => None,
+            Slot::Cancel | Slot::Sell => None,
         }
     }
 }
@@ -1266,23 +1432,30 @@ impl Slot {
 /// units first (with the local player's general's), then its upgrades not yet researched or
 /// queued anywhere else. One queued at this building keeps its button until it is done, so
 /// the button shows its progress and a right click on it cancels it, as a unit's does.
-pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Slot> {
+pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Option<Slot>> {
     let world = &sim.world;
-    let focus = sel.0.first().and_then(|&id| world.entity(id));
-    focus.map_or_else(Vec::new, |e| {
-        let d = world.rules.def(e.def);
-        let offers = world.offers_of(sim.local, e.def).into_iter().map(Slot::Def);
-        if !e.is_complete() {
-            if e.owner == Some(sim.local) && e.construction.is_some() { vec![Slot::Cancel] } else { Vec::new() }
-        } else if d.is_constructor() {
-            offers.collect()
-        } else {
-            let research =
-                d.researches.iter().filter(|&&u| queued_here(e, u) || !world.researched_or_queued(sim.local, u));
-            offers.chain(research.map(|&u| Slot::Upgrade(u))).collect()
-        }
-    })
+    let Some(e) = sel.0.first().and_then(|&id| world.entity(id)) else { return Vec::new() };
+    let d = world.rules.def(e.def);
+    let ours = e.owner == Some(sim.local);
+    if !e.is_complete() {
+        return if ours && e.construction.is_some() { vec![Some(Slot::Cancel)] } else { Vec::new() };
+    }
+    let mut menu: Vec<Option<Slot>> =
+        world.offers_of(sim.local, e.def).into_iter().map(|d| Some(Slot::Def(d))).collect();
+    if d.is_constructor() {
+        return menu;
+    }
+    let open = |u| queued_here(e, u) || !world.researched_or_queued(sim.local, u);
+    menu.extend(d.researches.iter().filter(|&&u| open(u)).map(|&u| Some(Slot::Upgrade(u))));
+    if ours && world.sale_price(e.id).is_some() {
+        menu.resize(menu.len().max(GRID_CELLS - 1), None);
+        menu.push(Some(Slot::Sell));
+    }
+    menu
 }
+
+/// Cells in the build grid; the last is Sell's at a building.
+const GRID_CELLS: usize = 9;
 
 /// Whether `upgrade` is in `building`'s own production queue.
 pub(crate) fn queued_here(building: &g2_sim::Entity, upgrade: g2_sim::defs::UpgradeId) -> bool {
@@ -1294,13 +1467,17 @@ fn slot_cost(sim: &Sim, slot: Slot) -> i64 {
     match slot {
         Slot::Def(d) => sim.world.cost_for(sim.local, d).credits,
         Slot::Upgrade(u) => sim.world.rules.upgrade(u).cost.credits,
-        Slot::Cancel => 0,
+        Slot::Cancel | Slot::Sell => 0,
     }
 }
 
-/// What cancelling the selected foundation pays back: its price in full.
+/// What cancelling the selected foundation pays back, its price in full, or selling the
+/// selected building.
 pub(crate) fn refund(sim: &Sim, sel: &Selection) -> Option<i64> {
-    let e = sel.0.first().and_then(|&id| sim.world.entity(id)).filter(|e| e.construction.is_some())?;
+    let e = sel.0.first().and_then(|&id| sim.world.entity(id))?;
+    if e.construction.is_none() {
+        return sim.world.sale_price(e.id);
+    }
     Some(sim.world.cost_for(sim.local, e.def).credits)
 }
 
@@ -1350,6 +1527,7 @@ fn update_fields(
     sel: Res<Selection>,
     placing: Res<Placement>,
     aim: Option<Res<PowerAim>>,
+    touch: Option<Res<crate::touch::Touch>>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
     mut queue_row: Query<&mut Node, With<QueueRow>>,
 ) {
@@ -1420,6 +1598,8 @@ fn update_fields(
                 t.0 = match (link, world.winner(), sim.speed, placing.0) {
                     (Some(s), _, _, _) => s,
                     (_, Some(_), _, _) => String::new(),
+                    // The tray says CANCEL, and a phone has no room for more.
+                    (_, _, _, Some(_)) if touch.as_ref().is_some_and(|t| t.active) => String::new(),
                     (_, _, _, Some(def)) => format!("Place {}  -  Esc cancels", rules.def(def).name),
                     // Screenshot mode freezes the frame; a "PAUSED" label there would be a lie.
                     (_, _, 0, _) if !menu_open && frozen.is_none() => "PAUSED".into(),
@@ -1513,19 +1693,21 @@ fn update_fields(
                 })
             }
             Field::GridCell(i) => {
-                t.0 = menu.get(*i).map_or(String::new(), |&slot| {
+                t.0 = menu.get(*i).and_then(Option::as_ref).map_or(String::new(), |&slot| {
                     let name = slot.name(rules);
                     match slot {
                         Slot::Def(_) => name.split_once(' ').map_or(name, |(_, rest)| rest),
                         Slot::Upgrade(_) => name,
                         Slot::Cancel => "Cancel",
+                        Slot::Sell if sim.selling == focus.map(|e| e.id) => "Sure?",
+                        Slot::Sell => "Sell",
                     }
                     .to_owned()
                 })
             }
             Field::GridCost(i) => {
-                let slot = menu.get(*i).copied();
-                if slot == Some(Slot::Cancel) {
+                let slot = menu.get(*i).copied().flatten();
+                if matches!(slot, Some(Slot::Cancel | Slot::Sell)) {
                     t.0 = refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}"));
                     color.set_if_neq(TextColor(MONEY));
                 } else {
@@ -1535,8 +1717,8 @@ fn update_fields(
                 }
             }
             Field::GridTag(i) => {
-                t.0 = match menu.get(*i) {
-                    Some(Slot::Cancel) => refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}")),
+                t.0 = match menu.get(*i).and_then(Option::as_ref) {
+                    Some(Slot::Cancel | Slot::Sell) => refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}")),
                     Some(&slot) => format!("${}", slot_cost(&sim, slot)),
                     None => String::new(),
                 }
@@ -1650,7 +1832,10 @@ fn overlays(
     labels: Query<Entity, With<WorldLabel>>,
     bars: Query<Entity, With<Overlay>>,
     panels: Panels,
+    scale: Res<HudScale>,
 ) {
+    // Labels, pips and bars grow with the HUD, so they stay legible on a big screen.
+    let k = scale.over();
     for e in labels.iter().chain(bars.iter()) {
         commands.entity(e).despawn();
     }
@@ -1681,8 +1866,6 @@ fn overlays(
         if over_hud(&panels, raw) {
             continue;
         }
-        // The label grows with the window as the HUD does, so it stays legible at 1080p.
-        let k = (view.y / 720.0).clamp(1.0, 3.0);
         let Some(screen) = place(raw, 52.0 * k) else { continue };
         // The label sits 44 px above its anchor: it needs that much clear sky, or it goes
         // below the anchor instead of into the HUD strip along the top.
@@ -1703,15 +1886,15 @@ fn overlays(
             && let Some(spec) = def.collector()
         {
             let filled = cargo_pips(e.cargo, spec.capacity);
-            let Some(screen) = place(screen, 22.0) else { continue };
+            let Some(screen) = place(screen, 22.0 * k) else { continue };
             commands
                 .spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: px(screen.x - 20.0),
-                        top: px(screen.y - 18.0),
-                        column_gap: px(2),
-                        padding: UiRect::all(px(1)),
+                        left: px(screen.x - 20.0 * k),
+                        top: px(screen.y - 18.0 * k),
+                        column_gap: px(2.0 * k),
+                        padding: UiRect::all(px(k)),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
@@ -1720,7 +1903,7 @@ fn overlays(
                 .with_children(|row| {
                     for i in 0..5 {
                         let c = if i < filled { MONEY } else { Color::srgb(0.18, 0.20, 0.20) };
-                        row.spawn((Node { width: px(6), height: px(5), ..default() }, BackgroundColor(c)));
+                        row.spawn((Node { width: px(6.0 * k), height: px(5.0 * k), ..default() }, BackgroundColor(c)));
                     }
                 });
         }
@@ -1730,15 +1913,15 @@ fn overlays(
             let n = world.occupants(e.id).len();
             if n > 0 {
                 let team = crate::models::TEAM_PALETTE[sim.teams[owner.0 as usize]];
-                let Some(at) = place(screen, 30.0) else { continue };
+                let Some(at) = place(screen, 30.0 * k) else { continue };
                 commands
                     .spawn((
                         Node {
                             position_type: PositionType::Absolute,
-                            left: px(at.x - 4.0 * g.capacity as f32),
-                            top: px(at.y - 28.0),
-                            column_gap: px(2),
-                            padding: UiRect::all(px(1)),
+                            left: px(at.x - 4.0 * k * g.capacity as f32),
+                            top: px(at.y - 28.0 * k),
+                            column_gap: px(2.0 * k),
+                            padding: UiRect::all(px(k)),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
@@ -1747,7 +1930,10 @@ fn overlays(
                     .with_children(|row| {
                         for i in 0..g.capacity as usize {
                             let c = if i < n { team } else { Color::srgb(0.18, 0.20, 0.20) };
-                            row.spawn((Node { width: px(6), height: px(6), ..default() }, BackgroundColor(c)));
+                            row.spawn((
+                                Node { width: px(6.0 * k), height: px(6.0 * k), ..default() },
+                                BackgroundColor(c),
+                            ));
                         }
                     });
             }
@@ -1757,7 +1943,7 @@ fn overlays(
         let damaged = e.hp < max;
         let rank = world.rank(e);
         if e.owner.is_some() && (selected || damaged || rank > 0) {
-            let w = if def.is_building() { 46.0 } else { 22.0 };
+            let w = if def.is_building() { 46.0 } else { 22.0 } * k;
             let frac = (e.hp as f32 / max.max(1) as f32).clamp(0.0, 1.0);
             let color = health_color(frac);
             let Some(screen) = place(screen, w / 2.0) else { continue };
@@ -1766,9 +1952,9 @@ fn overlays(
                     Node {
                         position_type: PositionType::Absolute,
                         left: px(screen.x - w / 2.0),
-                        top: px(screen.y - 8.0),
+                        top: px(screen.y - 8.0 * k),
                         width: px(w),
-                        height: px(4),
+                        height: px(4.0 * k),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
@@ -1786,16 +1972,19 @@ fn overlays(
                     .spawn((
                         Node {
                             position_type: PositionType::Absolute,
-                            left: px(screen.x - w / 2.0 - 4.0 * rank as f32 - 2.0),
-                            top: px(screen.y - 10.0),
-                            column_gap: px(1),
+                            left: px(screen.x - w / 2.0 - (4.0 * rank as f32 + 2.0) * k),
+                            top: px(screen.y - 10.0 * k),
+                            column_gap: px(k),
                             ..default()
                         },
                         Overlay,
                     ))
                     .with_children(|row| {
                         for _ in 0..rank {
-                            row.spawn((Node { width: px(3), height: px(8), ..default() }, BackgroundColor(XP)));
+                            row.spawn((
+                                Node { width: px(3.0 * k), height: px(8.0 * k), ..default() },
+                                BackgroundColor(XP),
+                            ));
                         }
                     });
             }
@@ -1825,6 +2014,22 @@ mod tests {
         assert_eq!(super::cargo_pips(40, 40), 5, "a GLA worker's full 40-credit load");
     }
 
+    /// Every building's units and upgrades leave the last cell of the build grid free for Sell,
+    /// whichever general the player has.
+    #[test]
+    fn sell_always_has_the_last_cell_to_itself() {
+        let rules = g2_rules::rules();
+        for (i, d) in rules.defs.iter().enumerate().filter(|(_, d)| d.is_building()) {
+            let maker = g2_sim::DefId(i as u16);
+            let generals =
+                std::iter::once(None).chain((0..rules.generals.len()).map(|g| Some(g2_sim::defs::GeneralId(g as u16))));
+            for general in generals {
+                let entries = rules.offers_for(general, maker).len() + d.researches.len();
+                assert!(entries < super::GRID_CELLS, "{}: {entries} entries", d.name);
+            }
+        }
+    }
+
     /// An upgrade being researched keeps its build-grid button at the building researching
     /// it, so the button shows its progress and a right click on it can cancel it; the button
     /// goes once the research is done.
@@ -1836,7 +2041,7 @@ mod tests {
         let barracks = sim.world.entities().find(|e| e.def == GLA_BARRACKS).unwrap().id;
         let sel = crate::input::Selection(vec![barracks]);
         let fuses = super::Slot::Upgrade(sim.world.rules.def(GLA_BARRACKS).researches[0]);
-        assert!(super::build_menu(&sim, &sel).contains(&fuses), "offered before");
+        assert!(super::build_menu(&sim, &sel).contains(&Some(fuses)), "offered before");
         let super::Slot::Upgrade(upgrade) = fuses else { unreachable!() };
         sim.world.submit(sim.local, CommandKind::Research { producer: barracks, upgrade });
         for _ in 0..=g2_sim::world::INPUT_DELAY + 30 {
@@ -1844,11 +2049,39 @@ mod tests {
         }
         let e = sim.world.entity(barracks).unwrap();
         assert!(e.queue.first().is_some_and(|p| fuses.is(p.item) && p.progress_halves > 0), "researching");
-        assert!(super::build_menu(&sim, &sel).contains(&fuses), "still on the grid while researching");
+        assert!(super::build_menu(&sim, &sel).contains(&Some(fuses)), "still on the grid while researching");
         while !sim.world.player(sim.local).upgrades.contains(&upgrade) {
             sim.world.step();
         }
-        assert!(!super::build_menu(&sim, &sel).contains(&fuses), "gone once researched");
+        assert!(!super::build_menu(&sim, &sel).contains(&Some(fuses)), "gone once researched");
+    }
+
+    /// The HUD keeps its share of the screen from a laptop to 4K, follows the HUD Size option,
+    /// always fits across, and turns compact on phones, where a cell stays a fingertip big.
+    #[test]
+    fn the_hud_fits_every_screen() {
+        use super::{FULL, HudScale, SMALL};
+        use crate::settings::HudSize;
+        use bevy::math::Vec2;
+        let at = |w: f32, h: f32, size| HudScale::new(Vec2::new(w, h), size);
+        assert_eq!(at(1280.0, 720.0, HudSize::Normal).k, 1.0);
+        assert_eq!(at(1920.0, 1080.0, HudSize::Normal).k, 1.5);
+        assert_eq!(at(3840.0, 2160.0, HudSize::Normal).k, 3.0);
+        assert!(at(1920.0, 1080.0, HudSize::Small).k < 1.5 && at(1920.0, 1080.0, HudSize::Large).k > 1.5);
+        for (w, h) in [(568.0, 320.0), (667.0, 375.0), (844.0, 390.0), (932.0, 430.0), (1024.0, 768.0), (1366.0, 640.0)]
+        {
+            for size in HudSize::ALL {
+                let s = at(w, h, size);
+                let sizes = if s.compact { &SMALL } else { &FULL };
+                let card = if s.compact { 0.0 } else { 246.0 };
+                let across = sizes.left_plate() + 4.0 + sizes.power + 24.0 + card + 3.0 * sizes.cell.0 + 36.0;
+                assert!(across * s.k <= w, "{w}x{h} {size:?}: {} across", across * s.k);
+                assert_eq!(s.compact, h < 500.0);
+                if s.compact && size != HudSize::Small && w > 600.0 {
+                    assert!(s.k * sizes.cell.1 >= 40.0, "{w}x{h} {size:?}: cells {}", s.k * sizes.cell.1);
+                }
+            }
+        }
     }
 
     /// A window resize rebuilds the HUD in place: after the first build and after each
