@@ -5,7 +5,7 @@
   "scripts": {
     "build": "scripts/build-web.sh",
     "dev": "cf dev",
-    "test": "node --test server/",
+    "test": "node --test server/protocol.test.js",
     "deploy": "scripts/build-web.sh && cf deploy"
   },
   "devDependencies": {

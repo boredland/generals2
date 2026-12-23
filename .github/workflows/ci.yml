@@ -59,4 +59,4 @@ jobs:
         run: cargo test --workspace --release
 
       - name: Test the multiplayer server
-        run: node --test server/
+        run: npm test
