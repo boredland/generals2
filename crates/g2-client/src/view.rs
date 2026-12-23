@@ -78,7 +78,10 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 /// have: UVs in metres for that size, so the surface maps keep their scale. Every def's model,
 /// scaffold and outriggers in every faction. Track bands get theirs per step of their run
 /// (`surface::tread_mesh`), under the same key.
-fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
+///
+/// With an imported alpha (`sculpted_only`) the boxes and cylinders are drawn plain, so only the
+/// sculpted pieces need theirs.
+fn part_meshes(meshes: &mut Assets<Mesh>, sculpted_only: bool) -> PartMeshes {
     let mut out = PartMeshes::default();
     for def in g2_rules::rules().defs.iter() {
         let r = def.radius.to_f32();
@@ -87,7 +90,7 @@ fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
         for f in [None, Some(Faction::Eu), Some(Faction::Apa), Some(Faction::Gla)] {
             parts.extend(models::parts_for(def, f));
         }
-        for p in &parts {
+        for p in parts.iter().filter(|p| !sculpted_only || matches!(p.prim, Prim::Sculpt { .. })) {
             let key = crate::surface::key(p);
             if p.motion == models::Motion::Tread {
                 out.treads
@@ -112,8 +115,8 @@ pub(crate) struct Assets3d {
     cube: Handle<Mesh>,
     cylinder: Handle<Mesh>,
     sphere: Handle<Mesh>,
-    /// `part_meshes`; empty with an imported alpha, which draws any part it has no model for
-    /// (scaffolds, mostly) on the plain primitives above, as before.
+    /// `part_meshes`; with an imported alpha, only the sculpted ones: any other part it has no
+    /// model for (scaffolds, mostly) is drawn on the plain primitives above, as before.
     parts: PartMeshes,
     /// Every slot but `Team` per faction (`None` for neutral resources); `SlotKey::vehicle`
     /// keys hold the vehicles' variants of the metal slots.
@@ -141,6 +144,7 @@ impl Assets3d {
                 Prim::Box => self.cube.clone(),
                 Prim::Cylinder => self.cylinder.clone(),
                 Prim::Sphere => self.sphere.clone(),
+                Prim::Sculpt { .. } => unreachable!("part_meshes has every sculpted piece"),
             },
         }
     }
@@ -152,20 +156,7 @@ struct SlotKey(u8);
 
 impl From<Slot> for SlotKey {
     fn from(s: Slot) -> SlotKey {
-        SlotKey(match s {
-            Slot::Hull => 0,
-            Slot::Panel => 1,
-            Slot::Dark => 2,
-            Slot::Team => 3,
-            Slot::Hazard => 4,
-            Slot::Concrete => 5,
-            Slot::Glow => 6,
-            Slot::Oil => 7,
-            Slot::Wood => 8,
-            Slot::Deck => 9,
-            Slot::Tread => 10,
-            Slot::Crate(i) => 16 + i % 5,
-        })
+        SlotKey(s.index())
     }
 }
 
@@ -217,7 +208,7 @@ impl Plugin for ViewPlugin {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn setup_scene(
+pub(crate) fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -239,6 +230,9 @@ fn setup_scene(
         Slot::Oil,
         Slot::Wood,
         Slot::Deck,
+        Slot::Paint,
+        Slot::Metal,
+        Slot::Matte,
     ]
     .into_iter()
     .chain((0..5).map(Slot::Crate));
@@ -252,6 +246,9 @@ fn setup_scene(
             Slot::Glow => (0.3, 0.0, base_color.to_linear() * 1.5),
             Slot::Oil => (0.08, 0.0, LinearRgba::BLACK),
             Slot::Hull | Slot::Panel | Slot::Deck | Slot::Dark | Slot::Tread => (0.55, 0.35, LinearRgba::BLACK),
+            Slot::Paint => (0.62, 0.1, LinearRgba::BLACK),
+            Slot::Metal => (0.45, 0.6, LinearRgba::BLACK),
+            Slot::Matte => (0.95, 0.0, LinearRgba::BLACK),
             _ => (0.8, 0.0, LinearRgba::BLACK),
         };
         let plain = StandardMaterial { base_color, perceptual_roughness: roughness, metallic, emissive, ..default() };
@@ -285,7 +282,7 @@ fn setup_scene(
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
         sphere: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
-        parts: if textured { part_meshes(&mut meshes) } else { PartMeshes::default() },
+        parts: part_meshes(&mut meshes, !textured),
         materials: table,
         team,
         rubble: materials.add(StandardMaterial {
@@ -306,7 +303,7 @@ fn setup_scene(
 }
 
 /// One surface style's maps (`surface::Maps`) once they are assets.
-struct SurfaceMaps {
+pub(crate) struct SurfaceMaps {
     albedo: Handle<Image>,
     normal: Handle<Image>,
     surface: Handle<Image>,
@@ -338,6 +335,10 @@ fn part_bundle(
     vehicle: bool,
     p: &Part,
 ) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform) {
+    let faction = match p.prim {
+        Prim::Sculpt { model, .. } => crate::sculpt::faction(model),
+        _ => faction,
+    };
     let key = if vehicle { SlotKey::vehicle(p.slot) } else { SlotKey::from(p.slot) };
     let material = match p.slot {
         Slot::Team => assets.team[team].clone(),

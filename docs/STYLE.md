@@ -50,6 +50,17 @@ Proportions are the alpha's: footprints are its `EntityRadius` and build grids, 
 - **Heroes** (`models.rs::hero`): one original figure, 1.6 times a squad's soldier, standing alone on a thin team-coloured ring so it is found in a crowd. EU: a heavy machine gun, team-coloured shoulder plates, a hazard-yellow bandolier, a backpack and a lit visor; APA: a long rifle with a glowing scope, a team-coloured hood brim and band, a camouflage cape; GLA: no gun, a team-coloured head scarf and its tail, satchel charges at the hips and a detonator in hand. It walks, sways and falls as a soldier does (`procanim.rs`), from its own larger hips. Ability cues reuse the effects that exist: grenades fly and burst as shells (fire for the incendiary one, which leaves a burning haze), the EMP and the rally pulse as area powers (an orange shockwave, a pale blue pulse), statuses show on each unit as any power's do, and an own flak trap is a low hazard-striped canister on the ground that only its owner sees.
 - Constructors are yellow and black.
 
+### Sculpted models (`sculpt.rs`)
+
+The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: the three main battle tanks and the EU war factory.
+
+- **Ours**: every shape, texture and marking is designed for this game and made by its code. We take a unit's role and a faction's general character, never a model, a texture, a logo or a recognisable part-by-part layout of EA's. No real or fictional emblems either; markings are numbers, stripes and chevrons.
+- **Made of**: bevelled plates, turned shapes, track links, stencils (`Clay`), merged into one mesh per material that moves together. A tank is about 13 draws where the box models took 25 to 30.
+- **Baked into vertex colours**: paint rubbed to bare metal along edges, dust from the ground up, shade in corners and under overhangs (so browsers, which have no ambient occlusion pass, get it too). The `Paint`, `Metal` and `Matte` maps in `surface.rs` add runs, scratches, chips and weave.
+- **EU**: cool light greys, big clean modules with even gaps, chamfered corners, lit glass, small orange accents. **APA**: green-grey steel, cast curves under courses of bolted bricks, heavy guns, drums and logs, red. **GLA**: sand, rust, primer and odd plates that don't match, sandbags, bar cages, everything tied on.
+- **Team colour** covers a patch the steep camera sees from any side: turret roof and flanks, a building's roof and front.
+- **Looking at one**: `g2-client --screenshot sheet.png --models "EU Aegis Tank,GLA Scorpion Tank"` (also `--pitch`, `--zoom`, `--size`) stands models on bare ground, front and back.
+
 ## HUD (`hud.rs`)
 
 Requirements: every element shows live sim data, the frames are the only decoration, there are no EA trademarks in the UI, and the panels are our own. The 2013 footage's HUD was the mood reference for the structure (a framed bottom bar, a portrait, ability tiles); the shapes, layout and art are designed here and drawn procedurally (`hud/art.rs`), nothing traced. With the player's import of the alpha, the alpha's own bar replaces all of this (`alpha_hud.rs`).

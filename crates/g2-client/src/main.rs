@@ -57,9 +57,11 @@ mod procanim;
 mod profile;
 mod rig;
 mod saves;
+mod sculpt;
 mod select;
 mod settings;
 mod sim;
+mod studio;
 mod surface;
 mod terrain;
 mod thumbs;
@@ -103,6 +105,10 @@ struct Args {
     frames: Option<u32>,
     /// Headless only: leave the HUD out of the frame.
     no_hud: bool,
+    /// Def names for a model sheet (`studio.rs`) instead of a match.
+    models: Vec<String>,
+    pitch: f32,
+    zoom: f32,
     /// Headless only: the battlefield camera the views use (else Close, whatever the player
     /// saved, so shots are the same on every machine), and whether to zoom in as far as the
     /// wheel goes (`--camera closest`: half of Close, where infantry poses can be read).
@@ -144,6 +150,9 @@ fn parse_args() -> Result<Args, String> {
         movie_frame: None,
         frames: None,
         no_hud: false,
+        models: Vec::new(),
+        pitch: 40.0,
+        zoom: 1.0,
         battlefield: settings::Battlefield::Close,
         closest: false,
         screenshot: None,
@@ -248,6 +257,12 @@ fn parse_args() -> Result<Args, String> {
                 a.movie_frame =
                     Some(it.next().and_then(|v| v.parse().ok()).ok_or("--movie-frame needs a frame number")?)
             }
+            "--models" => {
+                let names = it.next().ok_or("--models needs def names, separated by commas")?;
+                a.models = names.split(',').map(|n| n.trim().to_string()).collect();
+            }
+            "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
+            "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
             "--no-hud" => a.no_hud = true,
             "--fell-bridge" => {
                 a.fell_bridges.push(it.next().and_then(|v| v.parse().ok()).ok_or("--fell-bridge needs a bridge index")?)
@@ -334,6 +349,10 @@ fn main() -> AppExit {
         }
     };
     match args.screenshot {
+        Some(path) if !args.models.is_empty() => studio::run(
+            studio::Sheet { models: args.models, size: args.size, pitch: args.pitch, zoom: args.zoom },
+            path,
+        ),
         Some(path) => {
             let mut ui = menu::Ui {
                 screen: args.menu.unwrap_or(menu::Screen::Match),

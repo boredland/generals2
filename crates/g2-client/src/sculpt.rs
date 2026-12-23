@@ -1,0 +1,948 @@
+//! Sculpted models: vehicles and buildings shaped by code out of bevelled plates, turned
+//! shapes and track links, instead of the plain boxes and cylinders of `models.rs`. Each is
+//! our own design, drawn from the roles and the general look in docs/STYLE.md, never from a
+//! model or texture of EA's.
+//!
+//! `Clay` collects the solids of one model. When it is done, everything that moves together and
+//! is made of the same stuff becomes one mesh (a `Piece`), so a tank with hundreds of details
+//! is about a dozen draws. What textures can't know is baked into the vertex colours: paint
+//! worn to metal along edges, dust low down and on top, and the shade in corners and under
+//! overhangs, which also stands in for ambient occlusion where the browser has none.
+
+mod factory;
+mod tanks;
+
+use std::collections::BTreeMap;
+use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine3A;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use g2_sim::Faction;
+
+use crate::models::{Motion, Part, Prim, Slot};
+use crate::surface::{TILE, TREAD_PHASES};
+
+/// The sculpted models, by the def each stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+enum Model {
+    Aegis,
+    Warlord,
+    Scorpion,
+    EuWarFactory,
+}
+
+const MODELS: [(&str, Model); 4] = [
+    ("EU Aegis Tank", Model::Aegis),
+    ("APA Warlord Tank", Model::Warlord),
+    ("GLA Scorpion Tank", Model::Scorpion),
+    ("EU War Factory", Model::EuWarFactory),
+];
+
+impl Model {
+    /// The def radius the model is shaped for; it is scaled to any other.
+    fn radius(self) -> f32 {
+        if self == Model::EuWarFactory { 10.0 } else { 3.5 }
+    }
+
+    fn pieces(self) -> &'static [Piece] {
+        static BUILT: [OnceLock<Vec<Piece>>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
+        BUILT[self as usize].get_or_init(|| match self {
+            Model::Aegis => tanks::aegis(),
+            Model::Warlord => tanks::warlord(),
+            Model::Scorpion => tanks::scorpion(),
+            Model::EuWarFactory => factory::eu_war_factory(),
+        })
+    }
+}
+
+/// The parts of the sculpted model of the def called `name` with radius `r`, if it has one.
+pub fn parts_for(name: &str, r: f32) -> Option<Vec<Part>> {
+    let &(_, model) = MODELS.iter().find(|(n, _)| *n == name)?;
+    let s = r / model.radius();
+    let part = |(k, p): (usize, &Piece)| Part {
+        prim: Prim::Sculpt { model: model as u8, piece: k as u8 },
+        slot: p.slot,
+        at: p.at * s,
+        size: p.size * s,
+        yaw: 0.0,
+        motion: p.motion.scaled(s),
+    };
+    Some(model.pieces().iter().enumerate().map(part).collect())
+}
+
+/// Whose materials sculpted model `model` is drawn in, whoever holds it.
+pub fn faction(model: u8) -> Option<Faction> {
+    let name = MODELS[model as usize].0;
+    g2_rules::rules().defs.iter().find(|d| d.name == name)?.faction
+}
+
+/// The mesh of a sculpted part, filling the unit cube about the origin as every part mesh does
+/// (the part's transform scales it up); a track band at `phase` of its run.
+pub fn mesh(model: u8, piece: u8, phase: usize) -> Mesh {
+    let p = &MODELS[model as usize].1.pieces()[piece as usize];
+    match &p.belt {
+        Some(belt) => belt.shape(phase).mesh(p.at, p.size),
+        None => p.shape.mesh(p.at, p.size),
+    }
+}
+
+/// Everything of one material that moves as one.
+struct Piece {
+    slot: Slot,
+    motion: Motion,
+    /// The centre and size of its bounding box, in metres.
+    at: Vec3,
+    size: Vec3,
+    shape: Shape,
+    belt: Option<Belt>,
+}
+
+/// A triangle list in metres in the model's frame.
+#[derive(Default)]
+struct Shape {
+    pos: Vec<Vec3>,
+    normal: Vec<Vec3>,
+    uv: Vec<Vec2>,
+    color: Vec<Vec3>,
+    index: Vec<u32>,
+}
+
+impl Shape {
+    fn push(&mut self, pos: Vec3, normal: Vec3, face: Vec3, color: Vec3) -> u32 {
+        // The map is laid flat on the axis the face looks along, `v` running down walls so
+        // that rain streaks hang the right way.
+        let a = face.abs();
+        let uv = if a.y >= a.x && a.y >= a.z {
+            Vec2::new(pos.x, pos.z)
+        } else if a.x >= a.z {
+            Vec2::new(pos.z, -pos.y)
+        } else {
+            Vec2::new(pos.x, -pos.y)
+        };
+        self.pos.push(pos);
+        self.normal.push(normal);
+        self.uv.push(uv / TILE);
+        self.color.push(color);
+        self.pos.len() as u32 - 1
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let lo = self.pos.iter().copied().fold(Vec3::MAX, Vec3::min);
+        let hi = self.pos.iter().copied().fold(Vec3::MIN, Vec3::max);
+        ((lo + hi) / 2.0, (hi - lo).max(Vec3::splat(0.01)))
+    }
+
+    fn mesh(&self, at: Vec3, size: Vec3) -> Mesh {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        let pos: Vec<[f32; 3]> = self.pos.iter().map(|&p| ((p - at) / size).to_array()).collect();
+        // The part's transform stretches the unit mesh, and normals by the inverse of that.
+        let normal: Vec<[f32; 3]> = self.normal.iter().map(|&n| (n * size).normalize().to_array()).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normal);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv.iter().map(|u| u.to_array()).collect::<Vec<_>>());
+        let color: Vec<[f32; 4]> = self.color.iter().map(|c| [c.x, c.y, c.z, 1.0]).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, color);
+        mesh.insert_indices(Indices::U32(self.index.clone()));
+        mesh.generate_tangents().expect("a triangle list with normals and UVs");
+        mesh
+    }
+}
+
+/// An sRGB colour as the linear factor vertex colours are.
+fn rgb(r: f32, g: f32, b: f32) -> Vec3 {
+    let c = Color::srgb(r, g, b).to_linear();
+    Vec3::new(c.red, c.green, c.blue)
+}
+
+/// One flat polygon: its corners with their shading normals, and how far each is along an edge
+/// that wears.
+struct Face {
+    group: usize,
+    slot: Slot,
+    /// Which solid it belongs to, whose own bulk doesn't shade it.
+    block: usize,
+    normal: Vec3,
+    corners: Vec<(Vec3, Vec3)>,
+    edge: bool,
+    tint: Vec3,
+    wear: f32,
+}
+
+/// How a model's vertex colours are finished.
+struct Finish {
+    /// The size everything was modelled at to the size it is drawn.
+    scale: f32,
+    /// Dust and mud: its colour, how much there is, and how high it reaches (drawn metres).
+    dust: Vec3,
+    dusty: f32,
+    dust_height: f32,
+    /// Bare metal under the paint.
+    bare: Vec3,
+    /// How far away something still shades a corner, and the longest edge a face is left with,
+    /// so that shade has vertices to fall on (drawn metres).
+    reach: f32,
+    grain: f32,
+}
+
+/// A solid as something that shades others: its box.
+#[derive(Clone, Copy)]
+struct Block {
+    /// From the model into the unit cube the box is.
+    to_box: Affine3A,
+    /// The solid fills its box, so whatever is in the box is buried.
+    full: bool,
+    /// The sphere round it, to pass over the many that are too far away.
+    at: Vec3,
+    radius: f32,
+}
+
+struct Clay {
+    groups: Vec<Motion>,
+    group: usize,
+    slot: Slot,
+    tint: Vec3,
+    /// How readily this paint wears off along edges, 0 to 1.
+    wear: f32,
+    bevel: f32,
+    frame: Affine3A,
+    faces: Vec<Face>,
+    blocks: Vec<Block>,
+    belts: Vec<Belt>,
+}
+
+impl Clay {
+    fn new() -> Clay {
+        Clay {
+            groups: vec![Motion::Still],
+            group: 0,
+            slot: Slot::Paint,
+            tint: Vec3::ONE,
+            wear: 0.6,
+            bevel: 0.03,
+            frame: Affine3A::IDENTITY,
+            faces: Vec::new(),
+            blocks: Vec::new(),
+            belts: Vec::new(),
+        }
+    }
+
+    /// What follows moves with `motion`.
+    fn moving(&mut self, motion: Motion) {
+        self.group = self.groups.iter().position(|m| *m == motion).unwrap_or_else(|| {
+            self.groups.push(motion);
+            self.groups.len() - 1
+        });
+    }
+
+    fn paint(&mut self, tint: Vec3) -> &mut Self {
+        self.stuff(Slot::Paint, tint, 0.6)
+    }
+
+    fn metal(&mut self, tint: Vec3) -> &mut Self {
+        self.stuff(Slot::Metal, tint, 0.8)
+    }
+
+    /// Rubber, cloth, sacking, wood.
+    fn matte(&mut self, tint: Vec3) -> &mut Self {
+        self.stuff(Slot::Matte, tint, 0.0)
+    }
+
+    fn team(&mut self) -> &mut Self {
+        self.stuff(Slot::Team, Vec3::ONE, 0.25)
+    }
+
+    fn glow(&mut self) -> &mut Self {
+        self.stuff(Slot::Glow, Vec3::ONE, 0.0)
+    }
+
+    fn stuff(&mut self, slot: Slot, tint: Vec3, wear: f32) -> &mut Self {
+        (self.slot, self.tint, self.wear) = (slot, tint, wear);
+        self
+    }
+
+    /// `f`'s shapes in a frame of their own, set at `at` and turned by `q`.
+    fn set(&mut self, at: Vec3, q: Quat, f: impl FnOnce(&mut Clay)) {
+        self.within(Affine3A::from_rotation_translation(q, at), f);
+    }
+
+    /// `f`'s shapes on the right (`+X`) side and, mirrored, on the left.
+    fn both(&mut self, mut f: impl FnMut(&mut Clay)) {
+        f(self);
+        self.within(Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0)), f);
+    }
+
+    fn within(&mut self, t: Affine3A, f: impl FnOnce(&mut Clay)) {
+        let outer = self.frame;
+        self.frame = outer * t;
+        f(self);
+        self.frame = outer;
+    }
+
+    /// Takes the box from `lo` to `hi` in the current frame as something that shades others.
+    fn block(&mut self, lo: Vec3, hi: Vec3, full: bool) -> usize {
+        let size = (hi - lo).max(Vec3::splat(1e-3));
+        // A little smaller than the solid, whose corners seldom fill their box.
+        let to_box =
+            self.frame * Affine3A::from_scale_rotation_translation(size * 0.94, Quat::IDENTITY, (lo + hi) / 2.0);
+        let half = to_box.matrix3 * bevy::math::Vec3A::splat(0.5);
+        let radius = [Vec3::new(-0.5, 0.5, 0.5), Vec3::new(0.5, -0.5, 0.5), Vec3::new(0.5, 0.5, -0.5)]
+            .into_iter()
+            .map(|c| to_box.transform_vector3(c).length())
+            .fold(half.length(), f32::max);
+        self.blocks.push(Block { to_box: to_box.inverse(), full, at: to_box.translation.into(), radius });
+        self.blocks.len() - 1
+    }
+
+    fn face(&mut self, block: usize, edge: bool, corners: Vec<(Vec3, Vec3)>) {
+        let turn = self.frame.matrix3.inverse().transpose();
+        let mut corners: Vec<(Vec3, Vec3)> = corners
+            .into_iter()
+            .map(|(p, n)| (self.frame.transform_point3(p), Vec3::from(turn * bevy::math::Vec3A::from(n)).normalize()))
+            .collect();
+        if self.frame.matrix3.determinant() < 0.0 {
+            corners.reverse();
+        }
+        let normal = newell(corners.iter().map(|c| c.0));
+        if normal == Vec3::ZERO {
+            return;
+        }
+        let (group, slot, tint, wear) = (self.group, self.slot, self.tint, self.wear);
+        self.faces.push(Face { group, slot, block, normal, corners, edge, tint, wear });
+    }
+
+    /// A closed solid of flat faces (each a loop of indices into `points`, all wound the same
+    /// way), its edges cut back by `self.bevel` and shaded round.
+    fn solid(&mut self, points: &[Vec3], mut loops: Vec<Vec<usize>>) {
+        let lo = points.iter().copied().fold(Vec3::MAX, Vec3::min);
+        let hi = points.iter().copied().fold(Vec3::MIN, Vec3::max);
+        let mid = (lo + hi) / 2.0;
+        // Wound inside out if the volume comes out negative.
+        let volume: f32 = loops
+            .iter()
+            .flat_map(|l| (1..l.len() - 1).map(move |k| (l[0], l[k], l[k + 1])))
+            .map(|(a, b, c)| (points[a] - mid).dot((points[b] - mid).cross(points[c] - mid)))
+            .sum();
+        if volume < 0.0 {
+            loops.iter_mut().for_each(|l| l.reverse());
+        }
+        let corner = |p: &Vec3| (0..3).all(|a| (p[a] - lo[a]).min(hi[a] - p[a]) < 1e-3);
+        let block = self.block(lo, hi, points.iter().all(corner));
+        let shortest = loops
+            .iter()
+            .flat_map(|l| (0..l.len()).map(move |k| (l[k], l[(k + 1) % l.len()])))
+            .map(|(a, b)| points[a].distance(points[b]))
+            .fold(f32::MAX, f32::min);
+        // Slats and fittings keep sharp edges: nobody sees a millimetre of bevel, and it is most
+        // of a small solid's triangles.
+        let small = (hi - lo).max_element() < 0.3 || shortest < 0.045;
+        let b = if small { 0.0 } else { self.bevel.min(shortest * 0.3) };
+        let normals: Vec<Vec3> = loops.iter().map(|l| newell(l.iter().map(|&i| points[i]))).collect();
+        if b < 1e-4 {
+            for (l, &n) in loops.iter().zip(&normals) {
+                self.face(block, false, l.iter().map(|&i| (points[i], n)).collect());
+            }
+            return;
+        }
+        // Each face shrinks within its plane; the gaps left along the edges and at the corners
+        // are the bevel.
+        let inset: Vec<Vec<Vec3>> = loops
+            .iter()
+            .zip(&normals)
+            .map(|(l, &n)| {
+                (0..l.len())
+                    .map(|k| {
+                        let (prev, p) = (points[l[(k + l.len() - 1) % l.len()]], points[l[k]]);
+                        let next = points[l[(k + 1) % l.len()]];
+                        let (a, c) = (n.cross((p - prev).normalize_or_zero()), n.cross((next - p).normalize_or_zero()));
+                        p + (a + c) * b / (1.0 + a.dot(c)).max(0.35)
+                    })
+                    .collect()
+            })
+            .collect();
+        // Which face runs along the edge from one point to the next, and where in its loop.
+        let mut along = BTreeMap::new();
+        for (f, l) in loops.iter().enumerate() {
+            for k in 0..l.len() {
+                along.insert((l[k], l[(k + 1) % l.len()]), (f, k));
+            }
+        }
+        for (f, l) in loops.iter().enumerate() {
+            self.face(block, false, inset[f].iter().map(|&p| (p, normals[f])).collect());
+            for k in 0..l.len() {
+                let (a, z) = (l[k], l[(k + 1) % l.len()]);
+                let Some(&(g, gk)) = along.get(&(z, a)).filter(|_| a < z) else { continue };
+                let gl = loops[g].len();
+                let (fa, fz) = (inset[f][k], inset[f][(k + 1) % l.len()]);
+                let (gz, ga) = (inset[g][gk], inset[g][(gk + 1) % gl]);
+                let (nf, ng) = (normals[f], normals[g]);
+                self.face(block, true, vec![(fz, nf), (fa, nf), (ga, ng), (gz, ng)]);
+            }
+        }
+        for v in 0..points.len() {
+            let Some(start) = loops.iter().position(|l| l.contains(&v)) else { continue };
+            let (mut f, mut ring) = (start, Vec::new());
+            while ring.len() < 12 {
+                let l = &loops[f];
+                let k = l.iter().position(|&i| i == v).expect("walks faces round v");
+                ring.push((inset[f][k], normals[f]));
+                let Some(&(g, _)) = along.get(&(l[(k + 1) % l.len()], v)) else { break };
+                f = g;
+                if f == start {
+                    break;
+                }
+            }
+            if ring.len() > 2 {
+                ring.reverse();
+                self.face(block, true, ring);
+            }
+        }
+    }
+
+    fn cuboid(&mut self, at: Vec3, size: Vec3) {
+        let (x, z) = (size.x / 2.0, size.z / 2.0);
+        let r = [at.x - x, at.x + x, at.z - z, at.z + z];
+        self.tapered(at.y - size.y / 2.0, r, at.y + size.y / 2.0, r);
+    }
+
+    /// Between two level rectangles `[x0, x1, z0, z1]`: `lo` at height `y0`, `hi` at `y1`.
+    fn tapered(&mut self, y0: f32, lo: [f32; 4], y1: f32, hi: [f32; 4]) {
+        let ring = |r: [f32; 4], y: f32| {
+            [(r[0], r[2]), (r[1], r[2]), (r[1], r[3]), (r[0], r[3])].map(|(x, z)| Vec3::new(x, y, z))
+        };
+        self.loft(&ring(lo, y0), &ring(hi, y1));
+    }
+
+    /// Between two loops of as many points.
+    fn loft(&mut self, lo: &[Vec3], hi: &[Vec3]) {
+        let n = lo.len();
+        let points: Vec<Vec3> = lo.iter().chain(hi).copied().collect();
+        let mut loops: Vec<Vec<usize>> = vec![(0..n).collect(), (n..2 * n).rev().collect()];
+        loops.extend((0..n).map(|k| vec![(k + 1) % n, k, n + k, n + (k + 1) % n]));
+        self.solid(&points, loops);
+    }
+
+    /// The outline `(z, y)` seen from the side, `x0` to `x1` wide.
+    fn slab(&mut self, x0: f32, x1: f32, outline: &[(f32, f32)]) {
+        let ring = |x: f32| outline.iter().map(|&(z, y)| Vec3::new(x, y, z)).collect::<Vec<_>>();
+        self.loft(&ring(x0), &ring(x1));
+    }
+
+    /// The outline `(x, z)` seen from above, from `y0` up to `y1`, its walls leaning in by
+    /// `lean` at the top.
+    fn plan(&mut self, y0: f32, y1: f32, lean: f32, outline: &[(f32, f32)]) {
+        let lo: Vec<Vec3> = outline.iter().map(|&(x, z)| Vec3::new(x, y0, z)).collect();
+        let n = lo.len();
+        let up = newell(lo.iter().copied());
+        let hi: Vec<Vec3> = (0..n)
+            .map(|k| {
+                let (a, p, c) = (lo[(k + n - 1) % n], lo[k], lo[(k + 1) % n]);
+                let (i, j) = (up.cross((p - a).normalize()), up.cross((c - p).normalize()));
+                (p + (i + j) * lean / (1.0 + i.dot(j)).max(0.35)).with_y(y1)
+            })
+            .collect();
+        self.loft(&lo, &hi);
+    }
+
+    /// The half outline `(x, z)` with `x` positive, front to back, mirrored to a whole one.
+    fn plan_both(&mut self, y0: f32, y1: f32, lean: f32, half: &[(f32, f32)]) {
+        let outline: Vec<_> = half.iter().copied().chain(half.iter().rev().map(|&(x, z)| (-x, z))).collect();
+        self.plan(y0, y1, lean, &outline);
+    }
+
+    /// A shape turned on a lathe: rings `(along, radius)` along `dir` from `from`, `sides` round.
+    fn turned(&mut self, from: Vec3, dir: Vec3, rings: &[(f32, f32)], sides: usize) {
+        let turn = Quat::from_rotation_arc(Vec3::Y, dir.normalize());
+        self.set(from, turn, |c| {
+            let reach = rings.iter().map(|r| r.1).fold(0.0, f32::max);
+            let (lo, hi) =
+                (rings[0].0.min(rings[rings.len() - 1].0), rings.iter().map(|r| r.0).fold(f32::MIN, f32::max));
+            // The box within a round shape, so its own corners don't shade the neighbours.
+            let w = reach * 0.85;
+            let block = c.block(Vec3::new(-w, lo, -w), Vec3::new(w, hi, w), false);
+            let dir =
+                |k: usize| Vec3::new((k as f32 * TAU / sides as f32).sin(), 0.0, (k as f32 * TAU / sides as f32).cos());
+            let at = |k: usize, (y, r): (f32, f32)| dir(k) * r + Vec3::Y * y;
+            // The slope of each band, and at each ring the blend of the bands it joins, unless
+            // they meet at a corner.
+            let slope: Vec<Vec2> =
+                rings.windows(2).map(|w| Vec2::new(w[1].0 - w[0].0, w[0].1 - w[1].1).normalize_or_zero()).collect();
+            let blend = |own: usize, other: Option<usize>| match other.map(|o| slope[o]) {
+                Some(o) if o.dot(slope[own]) > 0.75 => (o + slope[own]).normalize(),
+                _ => slope[own],
+            };
+            for b in 0..slope.len() {
+                if slope[b] == Vec2::ZERO {
+                    continue;
+                }
+                let (n0, n1) = (blend(b, b.checked_sub(1)), blend(b, Some(b + 1).filter(|&o| o < slope.len())));
+                let lean = |k: usize, n: Vec2| dir(k) * n.x + Vec3::Y * n.y;
+                for k in 0..sides {
+                    let (a, z) = (k, (k + 1) % sides);
+                    let mut corners = vec![
+                        (at(a, rings[b]), lean(a, n0)),
+                        (at(z, rings[b]), lean(z, n0)),
+                        (at(z, rings[b + 1]), lean(z, n1)),
+                        (at(a, rings[b + 1]), lean(a, n1)),
+                    ];
+                    // A band that runs to a point is triangles.
+                    corners.dedup_by(|x, y| x.0.distance_squared(y.0) < 1e-9);
+                    c.face(block, false, corners);
+                }
+            }
+            for (ring, up) in [(rings[0], -1.0), (rings[rings.len() - 1], 1.0)] {
+                if ring.1 > 1e-3 {
+                    let mut cap: Vec<_> = (0..sides).map(|k| (at(k, ring), Vec3::Y * up)).collect();
+                    if up < 0.0 {
+                        cap.reverse();
+                    }
+                    c.face(block, false, cap);
+                }
+            }
+        });
+    }
+
+    fn rod(&mut self, from: Vec3, to: Vec3, r: f32, sides: usize) {
+        self.turned(from, to - from, &[(0.0, r), (from.distance(to), r)], sides);
+    }
+
+    /// A line of rods through `path`: cables, rails, pipes.
+    fn wire(&mut self, path: &[Vec3], r: f32, sides: usize) {
+        path.windows(2).for_each(|w| self.rod(w[0], w[1], r, sides));
+    }
+
+    /// A lump `size` across: sandbags, bundles, domes.
+    fn lump(&mut self, at: Vec3, q: Quat, size: Vec3, sides: usize) {
+        let ring = |k: usize| {
+            let a = k as f32 / 6.0 * PI;
+            // Fuller than a ball, as a stuffed sack is.
+            (-a.cos() / 2.0, a.sin().max(0.0).powf(0.7) / 2.0)
+        };
+        let rings: Vec<_> = (0..=6).map(ring).collect();
+        self.within(Affine3A::from_scale_rotation_translation(size, q, at), |c| {
+            c.turned(Vec3::ZERO, Vec3::Y, &rings, sides);
+        });
+    }
+
+    /// Paint on a surface: a flat outline in the current frame's XZ plane, just off it.
+    fn mark(&mut self, outline: &[(f32, f32)]) {
+        let mut corners: Vec<_> = outline.iter().map(|&(x, z)| (Vec3::new(x, 0.012, z), Vec3::Y)).collect();
+        if newell(corners.iter().map(|c| c.0)).y < 0.0 {
+            corners.reverse();
+        }
+        self.face(usize::MAX, false, corners);
+    }
+
+    /// Stencilled digits in the current frame's XZ plane, `h` tall, read with `+X` to the right
+    /// and `-Z` up, centred.
+    fn stencil(&mut self, digits: &str, h: f32) {
+        // The strokes of a seven-stroke numeral: top, upper left, upper right, middle, lower
+        // left, lower right, bottom.
+        const STROKES: [u8; 10] = [0x77, 0x24, 0x5d, 0x6d, 0x2e, 0x6b, 0x7b, 0x25, 0x7f, 0x6f];
+        let (w, t, gap) = (h * 0.52, h * 0.15, h * 0.03);
+        let step = w + h * 0.2;
+        let left = -(digits.len() as f32 * step - h * 0.2) / 2.0;
+        for (k, d) in digits.bytes().enumerate() {
+            let x = left + k as f32 * step;
+            let mask = STROKES[(d - b'0') as usize];
+            let mid = h / 2.0;
+            let bars = [
+                (x + gap, x + w - gap, -mid, -mid + t),
+                (x, x + t, -mid + gap, -gap),
+                (x + w - t, x + w, -mid + gap, -gap),
+                (x + gap + t, x + w - gap - t, -t / 2.0, t / 2.0),
+                (x, x + t, gap, mid - gap),
+                (x + w - t, x + w, gap, mid - gap),
+                (x + gap, x + w - gap, mid - t, mid),
+            ];
+            for (b, (x0, x1, z0, z1)) in bars.into_iter().enumerate() {
+                if mask >> b & 1 == 1 {
+                    self.mark(&[(x0, z0), (x1, z0), (x1, z1), (x0, z1)]);
+                }
+            }
+        }
+    }
+
+    /// A track belt round `wheels` `(z, y, radius)`, `width` wide about `x` in the model.
+    fn belt(&mut self, x: f32, width: f32, wheels: &[(f32, f32, f32)], tint: Vec3) {
+        self.belts.push(Belt::new(x, width, wheels, tint));
+    }
+
+    fn finish(self, fin: Finish) -> Vec<Piece> {
+        let s = fin.scale;
+        // From drawn metres into each solid's box.
+        let shrink = Affine3A::from_scale(Vec3::splat(1.0 / s));
+        let drawn = |b: &Block| Block { to_box: b.to_box * shrink, at: b.at * s, radius: b.radius * s, ..*b };
+        let blocks: Vec<Block> = self.blocks.iter().map(drawn).collect();
+        let mut out: BTreeMap<(usize, u8), (Slot, Shape)> = BTreeMap::new();
+        // Nothing is ever seen from below.
+        for f in self.faces.iter().filter(|f| f.normal.y > -0.95) {
+            let (_, shape) = out.entry((f.group, f.slot.index())).or_insert_with(|| (f.slot, Shape::default()));
+            let corners: Vec<(Vec3, Vec3)> = f.corners.iter().map(|&(p, n)| (p * s, n)).collect();
+            let mut colored: BTreeMap<[i32; 6], (f32, u32)> = BTreeMap::new();
+            // Only faces with room for a shadow are cut up for one.
+            let span = |axis: Vec3| {
+                let along = corners.iter().map(|c| c.0.dot(axis));
+                along.clone().fold(f32::MIN, f32::max) - along.fold(f32::MAX, f32::min)
+            };
+            let (t, b) = f.normal.any_orthonormal_pair();
+            let roomy = span(t).min(span(b)) > fin.grain * 0.5;
+            let grain = if roomy {
+                fin.grain
+            } else if f.edge {
+                fin.grain * 2.0
+            } else {
+                f32::MAX
+            };
+            let mid = corners.iter().map(|c| c.0).sum::<Vec3>() / corners.len() as f32;
+            let size = corners.iter().map(|c| c.0.distance(mid)).fold(0.0, f32::max);
+            let near: Vec<&Block> = blocks
+                .iter()
+                .enumerate()
+                .filter(|&(i, b)| i != f.block && b.at.distance(mid) < b.radius + size + fin.reach)
+                .map(|(_, b)| b)
+                .collect();
+            for tri in triangles(&corners, f.normal, grain) {
+                let v = tri.map(|(p, n)| {
+                    let q = |v: f32| (v * 1000.0).round() as i32;
+                    let key = [q(p.x), q(p.y), q(p.z), q(n.x), q(n.y), q(n.z)];
+                    *colored.entry(key).or_insert_with(|| {
+                        let open = sky(&fin, &near, p + f.normal * 0.02, f.normal);
+                        (open, shape.push(p, n, f.normal, finish_color(&fin, f, p, n, open)))
+                    })
+                });
+                // Nor is what is buried in the solids around it.
+                if v.iter().any(|&(open, _)| open > 0.03) {
+                    shape.index.extend(v.map(|(_, i)| i));
+                }
+            }
+        }
+        let mut pieces: Vec<Piece> = out
+            .into_iter()
+            .map(|((group, _), (slot, shape))| {
+                let (at, size) = shape.bounds();
+                Piece { slot, motion: self.groups[group].scaled(s), at, size, shape, belt: None }
+            })
+            .collect();
+        for belt in self.belts {
+            let belt = belt.scaled(s);
+            // Links ride a little up and down as they run; the box must hold every phase.
+            let shape = belt.shape(0);
+            let (at, size) = shape.bounds();
+            pieces.push(Piece { slot: Slot::Metal, motion: Motion::Tread, at, size, shape, belt: Some(belt) });
+        }
+        pieces
+    }
+}
+
+/// The normal of a loop of points, whichever way it bends.
+fn newell(points: impl Iterator<Item = Vec3> + Clone) -> Vec3 {
+    let next = points.clone().skip(1).chain(points.clone().take(1));
+    points.zip(next).map(|(a, b)| a.cross(b)).sum::<Vec3>().normalize_or_zero()
+}
+
+type Corner = (Vec3, Vec3);
+
+/// `corners` as triangles with no edge longer than `longest`.
+fn triangles(corners: &[Corner], normal: Vec3, longest: f32) -> Vec<[Corner; 3]> {
+    let mut todo = Vec::new();
+    // Cut ears off until a triangle is left; for the common convex face that is a fan.
+    let mut left: Vec<Corner> = corners.to_vec();
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n)
+            .find(|&k| {
+                let (a, b, c) = (left[(k + n - 1) % n].0, left[k].0, left[(k + 1) % n].0);
+                let inside =
+                    |p: Vec3| [(a, b), (b, c), (c, a)].iter().all(|&(u, v)| (v - u).cross(p - u).dot(normal) > 1e-7);
+                (b - a).cross(c - b).dot(normal) > 1e-9 && !left.iter().any(|&(p, _)| inside(p))
+            })
+            .unwrap_or(0);
+        todo.push([left[(ear + n - 1) % n], left[ear], left[(ear + 1) % n]]);
+        left.remove(ear);
+    }
+    if let [a, b, c] = left[..] {
+        todo.push([a, b, c]);
+    }
+    let mut out = Vec::new();
+    while let Some(t) = todo.pop() {
+        let len = |k: usize| t[k].0.distance_squared(t[(k + 1) % 3].0);
+        let k = (0..3).max_by(|&a, &b| len(a).total_cmp(&len(b))).expect("three edges");
+        if len(k) <= longest * longest {
+            out.push(t);
+            continue;
+        }
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1).normalize());
+        todo.extend([[a, mid, c], [mid, b, c]]);
+    }
+    out
+}
+
+/// The colour of the vertex at `p` of `f`: its paint, worn, dusty, and shaded by how much of
+/// the sky is `open` to it.
+fn finish_color(fin: &Finish, f: &Face, p: Vec3, n: Vec3, open: f32) -> Vec3 {
+    let mut c = f.tint;
+    // Only the sculpted finishes hold their whole colour here; on the others it multiplies the
+    // slot's own.
+    let own = matches!(f.slot, Slot::Paint | Slot::Metal | Slot::Matte);
+    // Paint fades unevenly over a metre or two.
+    c *= 1.0 + (noise3(p * 0.7) - 0.5) * 0.16;
+    if f.edge {
+        let rubbed = ((noise3(p * 1.9 + 7.0) - 0.35) * 2.4).clamp(0.0, 1.0) * f.wear;
+        c = (c * 1.18).lerp(if own { fin.bare } else { c * 1.4 }, rubbed);
+    }
+    if f.slot != Slot::Glow {
+        let low = (-(p.y.max(0.0)) / fin.dust_height).exp();
+        let top = n.y.max(0.0) * noise3(p * 1.1 + 31.0) * 0.35;
+        let dust = ((low * (0.6 + 0.6 * noise3(p * 2.3 + 13.0)) + top) * fin.dusty).clamp(0.0, 0.85);
+        c = if own { c.lerp(fin.dust, dust) } else { c * Vec3::ONE.lerp(Vec3::new(0.86, 0.80, 0.70), dust) };
+    }
+    c * (0.3 + 0.7 * open)
+}
+
+/// How much of the sky over a surface at `p` facing `n` is open, 0 to 1: rays spread over the
+/// half sphere, against the boxes of the solids near it. Inside a box that its solid doesn't fill,
+/// as a slope is in its wedge's, that solid says nothing.
+fn sky(fin: &Finish, blocks: &[&Block], p: Vec3, n: Vec3) -> f32 {
+    const RAYS: usize = 24;
+    let (t, b) = n.any_orthonormal_pair();
+    let mut around = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        let o = b.to_box.transform_point3(p);
+        match (o.abs().max_element() < 0.5, b.full) {
+            (true, true) => return 0.0,
+            (true, false) => {}
+            _ => around.push((o, b.to_box.matrix3)),
+        }
+    }
+    let mut open = 0.0;
+    for k in 0..RAYS {
+        // A sunflower spread, weighted toward the normal as light from the sky is.
+        let r2 = (k as f32 + 0.5) / RAYS as f32;
+        let (r, a) = (r2.sqrt(), k as f32 * 2.399_963);
+        let d = t * (r * a.cos()) + b * (r * a.sin()) + n * (1.0 - r2).sqrt();
+        let mut near = 1.0f32;
+        for &(o, to_box) in &around {
+            let v = Vec3::from(to_box * bevy::math::Vec3A::from(d * fin.reach));
+            let (mut enter, mut leave) = (0.0f32, near);
+            for axis in 0..3 {
+                let (o, v) = (o[axis], v[axis]);
+                if v.abs() < 1e-9 {
+                    if o.abs() > 0.5 {
+                        leave = -1.0;
+                    }
+                    continue;
+                }
+                let (x, y) = ((-0.5 - o) / v, (0.5 - o) / v);
+                (enter, leave) = (enter.max(x.min(y)), leave.min(x.max(y)));
+            }
+            if enter < leave {
+                near = enter;
+            }
+        }
+        // The ground takes light too, but throws some back.
+        if d.y < -1e-3 {
+            near = near.min(0.45 + 0.55 * (p.y / (-d.y * fin.reach)).min(1.0));
+        }
+        open += near;
+    }
+    open / RAYS as f32
+}
+
+/// Smooth value noise in space, 0 to 1, a cell a metre.
+fn noise3(p: Vec3) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let at = |x: i32, y: i32, z: i32| {
+        let (x, y, z) = (i.x as i32 + x, i.y as i32 + y, i.z as i32 + z);
+        scatter(
+            (x as u32).wrapping_mul(0x8da6_b343)
+                ^ (y as u32).wrapping_mul(0xd816_3841)
+                ^ (z as u32).wrapping_mul(0xcb1a_b31f),
+        )
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let plane = |z: i32| lerp(lerp(at(0, 0, z), at(1, 0, z), f.x), lerp(at(0, 1, z), at(1, 1, z), f.x), f.y);
+    lerp(plane(0), plane(1), f.z)
+}
+
+/// A number from 0 to 1 out of `n`, for variety that is the same every time.
+fn scatter(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    (x & 0xffff) as f32 / 65535.0
+}
+
+/// A track belt: links on a loop round the wheels.
+struct Belt {
+    x: f32,
+    width: f32,
+    /// The loop `(z, y)` the links ride on, one closed polygon.
+    path: Vec<Vec2>,
+    tint: Vec3,
+}
+
+/// How far the belt moves over all its phases, in drawn metres; the same for every vehicle, so
+/// that `procanim::tread_phase` runs any belt at the speed of the ground.
+const RUN: f32 = crate::surface::TREAD_PITCH;
+
+impl Belt {
+    fn new(x: f32, width: f32, wheels: &[(f32, f32, f32)], tint: Vec3) -> Belt {
+        let round = |&(z, y, r): &(f32, f32, f32)| {
+            (0..20).map(move |k| Vec2::new(z, y) + Vec2::from_angle(k as f32 * TAU / 20.0) * r)
+        };
+        let mut points: Vec<Vec2> = wheels.iter().flat_map(round).collect();
+        // The belt pulls tight: the convex outline of the wheels, anticlockwise.
+        points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        let half = |points: &mut dyn Iterator<Item = Vec2>| {
+            let mut hull: Vec<Vec2> = Vec::new();
+            for p in points {
+                while hull.len() > 1
+                    && (hull[hull.len() - 1] - hull[hull.len() - 2]).perp_dot(p - hull[hull.len() - 1]) <= 1e-6
+                {
+                    hull.pop();
+                }
+                hull.push(p);
+            }
+            hull.pop();
+            hull
+        };
+        let mut path = half(&mut points.iter().copied());
+        path.extend(half(&mut points.iter().rev().copied()));
+        Belt { x, width, path, tint }
+    }
+
+    fn scaled(self, s: f32) -> Belt {
+        Belt { x: self.x * s, width: self.width * s, path: self.path.iter().map(|p| p * s).collect(), ..self }
+    }
+
+    /// The links at `phase`: two to every `RUN`, every other one with a guide horn, so the run
+    /// shows at speed. Rolling forward, the links on the ground go back and the top run forward.
+    fn shape(&self, phase: usize) -> Shape {
+        let n = self.path.len();
+        let edge = |k: usize| (self.path[k], self.path[(k + 1) % n]);
+        let length: f32 = (0..n).map(|k| edge(k).0.distance(edge(k).1)).sum();
+        // A whole number of pairs; each pitch is stretched to fit.
+        let links = 2 * (length / RUN).round().max(2.0) as usize;
+        let pitch = length / links as f32;
+        let at = |s: f32| {
+            let mut s = s.rem_euclid(length);
+            for k in 0..n {
+                let (a, b) = edge(k);
+                let d = a.distance(b);
+                if s <= d || k == n - 1 {
+                    let along = (b - a) / d;
+                    return (a + along * s, along);
+                }
+                s -= d;
+            }
+            unreachable!("the last edge takes the rest")
+        };
+        let mut shape = Shape::default();
+        let top = self.path.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        // Anticlockwise in (z, y) the lower run goes toward +Z; the ground takes it back.
+        let shift = -(phase as f32) / TREAD_PHASES as f32 * 2.0 * pitch;
+        for k in 0..links {
+            let s = k as f32 * pitch + shift;
+            let ((a, _), (b, _)) = (at(s - pitch * 0.485), at(s + pitch * 0.485));
+            let along = (b - a).normalize_or(Vec2::X);
+            // Out of the loop is to the right of the way round it.
+            let out = Vec2::new(along.y, -along.x);
+            let mid = (a + b) / 2.0;
+            // The top run is in the shade of the hull and the skirts.
+            let light = 1.0 - 0.5 * (mid.y / top).clamp(0.0, 1.0);
+            let tint = self.tint * light * (0.9 + 0.2 * scatter(k as u32 % 7));
+            let (half, thick) = (a.distance(b) / 2.0, self.width * 0.13);
+            let mut slab = |x0: f32, x1: f32, back: f32, front: f32, lo: f32, hi: f32, tint: Vec3| {
+                let p = |x: f32, s: f32, h: f32| {
+                    let v = mid + along * s + out * h;
+                    Vec3::new(self.x + x, v.y, v.x)
+                };
+                let (w, u) = (Vec3::new(0.0, along.y, along.x), Vec3::new(0.0, out.y, out.x));
+                for (n, quad) in [
+                    (u, [p(x0, back, hi), p(x0, front, hi), p(x1, front, hi), p(x1, back, hi)]),
+                    (w, [p(x0, front, lo), p(x1, front, lo), p(x1, front, hi), p(x0, front, hi)]),
+                    (-w, [p(x0, back, lo), p(x0, back, hi), p(x1, back, hi), p(x1, back, lo)]),
+                    (Vec3::X, [p(x1, back, lo), p(x1, back, hi), p(x1, front, hi), p(x1, front, lo)]),
+                    (Vec3::NEG_X, [p(x0, back, lo), p(x0, front, lo), p(x0, front, hi), p(x0, back, hi)]),
+                ] {
+                    let i = quad.map(|q| shape.push(q, n, n, tint));
+                    let flat = (quad[1] - quad[0]).cross(quad[2] - quad[0]).dot(n) > 0.0;
+                    let order = if flat { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+                    shape.index.extend(order.map(|o| i[o]));
+                }
+            };
+            let w = self.width / 2.0;
+            slab(-w, w, -half, half, -thick * 0.5, thick * 0.6, tint);
+            // Two rubber pads, one bar wider than the other so each link reads as a link.
+            let pad = if k % 2 == 0 { 0.62 } else { 0.4 };
+            slab(-w * 0.92, -w * 0.08, -half * pad, half * pad, thick * 0.6, thick * 1.3, tint * 1.5);
+            slab(w * 0.08, w * 0.92, -half * pad, half * pad, thick * 0.6, thick * 1.3, tint * 1.5);
+        }
+        shape
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every sculpted model stands for a def, is closed over real numbers, and keeps to its
+    /// budget: triangles for phones, pieces because each is a draw.
+    #[test]
+    fn sculpted_models_are_sound_and_within_budget() {
+        for (k, &(name, model)) in MODELS.iter().enumerate() {
+            assert!(g2_rules::rules().defs.iter().any(|d| d.name == name), "no def is called {name}");
+            assert_eq!(model as usize, k, "{name} is out of order");
+            assert!(faction(k as u8).is_some(), "{name} is nobody's");
+            let pieces = model.pieces();
+            let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();
+            let each: Vec<_> = pieces.iter().map(|p| (p.slot, p.shape.index.len() / 3)).collect();
+            println!("{name}: {} pieces, {triangles} triangles: {each:?}", pieces.len());
+            let (most, draws) = if model == Model::EuWarFactory { (32_000, 24) } else { (20_000, 14) };
+            assert!(triangles <= most, "{name} has {triangles} triangles");
+            assert!(pieces.len() <= draws, "{name} has {} pieces", pieces.len());
+            for p in pieces {
+                assert!(!p.shape.index.is_empty(), "{name}: a {:?} piece came out empty", p.slot);
+                assert!(p.shape.pos.iter().chain(&p.shape.normal).chain(&p.shape.color).all(|v| v.is_finite()));
+                assert!(
+                    p.shape.normal.iter().all(|n| (n.length() - 1.0).abs() < 1e-3),
+                    "{name}: a normal isn't a unit"
+                );
+                assert!(p.shape.color.iter().all(|c| c.min_element() >= 0.0), "{name}: a negative colour");
+            }
+        }
+    }
+
+    /// A bevelled box is closed: its triangles' area vectors sum to nothing, and every one of
+    /// them faces away from the middle.
+    #[test]
+    fn a_solid_is_closed_and_faces_out() {
+        for mirrored in [false, true] {
+            let mut c = Clay::new();
+            c.bevel = 0.1;
+            let flip = Vec3::new(if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0);
+            c.within(Affine3A::from_scale(flip), |c| {
+                c.tapered(0.0, [-1.0, 1.0, -2.0, 2.0], 1.0, [-0.5, 0.5, -1.0, 1.5])
+            });
+            let whole: Vec3 = c
+                .faces
+                .iter()
+                .map(|f| {
+                    let p: Vec<Vec3> = f.corners.iter().map(|c| c.0).collect();
+                    let centre = p.iter().sum::<Vec3>() / p.len() as f32;
+                    assert!(f.normal.dot(centre - Vec3::Y * 0.5) > 0.0, "a face looks in");
+                    (1..p.len() - 1).map(|k| (p[k] - p[0]).cross(p[k + 1] - p[0])).sum::<Vec3>()
+                })
+                .sum();
+            assert!(whole.length() < 1e-3, "it leaks: {whole}");
+        }
+    }
+}

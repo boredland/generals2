@@ -1,0 +1,136 @@
+//! A model sheet: chosen models on bare ground under the battlefield's sun, saved to a PNG
+//! (`--screenshot FILE --models "EU Aegis Tank,GLA Scorpion Tank"`), for judging a model without
+//! waiting for a match to be built around it. Each model stands there twice, seen from the
+//! front and from behind.
+
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use bevy::render::RenderPlugin;
+use bevy::render::render_resource::{PollType, TextureFormat};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::window::ExitCondition;
+use bevy::winit::WinitPlugin;
+
+/// What to stand on the sheet and how to look at it.
+#[derive(Resource, Clone)]
+pub struct Sheet {
+    pub models: Vec<String>,
+    pub size: (u32, u32),
+    /// The camera's height above the horizon in degrees; the game's is 57.
+    pub pitch: f32,
+    /// How many models' radii apart they stand; smaller fills the picture more.
+    pub zoom: f32,
+}
+
+pub fn run(sheet: Sheet, path: String) -> AppExit {
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("can't replace {path}: {e}");
+        return AppExit::error();
+    }
+    let rules = g2_rules::rules();
+    if let Some(m) = sheet.models.iter().find(|m| rules.defs.iter().all(|d| d.name != **m)) {
+        eprintln!("--models: there is no {m:?}");
+        return AppExit::error();
+    }
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<WinitPlugin>()
+            .disable::<bevy::audio::AudioPlugin>(),
+    )
+    .insert_resource(sheet.clone())
+    .add_systems(Startup, (crate::view::setup_scene, stand).chain());
+    app.finish();
+    app.cleanup();
+    let mut apps = std::mem::take(app.sub_apps_mut());
+    let mut image = Image::new_target_texture(sheet.size.0, sheet.size.1, TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+    let target: RenderTarget = apps.main.world_mut().resource_mut::<Assets<Image>>().add(image).into();
+    let (reach, _) = row(&sheet);
+    let aspect = sheet.size.0 as f32 / sheet.size.1 as f32;
+    let half = (crate::look::FOV_DEGREES.to_radians() / 2.0).tan();
+    let distance = reach / (half * aspect) * 1.02;
+    let away = Quat::from_rotation_x(-sheet.pitch.to_radians()) * Vec3::Z * distance;
+    let at = Vec3::Y * 1.5;
+    apps.main
+        .world_mut()
+        .spawn((crate::look::camera_bundle(), target.clone(), Transform::from_translation(at + away).looking_at(at, Vec3::Y)))
+        // The sheet shows what a phone's browser would, which has no ambient occlusion pass.
+        .remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::pbr::DistanceFog, bevy::post_process::effect_stack::Vignette)>();
+    let frame = |apps: &mut bevy::app::SubApps| {
+        apps.update();
+        let device = apps.main.world().resource::<RenderDevice>().clone();
+        device.wgpu_device().poll(PollType::Wait { submission_index: None, timeout: None }).expect("GPU poll failed");
+    };
+    frame(&mut apps);
+    frame(&mut apps);
+    apps.main
+        .world_mut()
+        .spawn(Screenshot::image(target.as_image().unwrap().clone()))
+        .observe(save_to_disk(path.clone()));
+    for _ in 0..30 {
+        frame(&mut apps);
+        if std::path::Path::new(&path).exists() {
+            println!("saved {path}");
+            return AppExit::Success;
+        }
+    }
+    eprintln!("screenshot was not written to {path}");
+    AppExit::error()
+}
+
+/// Half the width of the row, and where along it each copy of each model stands.
+fn row(sheet: &Sheet) -> (f32, Vec<(usize, bool, f32)>) {
+    let rules = g2_rules::rules();
+    let (mut x, mut out) = (0.0, Vec::new());
+    for (k, name) in sheet.models.iter().enumerate() {
+        let def = rules.defs.iter().find(|d| d.name == name).expect("checked by run");
+        let r = def.radius.to_f32() * if def.is_building() { 1.45 } else { 1.75 } * sheet.zoom;
+        for back in [false, true] {
+            out.push((k, back, x + r));
+            x += 2.0 * r;
+        }
+    }
+    out.iter_mut().for_each(|(.., at)| *at -= x / 2.0);
+    (x / 2.0, out)
+}
+
+fn stand(
+    mut commands: Commands,
+    sheet: Res<Sheet>,
+    assets: Res<crate::view::Assets3d>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let rules = g2_rules::rules();
+    // The sheet is small: a coarser shadow map does, and a software renderer has far less to fill.
+    commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(600.0, 600.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.50, 0.42, 0.28),
+            perceptual_roughness: 0.95,
+            ..default()
+        })),
+    ));
+    let (_, places) = row(&sheet);
+    for (k, back, x) in places {
+        let def = rules.defs.iter().find(|d| d.name == sheet.models[k]).expect("checked by run");
+        let faction = def.faction;
+        let team = faction.map_or(0, |f| f as usize);
+        let yaw = if back { std::f32::consts::PI + 0.65 } else { 0.6 };
+        let yaw = if def.is_building() { yaw * 0.6 + if back { 1.9 } else { 0.0 } } else { yaw };
+        commands
+            .spawn((Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_y(yaw)), Visibility::Visible))
+            .with_children(|s| {
+                for part in crate::view::still_model(&assets, def, faction, team) {
+                    s.spawn(part);
+                }
+            });
+    }
+}

@@ -42,6 +42,11 @@ pub enum Style {
     Crate,
     Hazard,
     Team,
+    /// A sculpted model's finishes, whose colours and plates are in the model: painted metal,
+    /// bare metal, cloth and rubber.
+    Paint,
+    Metal,
+    Matte,
 }
 
 /// The style for `slot` in `faction`'s colours (`None`, neutral, draws as the GLA palette does);
@@ -62,6 +67,9 @@ pub fn style(faction: Option<Faction>, slot: Slot, vehicle: bool) -> Option<Styl
         Slot::Concrete => Style::Concrete,
         Slot::Wood => Style::Wood,
         Slot::Crate(_) => Style::Crate,
+        Slot::Paint => Style::Paint,
+        Slot::Metal => Style::Metal,
+        Slot::Matte => Style::Matte,
         Slot::Glow | Slot::Oil => return None,
     })
 }
@@ -330,6 +338,38 @@ fn texel(style: Style, x: f32, y: f32) -> Texel {
             let tone = 1.0 + (fbm(u, v, 4, 3, 121) - 0.5) * 0.04 - (1.0 - seam) * 0.12;
             Texel::grey(tone, seam * 0.008, 1.0 + (1.0 - seam) * 0.2, 1.0)
         }
+        // Sprayed paint: an orange-peel grain, rain streaks, scuffs, and scratches and small
+        // chips down to darker metal. No joints: the model has its own.
+        Style::Paint => {
+            let mottle = fbm(u, v, 6, 4, 151);
+            let run = smoothstep(0.5, 0.95, noise(u, v, 56, 3, 152)) * smoothstep(0.35, 0.7, fbm(u, v, 5, 2, 153));
+            // Fine lines, two ways across, only where something has brushed past.
+            let line = |cx: i32, cy: i32, seed: u32| smoothstep(0.9, 0.96, noise(u, v, cx, cy, seed));
+            let rubbed = smoothstep(0.5, 0.7, fbm(u, v, 7, 2, 156));
+            let scratch = line(220, 14, 154).max(line(12, 200, 155)) * rubbed;
+            let chip = smoothstep(0.73, 0.78, fbm(u, v, 40, 2, 157)) * (0.35 + 0.65 * rubbed);
+            let tone = 1.0 + (mottle - 0.5) * 0.24 - run * 0.16 + scratch * 0.2 - chip * 0.38;
+            Texel::grey(
+                tone,
+                (1.0 - chip) * 0.003 + mottle * 0.003 + noise(u, v, 96, 96, 158) * 0.0008,
+                1.0 + (mottle - 0.5) * 0.35 + run * 0.15 - scratch * 0.3,
+                1.0 + chip * 2.5 + scratch * 2.0,
+            )
+        }
+        // Worked steel: brushed, patchy with oil and heat.
+        Style::Metal => {
+            let mottle = fbm(u, v, 8, 4, 161);
+            let brush = noise(u, v, 6, 180, 162);
+            let tone = 1.0 + (mottle - 0.5) * 0.36 + (brush - 0.5) * 0.14;
+            Texel::grey(tone, mottle * 0.004, 1.0 + (mottle - 0.5) * 0.7, 1.0 - (mottle - 0.5) * 0.5)
+        }
+        // A coarse weave with soft creases.
+        Style::Matte => {
+            let crease = fbm(u, v, 10, 3, 171);
+            let weave = 0.5 + 0.25 * ((TAU * x * 24.0).sin() + (TAU * y * 24.0).sin());
+            let tone = 1.0 + (crease - 0.5) * 0.34 + (weave - 0.5) * 0.12;
+            Texel::grey(tone, crease * 0.012 + weave * 0.0015, 1.0, 1.0)
+        }
     }
 }
 
@@ -392,10 +432,21 @@ fn fbm(u: f32, v: f32, cells: i32, octaves: u32, seed: u32) -> f32 {
 /// only on trim thinner than that, where no joint is visible anyway).
 const QUANTUM: f32 = 0.25;
 
-/// The mesh a part is drawn with: its primitive and its size in `QUANTUM` steps.
+/// `key`'s first number for boxes, cylinders and sculpted pieces.
+const BOX: u8 = 0;
+const CYLINDER: u8 = 1;
+const SCULPT: u8 = 3;
+
+/// The mesh a part is drawn with: its primitive and its size in `QUANTUM` steps, or which
+/// piece of which sculpted model it is.
 pub fn key(p: &Part) -> (u8, [i32; 3]) {
     let q = |s: f32| ((s / QUANTUM).round() as i32).max(1);
-    (p.prim as u8, [q(p.size.x), q(p.size.y), q(p.size.z)])
+    match p.prim {
+        Prim::Box => (BOX, [q(p.size.x), q(p.size.y), q(p.size.z)]),
+        Prim::Cylinder => (CYLINDER, [q(p.size.x), q(p.size.y), q(p.size.z)]),
+        Prim::Sphere => (2, [q(p.size.x), q(p.size.y), q(p.size.z)]),
+        Prim::Sculpt { model, piece } => (SCULPT, [model as i32, piece as i32, 0]),
+    }
 }
 
 /// Metres from one track link's cleat to the next; a whole number of them fit `TILE`, so the
@@ -412,6 +463,9 @@ pub const TREAD_PHASES: usize = 8;
 /// TREAD_PHASES`. Driving forward, the top run moves forward over the hull and the rest (the
 /// run on the ground, seen on the sides and underneath) backward, as a track's links do.
 pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
+    if let (SCULPT, [model, piece, _]) = key {
+        return crate::sculpt::mesh(model as u8, piece as u8, phase);
+    }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
     let shift = phase as f32 * TREAD_PITCH / TREAD_PHASES as f32;
     let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
@@ -460,11 +514,14 @@ pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
 /// line. Vertex colours darken the foot of every wall, fading out over its lowest metre: the
 /// dirt line along the ground the footage's buildings and vehicles show.
 pub fn part_mesh(key: (u8, [i32; 3])) -> Mesh {
+    if let (SCULPT, [model, piece, _]) = key {
+        return crate::sculpt::mesh(model as u8, piece as u8, 0);
+    }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
-    if key.0 == Prim::Box as u8 {
+    if key.0 == BOX {
         return box_mesh(size);
     }
-    let mut mesh = if key.0 == Prim::Cylinder as u8 {
+    let mut mesh = if key.0 == CYLINDER {
         // Rings every half metre or so (8 at most), so the dirt line has vertices to fade over.
         let rings = (size.y / 0.5).ceil().clamp(1.0, 8.0) as u32;
         Cylinder::new(0.5, 1.0).mesh().segments(rings).build()
@@ -487,10 +544,10 @@ pub fn part_mesh(key: (u8, [i32; 3])) -> Mesh {
     let mut colors = Vec::with_capacity(positions.len());
     for ((p, n), uv) in positions.iter().zip(&normals).zip(&uvs) {
         let (p, n) = (Vec3::from(*p), Vec3::from(*n));
-        let cap = key.0 == Prim::Cylinder as u8 && n.y.abs() > 0.5;
+        let cap = key.0 == CYLINDER && n.y.abs() > 0.5;
         out_uv.push(if cap {
             [p.x * size.x / TILE, p.z * size.z / TILE]
-        } else if key.0 == Prim::Cylinder as u8 {
+        } else if key.0 == CYLINDER {
             [uv[0] * around, (0.5 - p.y) * size.y / TILE]
         } else {
             [uv[0] * around, uv[1] * around / 2.0]

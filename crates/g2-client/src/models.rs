@@ -43,6 +43,11 @@ pub enum Slot {
     Oil,
     /// Wood pallets and planks.
     Wood,
+    /// A sculpted model's painted plate, bare metal, and dull stuff (rubber, cloth, sacking):
+    /// white here, since `sculpt.rs` colours each detail itself.
+    Paint,
+    Metal,
+    Matte,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +55,34 @@ pub enum Prim {
     Box,
     Cylinder,
     Sphere,
+    /// A piece of a sculpted model (`sculpt.rs`).
+    Sculpt {
+        model: u8,
+        piece: u8,
+    },
+}
+
+impl Slot {
+    /// A number of its own for every slot, crate colours included, to key maps by.
+    pub fn index(self) -> u8 {
+        match self {
+            Slot::Hull => 0,
+            Slot::Panel => 1,
+            Slot::Dark => 2,
+            Slot::Team => 3,
+            Slot::Hazard => 4,
+            Slot::Concrete => 5,
+            Slot::Glow => 6,
+            Slot::Oil => 7,
+            Slot::Wood => 8,
+            Slot::Deck => 9,
+            Slot::Tread => 10,
+            Slot::Paint => 11,
+            Slot::Metal => 12,
+            Slot::Matte => 13,
+            Slot::Crate(i) => 16 + i % 5,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,7 +179,7 @@ pub enum Motion {
 
 impl Motion {
     /// The motion of a part whose model is scaled by `s` about its origin.
-    fn scaled(self, s: f32) -> Motion {
+    pub fn scaled(self, s: f32) -> Motion {
         match self {
             Motion::Spin { pivot, rate } => Motion::Spin { pivot: pivot * s, rate },
             Motion::Slew { pivot, swing, rate } => Motion::Slew { pivot: pivot * s, swing, rate },
@@ -1553,6 +1586,7 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
         ][i as usize % 5],
         Slot::Oil => Color::srgb(0.02, 0.02, 0.02),
         Slot::Wood => Color::srgb(0.38, 0.28, 0.17),
+        Slot::Paint | Slot::Metal | Slot::Matte => Color::WHITE,
     }
 }
 
@@ -1563,6 +1597,9 @@ const VEHICLE_SCALE: f32 = 1.5;
 
 pub fn parts_for(def: &Def, faction: Option<Faction>) -> Vec<Part> {
     let r = def.radius.to_f32();
+    if let Some(p) = crate::sculpt::parts_for(def.name, r).filter(|_| faction.is_some()) {
+        return p;
+    }
     match (def.class, faction) {
         (Class::SupplyPile, _) => supply_pile(r),
         (Class::OilWell, _) => oil_well(r),
