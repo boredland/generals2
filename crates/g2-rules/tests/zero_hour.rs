@@ -311,6 +311,30 @@ fn a_short_grid_slows_work_and_stops_turrets() {
     assert!((slow.1 as i64 - full.1 as i64 - (5 * S / 4) as i64).abs() <= 1, "{} against {}", slow.1, full.1);
 }
 
+/// A gatling tank fires at twice its rate from the third shot in a row and at three times from
+/// the seventh. Ordered away for a few seconds, it starts from the beginning.
+#[test]
+fn a_gatling_spins_up_and_down_again() {
+    let mut w = scene(&[(0, "APA Gatling Tank", 200, 200), (1, "GLA Barracks", 200, 240)]);
+    let tank = the(&w, P0, "APA Gatling Tank");
+    let gaps = |w: &mut World| {
+        let at: Vec<u32> = hits(w, tank, 10 * S).iter().map(|h| h.0).collect();
+        at.windows(2).map(|p| p[1] - p[0]).take(9).collect::<Vec<_>>()
+    };
+    let normal = 4 * S / 10;
+    let mut spun = vec![normal; 2];
+    spun.extend([normal / 2; 4]);
+    spun.extend([normal / 3; 3]);
+    assert_eq!(gaps(&mut w), spun);
+    w.submit(P0, CommandKind::Move { units: vec![tank], target: Vec2::from_int(200, 130) });
+    for _ in 0..4 * S {
+        w.step();
+    }
+    let target = the(&w, P1, "GLA Barracks");
+    w.submit(P0, CommandKind::Attack { units: vec![tank], target });
+    assert_eq!(gaps(&mut w), spun);
+}
+
 /// One order for Red Guards brings two for its one price; a second tech lab is refused.
 #[test]
 fn red_guards_come_in_pairs_and_one_tech_lab_is_enough() {

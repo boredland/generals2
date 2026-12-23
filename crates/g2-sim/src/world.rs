@@ -566,6 +566,8 @@ impl World {
             income_ticks: 0,
             cooldown: 0,
             clip_spent: 0,
+            streak: 0,
+            streak_until: 0,
             deploy: DeployState::Packed,
             last_hit: None,
             experience: 0,
@@ -931,6 +933,7 @@ impl World {
             rate += g.rate[rank - 1] - 100;
         }
         damage += e.status_percent(StatusKind::Damage) - 100;
+        rate += e.spun(&w, self.tick) - 100;
         let (damage, rate, range) = (damage.max(0) as i64, rate.max(1) as u32, range.max(0) as i64);
         let scaled = |v: i32| (v as i64 * damage / 100) as i32;
         let faster = |t: u32| (t * 100 / rate).max(1);
@@ -2758,7 +2761,7 @@ impl World {
         let tick = self.tick;
         let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
         let e = self.entities.get_mut(id).unwrap();
-        e.cooldown = e.shot(w);
+        e.cooldown = e.shot(w, tick);
         // Firing gives a stealth unit away for a while, and ends a cloaking power's cover.
         if stealthy {
             e.revealed_until = Some(tick + STEALTH_REVEAL_TICKS);

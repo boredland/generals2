@@ -157,7 +157,7 @@ impl World {
         let tick = self.tick;
         let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
         let e = self.entities.get_mut(id).unwrap();
-        e.cooldown = e.shot(w);
+        e.cooldown = e.shot(w, tick);
         if stealthy {
             e.revealed_until = Some(tick + crate::world::STEALTH_REVEAL_TICKS);
         }

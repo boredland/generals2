@@ -21,6 +21,8 @@ pub struct Sheet {
     pub pitch: f32,
     /// How many models' radii apart they stand; smaller fills the picture more.
     pub zoom: f32,
+    /// Show the plainer models of a zoomed-out view.
+    pub far: bool,
 }
 
 pub fn run(sheet: Sheet, path: String) -> AppExit {
@@ -30,8 +32,7 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
         eprintln!("can't replace {path}: {e}");
         return AppExit::error();
     }
-    let rules = g2_rules::rules();
-    if let Some(m) = sheet.models.iter().find(|m| rules.defs.iter().all(|d| d.name != **m)) {
+    if let Some(m) = sheet.models.iter().find(|m| crate::sculpt::def(m).is_none()) {
         eprintln!("--models: there is no {m:?}");
         return AppExit::error();
     }
@@ -86,10 +87,9 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
 
 /// Half the width of the row, and where along it each copy of each model stands.
 fn row(sheet: &Sheet) -> (f32, Vec<(usize, bool, f32)>) {
-    let rules = g2_rules::rules();
     let (mut x, mut out) = (0.0, Vec::new());
     for (k, name) in sheet.models.iter().enumerate() {
-        let def = rules.defs.iter().find(|d| d.name == name).expect("checked by run");
+        let def = crate::sculpt::def(name).expect("checked by run");
         let r = def.radius.to_f32() * if def.is_building() { 1.45 } else { 1.75 } * sheet.zoom;
         for back in [false, true] {
             out.push((k, back, x + r));
@@ -107,7 +107,6 @@ fn stand(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let rules = g2_rules::rules();
     // The sheet is small: a coarser shadow map does, and a software renderer has far less to fill.
     commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
     commands.spawn((
@@ -120,16 +119,25 @@ fn stand(
     ));
     let (_, places) = row(&sheet);
     for (k, back, x) in places {
-        let def = rules.defs.iter().find(|d| d.name == sheet.models[k]).expect("checked by run");
+        let def = crate::sculpt::def(&sheet.models[k]).expect("checked by run");
         let faction = def.faction;
         let team = faction.map_or(0, |f| f as usize);
         let yaw = if back { std::f32::consts::PI + 0.65 } else { 0.6 };
         let yaw = if def.is_building() { yaw * 0.6 + if back { 1.9 } else { 0.0 } } else { yaw };
+        // What flies is brought down to where the camera looks.
+        let low = crate::models::parts_for(def, faction)
+            .iter()
+            .map(|p| p.at.y - p.size.y / 2.0)
+            .fold(f32::MAX, f32::min)
+            .max(0.0);
         commands
-            .spawn((Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_y(yaw)), Visibility::Visible))
+            .spawn((Transform::from_xyz(x, -low, 0.0).with_rotation(Quat::from_rotation_y(yaw)), Visibility::Visible))
             .with_children(|s| {
-                for part in crate::view::still_model(&assets, def, faction, team) {
-                    s.spawn(part);
+                for (mut mesh, material, tf) in crate::view::still_model(&assets, def, faction, team) {
+                    if sheet.far {
+                        mesh = assets.far_mesh(&mesh);
+                    }
+                    s.spawn((mesh, material, tf));
                 }
             });
     }

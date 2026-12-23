@@ -169,10 +169,11 @@ pub enum Motion {
     Tread,
     /// A wheel of this radius, rolling with the distance the vehicle covers.
     Wheel(f32),
-    /// Part `limb` of soldier `k` of a squad, who stands at `feet`.
+    /// Part `limb` of soldier `k` of a squad, who stands at `feet` on legs `hip` high.
     Soldier {
         k: u8,
         feet: Vec3,
+        hip: f32,
         limb: Limb,
     },
 }
@@ -189,7 +190,10 @@ impl Motion {
             Motion::Barrel { pivot, trunnion } => Motion::Barrel { pivot: pivot * s, trunnion: trunnion * s },
             Motion::Flag { pole, k, len } => Motion::Flag { pole: pole * s, k, len: len * s },
             Motion::Wheel(radius) => Motion::Wheel(radius * s),
-            Motion::Soldier { k, feet, limb } => Motion::Soldier { k, feet: feet * s, limb },
+            Motion::Soldier { k, feet, hip, limb } => {
+                let limb = if let Limb::Arms(shoulder) = limb { Limb::Arms(shoulder * s) } else { limb };
+                Motion::Soldier { k, feet: feet * s, hip: hip * s, limb }
+            }
             m => m,
         }
     }
@@ -197,11 +201,14 @@ impl Motion {
 
 /// Which part of a soldier a part is: legs swing from the hip, a rifle comes up to the
 /// shoulder to fire, a launcher already rests there; the rest moves with the body.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Limb {
     Body,
     Rifle,
     Launcher,
+    /// Arms and what they hold, modelled as it is fired and lowered otherwise, turning about
+    /// the shoulders this high.
+    Arms(f32),
     LeftLeg,
     RightLeg,
 }
@@ -1076,6 +1083,7 @@ pub fn unit(faction: Faction, def: &Def, r: f32) -> Vec<Part> {
             p.push(block(Slot::Crate(2), 0.0, -0.35, 0.7, 0.6, 0.5, 0.4).with(Motion::Soldier {
                 k: 0,
                 feet,
+                hip: SOLDIER_HIP,
                 limb: Limb::Body,
             }));
         }
@@ -1160,7 +1168,7 @@ fn wheel(p: &mut Vec<Part>, at: Vec3, diameter: f32, width: f32) {
 /// on the shoulder (`true`). Six parts at most; each says which limb it is.
 fn soldier(p: &mut Vec<Part>, k: u8, feet: Vec3, body: Slot, head: Slot, launcher: Option<bool>) {
     let (x, z) = (feet.x, feet.z);
-    let limb = |limb: Limb| Motion::Soldier { k, feet, limb };
+    let limb = |limb: Limb| Motion::Soldier { k, feet, hip: SOLDIER_HIP, limb };
     p.push(block(Slot::Dark, x - 0.14, z, 0.0, 0.2, SOLDIER_HIP, 0.24).with(limb(Limb::LeftLeg)));
     p.push(block(Slot::Dark, x + 0.14, z, 0.0, 0.2, SOLDIER_HIP, 0.24).with(limb(Limb::RightLeg)));
     p.push(cyl(body, Vec3::new(x, 0.88, z), Vec3::new(0.55, 0.62, 0.45)).with(limb(Limb::Body)));
@@ -1186,7 +1194,7 @@ pub const HERO_SCALE: f32 = 1.6;
 /// and a detonator in hand. Our own designs throughout.
 fn hero(p: &mut Vec<Part>, faction: Faction) {
     let feet = Vec3::ZERO;
-    let on = |limb: Limb| Motion::Soldier { k: 0, feet, limb };
+    let on = |limb: Limb| Motion::Soldier { k: 0, feet, hip: SOLDIER_HIP, limb };
     let mut f = Vec::new();
     match faction {
         Faction::Eu => {
@@ -1597,7 +1605,9 @@ const VEHICLE_SCALE: f32 = 1.5;
 
 pub fn parts_for(def: &Def, faction: Option<Faction>) -> Vec<Part> {
     let r = def.radius.to_f32();
-    if let Some(p) = crate::sculpt::parts_for(def.name, r).filter(|_| faction.is_some()) {
+    // The 2013 rules' infantry are squads of three, Zero Hour's a man each.
+    let squad = def.armour == g2_sim::Armour::Infantry && g2_rules::rules().defs.iter().any(|d| std::ptr::eq(d, def));
+    if let Some(p) = crate::sculpt::parts_for(def.name, r).filter(|_| faction.is_some() && !squad) {
         return p;
     }
     match (def.class, faction) {

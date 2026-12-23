@@ -464,7 +464,7 @@ pub const TREAD_PHASES: usize = 8;
 /// run on the ground, seen on the sides and underneath) backward, as a track's links do.
 pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
     if let (SCULPT, [model, piece, _]) = key {
-        return crate::sculpt::mesh(model as u8, piece as u8, phase);
+        return crate::sculpt::mesh(model as u8, piece as u8, phase, false);
     }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
     let shift = phase as f32 * TREAD_PITCH / TREAD_PHASES as f32;
@@ -515,7 +515,7 @@ pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
 /// dirt line along the ground the footage's buildings and vehicles show.
 pub fn part_mesh(key: (u8, [i32; 3])) -> Mesh {
     if let (SCULPT, [model, piece, _]) = key {
-        return crate::sculpt::mesh(model as u8, piece as u8, 0);
+        return crate::sculpt::mesh(model as u8, piece as u8, 0, false);
     }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
     if key.0 == BOX {

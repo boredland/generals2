@@ -2,7 +2,7 @@
 
 The target: the game plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
 Generals 2. **Status: steps 1 and 2 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`), with
-24 ground units to try it on, but the game doesn't play by it yet: it still uses the 2013 alpha's
+27 ground units to try it on, but the game doesn't play by it yet: it still uses the 2013 alpha's
 rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
 
 Decided:
@@ -28,7 +28,8 @@ game's own models, which need a new one for each unit it doesn't have yet.
 In the order they are to be built. The old game stays online until step 6 is done.
 
 1. **Damage and weapons (done).** Damage types against armour tables (percent per type) in place of four
-   armour classes with a bonus; inner and outer blast radius; clips and reloads; minimum ranges;
+   armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
+   minimum ranges;
    veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%).
    Left out so far: shells that scatter against infantry, the wait before a first shot, and blasts
    that hurt their own side.
@@ -41,6 +42,7 @@ In the order they are to be built. The old game stays online until step 6 is don
    Left out so far: the drop zone's plane, which pays straight in, and the APA plant's overcharge.
 3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
    transports, stealth and detection, salvage crates, GLA holes that rebuild a building, demo traps.
+   Done so far: the ground units that need nothing but their gun, each with its own model.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm.
 5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
    one point each and three at the fifth, spent on units and powers; the three superweapons with

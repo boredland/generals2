@@ -139,6 +139,9 @@ pub struct Entity {
     pub cooldown: u32,
     /// Shots fired from the current clip (`Weapon::clip`).
     pub clip_spent: u32,
+    /// Shots fired in a row (`Weapon::spin`), and the tick they are forgotten.
+    pub streak: u32,
+    pub streak_until: u32,
     /// Deployable units (`Def::deploy`): set up for the main gun, or between modes.
     pub deploy: DeployState,
     /// Tick this entity last took damage; repair upgrades wait for a quiet spell after it.
@@ -223,8 +226,20 @@ pub struct Route {
 }
 
 impl Entity {
-    /// Counts a shot of `w` against its clip; the ticks until the next.
-    pub fn shot(&mut self, w: crate::defs::Weapon) -> u32 {
+    /// The rate of fire `w` has spun up to by `tick`, in percent of normal.
+    pub fn spun(&self, w: &crate::defs::Weapon, tick: u32) -> i32 {
+        let Some(spin) = w.spin.filter(|_| tick < self.streak_until) else { return 100 };
+        spin.steps.iter().rev().find(|s| self.streak >= s.0).map_or(100, |s| s.1)
+    }
+
+    /// Counts a shot of `w`, fired at `tick`, against its clip and streak; the ticks until the
+    /// next.
+    pub fn shot(&mut self, w: crate::defs::Weapon, tick: u32) -> u32 {
+        if let Some(spin) = w.spin {
+            let row = if tick < self.streak_until { self.streak } else { 0 };
+            self.streak = (row + 1).min(spin.steps[1].0);
+            self.streak_until = tick + w.cooldown_ticks + spin.coast_ticks;
+        }
         let Some(clip) = w.clip else { return w.cooldown_ticks };
         self.clip_spent += 1;
         if self.clip_spent < clip.shots {
@@ -388,6 +403,8 @@ mod tests {
             income_ticks: 0,
             cooldown: 0,
             clip_spent: 0,
+            streak: 0,
+            streak_until: 0,
             deploy: DeployState::Packed,
             last_hit: None,
             experience: 0,

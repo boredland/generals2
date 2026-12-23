@@ -83,9 +83,8 @@ fn lamp(c: &mut Clay, at: Vec3, h: f32) {
     c.cuboid(at + v(0.0, h - 0.06, 0.25), v(0.2, 0.05, 0.42));
 }
 
-pub(super) fn eu_war_factory() -> Vec<Piece> {
-    let mut clay = Clay::new();
-    let c = &mut clay;
+pub(super) fn eu_war_factory(c: &mut Clay) -> Finish {
+    c.speck = 0.9;
     let grey = rgb(0.52, 0.55, 0.57);
     let pale = rgb(0.68, 0.70, 0.70);
     let slate = rgb(0.25, 0.28, 0.30);
@@ -537,7 +536,7 @@ pub(super) fn eu_war_factory() -> Vec<Piece> {
         }
     }
 
-    clay.finish(Finish {
+    Finish {
         scale: 1.0,
         dust: rgb(0.50, 0.42, 0.29),
         dusty: 0.45,
@@ -545,5 +544,5 @@ pub(super) fn eu_war_factory() -> Vec<Piece> {
         bare: rgb(0.68, 0.69, 0.70),
         reach: 5.0,
         grain: 1.5,
-    })
+    }
 }

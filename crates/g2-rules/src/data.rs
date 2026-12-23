@@ -14,8 +14,8 @@ use std::path::Path;
 use g2_sim::defs::{
     Ability, AbilityKind, Armour, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
     Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Outer,
-    Perk, PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, StatusEffect, StatusKind, Targets,
-    Upgrade, UpgradeId, Veterancy, Weapon,
+    Perk, PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, Spin, StatusEffect, StatusKind,
+    Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -676,6 +676,7 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
             c.done()?;
             Ok(clip)
         })?,
+        spin: t.get("spin", spin)?,
         min_range: t.or("min_range", Fx::ZERO, Val::dist)?,
     };
     // A landing shell carries its damage and bonus, not this share (`World::land_shells`).
@@ -684,6 +685,19 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
     }
     t.done()?;
     Ok(w)
+}
+
+/// How a gun speeds up as it keeps firing.
+fn spin(v: &Val) -> Res<Spin> {
+    let mut t = v.table()?;
+    let after: [u32; 2] = t.need("after", Val::ints)?;
+    let percent: [i32; 2] = t.need("percent", Val::ints)?;
+    if after[0] == 0 || after[0] >= after[1] {
+        return Err(t.err("a spin's second step comes after its first"));
+    }
+    let coast_ticks = t.need("coast", Val::time)?;
+    t.done()?;
+    Ok(Spin { steps: [(after[0], percent[0]), (after[1], percent[1])], coast_ticks })
 }
 
 /// The weaker outer part of a blast.

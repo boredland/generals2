@@ -83,6 +83,22 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 /// sculpted pieces need theirs.
 fn part_meshes(meshes: &mut Assets<Mesh>, sculpted_only: bool) -> PartMeshes {
     let mut out = PartMeshes::default();
+    // The plain version of each sculpted piece, for a view from far off.
+    for p in crate::sculpt::all_parts() {
+        let Prim::Sculpt { model, piece } = p.prim else { continue };
+        let near = if p.motion == models::Motion::Tread {
+            let run = std::array::from_fn(|phase| meshes.add(crate::sculpt::mesh(model, piece, phase, false)));
+            let far: [Handle<Mesh>; crate::surface::TREAD_PHASES] =
+                std::array::from_fn(|phase| meshes.add(crate::sculpt::mesh(model, piece, phase, true)));
+            out.far.extend(run.iter().map(Handle::id).zip(far.iter().cloned()));
+            out.treads.insert(crate::surface::key(&p), run);
+            continue;
+        } else {
+            meshes.add(crate::sculpt::mesh(model, piece, 0, false))
+        };
+        out.far.insert(near.id(), meshes.add(crate::sculpt::mesh(model, piece, 0, true)));
+        out.parts.insert(crate::surface::key(&p), near);
+    }
     for def in g2_rules::rules().defs.iter() {
         let r = def.radius.to_f32();
         let mut parts = models::scaffold(r * 1.75, 7.0);
@@ -106,6 +122,8 @@ fn part_meshes(meshes: &mut Assets<Mesh>, sculpted_only: bool) -> PartMeshes {
 
 #[derive(Default)]
 struct PartMeshes {
+    /// The far version of each sculpted mesh, by the near one's id.
+    far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
     parts: BTreeMap<(u8, [i32; 3]), Handle<Mesh>>,
     treads: BTreeMap<(u8, [i32; 3]), [Handle<Mesh>; crate::surface::TREAD_PHASES]>,
 }
@@ -135,6 +153,11 @@ pub(crate) struct Assets3d {
 }
 
 impl Assets3d {
+    /// The plainer mesh that stands for `near` in a view from far off, or `near` itself.
+    pub(crate) fn far_mesh(&self, near: &Mesh3d) -> Mesh3d {
+        Mesh3d(self.parts.far.get(&near.id()).unwrap_or(&near.0).clone())
+    }
+
     fn mesh(&self, p: &Part) -> Handle<Mesh> {
         let key = crate::surface::key(p);
         match (self.parts.parts.get(&key), self.parts.treads.get(&key)) {
@@ -178,7 +201,7 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Mirror>().add_systems(
+        app.init_resource::<Mirror>().init_resource::<FarView>().add_systems(
             Update,
             (
                 setup_scene.run_if(crate::menu::scene_start),
@@ -186,6 +209,7 @@ impl Plugin for ViewPlugin {
                 crate::procanim::leave_bodies,
                 sync_entities,
                 interpolate,
+                choose_detail,
                 crate::procanim::drive,
                 crate::procanim::pose_parts,
                 crate::procanim::lay_bodies,
@@ -326,6 +350,40 @@ fn with_maps(m: StandardMaterial, maps: &SurfaceMaps) -> StandardMaterial {
     }
 }
 
+/// A sculpted part's two meshes.
+#[derive(Component)]
+struct Detail {
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+}
+
+/// Whether the view is zoomed out far enough for the plainer models.
+#[derive(Resource, Default)]
+pub(crate) struct FarView(pub bool);
+
+/// How far out the camera swaps to them, and how far in it swaps back: apart, so that a view
+/// resting on the line doesn't flicker. A tank is some 50 pixels long there at 720p.
+const FAR_OUT: f32 = 135.0;
+const NEAR_IN: f32 = 125.0;
+
+fn choose_detail(
+    cam: Query<&crate::camera::RtsCamera>,
+    mut far: ResMut<FarView>,
+    mut parts: Query<(Ref<Detail>, &mut Mesh3d)>,
+) {
+    let Ok(cam) = cam.single() else { return };
+    let want = cam.distance > if far.0 { NEAR_IN } else { FAR_OUT };
+    let turned = want != far.0;
+    if turned {
+        far.0 = want;
+    }
+    for (d, mut mesh) in &mut parts {
+        if turned || (want && d.is_added()) {
+            mesh.0 = if want { d.far.clone() } else { d.near.clone() };
+        }
+    }
+}
+
 /// One part of a model in `faction`'s materials, team-coloured in palette entry `team`; a
 /// `vehicle`'s metal in its own finer finish.
 fn part_bundle(
@@ -362,12 +420,18 @@ fn spawn_parts(
     for p in parts {
         let bundle = part_bundle(assets, faction, team, vehicle, p);
         let rest = bundle.2;
+        let far = assets.parts.far.get(&bundle.0.id()).cloned();
+        let near = bundle.0.0.clone();
         let mut e = parent.spawn(bundle);
+        if let Some(far) = far.filter(|_| p.motion != models::Motion::Tread) {
+            e.insert(Detail { near, far });
+        }
         if let Some(owner) = owner.filter(|_| p.motion != models::Motion::Still) {
             e.insert(crate::procanim::Moving { owner, rest, motion: p.motion });
         }
         if let (models::Motion::Tread, Some(run)) = (p.motion, assets.parts.treads.get(&crate::surface::key(p))) {
-            e.insert(crate::procanim::Tread(run.clone()));
+            let far = std::array::from_fn(|k| assets.far_mesh(&Mesh3d(run[k].clone())).0);
+            e.insert(crate::procanim::Tread { near: run.clone(), far });
         }
     }
 }

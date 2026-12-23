@@ -35,7 +35,11 @@ pub struct Moving {
 
 /// A track band's meshes, one per step of its run (`surface::tread_mesh`).
 #[derive(Component)]
-pub struct Tread(pub [Handle<Mesh>; TREAD_PHASES]);
+pub struct Tread {
+    pub near: [Handle<Mesh>; TREAD_PHASES],
+    /// The same links plainer, for a view from far off.
+    pub far: [Handle<Mesh>; TREAD_PHASES],
+}
 
 /// A root's model state: what its parts show this frame (`pose`), its phase, and what carries
 /// over between frames.
@@ -98,6 +102,8 @@ pub const MAX_ELEVATION: f32 = 1.2;
 const STRIDE: f32 = 1.6;
 /// Radians a leg swings either way from the hip at a walk.
 const LEG_SWING: f32 = 0.5;
+/// Radians a sculpted soldier's gun points down while he isn't firing.
+const LOWERED: f32 = 0.7;
 /// Metres a gun kicks back when it fires, and seconds it takes to run out again.
 const KICK: f32 = 0.35;
 const KICK_SECS: f32 = 0.3;
@@ -240,12 +246,17 @@ pub fn elevation(run: f32, rise: f32, speed: Option<f32>) -> f32 {
 /// Puts every moving part where its root's `Pose` has it, and a tread on the mesh of its run.
 /// Parts at rest are left untouched, so they cost nothing downstream.
 #[allow(clippy::type_complexity)]
-pub fn pose_parts(roots: Query<&Drive>, mut parts: Query<(&Moving, &mut Transform, Option<(&Tread, &mut Mesh3d)>)>) {
+pub fn pose_parts(
+    far: Option<Res<crate::view::FarView>>,
+    roots: Query<&Drive>,
+    mut parts: Query<(&Moving, &mut Transform, Option<(&Tread, &mut Mesh3d)>)>,
+) {
+    let far = far.is_some_and(|f| f.0);
     for (m, mut tf, tread) in &mut parts {
         let Ok(d) = roots.get(m.owner) else { continue };
         tf.set_if_neq(place(m.motion, &m.rest, &d.pose));
         if let Some((tread, mut mesh)) = tread {
-            let want = &tread.0[tread_phase(d.pose.travel)];
+            let want = &if far { &tread.far } else { &tread.near }[tread_phase(d.pose.travel)];
             if mesh.0 != *want {
                 mesh.0 = want.clone();
             }
@@ -288,7 +299,7 @@ pub fn place(motion: Motion, rest: &Transform, p: &Pose) -> Transform {
         Motion::Wheel(radius) => {
             Transform { rotation: Quat::from_rotation_x((p.travel / radius).rem_euclid(TAU)) * rest.rotation, ..*rest }
         }
-        Motion::Soldier { k, feet, limb } => soldier(rest, k, feet, limb, p),
+        Motion::Soldier { k, feet, hip, limb } => soldier(rest, k, feet, hip, limb, p),
     }
 }
 
@@ -328,21 +339,28 @@ fn kick(s: f32) -> f32 {
 /// into the stride; standing, the body shifts its weight a little; attacking, the rifle comes
 /// up to the shoulder, kicks as it fires, and the whole soldier faces the target. His squad
 /// mates step and sway out of time with him.
-fn soldier(rest: &Transform, k: u8, feet: Vec3, limb: Limb, p: &Pose) -> Transform {
+fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) -> Transform {
     let t = p.t + k as f32 * 0.37;
     let leg = matches!(limb, Limb::LeftLeg | Limb::RightLeg);
     let mut tf = *rest;
-    let stride = TAU * t * p.pace / STRIDE;
+    // Longer legs take longer steps.
+    let stride = TAU * t * p.pace / (STRIDE * hip / SOLDIER_HIP);
+    if let Limb::Arms(shoulder) = limb {
+        if p.aiming {
+            tf.translation -= Vec3::Z * 0.4 * KICK * kick(p.fired);
+        } else {
+            tf = turn(&tf, feet + Vec3::Y * shoulder, Quat::from_rotation_x(LOWERED));
+        }
+    }
     if p.pace > 0.0 {
         if leg {
             let side = if limb == Limb::LeftLeg { 1.0 } else { -1.0 };
-            // The leg's own top, so a figure drawn larger (a hero) swings from its own hips.
-            let hip = Vec3::new(rest.translation.x, rest.translation.y + rest.scale.y / 2.0, rest.translation.z);
+            let hip = Vec3::new(rest.translation.x, feet.y + hip, rest.translation.z);
             tf = turn(&tf, hip, Quat::from_rotation_x(side * LEG_SWING * stride.sin()));
         } else {
             // Up at each footfall's push, twice a stride, leaning into the walk.
             tf.translation.y += 0.07 * (0.5 - 0.5 * (2.0 * stride).cos());
-            tf = turn(&tf, feet + Vec3::Y * SOLDIER_HIP, Quat::from_rotation_x(0.12));
+            tf = turn(&tf, feet + Vec3::Y * hip, Quat::from_rotation_x(0.12));
         }
     } else if !leg {
         let sway = 0.035 * (t * 1.1).sin();
@@ -442,7 +460,7 @@ mod tests {
     /// Every part of every model, in every faction, at rest transform.
     fn all_parts() -> Vec<Part> {
         let mut out = Vec::new();
-        for def in g2_rules::rules().defs.iter() {
+        for def in g2_rules::rules().defs.iter().chain(g2_rules::zero_hour().defs.iter()) {
             for f in [g2_sim::Faction::Eu, g2_sim::Faction::Apa, g2_sim::Faction::Gla] {
                 out.extend(crate::models::parts_for(def, Some(f)));
             }
@@ -470,6 +488,13 @@ mod tests {
                     // moves its head further: the limit is a soldier's, scaled by height.
                     let tall = (rest.translation.y / 1.4).max(1.0);
                     assert!((at.translation - rest.translation).length() < 0.06 * tall, "{p:?} shifts too far: {at:?}");
+                }
+                Motion::Soldier { limb: Limb::Arms(_), .. } => {
+                    // Down while he stands, and as modelled while he takes aim.
+                    assert!(at.rotation.angle_between(rest.rotation) > 0.5, "{p:?} is held up: {at:?}");
+                    let aimed = place(p.motion, &rest, &Pose { aiming: true, ..still });
+                    let off = (aimed.translation - rest.translation).length();
+                    assert!(off < 0.09 && aimed.rotation.angle_between(rest.rotation) < 0.06, "{p:?}: {aimed:?}");
                 }
                 _ => assert_eq!(at, rest, "{p:?} moves standing"),
             }
@@ -557,7 +582,7 @@ mod tests {
     /// bore. The breech stays where it was.
     #[test]
     fn a_laid_barrel_pitches_about_its_breech() {
-        let def = g2_rules::rules().defs.iter().find(|d| d.name == "APA Thunderfist").unwrap();
+        let def = g2_rules::rules().defs.iter().find(|d| d.name == "APA Sunstorm").unwrap();
         let parts = crate::models::parts_for(def, Some(g2_sim::Faction::Apa));
         let barrel = parts.iter().find(|p| matches!(p.motion, Motion::Barrel { .. })).unwrap();
         let Motion::Barrel { trunnion, .. } = barrel.motion else { unreachable!() };
@@ -572,6 +597,26 @@ mod tests {
         let fired = place(barrel.motion, &rest, &Pose { fired: 0.0, ..laid });
         let back = at.translation - fired.translation;
         assert!((back.length() - KICK).abs() < 1e-3 && back.y > 0.0, "kicked back along the bore: {back}");
+    }
+
+    /// A sculpted gun turns about a point in its rear half, so that laying it
+    /// raises the muzzle and doesn't drop the breech through the deck.
+    #[test]
+    fn a_sculpted_gun_pivots_near_its_breech() {
+        let mut guns: Vec<(crate::models::Prim, Vec3, f32, f32)> = Vec::new();
+        for p in crate::sculpt::all_parts() {
+            let Motion::Barrel { trunnion, .. } = p.motion else { continue };
+            let (back, front) = (p.at.z - p.size.z / 2.0, p.at.z + p.size.z / 2.0);
+            match guns.last_mut().filter(|g| g.1 == trunnion) {
+                Some(g) => (g.2, g.3) = (g.2.min(back), g.3.max(front)),
+                None => guns.push((p.prim, trunnion, back, front)),
+            }
+        }
+        assert!(guns.len() >= 10, "{} guns", guns.len());
+        for (prim, trunnion, back, front) in guns {
+            let along = (trunnion.z - back) / (front - back);
+            assert!((-0.2..0.5).contains(&along), "{prim:?} turns {along} of the way along");
+        }
     }
 
     /// A flag's segments join end to end from the pole and fly downwind, out toward where the

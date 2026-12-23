@@ -144,6 +144,11 @@ impl World {
             if e.clip_spent != 0 {
                 h.u64(0x636c_6970_0000_0000 | e.clip_spent as u64);
             }
+            // Only once a gun that spins up has fired, so matches without one hash as before.
+            if e.streak != 0 {
+                h.u64(0x7370_696e_0000_0000 | e.streak as u64);
+                h.u64(e.streak_until as u64);
+            }
             // Only once a stealth unit has fired, so matches without stealth hash as before.
             if let Some(t) = e.revealed_until {
                 h.u64(0x7276_0000_0000 | t as u64);

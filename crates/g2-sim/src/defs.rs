@@ -150,6 +150,16 @@ pub struct Clip {
     pub reload_ticks: u32,
 }
 
+/// A weapon that fires faster the longer it keeps firing (Zero Hour's `ContinuousFire`): once
+/// `after` shots have gone off in a row, at the step's `percent` of its normal rate. It forgets
+/// them when it hasn't fired for `coast_ticks` beyond its cooldown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Spin {
+    /// Steps of `(after, percent)`, the later the faster.
+    pub steps: [(u32, i32); 2],
+    pub coast_ticks: u32,
+}
+
 /// The weaker damage a blast does beyond its full-damage radius, out to `radius` (Zero Hour's
 /// `SecondaryDamage`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -212,6 +222,7 @@ pub struct Weapon {
     pub kind: Option<DamageKind>,
     pub outer: Option<Outer>,
     pub clip: Option<Clip>,
+    pub spin: Option<Spin>,
     /// No firing at targets whose edge is closer than this.
     pub min_range: Fx,
 }

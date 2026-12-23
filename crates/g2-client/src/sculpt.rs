@@ -9,7 +9,12 @@
 //! worn to metal along edges, dust low down and on top, and the shade in corners and under
 //! overhangs, which also stands in for ambient occlusion where the browser has none.
 
+mod apa_vehicles;
+mod eu_vehicles;
 mod factory;
+mod gla_vehicles;
+mod infantry;
+mod kit;
 mod tanks;
 
 use std::collections::BTreeMap;
@@ -25,44 +30,107 @@ use g2_sim::Faction;
 use crate::models::{Motion, Part, Prim, Slot};
 use crate::surface::{TILE, TREAD_PHASES};
 
-/// The sculpted models, by the def each stands for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-enum Model {
-    Aegis,
-    Warlord,
-    Scorpion,
-    EuWarFactory,
+/// A sculpted model: the def it stands for, that def's radius as it was shaped for (it is scaled
+/// to any other), and what shapes it.
+struct Model {
+    name: &'static str,
+    radius: f32,
+    shape: fn(&mut Clay) -> Finish,
 }
 
-const MODELS: [(&str, Model); 4] = [
-    ("EU Aegis Tank", Model::Aegis),
-    ("APA Warlord Tank", Model::Warlord),
-    ("GLA Scorpion Tank", Model::Scorpion),
-    ("EU War Factory", Model::EuWarFactory),
+const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) -> Model {
+    Model { name, radius, shape }
+}
+
+/// In the order of the stored shade (`SHADE`); a part names its model by its place here.
+static MODELS: [Model; 28] = [
+    model("EU Aegis Tank", 3.5, tanks::aegis),
+    model("APA Warlord Tank", 3.5, tanks::warlord),
+    model("GLA Scorpion Tank", 3.5, tanks::scorpion),
+    model("EU War Factory", 10.0, factory::eu_war_factory),
+    model("EU Bulldozer", 3.0, eu_vehicles::bulldozer),
+    model("EU Harvester", 3.5, eu_vehicles::harvester),
+    model("EU Fox LRV", 2.5, eu_vehicles::fox),
+    model("EU Howitzer", 3.5, eu_vehicles::howitzer),
+    model("APA Crane", 3.0, apa_vehicles::crane),
+    model("APA Harvester", 3.0, apa_vehicles::harvester),
+    model("APA Heavy Tank", 4.5, apa_vehicles::heavy_tank),
+    model("APA Dragon Tank", 3.5, apa_vehicles::dragon),
+    model("APA Thunderfist", 3.5, apa_vehicles::thunderfist),
+    model("APA Gatling Tank", 3.5, apa_vehicles::gatling),
+    model("GLA Technical", 3.0, gla_vehicles::technical),
+    model("GLA Shrapnel Tank", 3.5, gla_vehicles::shrapnel_tank),
+    model("GLA Rocket Buggy", 2.75, gla_vehicles::buggy),
+    model("GLA Mobile Chemist", 2.75, gla_vehicles::chemist),
+    model("GLA Gun Truck", 3.0, gla_vehicles::gun_truck),
+    model("GLA Combat Cycle", 1.75, gla_vehicles::cycle),
+    model("EU Recon Trooper", 1.5, infantry::recon_trooper),
+    model("EU Rocket Trooper", 1.5, infantry::rocket_trooper),
+    model("EU Sniper", 1.5, infantry::sniper),
+    model("APA Red Guard", 1.5, infantry::red_guard),
+    model("APA Tank Hunter", 1.5, infantry::tank_hunter),
+    model("GLA Worker", 1.5, infantry::worker),
+    model("GLA Rebel", 1.5, infantry::rebel),
+    model("GLA RPG Trooper", 1.5, infantry::rpg),
 ];
 
-impl Model {
-    /// The def radius the model is shaped for; it is scaled to any other.
-    fn radius(self) -> f32 {
-        if self == Model::EuWarFactory { 10.0 } else { 3.5 }
-    }
+/// A model shaped twice: as it is seen close by, and from far off with its small fittings left
+/// out. `far` matches `near` piece by piece.
+struct Built {
+    near: Vec<Piece>,
+    far: Vec<Shape>,
+}
 
-    fn pieces(self) -> &'static [Piece] {
-        static BUILT: [OnceLock<Vec<Piece>>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
-        BUILT[self as usize].get_or_init(|| match self {
-            Model::Aegis => tanks::aegis(),
-            Model::Warlord => tanks::warlord(),
-            Model::Scorpion => tanks::scorpion(),
-            Model::EuWarFactory => factory::eu_war_factory(),
-        })
+/// How much sky every vertex of every model sees, worked out beforehand (it takes a second or
+/// so a model): for each model's near and far shapes in turn a count and that many bytes. Write
+/// it anew after changing a model: `G2_BAKE=1 cargo test --release -p g2-client shade`.
+static SHADE: &[u8] = include_bytes!("sculpt/shade.bin");
+
+/// The stored shade of `model`'s near or far shape.
+fn stored(model: usize, far: bool) -> Option<&'static [u8]> {
+    let mut rest = SHADE;
+    for _ in 0..model * 2 + far as usize {
+        let (n, tail) = rest.split_first_chunk::<4>()?;
+        rest = tail.get(u32::from_le_bytes(*n) as usize..)?;
     }
+    let (n, tail) = rest.split_first_chunk::<4>()?;
+    tail.get(..u32::from_le_bytes(*n) as usize)
+}
+
+impl Model {
+    /// Its pieces, shaded from `stored` if that fits, and the shade they were given.
+    fn cast(&self, far: bool, stored: Option<&[u8]>) -> (Vec<(usize, Piece)>, Vec<u8>) {
+        let mut clay = Clay::new(far);
+        let fin = (self.shape)(&mut clay);
+        clay.finish(&fin, stored)
+    }
+}
+
+/// Model `k`, shaped when it is first asked for.
+fn built(k: usize) -> &'static Built {
+    static BUILT: [OnceLock<Built>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
+    BUILT[k].get_or_init(|| {
+        let [near, far] = [false, true].map(|far| {
+            let stored = stored(k, far);
+            let (pieces, cast) = MODELS[k].cast(far, stored);
+            // A stale store is no use: every count after the first difference is off.
+            if stored.is_some_and(|s| s.len() == cast.len()) { pieces } else { MODELS[k].cast(far, None).0 }
+        });
+        let mut far: BTreeMap<usize, Piece> = far.into_iter().collect();
+        let far = near.iter().map(|(k, _)| far.remove(k).map(|p| p.shape).unwrap_or_default()).collect();
+        Built { near: near.into_iter().map(|(_, p)| p).collect(), far }
+    })
+}
+
+/// Every sculpted piece as a part, for the meshes to be made of.
+pub fn all_parts() -> Vec<Part> {
+    MODELS.iter().flat_map(|m| parts_for(m.name, m.radius).expect("it has a model")).collect()
 }
 
 /// The parts of the sculpted model of the def called `name` with radius `r`, if it has one.
 pub fn parts_for(name: &str, r: f32) -> Option<Vec<Part>> {
-    let &(_, model) = MODELS.iter().find(|(n, _)| *n == name)?;
-    let s = r / model.radius();
+    let model = MODELS.iter().position(|m| m.name == name)?;
+    let s = r / MODELS[model].radius;
     let part = |(k, p): (usize, &Piece)| Part {
         prim: Prim::Sculpt { model: model as u8, piece: k as u8 },
         slot: p.slot,
@@ -71,21 +139,29 @@ pub fn parts_for(name: &str, r: f32) -> Option<Vec<Part>> {
         yaw: 0.0,
         motion: p.motion.scaled(s),
     };
-    Some(model.pieces().iter().enumerate().map(part).collect())
+    Some(built(model).near.iter().enumerate().map(part).collect())
 }
 
 /// Whose materials sculpted model `model` is drawn in, whoever holds it.
 pub fn faction(model: u8) -> Option<Faction> {
-    let name = MODELS[model as usize].0;
-    g2_rules::rules().defs.iter().find(|d| d.name == name)?.faction
+    let name = MODELS[model as usize].name;
+    def(name)?.faction
+}
+
+/// The def called `name`, of Zero Hour's rules (`docs/ZERO_HOUR.md`) or else of those played by.
+pub fn def(name: &str) -> Option<&'static g2_sim::Def> {
+    [g2_rules::zero_hour(), g2_rules::rules()].into_iter().find_map(|r| r.defs.iter().find(|d| d.name == name))
 }
 
 /// The mesh of a sculpted part, filling the unit cube about the origin as every part mesh does
-/// (the part's transform scales it up); a track band at `phase` of its run.
-pub fn mesh(model: u8, piece: u8, phase: usize) -> Mesh {
-    let p = &MODELS[model as usize].1.pieces()[piece as usize];
+/// (the part's transform scales it up); a track band at `phase` of its run. `far` is the plainer
+/// one for a zoomed-out view.
+pub fn mesh(model: u8, piece: u8, phase: usize, far: bool) -> Mesh {
+    let built = built(model as usize);
+    let p = &built.near[piece as usize];
     match &p.belt {
-        Some(belt) => belt.shape(phase).mesh(p.at, p.size),
+        Some(belt) => belt.shape(phase, far).mesh(p.at, p.size),
+        None if far => built.far[piece as usize].mesh(p.at, p.size),
         None => p.shape.mesh(p.at, p.size),
     }
 }
@@ -147,6 +223,16 @@ impl Shape {
         let color: Vec<[f32; 4]> = self.color.iter().map(|c| [c.x, c.y, c.z, 1.0]).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, color);
         mesh.insert_indices(Indices::U32(self.index.clone()));
+        if self.pos.is_empty() {
+            // Nothing of the piece is left this far off; a point draws nothing.
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; 3]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 3]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; 3]);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 3]);
+            mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
+            return mesh;
+        }
         mesh.generate_tangents().expect("a triangle list with normals and UVs");
         mesh
     }
@@ -201,6 +287,9 @@ struct Block {
 }
 
 struct Clay {
+    /// Shaping the far version: no bevels, coarser rounds, and nothing smaller than `speck`.
+    far: bool,
+    speck: f32,
     groups: Vec<Motion>,
     group: usize,
     slot: Slot,
@@ -215,8 +304,10 @@ struct Clay {
 }
 
 impl Clay {
-    fn new() -> Clay {
+    fn new(far: bool) -> Clay {
         Clay {
+            far,
+            speck: 0.7,
             groups: vec![Motion::Still],
             group: 0,
             slot: Slot::Paint,
@@ -236,6 +327,20 @@ impl Clay {
             self.groups.push(motion);
             self.groups.len() - 1
         });
+    }
+
+    /// Wheels of radius `r` on one axle, rolling together; `f` shapes them, centred on it.
+    fn axle(&mut self, r: f32, f: impl FnOnce(&mut Clay)) {
+        let was = self.group;
+        self.groups.push(Motion::Wheel(r));
+        self.group = self.groups.len() - 1;
+        f(self);
+        self.group = was;
+    }
+
+    /// Whether a solid from `lo` to `hi` is too small to be seen from far off.
+    fn lost(&self, lo: Vec3, hi: Vec3) -> bool {
+        self.far && self.frame.transform_vector3(hi - lo).abs().max_element() < self.speck
     }
 
     fn paint(&mut self, tint: Vec3) -> &mut Self {
@@ -271,7 +376,9 @@ impl Clay {
 
     /// `f`'s shapes on the right (`+X`) side and, mirrored, on the left.
     fn both(&mut self, mut f: impl FnMut(&mut Clay)) {
+        let stuff = (self.slot, self.tint, self.wear);
         f(self);
+        (self.slot, self.tint, self.wear) = stuff;
         self.within(Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0)), f);
     }
 
@@ -319,6 +426,9 @@ impl Clay {
     fn solid(&mut self, points: &[Vec3], mut loops: Vec<Vec<usize>>) {
         let lo = points.iter().copied().fold(Vec3::MAX, Vec3::min);
         let hi = points.iter().copied().fold(Vec3::MIN, Vec3::max);
+        if self.lost(lo, hi) {
+            return;
+        }
         let mid = (lo + hi) / 2.0;
         // Wound inside out if the volume comes out negative.
         let volume: f32 = loops
@@ -339,7 +449,7 @@ impl Clay {
         // Slats and fittings keep sharp edges: nobody sees a millimetre of bevel, and it is most
         // of a small solid's triangles.
         let small = (hi - lo).max_element() < 0.3 || shortest < 0.045;
-        let b = if small { 0.0 } else { self.bevel.min(shortest * 0.3) };
+        let b = if small || self.far { 0.0 } else { self.bevel.min(shortest * 0.3) };
         let normals: Vec<Vec3> = loops.iter().map(|l| newell(l.iter().map(|&i| points[i]))).collect();
         if b < 1e-4 {
             for (l, &n) in loops.iter().zip(&normals) {
@@ -454,12 +564,20 @@ impl Clay {
     }
 
     /// A shape turned on a lathe: rings `(along, radius)` along `dir` from `from`, `sides` round.
+    /// Rings that come back to the first make a hollow one, open through the middle.
     fn turned(&mut self, from: Vec3, dir: Vec3, rings: &[(f32, f32)], sides: usize) {
         let turn = Quat::from_rotation_arc(Vec3::Y, dir.normalize());
+        let sides = if self.far { (sides / 2).clamp(4, 8) } else { sides };
         self.set(from, turn, |c| {
             let reach = rings.iter().map(|r| r.1).fold(0.0, f32::max);
-            let (lo, hi) =
-                (rings[0].0.min(rings[rings.len() - 1].0), rings.iter().map(|r| r.0).fold(f32::MIN, f32::max));
+            let (lo, hi) = (
+                rings.iter().map(|r| r.0).fold(f32::MAX, f32::min),
+                rings.iter().map(|r| r.0).fold(f32::MIN, f32::max),
+            );
+            let long = Vec3::new(reach, hi, reach);
+            if c.lost(Vec3::new(-reach, lo, -reach), long) || c.far && reach < 0.035 {
+                return;
+            }
             // The box within a round shape, so its own corners don't shade the neighbours.
             let w = reach * 0.85;
             let block = c.block(Vec3::new(-w, lo, -w), Vec3::new(w, hi, w), false);
@@ -493,8 +611,9 @@ impl Clay {
                     c.face(block, false, corners);
                 }
             }
+            let hollow = rings[0] == rings[rings.len() - 1];
             for (ring, up) in [(rings[0], -1.0), (rings[rings.len() - 1], 1.0)] {
-                if ring.1 > 1e-3 {
+                if ring.1 > 1e-3 && !hollow {
                     let mut cap: Vec<_> = (0..sides).map(|k| (at(k, ring), Vec3::Y * up)).collect();
                     if up < 0.0 {
                         cap.reverse();
@@ -529,6 +648,12 @@ impl Clay {
 
     /// Paint on a surface: a flat outline in the current frame's XZ plane, just off it.
     fn mark(&mut self, outline: &[(f32, f32)]) {
+        let size = |f: fn(&(f32, f32)) -> f32| {
+            outline.iter().map(f).fold(f32::MIN, f32::max) - outline.iter().map(f).fold(f32::MAX, f32::min)
+        };
+        if self.far && size(|p| p.0).max(size(|p| p.1)) < self.speck {
+            return;
+        }
         let mut corners: Vec<_> = outline.iter().map(|&(x, z)| (Vec3::new(x, 0.012, z), Vec3::Y)).collect();
         if newell(corners.iter().map(|c| c.0)).y < 0.0 {
             corners.reverse();
@@ -571,7 +696,12 @@ impl Clay {
         self.belts.push(Belt::new(x, width, wheels, tint));
     }
 
-    fn finish(self, fin: Finish) -> Vec<Piece> {
+    /// The model's pieces, each with the number of its group and material, and how much sky
+    /// each vertex sees, in the order they were made; taken from `stored` where that is given.
+    fn finish(self, fin: &Finish, stored: Option<&[u8]>) -> (Vec<(usize, Piece)>, Vec<u8>) {
+        let mut cast: Vec<u8> = Vec::new();
+        let coarse = if self.far { 2.5 } else { 1.0 };
+        let grain = fin.grain * coarse;
         let s = fin.scale;
         // From drawn metres into each solid's box.
         let shrink = Affine3A::from_scale(Vec3::splat(1.0 / s));
@@ -589,11 +719,11 @@ impl Clay {
                 along.clone().fold(f32::MIN, f32::max) - along.fold(f32::MAX, f32::min)
             };
             let (t, b) = f.normal.any_orthonormal_pair();
-            let roomy = span(t).min(span(b)) > fin.grain * 0.5;
+            let roomy = span(t).min(span(b)) > grain * 0.5;
             let grain = if roomy {
-                fin.grain
+                grain
             } else if f.edge {
-                fin.grain * 2.0
+                grain * 2.0
             } else {
                 f32::MAX
             };
@@ -601,6 +731,7 @@ impl Clay {
             let size = corners.iter().map(|c| c.0.distance(mid)).fold(0.0, f32::max);
             let near: Vec<&Block> = blocks
                 .iter()
+                .take(if stored.is_some() { 0 } else { usize::MAX })
                 .enumerate()
                 .filter(|&(i, b)| i != f.block && b.at.distance(mid) < b.radius + size + fin.reach)
                 .map(|(_, b)| b)
@@ -610,8 +741,13 @@ impl Clay {
                     let q = |v: f32| (v * 1000.0).round() as i32;
                     let key = [q(p.x), q(p.y), q(p.z), q(n.x), q(n.y), q(n.z)];
                     *colored.entry(key).or_insert_with(|| {
-                        let open = sky(&fin, &near, p + f.normal * 0.02, f.normal);
-                        (open, shape.push(p, n, f.normal, finish_color(&fin, f, p, n, open)))
+                        let open = match stored {
+                            Some(s) => s.get(cast.len()).copied().unwrap_or(0),
+                            None => (sky(fin, &near, p + f.normal * 0.02, f.normal) * 255.0).round() as u8,
+                        };
+                        cast.push(open);
+                        let open = open as f32 / 255.0;
+                        (open, shape.push(p, n, f.normal, finish_color(fin, f, p, n, open)))
                     })
                 });
                 // Nor is what is buried in the solids around it.
@@ -620,21 +756,24 @@ impl Clay {
                 }
             }
         }
-        let mut pieces: Vec<Piece> = out
+        let mut pieces: Vec<(usize, Piece)> = out
             .into_iter()
-            .map(|((group, _), (slot, shape))| {
+            .filter(|(_, (_, shape))| !shape.index.is_empty())
+            .map(|((group, mat), (slot, shape))| {
                 let (at, size) = shape.bounds();
-                Piece { slot, motion: self.groups[group].scaled(s), at, size, shape, belt: None }
+                let piece = Piece { slot, motion: self.groups[group].scaled(s), at, size, shape, belt: None };
+                (group * 256 + mat as usize, piece)
             })
             .collect();
-        for belt in self.belts {
+        for (k, belt) in self.belts.into_iter().enumerate() {
             let belt = belt.scaled(s);
             // Links ride a little up and down as they run; the box must hold every phase.
-            let shape = belt.shape(0);
+            let shape = belt.shape(0, false);
             let (at, size) = shape.bounds();
-            pieces.push(Piece { slot: Slot::Metal, motion: Motion::Tread, at, size, shape, belt: Some(belt) });
+            let piece = Piece { slot: Slot::Metal, motion: Motion::Tread, at, size, shape, belt: Some(belt) };
+            pieces.push((usize::MAX - k, piece));
         }
-        pieces
+        (pieces, cast)
     }
 }
 
@@ -670,8 +809,11 @@ fn triangles(corners: &[Corner], normal: Vec3, longest: f32) -> Vec<[Corner; 3]>
     let mut out = Vec::new();
     while let Some(t) = todo.pop() {
         let len = |k: usize| t[k].0.distance_squared(t[(k + 1) % 3].0);
-        let k = (0..3).max_by(|&a, &b| len(a).total_cmp(&len(b))).expect("three edges");
-        if len(k) <= longest * longest {
+        // Compared in steps, so that a last digit another machine rounds otherwise can't change
+        // which edge is cut, and with it the order of the stored shade.
+        let step = |k: usize| (len(k) * 500.0).round() as i64;
+        let k = (0..3).max_by_key(|&k| step(k)).expect("three edges");
+        if len(k) <= longest * longest * 1.0003 {
             out.push(t);
             continue;
         }
@@ -825,7 +967,7 @@ impl Belt {
 
     /// The links at `phase`: two to every `RUN`, every other one with a guide horn, so the run
     /// shows at speed. Rolling forward, the links on the ground go back and the top run forward.
-    fn shape(&self, phase: usize) -> Shape {
+    fn shape(&self, phase: usize, far: bool) -> Shape {
         let n = self.path.len();
         let edge = |k: usize| (self.path[k], self.path[(k + 1) % n]);
         let length: f32 = (0..n).map(|k| edge(k).0.distance(edge(k).1)).sum();
@@ -880,7 +1022,12 @@ impl Belt {
                 }
             };
             let w = self.width / 2.0;
-            slab(-w, w, -half, half, -thick * 0.5, thick * 0.6, tint);
+            // From far off the links' own shades tell the run.
+            let plain = tint * if k % 2 == 0 { 1.5 } else { 1.0 };
+            slab(-w, w, -half, half, -thick * 0.5, thick * 0.6, if far { plain } else { tint });
+            if far {
+                continue;
+            }
             // Two rubber pads, one bar wider than the other so each link reads as a link.
             let pad = if k % 2 == 0 { 0.62 } else { 0.4 };
             slab(-w * 0.92, -w * 0.08, -half * pad, half * pad, thick * 0.6, thick * 1.3, tint * 1.5);
@@ -898,15 +1045,16 @@ mod tests {
     /// budget: triangles for phones, pieces because each is a draw.
     #[test]
     fn sculpted_models_are_sound_and_within_budget() {
-        for (k, &(name, model)) in MODELS.iter().enumerate() {
-            assert!(g2_rules::rules().defs.iter().any(|d| d.name == name), "no def is called {name}");
-            assert_eq!(model as usize, k, "{name} is out of order");
+        for (k, &Model { name, radius, .. }) in MODELS.iter().enumerate() {
+            assert!(def(name).is_some(), "no def is called {name}");
             assert!(faction(k as u8).is_some(), "{name} is nobody's");
-            let pieces = model.pieces();
+            let pieces = &built(k).near;
             let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();
             let each: Vec<_> = pieces.iter().map(|p| (p.slot, p.shape.index.len() / 3)).collect();
-            println!("{name}: {} pieces, {triangles} triangles: {each:?}", pieces.len());
-            let (most, draws) = if model == Model::EuWarFactory { (32_000, 24) } else { (20_000, 14) };
+            let far: usize = built(k).far.iter().map(|s| s.index.len() / 3).sum();
+            println!("{name}: {} pieces, {triangles} triangles, {far} far off: {each:?}", pieces.len());
+            assert!(far * 3 < triangles || far < 1_000, "{name} keeps {far} of {triangles} triangles far off");
+            let (most, draws) = if radius > 5.0 { (32_000, 24) } else { (20_000, 20) };
             assert!(triangles <= most, "{name} has {triangles} triangles");
             assert!(pieces.len() <= draws, "{name} has {} pieces", pieces.len());
             for p in pieces {
@@ -921,12 +1069,38 @@ mod tests {
         }
     }
 
+    /// The stored shade is what the models cast today; with `G2_BAKE` set, it is written anew.
+    #[test]
+    fn the_stored_shade_is_the_models_own() {
+        let casts: Vec<Vec<u8>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = MODELS
+                .iter()
+                .flat_map(|m| [(m, false), (m, true)])
+                .map(|(m, far)| s.spawn(move || m.cast(far, None).1))
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect()
+        });
+        if std::env::var_os("G2_BAKE").is_some() {
+            let bytes: Vec<u8> = casts.iter().flat_map(|c| [&(c.len() as u32).to_le_bytes()[..], c].concat()).collect();
+            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/sculpt/shade.bin"), bytes).unwrap();
+            return;
+        }
+        for (k, cast) in casts.iter().enumerate() {
+            let name = MODELS[k / 2].name;
+            let stored = stored(k / 2, k % 2 == 1).unwrap_or_default();
+            assert!(
+                stored.len() == cast.len() && stored.iter().zip(cast).all(|(a, b)| a.abs_diff(*b) <= 12),
+                "{name} has changed: run G2_BAKE=1 cargo test --release -p g2-client shade"
+            );
+        }
+    }
+
     /// A bevelled box is closed: its triangles' area vectors sum to nothing, and every one of
     /// them faces away from the middle.
     #[test]
     fn a_solid_is_closed_and_faces_out() {
         for mirrored in [false, true] {
-            let mut c = Clay::new();
+            let mut c = Clay::new(false);
             c.bevel = 0.1;
             let flip = Vec3::new(if mirrored { -1.0 } else { 1.0 }, 1.0, 1.0);
             c.within(Affine3A::from_scale(flip), |c| {

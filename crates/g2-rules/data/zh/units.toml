@@ -228,6 +228,21 @@ weapon = { damage = 80, kind = "armour_piercing", splash = 5, outer = { damage =
 needs = ["apa_tech_lab"]
 
 [[unit]]
+id = "apa_gatling"
+name = "APA Gatling Tank"
+faction = "apa"
+hp = 300
+armour = "heavy"
+resists = "anti_air"
+cost = 800
+build_time = 10
+radius = 14
+speed = 40
+experience = [50, 50, 100, 150]
+ranks = { at = [80, 200, 300] }
+weapon = { damage = 15, kind = "gatling", range = 150, cooldown = 0.4, spin = { after = [2, 6], percent = [200, 300], coast = 1 } }
+
+[[unit]]
 id = "apa_dragon"
 name = "APA Dragon Tank"
 faction = "apa"
@@ -380,3 +395,33 @@ speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
 weapon = { damage = 10, kind = "poison", splash = 10, range = 100, cooldown = 0.04, clip = { shots = 30, reload = 0.04 } }
+
+[[unit]]
+id = "gla_gun_truck"
+name = "GLA Gun Truck"
+faction = "gla"
+hp = 300
+armour = "light"
+resists = "jeep"
+cost = 700
+build_time = 6
+radius = 12
+speed = 40
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 150, 300] }
+weapon = { damage = 10, kind = "small_arms", range = 150, cooldown = 0.1 }
+
+[[unit]]
+id = "gla_cycle"
+name = "GLA Combat Cycle"
+faction = "gla"
+hp = 100
+armour = "light"
+resists = "truck"
+cost = 500
+build_time = 4
+radius = 7
+speed = 120
+experience = [50, 50, 100, 150]
+ranks = { at = [200, 400, 800] }
+weapon = { damage = 8, kind = "small_arms", range = 150, cooldown = 0.1, clip = { shots = 6, reload = 0.7 } }

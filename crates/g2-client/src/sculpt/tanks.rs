@@ -11,21 +11,26 @@
 use super::*;
 
 /// Vehicles are drawn half again their footprint's proportions (`models::VEHICLE_SCALE`).
-const SCALE: f32 = 1.42;
+pub(super) const SCALE: f32 = 1.42;
 
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
+pub(super) fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn turn(yaw: f32, pitch: f32, roll: f32) -> Quat {
+pub(super) fn turn(yaw: f32, pitch: f32, roll: f32) -> Quat {
     Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll)
 }
 
 /// Road wheels at `zs` on both sides, their outer faces at `x`: a rubber tyre, a dished steel
 /// disc and a hub with its bolts.
-fn road_wheels(c: &mut Clay, x: f32, y: f32, r: f32, width: f32, zs: &[f32], disc: Vec3) {
+pub(super) fn road_wheels(c: &mut Clay, x: f32, y: f32, r: f32, width: f32, zs: &[f32], disc: Vec3) {
     c.both(|c| {
         for &z in zs {
+            if c.far {
+                c.paint(disc * 0.7);
+                c.turned(v(x - width, y, z), Vec3::X, &[(0.0, r), (width, r)], 16);
+                continue;
+            }
             c.matte(rgb(0.13, 0.13, 0.13));
             c.turned(
                 v(x - width, y, z),
@@ -47,7 +52,7 @@ fn road_wheels(c: &mut Clay, x: f32, y: f32, r: f32, width: f32, zs: &[f32], dis
 }
 
 /// A round hatch on a roof at `at`: a coaming, a domed lid with a handle, hinges.
-fn hatch(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
+pub(super) fn hatch(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
     c.paint(tint * 0.82);
     c.turned(at, Vec3::Y, &[(0.0, r * 1.14), (0.05, r * 1.1), (0.055, r)], 14);
     c.paint(tint);
@@ -65,7 +70,7 @@ fn hatch(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
 }
 
 /// A sunk grille of slats, `w × d` at `at`.
-fn grille(c: &mut Clay, at: Vec3, w: f32, d: f32, slats: usize, frame: Vec3) {
+pub(super) fn grille(c: &mut Clay, at: Vec3, w: f32, d: f32, slats: usize, frame: Vec3) {
     c.matte(rgb(0.05, 0.05, 0.05));
     c.cuboid(at, v(w, 0.02, d));
     c.paint(frame);
@@ -83,7 +88,7 @@ fn grille(c: &mut Clay, at: Vec3, w: f32, d: f32, slats: usize, frame: Vec3) {
 }
 
 /// A headlight: its housing and a lit lens facing forward.
-fn headlight(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
+pub(super) fn headlight(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
     c.paint(tint);
     c.turned(at - Vec3::Z * 0.12, Vec3::Z, &[(0.0, r * 0.6), (0.05, r), (0.14, r * 1.05), (0.14, r * 0.85)], 12);
     c.glow();
@@ -91,7 +96,7 @@ fn headlight(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
 }
 
 /// Smoke dischargers: `n` stubby tubes fanned out from `at` towards the front right.
-fn smoke(c: &mut Clay, at: Vec3, n: usize, tint: Vec3) {
+pub(super) fn smoke(c: &mut Clay, at: Vec3, n: usize, tint: Vec3) {
     for k in 0..n {
         let a = 0.35 + k as f32 * 0.22;
         let dir = v(a.sin(), 0.55, a.cos());
@@ -104,7 +109,7 @@ fn smoke(c: &mut Clay, at: Vec3, n: usize, tint: Vec3) {
 }
 
 /// A steel tow rope lying along `path`, an eye at each end.
-fn rope(c: &mut Clay, path: &[Vec3]) {
+pub(super) fn rope(c: &mut Clay, path: &[Vec3]) {
     c.metal(rgb(0.22, 0.20, 0.18));
     c.wire(path, 0.025, 6);
     for &p in [path[0], path[path.len() - 1]].iter() {
@@ -112,9 +117,7 @@ fn rope(c: &mut Clay, path: &[Vec3]) {
     }
 }
 
-pub(super) fn aegis() -> Vec<Piece> {
-    let mut clay = Clay::new();
-    let c = &mut clay;
+pub(super) fn aegis(c: &mut Clay) -> Finish {
     let grey = rgb(0.50, 0.53, 0.55);
     let pale = rgb(0.66, 0.69, 0.70);
     let slate = rgb(0.27, 0.30, 0.325);
@@ -412,7 +415,7 @@ pub(super) fn aegis() -> Vec<Piece> {
     c.paint(orange);
     c.turned(v(0.0, 1.98, z + 4.55), Vec3::Z, &[(0.0, 0.127), (0.08, 0.127)], 16);
 
-    clay.finish(Finish {
+    Finish {
         scale: SCALE,
         dust: rgb(0.52, 0.43, 0.29),
         dusty: 0.42,
@@ -420,12 +423,10 @@ pub(super) fn aegis() -> Vec<Piece> {
         bare: rgb(0.70, 0.71, 0.72),
         reach: 1.6,
         grain: 1.05,
-    })
+    }
 }
 
-pub(super) fn warlord() -> Vec<Piece> {
-    let mut clay = Clay::new();
-    let c = &mut clay;
+pub(super) fn warlord(c: &mut Clay) -> Finish {
     let steel = rgb(0.31, 0.335, 0.315);
     let deep = rgb(0.20, 0.215, 0.21);
     let brick = rgb(0.36, 0.375, 0.34);
@@ -698,7 +699,7 @@ pub(super) fn warlord() -> Vec<Piece> {
         c.turned(ring + v(0.0, 0.42, 1.75 + z), Vec3::Z, &[(0.0, 0.153), (0.09, 0.152)], 16);
     }
 
-    clay.finish(Finish {
+    Finish {
         scale: SCALE,
         dust: rgb(0.42, 0.35, 0.24),
         dusty: 0.5,
@@ -706,12 +707,10 @@ pub(super) fn warlord() -> Vec<Piece> {
         bare: rgb(0.58, 0.58, 0.57),
         reach: 1.6,
         grain: 1.05,
-    })
+    }
 }
 
-pub(super) fn scorpion() -> Vec<Piece> {
-    let mut clay = Clay::new();
-    let c = &mut clay;
+pub(super) fn scorpion(c: &mut Clay) -> Finish {
     let sand = rgb(0.56, 0.45, 0.29);
     let tan = rgb(0.64, 0.53, 0.36);
     let rust = rgb(0.42, 0.22, 0.11);
@@ -988,7 +987,7 @@ pub(super) fn scorpion() -> Vec<Piece> {
         14,
     );
 
-    clay.finish(Finish {
+    Finish {
         scale: SCALE,
         dust: rgb(0.55, 0.42, 0.26),
         dusty: 0.85,
@@ -996,5 +995,5 @@ pub(super) fn scorpion() -> Vec<Piece> {
         bare: rgb(0.36, 0.20, 0.12),
         reach: 1.5,
         grain: 1.05,
-    })
+    }
 }

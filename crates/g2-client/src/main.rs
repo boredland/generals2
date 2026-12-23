@@ -109,6 +109,7 @@ struct Args {
     models: Vec<String>,
     pitch: f32,
     zoom: f32,
+    far: bool,
     /// Headless only: the battlefield camera the views use (else Close, whatever the player
     /// saved, so shots are the same on every machine), and whether to zoom in as far as the
     /// wheel goes (`--camera closest`: half of Close, where infantry poses can be read).
@@ -153,6 +154,7 @@ fn parse_args() -> Result<Args, String> {
         models: Vec::new(),
         pitch: 40.0,
         zoom: 1.0,
+        far: false,
         battlefield: settings::Battlefield::Close,
         closest: false,
         screenshot: None,
@@ -263,6 +265,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
             "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
+            "--far" => a.far = true,
             "--no-hud" => a.no_hud = true,
             "--fell-bridge" => {
                 a.fell_bridges.push(it.next().and_then(|v| v.parse().ok()).ok_or("--fell-bridge needs a bridge index")?)
@@ -350,7 +353,7 @@ fn main() -> AppExit {
     };
     match args.screenshot {
         Some(path) if !args.models.is_empty() => studio::run(
-            studio::Sheet { models: args.models, size: args.size, pitch: args.pitch, zoom: args.zoom },
+            studio::Sheet { models: args.models, size: args.size, pitch: args.pitch, zoom: args.zoom, far: args.far },
             path,
         ),
         Some(path) => {
