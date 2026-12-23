@@ -439,7 +439,7 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
                 } else {
                     s.map(|s| crate::fx::Look::of_unit(world, s))
                 };
-                let flies = |e: Option<&g2_sim::Entity>| e.is_some_and(|e| world.rules.def(e.def).flies());
+                let flies = |e: Option<&g2_sim::Entity>| e.is_some_and(|e| world.aloft(e));
                 let target_flies = world.entity(target).map_or(world.rules.def(target_def).flies(), |t| flies(Some(t)));
                 hits.0.push(Shot::Hit {
                     from,

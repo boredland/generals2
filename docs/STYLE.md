@@ -16,7 +16,7 @@ Reference footage (local-only):
 ## Light and grade (`look.rs`)
 
 - Strong, warm afternoon sun. Shadows are crisp and fall toward the lower right. They are a readability tool: they show height and separate units from the ground.
-- Warm ambient light, so shaded sides stay legible.
+- Light from all round comes from a made sky (`sky.rs`): haze, cloud, a glare round the sun, hills and sunlit sand, hung on the camera as an environment map, which glass, metal and paint mirror. What faces up is as bright as under the flat warm ambient light it replaced; an imported alpha still gets that one.
 - **Spotlight vignette**: the corners fall off toward black and the action stays bright. This is the single strongest mood cue.
 - Warm, contrasty grade (temperature up, saturation boost, deep brown shadows), plus light distance haze. Exposure is set so the lit centre of a base frame lands near the footage's (about 120-140 sRGB luminance on a centre crop).
 - Screen-space ambient occlusion grounds buildings and units and darkens model creases; FXAA smooths edges (MSAA is off for SSAO).
@@ -52,7 +52,7 @@ Proportions are the alpha's: footprints are its `EntityRadius` and build grids, 
 
 ### Sculpted models (`sculpt.rs`)
 
-The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 32 ground vehicles, 16 kinds of soldier and all 33 buildings in the new rules, and the battle bus's wreck. A new one is a function in `sculpt/{eu,apa,gla}_{vehicles,buildings}.rs` or `infantry.rs` and a line at the end of `MODELS`.
+The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 32 ground vehicles, six aircraft, 16 kinds of soldier and all 33 buildings in the new rules, and the battle bus's wreck. A new one is a function in `sculpt/{eu,apa,gla}_{vehicles,buildings}.rs` or `infantry.rs` and a line at the end of `MODELS`.
 
 - **Ours**: every shape, texture and marking is designed for this game and made by its code. We take a unit's role and a faction's general character, never a model, a texture, a logo or a recognisable part-by-part layout of EA's. No real or fictional emblems either; markings are numbers, stripes and chevrons.
 - **Made of**: bevelled plates, turned shapes, track links, stencils (`Clay`), merged into one mesh per material that moves together. A tank is about 13 draws where the box models took 25 to 30.

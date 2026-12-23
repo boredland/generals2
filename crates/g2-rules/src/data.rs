@@ -13,9 +13,9 @@ use std::path::Path;
 
 use g2_sim::defs::{
     Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def,
-    DefId, Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, MAX_ABILITIES,
-    Modifier, Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell, Special, Spin,
-    StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    DefId, Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, Hangar, Jet,
+    MAX_ABILITIES, Modifier, Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell,
+    Special, Spin, StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -1104,6 +1104,10 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         None if ids.resists.is_empty() => None,
         None => return Err(t.err("needs resists, one of armour.toml's tables")),
     };
+    let cruise = match class {
+        Class::Unit { speed, .. } => speed,
+        _ => Fx::ZERO,
+    };
     let d = Def {
         name,
         faction,
@@ -1192,6 +1196,32 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         })?,
         armed_by: t.get("armed_by", |v| v.lookup(&ids.upgrades, "upgrade"))?,
         wreck: t.get("wreck", |v| v.def(ids))?,
+        jet: t.get("jet", |v| {
+            let mut j = v.table()?;
+            let jet = Jet {
+                attack_speed: j.or("attack_speed", cruise, Val::speed)?,
+                return_speed: j.or("return_speed", cruise, Val::speed)?,
+            };
+            j.done()?;
+            Ok(jet)
+        })?,
+        hangar: t.get("hangar", |v| {
+            let mut h = v.table()?;
+            let [x, y]: [Fx; 2] = h.need("first", |v| {
+                let at = v.array()?;
+                let [x, y] = at.as_slice() else { return Err(v.err("expected [x, y]")) };
+                Ok([x.dist()?, y.dist()?])
+            })?;
+            let hangar = Hangar {
+                stands: h.need("stands", Val::int)?,
+                first: g2_sim::Vec2::new(x, y),
+                step: h.need("step", Val::dist)?,
+                mends: h.need("mends", Val::points)?,
+            };
+            h.done()?;
+            Ok(hangar)
+        })?,
+        second_leads: t.or("second_leads", false, Val::bool)?,
         trip: t.or("trip", Fx::ZERO, Val::dist)?,
         crowd: t.or("crowd", 0, Val::int)?,
     };

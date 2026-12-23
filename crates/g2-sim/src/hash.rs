@@ -182,6 +182,21 @@ impl World {
             if e.busy_until != 0 {
                 h.u64(0x6275_7379_0000_0000 | e.busy_until as u64);
             }
+            if e.second_at != 0 {
+                h.u64(0x7365_636f_0000_0000 | e.second_at as u64);
+            }
+            // Only for planes, so matches without them hash as before.
+            if let Some(f) = e.flight {
+                use crate::entity::FlightPhase as Phase;
+                let (phase, at) = match f.phase {
+                    Phase::Parked { loaded } => (0, loaded),
+                    Phase::Leaving { at } => (1, at),
+                    Phase::Aloft { idle } => (2, idle),
+                    Phase::Landing => (3, 0),
+                };
+                h.u64(0x666c_0000_0000_0000 | (f.stand as u64) << 40 | (phase as u64) << 32 | at as u64);
+                h.u64(f.field.map_or(u64::MAX, |w| ((w.index as u64) << 32) | w.generation as u64));
+            }
             if e.guard_at != 0 {
                 h.u64(0x6775_6172_0000_0000 | e.guard_at as u64);
             }

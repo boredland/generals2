@@ -182,6 +182,37 @@ pub struct Entity {
     /// When what it is busy with (`Order::Cast` of an ability that takes time) is done; 0 while
     /// it isn't at it yet.
     pub busy_until: u32,
+    /// The tick from which its second weapon has a full magazine again (`Def::second_leads`).
+    pub second_at: u32,
+    /// Planes (`Def::jet`): their airfield and what they are doing about it.
+    pub flight: Option<Flight>,
+}
+
+/// A plane's stand and where it is between it and the air.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Flight {
+    /// The airfield that keeps a stand for it; `None` while there is none with room.
+    pub field: Option<EntityId>,
+    pub stand: u8,
+    pub phase: FlightPhase,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FlightPhase {
+    /// On its stand, loaded from the tick `loaded` on.
+    Parked { loaded: u32 },
+    /// About to leave its stand, at the tick `at`.
+    Leaving { at: u32 },
+    /// In the air, without anything to do since the tick `idle` (0: it has something to do).
+    Aloft { idle: u32 },
+    /// On its way to its stand.
+    Landing,
+}
+
+impl Flight {
+    pub fn aloft(&self) -> bool {
+        matches!(self.phase, FlightPhase::Aloft { .. } | FlightPhase::Landing)
+    }
 }
 
 /// One timed change on an entity: `percent` of normal for its `kind` (`Stun` ignores it),
@@ -250,6 +281,10 @@ impl Entity {
         let Some(clip) = w.clip else { return w.cooldown_ticks };
         self.clip_spent += 1;
         if self.clip_spent < clip.shots {
+            return w.cooldown_ticks;
+        }
+        // A plane's is filled on its stand (`World::fly`).
+        if self.flight.is_some() {
             return w.cooldown_ticks;
         }
         self.clip_spent = 0;
@@ -428,6 +463,8 @@ mod tests {
             subdued: 0,
             guard_at: 0,
             busy_until: 0,
+            second_at: 0,
+            flight: None,
         }
     }
 

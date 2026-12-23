@@ -48,6 +48,8 @@ pub enum Slot {
     Paint,
     Metal,
     Matte,
+    /// Windows and canopies: dark, smooth, and full of the sky (`sky.rs`).
+    Glass,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,6 +82,7 @@ impl Slot {
             Slot::Paint => 11,
             Slot::Metal => 12,
             Slot::Matte => 13,
+            Slot::Glass => 14,
             Slot::Crate(i) => 16 + i % 5,
         }
     }
@@ -1594,7 +1597,7 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
         ][i as usize % 5],
         Slot::Oil => Color::srgb(0.02, 0.02, 0.02),
         Slot::Wood => Color::srgb(0.38, 0.28, 0.17),
-        Slot::Paint | Slot::Metal | Slot::Matte => Color::WHITE,
+        Slot::Paint | Slot::Metal | Slot::Matte | Slot::Glass => Color::WHITE,
     }
 }
 

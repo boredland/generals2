@@ -61,6 +61,7 @@ mod sculpt;
 mod select;
 mod settings;
 mod sim;
+mod sky;
 mod studio;
 mod surface;
 mod terrain;
@@ -564,7 +565,6 @@ mod headless {
     use bevy::asset::RenderAssetUsages;
     use bevy::camera::RenderTarget;
     use bevy::prelude::*;
-    use bevy::render::RenderPlugin;
     use bevy::render::render_resource::{PollType, TextureFormat};
     use bevy::render::renderer::RenderDevice;
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -680,7 +680,7 @@ mod headless {
         app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
-                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .set(crate::look::offscreen())
                 .disable::<WinitPlugin>()
                 // A screenshot needs no sound device.
                 .disable::<bevy::audio::AudioPlugin>(),

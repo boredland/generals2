@@ -67,9 +67,13 @@ In the order they are to be built. The old game stays online until step 6 is don
    to aircraft, the men of a rocket site killed one by one, vehicles in tunnels, men in the GLA's
    palace, the network center's satellite hacks, the EU tech lab's battle plans and its gun, and a
    demo trap's blast reaching its own side. The superweapons stand but don't fire until step 5,
-   and the airfields have nothing to launch until step 4.
+   and the airfields launch what step 4 gives them.
    Units that cost a general's point are free of it until step 5.
-4. **Aircraft** that take off from an airfield, fly their load and return to rearm.
+4. **Aircraft** that take off from an airfield, fly their load and return to rearm: done, six of
+   them. A plane needs a stand on an airfield to be built, goes home when its load is spent, and
+   is mended and rearmed there.
+   Left out so far: taxiing to the runway, the Longbow's rocket pods, and the APA Air Transport's
+   passengers and add-ons.
 5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
    one point each and three at the fifth, spent on units and powers; the three superweapons with
    their timers (particle cannon 4:00, nuclear missile 6:00, Scud storm 5:00).

@@ -152,13 +152,16 @@ power = -4
 needs = ["eu_tech_lab"]
 income = { credits = 1500, every = 120 }
 
-# A runway and four stands; what flies from it comes with the aircraft.
+# A runway and four stands, one a plane, where they are filled up and mended. The stands are where
+# our model has them.
 [[building]]
 id = "eu_airfield"
 name = "EU Airfield"
 faction = "eu"
 role = "factory"
 power = -1
+produces = ["eu_longbow", "eu_fighter", "eu_stealth", "eu_bomber"]
+hangar = { stands = 4, first = [-44, 0], step = 17.6, mends = 10 }
 hp = 1500
 resists = "structure"
 cost = 1000
@@ -287,6 +290,7 @@ faction = "apa"
 role = "defense"
 power = -3
 weapon = { damage = 10, kind = "gatling", range = 225, cooldown = 0.25 }
+second_weapon = { damage = 5, kind = "small_arms", range = 400, cooldown = 0.25, targets = "air" }
 hp = 1000
 resists = "base_defence"
 cost = 1200
@@ -317,6 +321,8 @@ name = "APA Airfield"
 faction = "apa"
 role = "factory"
 power = -1
+produces = ["apa_fighter", "apa_transport"]
+hangar = { stands = 4, first = [-38.4, 0], step = 16.8, mends = 10 }
 hp = 1500
 resists = "structure"
 cost = 1000

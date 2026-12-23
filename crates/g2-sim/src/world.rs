@@ -5,6 +5,7 @@ use crate::entity::{
     DeployState, Entities, Entity, EntityId, GatherPhase, Order, PlayerId, Product, Production, Route,
 };
 use crate::fixed::{Fx, Vec2};
+use crate::flight::JET_ARRIVES;
 use crate::map::{AiLevel, MapDef, MatchSetup};
 use crate::rng::Pcg32;
 
@@ -618,6 +619,8 @@ impl World {
             subdued: 0,
             guard_at: 0,
             busy_until: 0,
+            second_at: 0,
+            flight: None,
         }
     }
 
@@ -1461,6 +1464,9 @@ impl World {
                 if self.rules.def(*def).unique && self.has_or_trains(player, *def) {
                     return Err(Reject::LimitReached);
                 }
+                if self.rules.def(*def).jet.is_some() && !self.stand_to_spare(*producer) {
+                    return Err(Reject::NoStand);
+                }
                 let item = Product::Unit(*def);
                 self.afford(player, item)?;
                 self.pay(player, item, 1);
@@ -1533,6 +1539,10 @@ impl World {
                 let mut result = Err(Reject::CannotRepair);
                 for u in self.own_units(player, units, |_| true)? {
                     if self.repairs_at(u, *target) {
+                        if self.send_home(u, *target) {
+                            result = Ok(());
+                            continue;
+                        }
                         let e = self.entities.get_mut(u).unwrap();
                         e.order = Order::Repair { target: *target };
                         e.home = None;
@@ -1559,13 +1569,13 @@ impl World {
                     return Err(Reject::CannotAttack);
                 }
                 let Some(t) = self.entities.get(*target) else { return Err(Reject::CannotAttack) };
-                let tdef = self.rules.def(t.def);
+                let (tdef, aloft) = (self.rules.def(t.def), self.aloft(t));
                 // Units whose weapons can't reach the target's domain, or can't hurt it, keep
                 // their orders.
                 let units = self
                     .own_units(player, units, |d| {
                         let main = d.weapon().or(d.deploy.map(|dep| dep.weapon));
-                        main.into_iter().chain(d.second).any(|w| w.harms(tdef))
+                        main.into_iter().chain(d.second).any(|w| w.harms_at(tdef, aloft))
                     })
                     .map_err(|_| Reject::CannotAttack)?;
                 for u in units {
@@ -1675,7 +1685,7 @@ impl World {
                 if !self.attackable(player, *target) {
                     return Err(Reject::SpecialNotReady);
                 }
-                let flying = self.entities.get(*target).is_some_and(|t| self.rules.def(t.def).flies());
+                let flying = self.entities.get(*target).is_some_and(|t| self.aloft(t));
                 let tick = self.tick;
                 let ready: Vec<EntityId> = self
                     .own_units(player, units, |d| d.special.is_some_and(|s| s.weapon.targets.hits(flying)))
@@ -1816,6 +1826,9 @@ impl World {
         let Some(owner) = u.owner.filter(|&o| t.owner == Some(o)) else { return false };
         if !self.rules.def(t.def).is_building() || !t.is_complete() || t.hp <= 0 || u.decoy_until.is_some() {
             return false;
+        }
+        if u.flight.is_some() {
+            return self.lands_at(unit, target);
         }
         (self.rules.def(u.def).is_constructor() && t.hp < self.max_hp(t))
             || (u.hp < self.max_hp(u) && self.offers_of(owner, t.def).contains(&u.def))
@@ -2039,6 +2052,7 @@ impl World {
                 let across = (ud.radius * Fx::from_int(2) + SLACK) * Fx::from_ratio(2 * k - (ud.batch as i64 - 1), 2);
                 let spawn_at = self.map.clamp(front + Vec2::new(across, Fx::ZERO));
                 let unit = self.spawn_owned(def, owner, spawn_at);
+                let spawn_at = self.stand_on(unit, id).unwrap_or(spawn_at);
                 self.stats[owner.0 as usize].units_built += 1;
                 self.events.push(Event::Produced { player: owner, def, at: spawn_at });
                 if let Some((rider, count)) = ud.payload {
@@ -2054,7 +2068,7 @@ impl World {
                     let u = self.entities.get_mut(unit).unwrap();
                     u.home = Some(id);
                     u.order = Order::Gather { pile, phase: GatherPhase::ToPile };
-                } else if let Some(rally) = rally {
+                } else if let Some(rally) = rally.filter(|_| ud.jet.is_none()) {
                     // OpenRA's `RallyPoint`: a new unit walks to its building's rally point, to
                     // the slot a move order there would give it (off buildings and cliffs).
                     let (_, dest) = self.formation(&[unit], rally)[0];
@@ -2264,6 +2278,8 @@ impl World {
     pub(crate) fn approach(&mut self, id: EntityId, target: Vec2, contact: Fx, speed: Fx) -> (Vec2, bool) {
         let e = self.entities.get(id).unwrap();
         let pos = e.pos;
+        // A plane is there once it is about there: it can't stop on a spot.
+        let contact = if e.flight.is_some() { contact.max(JET_ARRIVES) } else { contact };
         let delta = pos - target;
         let dist = delta.length();
         if dist <= contact + SLACK {
@@ -2472,6 +2488,10 @@ impl World {
             self.fly_sortie(id, aim, exit, slot, dropped);
             return;
         }
+        if !e.stunned() && !self.fly(id) {
+            return;
+        }
+        let e = self.entities.get(id).unwrap();
         let d = self.rules.def(e.def);
         // A speed status scales the unit's own speed and the pace it was given alike, so a
         // boosted unit in a group pulls ahead.
@@ -2535,12 +2555,16 @@ impl World {
             self.entities.get_mut(id).unwrap().busy_until = 0;
         }
         let e = self.entities.get(id).unwrap();
+        let attacks = matches!(order, Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. });
+        let speed = d.jet.filter(|_| attacks).map_or(speed, |j| quicken(j.attack_speed));
         let armed = d.armed_by.is_none_or(|u| self.player(owner).upgrades.contains(&u));
-        let weapon = d.weapon_for(deployed).filter(|_| armed).map(|w| self.unit_weapon(e, w));
+        let weapon = d.weapon_for(deployed).filter(|_| armed && !self.spent(e)).map(|w| self.unit_weapon(e, w));
         // One that only fires set up: on the move it has the gun, with no reach at all.
         let weapon =
             weapon.or(deploy.map(|dep| crate::defs::Weapon { range: NO_REACH, air_range: None, ..dep.weapon }));
-        let weapon = self.pick_weapon(weapon, d.second.map(|w| self.unit_weapon(e, w)), order, owner, pos);
+        let loaded = self.tick >= e.second_at;
+        let second = d.second.filter(|_| loaded).map(|w| self.unit_weapon(e, w));
+        let weapon = self.pick_weapon(weapon, second, order, owner, pos, d.second_leads);
         // A deployed unit given anything that moves it packs up first; the order waits. On an
         // attack-move it stays set up while its howitzer has a target, and moves on after.
         let moves = match order {
@@ -2601,7 +2625,7 @@ impl World {
                 let seen = self
                     .live_enemy(owner, target)
                     .filter(|t| !self.hidden(t) || self.visions[owner.0 as usize].detected.contains(&t.id))
-                    .map(|t| (t.pos, self.rules.def(t.def).radius, self.rules.def(t.def).flies()));
+                    .map(|t| (t.pos, self.rules.def(t.def).radius, self.aloft(t)));
                 match (spec, seen) {
                     (Some(s), Some((tpos, tr, flying))) if self.entities.get(id).unwrap().special_at <= tick => {
                         let range = s.weapon.range_vs(flying).unwrap_or(Fx::ZERO);
@@ -2623,12 +2647,11 @@ impl World {
                 weapon,
                 self.live_enemy(owner, target)
                     .filter(|t| !self.hidden(t) || self.visions[owner.0 as usize].detected.contains(&t.id))
-                    .map(|t| (t.pos, t.def)),
+                    .map(|t| (t.pos, t.def, self.aloft(t))),
             ) {
                 // A weapon that can't reach the target's domain (a tank at a helicopter) drops
                 // the order, as an attack order on it is refused in the first place.
-                (Some(w), Some((tpos, tdef))) if w.harms(self.rules.def(tdef)) => {
-                    let flying = self.rules.def(tdef).flies();
+                (Some(w), Some((tpos, tdef, flying))) if w.harms_at(self.rules.def(tdef), flying) => {
                     let gap = tpos.distance(pos) - self.rules.def(tdef).radius;
                     let reach = w.range_vs(flying).unwrap_or(Fx::ZERO);
                     match deploy {
@@ -2661,7 +2684,7 @@ impl World {
                             self.live_enemy(owner, t).is_some_and(|e| {
                                 let d = self.rules.def(e.def);
                                 self.sees(owner, e)
-                                    && w.range_vs(d.flies())
+                                    && w.range_vs(self.aloft(e))
                                         .is_some_and(|r| e.pos.distance(pos) - d.radius <= r + ACQUIRE)
                             })
                         })
@@ -2672,7 +2695,7 @@ impl World {
                         Some(t) if deployed => {
                             let band = self.entities.get(t).map(|e| {
                                 let d = self.rules.def(e.def);
-                                (e.pos.distance(pos) - d.radius, d.flies())
+                                (e.pos.distance(pos) - d.radius, self.aloft(e))
                             });
                             if band.is_some_and(|(g, f)| in_band(w, g, f)) {
                                 (self.engage(id, t, w, speed), Order::AttackMove { dest, pace, engaged: Some(t) })
@@ -2727,6 +2750,8 @@ impl World {
             }
             (o, _) => o,
         };
+        let new_pos =
+            if d.jet.is_some() { self.bank(id, new_pos - pos, speed, new_order == Order::Idle) } else { new_pos };
         let e = self.entities.get_mut(id).unwrap();
         e.pos = self.map.clamp(new_pos);
         // A route belongs to one goal; a new order or gather phase plans its own.
@@ -2748,12 +2773,24 @@ impl World {
         order: Order,
         owner: PlayerId,
         pos: Vec2,
+        second_leads: bool,
     ) -> Option<crate::defs::Weapon> {
         let (Some(a), Some(b)) = (first, second) else { return first.or(second) };
+        if second_leads {
+            let target = match order {
+                Order::Attack { target } | Order::AttackMove { engaged: Some(target), .. } => Some(target),
+                _ => self.enemy_in_band(owner, pos, a, ACQUIRE),
+            };
+            let hard = target.and_then(|t| self.entities.get(t)).is_some_and(|t| {
+                let d = self.rules.def(t.def);
+                d.armour != crate::defs::Armour::Infantry && b.harms_at(d, self.aloft(t))
+            });
+            return Some(if hard { b } else { a });
+        }
         let use_second = match order {
             Order::Attack { target } => self.entities.get(target).is_some_and(|t| {
-                let d = self.rules.def(t.def);
-                !a.harms(d) && b.harms(d)
+                let (d, aloft) = (self.rules.def(t.def), self.aloft(t));
+                !a.harms_at(d, aloft) && b.harms_at(d, aloft)
             }),
             _ => {
                 self.enemy_in_band(owner, pos, a, ACQUIRE).is_none()
@@ -2815,14 +2852,14 @@ impl World {
         e.cooldown = e.cooldown.saturating_sub(1);
         let e = self.entities.get(id).unwrap();
         let d = self.rules.def(e.def);
-        let (Some(mut w), Some(owner)) = (d.weapon(), e.owner) else { return };
-        if !e.is_complete() || !e.powered || e.stunned() {
-            return;
-        }
-        w.range += d.radius;
-        w.air_range = w.air_range.map(|r| r + d.radius);
-        if let Some(t) = self.enemy_in_band(owner, e.pos, w, Fx::ZERO) {
-            self.engage(id, t, w, Fx::ZERO);
+        let Some(owner) = e.owner.filter(|_| e.is_complete() && e.powered && !e.stunned()) else { return };
+        for mut w in d.weapon().into_iter().chain(d.second) {
+            w.range += d.radius;
+            w.air_range = w.air_range.map(|r| r + d.radius);
+            if let Some(t) = self.enemy_in_band(owner, e.pos, w, Fx::ZERO) {
+                self.engage(id, t, w, Fx::ZERO);
+                return;
+            }
         }
     }
 
@@ -2866,7 +2903,8 @@ impl World {
                 continue;
             }
             let d = self.rules.def(e.def);
-            let Some(range) = w.range_vs(d.flies()) else { continue };
+            let aloft = self.aloft(e);
+            let Some(range) = w.range_vs(aloft) else { continue };
             let reach = range + extra;
             // Cheap box test first: almost every entity is far away, and `distance` is a sqrt.
             let far = reach + d.radius;
@@ -2874,7 +2912,7 @@ impl World {
                 continue;
             }
             let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
-            if gap > reach || gap < near || !w.harms(d) || !self.sees(owner, e) {
+            if gap > reach || gap < near || !w.harms_at(d, aloft) || !self.sees(owner, e) {
                 continue;
             }
             // What already doesn't work can wait.
@@ -2923,7 +2961,7 @@ impl World {
     fn engage(&mut self, id: EntityId, target: EntityId, w: crate::defs::Weapon, speed: Fx) -> Vec2 {
         let t = self.entities.get(target).unwrap();
         let (tpos, tdef) = (t.pos, self.rules.def(t.def));
-        let (tr, flying) = (tdef.radius, tdef.flies());
+        let (tr, flying) = (tdef.radius, self.aloft(t));
         let e = self.entities.get(id).unwrap();
         let (pos, ready, owner, deployed) =
             (e.pos, e.cooldown == 0, e.owner.unwrap(), e.deploy == DeployState::Deployed);
@@ -2943,6 +2981,15 @@ impl World {
         if !inside && self.terrain_blocks(sd, pos, tdef, tpos, w.shell.is_some()) {
             return if deployed { pos } else { self.approach(id, tpos, tr, speed).0 };
         }
+        // A plane fires at what is ahead of it. Past its target it flies on until there is room
+        // to turn, then comes round for another pass.
+        let e = self.entities.get(id).unwrap();
+        if e.flight.is_some() {
+            let to = tpos - pos;
+            if gap >= w.near() && e.vel.x * to.x + e.vel.y * to.y <= Fx::ZERO {
+                return self.approach(id, tpos, Fx::ZERO, speed).0;
+            }
+        }
         self.entities.get_mut(id).unwrap().route = Route::default();
         if !ready || !in_band(w, gap, flying) {
             return pos;
@@ -2951,6 +2998,10 @@ impl World {
         let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
         let e = self.entities.get_mut(id).unwrap();
         e.cooldown = e.shot(w, tick);
+        if let (true, Some(clip), 0) = (sd.second_leads, w.clip, e.clip_spent) {
+            // Its magazine is empty: the gun takes over at once.
+            (e.second_at, e.cooldown) = (tick + clip.reload_ticks, w.cooldown_ticks);
+        }
         // At a marked target everyone fires faster.
         let lit = self.entities.get(target).unwrap().status_percent(StatusKind::Marked) as u32;
         let e = self.entities.get_mut(id).unwrap();
@@ -3073,7 +3124,7 @@ impl World {
                 }
                 let d = self.rules.def(e.def);
                 // Shells burst on the ground; aircraft overhead are untouched.
-                if d.flies() {
+                if self.aloft(e) {
                     continue;
                 }
                 let Some(damage) = s.burst().damage_at(d, e.pos.distance(s.at) - d.radius) else { continue };
@@ -3114,7 +3165,7 @@ impl World {
             }
             for e in self.entities.iter() {
                 let d = self.rules.def(e.def);
-                let near = self.hostile(owner, e.owner) && e.hp > 0 && e.inside.is_none() && !d.flies();
+                let near = self.hostile(owner, e.owner) && e.hp > 0 && e.inside.is_none() && !self.aloft(e);
                 if !near || e.pos.distance(b.pos) - d.radius > a.radius {
                     continue;
                 }
@@ -3175,7 +3226,7 @@ impl World {
                     continue;
                 }
                 let d = self.rules.def(e.def);
-                if d.flies() || e.pos.distance(c.at) - d.radius > c.radius {
+                if self.aloft(e) || e.pos.distance(c.at) - d.radius > c.radius {
                     continue;
                 }
                 let damage = match (c.kind, d.resists) {
@@ -3209,7 +3260,7 @@ impl World {
             for id in self.entities.ids() {
                 let e = self.entities.get(id).unwrap();
                 let d = self.rules.def(e.def);
-                if e.hp <= 0 || e.inside.is_some() || d.flies() || e.pos.distance(p.at) - d.radius > f.radius {
+                if e.hp <= 0 || e.inside.is_some() || self.aloft(e) || e.pos.distance(p.at) - d.radius > f.radius {
                     continue;
                 }
                 if self.hostile(owner, e.owner) {
@@ -3327,7 +3378,7 @@ impl World {
                     continue;
                 }
                 let d = self.rules.def(e.def);
-                if d.flies() {
+                if self.aloft(e) {
                     continue;
                 }
                 let Some(damage) = b.burst().damage_at(d, e.pos.distance(p.at) - d.radius) else { continue };
@@ -3843,7 +3894,7 @@ impl World {
             .copied()
             .filter(|&id| {
                 let e = self.entities.get(id).unwrap();
-                self.rules.def(e.def).is_unit() && e.inside.is_none()
+                self.rules.def(e.def).is_unit() && e.inside.is_none() && e.flight.is_none_or(|f| f.aloft())
             })
             .collect();
         let statics: Vec<(Vec2, Fx)> = ids
@@ -3957,6 +4008,7 @@ impl World {
                 self.transform(id);
             }
         }
+        self.wreck_parked();
         // Units inside a destroyed building or vehicle die with it (the alpha's
         // `DieWithGarrison`); in a tunnel network they move to another standing tunnel of it,
         // and die with the last (Zero Hour's `TunnelContain`).

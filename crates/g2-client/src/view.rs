@@ -248,6 +248,7 @@ impl Plugin for ViewPlugin {
             Update,
             (
                 setup_scene.run_if(crate::menu::scene_start),
+                crate::look::reflect,
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 crate::procanim::leave_bodies,
                 stock,
@@ -286,6 +287,7 @@ pub(crate) fn setup_scene(
     server: Res<AssetServer>,
     before: Option<ResMut<Assets3d>>,
     (sim, sheet): (Option<Res<Sim>>, Option<Res<crate::studio::Sheet>>),
+    sky: Option<Res<crate::sky::Sky>>,
 ) {
     let mut table = BTreeMap::new();
     let all_slots = [
@@ -303,6 +305,7 @@ pub(crate) fn setup_scene(
         Slot::Paint,
         Slot::Metal,
         Slot::Matte,
+        Slot::Glass,
     ]
     .into_iter()
     .chain((0..5).map(Slot::Crate));
@@ -316,12 +319,22 @@ pub(crate) fn setup_scene(
             Slot::Glow => (0.3, 0.0, base_color.to_linear() * 1.5),
             Slot::Oil => (0.08, 0.0, LinearRgba::BLACK),
             Slot::Hull | Slot::Panel | Slot::Deck | Slot::Dark | Slot::Tread => (0.55, 0.35, LinearRgba::BLACK),
-            Slot::Paint => (0.62, 0.1, LinearRgba::BLACK),
-            Slot::Metal => (0.45, 0.6, LinearRgba::BLACK),
+            Slot::Paint => (0.52, 0.1, LinearRgba::BLACK),
+            Slot::Metal => (0.38, 0.8, LinearRgba::BLACK),
             Slot::Matte => (0.95, 0.0, LinearRgba::BLACK),
+            Slot::Glass => (0.06, 0.0, LinearRgba::BLACK),
             _ => (0.8, 0.0, LinearRgba::BLACK),
         };
-        let plain = StandardMaterial { base_color, perceptual_roughness: roughness, metallic, emissive, ..default() };
+        // Three times as much of a mirror as real glass: a window is a few pixels wide.
+        let reflectance = if slot == Slot::Glass { 0.87 } else { 0.5 };
+        let plain = StandardMaterial {
+            base_color,
+            perceptual_roughness: roughness,
+            metallic,
+            reflectance,
+            emissive,
+            ..default()
+        };
         match crate::surface::style(faction, slot, vehicle).filter(|_| textured) {
             Some(style) => {
                 let maps = surfaces.entry(style).or_insert_with(|| {
@@ -378,7 +391,13 @@ pub(crate) fn setup_scene(
         assets.stock(def, &mut meshes);
     }
     commands.insert_resource(assets);
-    crate::look::spawn_lights(&mut commands);
+    if textured {
+        let sky = sky.map_or_else(|| crate::sky::Sky::new(&mut images), |s| s.clone());
+        commands.insert_resource(sky);
+    } else {
+        commands.remove_resource::<crate::sky::Sky>();
+    }
+    crate::look::spawn_lights(&mut commands, textured);
 }
 
 /// One surface style's maps (`surface::Maps`) once they are assets.
@@ -514,7 +533,14 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
         crate::menu::MatchEntity,
         SimRef(e.id),
         crate::procanim::Drive::new(e.id),
-        Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(def)),
+        Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(sim, e)).with_rotation(
+            // A plane comes into view on its course.
+            if e.flight.is_some() {
+                Quat::from_rotation_y(e.vel.x.to_f32().atan2(e.vel.y.to_f32()))
+            } else {
+                Quat::IDENTITY
+            },
+        ),
         Visibility::default(),
     ));
     // With an imported alpha its scaffolds stay as they were, still; a def it has no model
@@ -701,7 +727,13 @@ fn sync_entities(
 
 /// Units are drawn between their previous and current sim positions, so motion is smooth at any
 /// display rate even though the sim runs at 30 Hz.
-fn interpolate(sim: Res<Sim>, prev: Res<Previous>, fixed: Res<Time<Fixed>>, mut q: Query<(&SimRef, &mut Transform)>) {
+fn interpolate(
+    sim: Res<Sim>,
+    prev: Res<Previous>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut q: Query<(&SimRef, &mut Transform)>,
+) {
     let alpha = if sim.speed == 0 { 1.0 } else { fixed.overstep_fraction() };
     for (r, mut tf) in &mut q {
         let Some(e) = sim.world.entity(r.0) else { continue };
@@ -713,21 +745,59 @@ fn interpolate(sim: Res<Sim>, prev: Res<Previous>, fixed: Res<Time<Fixed>>, mut 
         let now = to_world(e.pos);
         let before = prev.0.get(&r.0).map_or(now, |&p| to_world(p));
         let mut at = before.lerp(now, alpha);
-        at.y = sim.ground_y(at.x, at.z) + flight_height(sim.world.rules.def(e.def));
-        tf.translation = at;
+        let ground = sim.ground_y(at.x, at.z);
         let heading = now - before;
-        if heading.length_squared() > 1e-6 {
-            tf.rotation = Quat::from_rotation_y(heading.x.atan2(heading.z));
-        }
+        let yaw = |d: Vec3| Quat::from_rotation_y(d.x.atan2(d.z));
+        let Some(flight) = e.flight else {
+            at.y = ground + flight_height(&sim, e);
+            tf.translation = at;
+            if heading.length_squared() > 1e-6 {
+                tf.rotation = yaw(heading);
+            }
+            continue;
+        };
+        // A plane climbs from its stand and comes down to it, leans into its turns, and is
+        // pushed back to face the runway once it stands.
+        let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
+        let was = tf.translation.y - ground;
+        let want = flight_height(&sim, e);
+        at.y = ground + was + (want - was).clamp(-22.0 * dt, 11.0 * dt);
+        tf.translation = at;
+        let nose = tf.rotation * Vec3::Z;
+        let (to, haste) = if !flight.aloft() {
+            (Vec3::Z, 1.5)
+        } else if heading.length_squared() > 1e-6 {
+            (heading.normalize(), 7.0)
+        } else {
+            continue;
+        };
+        let lag = nose.with_y(0.0).normalize_or(Vec3::Z).cross(to).y.clamp(-1.0, 1.0);
+        let lean = if flight.aloft() { -lag * 2.2 } else { 0.0 };
+        let want = yaw(to) * Quat::from_rotation_z(lean.clamp(-0.9, 0.9));
+        tf.rotation = tf.rotation.slerp(want, (haste * dt).min(1.0));
     }
 }
 
 /// How high an aircraft flies above the ground: the alpha helicopters' `AirCeiling` (16.5).
 pub const FLIGHT_HEIGHT: f32 = 16.5;
 
-/// How high `def` flies above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units.
-pub fn flight_height(def: &g2_sim::Def) -> f32 {
-    if def.flies() { FLIGHT_HEIGHT } else { 0.0 }
+/// How high up an airfield's stands are.
+const STAND_HEIGHT: f32 = 0.34;
+
+/// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
+/// plane in between as it comes in to land. The collector's model hovers of itself.
+pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
+    use g2_sim::entity::FlightPhase;
+    let def = sim.world.rules.def(e.def);
+    match e.flight {
+        _ if !def.flies() || def.collector().is_some() => 0.0,
+        Some(f) if !f.aloft() => STAND_HEIGHT,
+        Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {
+            let left = sim.world.entity(field).map_or(f32::MAX, |f| f.pos.distance(e.pos).to_f32());
+            (STAND_HEIGHT + (left - 8.0) * 0.45).clamp(STAND_HEIGHT, FLIGHT_HEIGHT)
+        }
+        _ => FLIGHT_HEIGHT,
+    }
 }
 
 /// Combat effects (`fx.rs`) for every shot since the last frame, and the wreck of every kill;
@@ -959,7 +1029,7 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
         }
         _ => 4.0,
     };
-    sim.to_world(e.pos) + Vec3::Y * (height + flight_height(def))
+    sim.to_world(e.pos) + Vec3::Y * (height + flight_height(sim, e))
 }
 
 /// Whether the local player should see a collector-count label on this entity.

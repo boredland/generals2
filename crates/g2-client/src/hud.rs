@@ -297,6 +297,15 @@ pub(crate) fn over_hud(panels: &Panels, point: Vec2) -> bool {
     panels.iter().any(|(node, tf, vis)| vis.get() && node.contains_point(*tf, point / node.inverse_scale_factor()))
 }
 
+/// Whether any part of `area` (logical window pixels) is under a visible HUD panel.
+fn under_hud(panels: &Panels, area: Rect) -> bool {
+    panels.iter().any(|(node, tf, vis)| {
+        let scale = node.inverse_scale_factor();
+        let panel = Rect::from_center_size(tf.translation * scale, node.size() * scale);
+        vis.get() && !panel.intersect(area).is_empty()
+    })
+}
+
 /// The side of the square the minimap draws the map in. Our panel is MINIMAP square; the
 /// alpha's slot is whatever its layout says, so the map fills its smaller laid-out side
 /// (before the first layout pass, the node's own width).
@@ -1870,11 +1879,20 @@ fn overlays(
         // The label sits 44 px above its anchor: it needs that much clear sky, or it goes
         // below the anchor instead of into the HUD strip along the top.
         let label_y = if screen.y >= 88.0 * k { screen.y - 44.0 * k } else { screen.y + 10.0 * k };
-        if let Some((n, cap)) = crate::view::depot_label(&sim, e) {
+        // A label is far wider than the point it hangs on: beside a panel it goes where there is
+        // room for all of it, or nowhere.
+        let corner = |y: f32| Vec2::new(screen.x - 50.0 * k, y);
+        let label_y = [label_y, screen.y + 10.0 * k].into_iter().find(|&y| {
+            let at = corner(y);
+            !under_hud(&panels, Rect::from_corners(at, at + Vec2::new(112.0, 16.0) * k))
+        });
+        if let (Some((n, cap)), Some(label_y)) = (crate::view::depot_label(&sim, e), label_y) {
+            // Zero Hour's supply centers take as many as come.
+            let count = if cap == u32::MAX { format!("COLLECTORS {n}") } else { format!("COLLECTORS {n}/{cap}") };
             let color = if n >= cap { Color::srgb(0.95, 0.25, 0.2) } else { Color::srgb(0.3, 0.95, 0.3) };
             commands.spawn((
                 abs(px(screen.x - 50.0 * k), auto(), px(label_y), auto()),
-                text(&format!("COLLECTORS {n}/{cap}"), 12.0 * k, color),
+                text(&count, 12.0 * k, color),
                 // A tight shadow for contrast; the 4 px default reads as a doubled label at 12 px.
                 TextShadow { offset: Vec2::splat(1.0), ..default() },
                 WorldLabel,
@@ -1903,6 +1921,30 @@ fn overlays(
                 .with_children(|row| {
                     for i in 0..5 {
                         let c = if i < filled { MONEY } else { Color::srgb(0.18, 0.20, 0.20) };
+                        row.spawn((Node { width: px(6.0 * k), height: px(5.0 * k), ..default() }, BackgroundColor(c)));
+                    }
+                });
+        }
+        // What a plane of ours has left to fire.
+        if let Some((left, of)) = world.load(e).filter(|_| e.owner == Some(sim.local))
+            && let Some(at) = place(screen, 22.0 * k)
+        {
+            commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(at.x - 4.0 * k * of as f32),
+                        top: px(at.y - 18.0 * k),
+                        column_gap: px(2.0 * k),
+                        padding: UiRect::all(px(k)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
+                    Overlay,
+                ))
+                .with_children(|row| {
+                    for i in 0..of {
+                        let c = if i < left { Color::srgb(0.95, 0.72, 0.2) } else { Color::srgb(0.18, 0.20, 0.20) };
                         row.spawn((Node { width: px(6.0 * k), height: px(5.0 * k), ..default() }, BackgroundColor(c)));
                     }
                 });

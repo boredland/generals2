@@ -180,6 +180,10 @@ fn reset(
     }
 }
 
+/// The light from all round in a picture: strong, so the dark side of a dark hull still reads at
+/// 42 px.
+const FILL: f32 = 14_000.0;
+
 /// Takes the pictures asked for: opens a studio for each while there are free ones, and closes
 /// a studio once its picture is complete.
 fn shoot(
@@ -187,6 +191,7 @@ fn shoot(
     sim: Res<Sim>,
     assets: Option<Res<crate::view::Assets3d>>,
     images: Option<ResMut<Assets<Image>>>,
+    sky: Option<Res<crate::sky::Sky>>,
     frames: Res<Frames>,
     mut thumbs: ResMut<Thumbs>,
 ) {
@@ -251,11 +256,17 @@ fn shoot(
                 Tonemapping::AgX,
                 // The battlefield's grade, so a picture's colours are the model's on the ground.
                 crate::look::grading(),
-                // A strong fill, so the dark side of a dark hull still reads at 42 px.
-                AmbientLight { color: Color::srgb(0.95, 0.90, 0.82), brightness: 14_000.0, ..default() },
+                AmbientLight {
+                    color: Color::srgb(0.95, 0.90, 0.82),
+                    brightness: if sky.is_some() { 0.0 } else { FILL },
+                    ..default()
+                },
                 studio(slot),
             ))
             .id();
+        if let Some(sky) = &sky {
+            commands.entity(camera).insert(sky.0.clone().with_intensity(FILL));
+        }
         t.state = State::Shooting { camera, set, slot, since: drawn };
     }
     match (busy.contains(&true), thumbs.light) {

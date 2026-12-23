@@ -40,12 +40,14 @@ name = "EU Harvester"
 faction = "eu"
 hp = 300
 armour = "light"
-resists = "truck"
+resists = "transport_helicopter"
 cost = 1200
 build_time = 10
 radius = 14
 speed = 150
+flies = true
 experience = 50
+sight = 300
 collector = { capacity = 600, load_time = 9.6, unload_time = 2.9 }
 
 [[unit]]
@@ -396,6 +398,7 @@ speed = 40
 experience = [50, 50, 100, 150]
 ranks = { at = [80, 200, 300] }
 weapon = { damage = 15, kind = "gatling", range = 150, cooldown = 0.4, spin = { after = [2, 6], percent = [200, 300], coast = 1 } }
+second_weapon = { damage = 12, kind = "small_arms", range = 350, cooldown = 0.4, targets = "air", spin = { after = [3, 6], percent = [200, 300], coast = 2 } }
 
 [[unit]]
 id = "apa_dragon"
@@ -730,6 +733,7 @@ speed = 40
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
 weapon = { damage = 10, kind = "small_arms", range = 150, cooldown = 0.1 }
+second_weapon = { damage = 5, kind = "small_arms", range = 350, cooldown = 0.1, targets = "air" }
 
 [[unit]]
 id = "gla_cycle"
@@ -811,3 +815,118 @@ ranks = { at = [100, 200, 400] }
 # The explosive warhead; the toxin one is left out.
 weapon = { damage = 300, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, shell = { radius = 50, speed = 200 }, missile = true }
 needs = ["gla_tech_lab"]
+
+# Aircraft. Planes (`jet`) each need a stand on an airfield; helicopters are only made there. Zero
+# Hour's planes taxi and use its two runways in turn: ours lift off from their stands.
+
+# Its missiles go at vehicles and buildings, its gun at men, and at everything while they are
+# loaded again. The rocket pods are an upgrade.
+[[unit]]
+id = "eu_longbow"
+name = "EU Longbow"
+faction = "eu"
+hp = 220
+armour = "light"
+resists = "helicopter"
+cost = 1500
+build_time = 20
+radius = 14
+speed = 120
+flies = true
+experience = [50, 50, 100, 200]
+ranks = { at = [100, 200, 400] }
+weapon = { damage = 6, kind = "vulcan", range = 200, cooldown = 0.1 }
+second_weapon = { damage = 50, kind = "jet_missile", splash = 5, outer = { damage = 30, radius = 25 }, range = 200, cooldown = 0.5, clip = { shots = 4, reload = 15 }, missile = true }
+second_leads = true
+
+[[unit]]
+id = "eu_fighter"
+name = "EU Fighter"
+faction = "eu"
+hp = 160
+armour = "light"
+resists = "plane"
+cost = 1400
+build_time = 20
+radius = 10
+speed = 175
+flies = true
+jet = {}
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 200, 400] }
+weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 320, min_range = 100, targets = "both", cooldown = 0.15, clip = { shots = 4, reload = 8 }, missile = true }
+
+# Seen only while it fires. It costs a general's point in Zero Hour (step 5).
+[[unit]]
+id = "eu_stealth"
+name = "EU Stealth Helicopter"
+faction = "eu"
+hp = 120
+armour = "light"
+resists = "plane"
+cost = 1600
+build_time = 25
+radius = 10
+speed = 175
+flies = true
+jet = {}
+stealth = true
+experience = [100, 100, 200, 300]
+ranks = { at = [200, 300, 600] }
+weapon = { damage = 100, kind = "stealth_jet_missile", splash = 5, range = 220, min_range = 60, cooldown = 0.2, clip = { shots = 2, reload = 8 }, missile = true }
+
+# One bomb, brought in faster than anything can follow; slow and frail on the way home.
+[[unit]]
+id = "eu_bomber"
+name = "EU Bomber"
+faction = "eu"
+hp = 80
+armour = "light"
+resists = "plane"
+cost = 2500
+build_time = 30
+radius = 10
+speed = 180
+flies = true
+jet = { attack_speed = 480, return_speed = 150 }
+experience = [200, 200, 400, 400]
+ranks = { at = [200, 400, 800] }
+weapon = { damage = 400, kind = "bomb", splash = 20, range = 300, cooldown = 1, clip = { shots = 1, reload = 5 } }
+needs = ["eu_tech_lab"]
+
+# Its missiles set fire to what is around them in Zero Hour; here the outer blast stands for it.
+[[unit]]
+id = "apa_fighter"
+name = "APA Fighter"
+faction = "apa"
+hp = 160
+armour = "light"
+resists = "plane"
+cost = 1200
+build_time = 10
+radius = 10
+speed = 160
+flies = true
+jet = {}
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 200, 400] }
+weapon = { damage = 75, kind = "jet_missile", splash = 5, outer = { damage = 40, radius = 30 }, range = 320, min_range = 80, targets = "both", cooldown = 0.3, clip = { shots = 2, reload = 8 }, missile = true }
+
+# Carries five men, who get in and out under it as it hovers. Its gatling gun, bunker, speaker and
+# napalm are upgrades.
+[[unit]]
+id = "apa_transport"
+name = "APA Air Transport"
+faction = "apa"
+hp = 300
+armour = "light"
+resists = "transport_helicopter"
+cost = 1500
+build_time = 20
+radius = 24
+speed = 75
+flies = true
+experience = [50, 100, 150, 200]
+ranks = { at = [100, 200, 400] }
+weapon = { damage = 6, kind = "vulcan", range = 115, cooldown = 0.1 }
+garrison = { capacity = 5 }

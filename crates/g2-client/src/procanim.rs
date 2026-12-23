@@ -221,7 +221,7 @@ fn aim_target(sim: &Sim, id: EntityId) -> Option<(Vec3, f32)> {
         _ => None,
     }?;
     let t = sim.world.entity(target)?;
-    Some((to_world(t.pos), crate::view::flight_height(sim.world.rules.def(t.def))))
+    Some((to_world(t.pos), crate::view::flight_height(sim, t)))
 }
 
 /// Radians above level a gun lays to hit a point `run` away across the ground and `rise` above

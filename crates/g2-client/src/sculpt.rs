@@ -9,6 +9,7 @@
 //! worn to metal along edges, dust low down and on top, and the shade in corners and under
 //! overhangs, which also stands in for ambient occlusion where the browser has none.
 
+mod aircraft;
 mod apa_buildings;
 mod apa_vehicles;
 mod eu_buildings;
@@ -47,7 +48,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 82] = [
+static MODELS: [Model; 88] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -130,6 +131,12 @@ static MODELS: [Model; 82] = [
     model("GLA Rocket Site", 6.43, gla_buildings::rocket_site),
     model("GLA Demo Trap", 1.07, gla_buildings::demo_trap),
     model("GLA Scud Storm", 12.14, gla_buildings::scud_storm),
+    model("EU Longbow", 3.5, aircraft::longbow),
+    model("EU Fighter", 2.5, aircraft::eu_fighter),
+    model("EU Stealth Helicopter", 2.5, aircraft::eu_stealth),
+    model("EU Bomber", 2.5, aircraft::eu_bomber),
+    model("APA Fighter", 2.5, aircraft::apa_fighter),
+    model("APA Air Transport", 6.0, aircraft::apa_transport),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -963,7 +970,7 @@ fn finish_color(fin: &Finish, f: &Face, p: Vec3, n: Vec3, open: f32) -> Vec3 {
     let mut c = f.tint;
     // Only the sculpted finishes hold their whole colour here; on the others it multiplies the
     // slot's own.
-    let own = matches!(f.slot, Slot::Paint | Slot::Metal | Slot::Matte);
+    let own = matches!(f.slot, Slot::Paint | Slot::Metal | Slot::Matte | Slot::Glass);
     // Paint fades unevenly over a metre or two.
     c *= 1.0 + (noise3(p * 0.7) - 0.5) * 0.16;
     if f.edge {
@@ -974,6 +981,8 @@ fn finish_color(fin: &Finish, f: &Face, p: Vec3, n: Vec3, open: f32) -> Vec3 {
         let low = (-(p.y.max(0.0)) / fin.dust_height).exp();
         let top = n.y.max(0.0) * noise3(p * 1.1 + 31.0) * 0.35;
         let dust = ((low * (0.6 + 0.6 * noise3(p * 2.3 + 13.0)) + top) * fin.dusty).clamp(0.0, 0.85);
+        // Whoever looks out of a window wipes it.
+        let dust = if f.slot == Slot::Glass { dust * 0.3 } else { dust };
         c = if own { c.lerp(fin.dust, dust) } else { c * Vec3::ONE.lerp(Vec3::new(0.86, 0.80, 0.70), dust) };
     }
     c * (0.3 + 0.7 * open)

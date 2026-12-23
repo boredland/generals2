@@ -16,6 +16,7 @@ pub mod command;
 pub mod defs;
 pub mod entity;
 pub mod fixed;
+mod flight;
 pub mod fog;
 mod hash;
 pub mod map;

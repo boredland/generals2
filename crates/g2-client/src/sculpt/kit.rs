@@ -103,7 +103,7 @@ pub(super) const FLAT: Quat = Quat::IDENTITY;
 
 /// Dark glass.
 pub(super) fn glass(c: &mut Clay) -> &mut Clay {
-    c.stuff(Slot::Paint, rgb(0.07, 0.11, 0.14), 0.0)
+    c.stuff(Slot::Glass, rgb(0.05, 0.08, 0.10), 0.0)
 }
 
 /// Near-black steel: gun barrels, frames.

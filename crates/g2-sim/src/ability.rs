@@ -68,7 +68,7 @@ impl World {
             .filter_map(|e| {
                 let d = self.rules.def(e.def);
                 let gap = e.pos.distance(at) - d.radius;
-                if d.flies() {
+                if self.aloft(e) {
                     return None;
                 }
                 if w.kind.is_some() {

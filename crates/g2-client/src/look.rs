@@ -3,7 +3,7 @@
 //! haze and a heavy vignette.
 
 use bevy::camera::{Exposure, PerspectiveProjection, ShadowLodOrigin};
-use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, GlobalAmbientLight};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, EnvironmentMapLight, GlobalAmbientLight};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::effect_stack::Vignette;
 use bevy::prelude::*;
@@ -16,8 +16,47 @@ pub const PITCH: f32 = 1.0;
 /// Fixed default yaw: the sun sits at the upper left of the screen.
 pub const YAW: f32 = 0.0;
 
+/// How bright the light from all round is, and its colour: `sky.rs` brings it, or under an
+/// imported alpha a flat ambient light.
+pub const AMBIENT: f32 = 9_000.0;
+
+pub fn ambient_color() -> Vec3 {
+    Color::srgb(0.95, 0.85, 0.70).to_linear().to_vec3()
+}
+
+/// The sun's attitude; it stands toward its +Z. Afternoon sun from the upper left of the default
+/// view (camera looks toward -Z, screen right is +X): light travels toward +X/+Z, so shadows
+/// fall to the lower right.
+pub fn sun() -> Quat {
+    Quat::from_euler(EulerRot::YXZ, -2.35, -0.85, 0.0)
+}
+
+/// A camera on the battlefield, which `reflect` gives its sky.
+#[derive(Component)]
+pub struct Battlefield;
+
+/// Hangs the sky on the battlefield's cameras, and takes it down where there is none.
+pub fn reflect(
+    mut commands: Commands,
+    sky: Option<Res<crate::sky::Sky>>,
+    cameras: Query<(Entity, Has<EnvironmentMapLight>), With<Battlefield>>,
+) {
+    for (camera, has) in &cameras {
+        match &sky {
+            Some(sky) if !has => {
+                commands.entity(camera).insert(sky.0.clone());
+            }
+            None if has => {
+                commands.entity(camera).remove::<EnvironmentMapLight>();
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn camera_bundle() -> impl Bundle {
     (
+        Battlefield,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { fov: FOV_DEGREES.to_radians(), ..default() }),
         // Physical units: daylight exposure with a daylight-strength sun (see `spawn_lights`).
@@ -58,7 +97,23 @@ pub fn grading() -> ColorGrading {
     }
 }
 
-pub fn spawn_lights(commands: &mut Commands) {
+/// The renderer for pictures made without a window. It leaves out arrays of textures, as every
+/// browser does: the shaders are then the browser game's own. With them the reflections go through
+/// a loop over light probes that reads a wild index in SwiftShader, and one run in four crashed.
+pub fn offscreen() -> bevy::render::RenderPlugin {
+    use bevy::render::settings::{RenderCreation, WgpuFeatures, WgpuSettings};
+    bevy::render::RenderPlugin {
+        render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+            disabled_features: Some(WgpuFeatures::TEXTURE_BINDING_ARRAY),
+            ..default()
+        })),
+        synchronous_pipeline_compilation: true,
+        ..default()
+    }
+}
+
+/// The sun, and without a `sky` the light from all round.
+pub fn spawn_lights(commands: &mut Commands, sky: bool) {
     commands.spawn((
         crate::menu::MatchEntity,
         DirectionalLight {
@@ -73,9 +128,7 @@ pub fn spawn_lights(commands: &mut Commands) {
             shadow_normal_bias: 9.0,
             ..default()
         },
-        // Afternoon sun from the upper left of the default view (camera looks toward -Z, screen
-        // right is +X): light travels toward +X/+Z, so shadows fall to the lower right.
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -2.35, -0.85, 0.0)),
+        Transform::from_rotation(sun()),
         cascades(1.0).build(),
     ));
     // Twice the default texel density per cascade: the sun is the only shadow caster, so the
@@ -84,8 +137,8 @@ pub fn spawn_lights(commands: &mut Commands) {
         size: if crate::platform::WEB { 2048 } else { 4096 },
     });
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.95, 0.85, 0.70),
-        brightness: 9_000.0,
+        color: LinearRgba::from_vec3(ambient_color()).into(),
+        brightness: if sky { 0.0 } else { AMBIENT },
         ..default()
     });
     commands.insert_resource(ClearColor(Color::BLACK));

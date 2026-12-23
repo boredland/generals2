@@ -1821,7 +1821,7 @@ fn status_cues(
     let tick = world.tick();
     for e in world.entities().filter(|e| !e.statuses.is_empty() && e.inside.is_none() && sim.sees(e)) {
         let def = world.rules.def(e.def);
-        let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(def);
+        let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(sim, e);
         let (at, rot) = roots(e.id).unwrap_or((ground, Quat::IDENTITY));
         let back = heading(sim, e.id).map_or(rot * Vec3::Z, |(dir, _)| -dir).with_y(0.0).normalize_or(Vec3::Z);
         let r = def.radius.to_f32();

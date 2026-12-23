@@ -5,7 +5,6 @@
 
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
-use bevy::render::RenderPlugin;
 use bevy::render::render_resource::{PollType, TextureFormat};
 use bevy::render::renderer::RenderDevice;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -40,12 +39,12 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
-            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .set(crate::look::offscreen())
             .disable::<WinitPlugin>()
             .disable::<bevy::audio::AudioPlugin>(),
     )
     .insert_resource(sheet.clone())
-    .add_systems(Startup, (crate::view::setup_scene, stand).chain());
+    .add_systems(Startup, (crate::view::setup_scene, crate::look::reflect, stand).chain());
     app.finish();
     app.cleanup();
     let mut apps = std::mem::take(app.sub_apps_mut());

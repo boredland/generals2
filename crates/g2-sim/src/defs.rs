@@ -1,4 +1,4 @@
-use crate::fixed::Fx;
+use crate::fixed::{Fx, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Faction {
@@ -301,7 +301,12 @@ impl Weapon {
     /// Whether it can hurt a `def` at all: it reaches its domain (ground or air), and the def
     /// isn't proof against it.
     pub fn harms(&self, def: &Def) -> bool {
-        self.targets.hits(def.flies()) && (self.suicidal || self.mark.is_some() || self.damage_to(def) > 0)
+        self.harms_at(def, def.flies())
+    }
+
+    /// `harms`, for one that is in the air or, a plane on its stand, isn't.
+    pub fn harms_at(&self, def: &Def, aloft: bool) -> bool {
+        self.targets.hits(aloft) && (self.suicidal || self.mark.is_some() || self.damage_to(def) > 0)
     }
 
     /// The closest a target's edge may be: its own minimum range or its shell's.
@@ -668,9 +673,36 @@ pub struct Def {
     /// It destroys itself, to let off its `blast`, once an enemy on the ground is this near;
     /// zero for everything that doesn't.
     pub trip: Fx,
+    /// A plane that lives on an airfield (`Hangar`), and how it flies; `None` for helicopters
+    /// and everything else.
+    pub jet: Option<Jet>,
+    /// An airfield's stands.
+    pub hangar: Option<Hangar>,
+    /// The second weapon is the main one against vehicles and buildings while its magazine
+    /// lasts, and the first fires while it is filled again.
+    pub second_leads: bool,
     /// How many people a crowd is that is one unit (0: not a crowd): with each part of its hit
     /// points lost it is one fewer, and does that much less damage.
     pub crowd: u8,
+}
+
+/// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
+/// on its stand, and may fly to an attack faster, and home slower, than it otherwise does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Jet {
+    pub attack_speed: Fx,
+    pub return_speed: Fx,
+}
+
+/// The stands of an airfield, one a plane, in a row along x.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hangar {
+    pub stands: u8,
+    /// Where the first is, from the airfield's centre, and how far it is to the next.
+    pub first: Vec2,
+    pub step: Fx,
+    /// Hit points a plane on its stand gets back a second.
+    pub mends: i32,
 }
 
 /// Zero Hour's `BaseRegenDelay`, 3 s.

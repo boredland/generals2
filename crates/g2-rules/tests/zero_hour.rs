@@ -961,3 +961,299 @@ fn constructors_can_build_everything() {
         }
     }
 }
+
+/// A plane is trained onto a stand of its airfield and waits there.
+fn plane(w: &mut World, field: EntityId, name: &str) -> EntityId {
+    let had: Vec<_> = w.entities().map(|e| e.id).collect();
+    assert_eq!(order(w, CommandKind::Train { producer: field, def: def(name) }), None, "{name}");
+    for _ in 0..40 * S {
+        w.step();
+        if let Some(e) = w.entities().find(|e| e.def == def(name) && !had.contains(&e.id)) {
+            assert!(!w.aloft(e), "{name} doesn't start on a stand");
+            return e.id;
+        }
+    }
+    panic!("no {name}");
+}
+
+fn landed(w: &World, jet: EntityId) -> bool {
+    !w.aloft(w.entity(jet).unwrap())
+}
+
+/// Runs until `jet` is on its stand again.
+fn land(w: &mut World, jet: EntityId) -> u32 {
+    for t in 0..60 * S {
+        if landed(w, jet) {
+            return t;
+        }
+        w.step();
+    }
+    panic!("never landed: {:?}", w.entity(jet).unwrap());
+}
+
+/// A fighter flies its load of four missiles at what it is sent at, comes home by itself, is
+/// filled up in 8 s and only then goes again.
+#[test]
+fn a_plane_flies_its_load_and_comes_back_for_more() {
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200)]);
+    let field = the(&w, P0, "EU Airfield");
+    let jet = plane(&mut w, field, "EU Fighter");
+    let stand = w.entity(jet).unwrap().pos;
+    run(&mut w, 15);
+    assert_eq!(w.entity(jet).unwrap().pos, stand, "it waits on its stand");
+
+    let mut w = scene(&[
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (0, "EU Recon Trooper", 225, 200),
+        (1, "GLA Tech Lab", 250, 200),
+    ]);
+    let (field, target) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Tech Lab"));
+    let jet = plane(&mut w, field, "EU Fighter");
+    let stand = w.entity(jet).unwrap().pos;
+    let attack = CommandKind::Attack { units: vec![jet], target };
+    assert_eq!(order(&mut w, attack.clone()), None);
+    let out = hits(&mut w, jet, 5 * S);
+    assert_eq!(out.len(), 4, "{out:?}");
+    assert!(out.iter().all(|h| h.1 == target && h.2 == 10_000), "{out:?}");
+    assert_eq!(w.load(w.entity(jet).unwrap()), Some((0, 4)));
+    land(&mut w, jet);
+    let e = w.entity(jet).unwrap();
+    assert_eq!((e.pos, e.order), (stand, Order::Idle));
+    // Sent off at once, it waits for its missiles.
+    assert_eq!(order(&mut w, attack), None);
+    let since = w.tick();
+    run(&mut w, 7);
+    assert!(landed(&w, jet));
+    let out = hits(&mut w, jet, 12 * S);
+    assert_eq!(out.len(), 4, "{out:?}");
+    assert!(out[0].0 >= since + 8 * S - 10);
+}
+
+/// Four planes an airfield, those on order counted; one shot down makes room for another. The
+/// Longbow needs none.
+#[test]
+fn an_airfield_has_four_stands() {
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200)]);
+    let field = the(&w, P0, "EU Airfield");
+    let train = |name| CommandKind::Train { producer: field, def: def(name) };
+    for _ in 0..4 {
+        assert_eq!(order(&mut w, train("EU Fighter")), None);
+    }
+    assert_eq!(order(&mut w, train("EU Fighter")), Some(Reject::NoStand));
+    run(&mut w, 82);
+    let jets: Vec<_> = w.entities().filter(|e| e.def == def("EU Fighter")).map(|e| (e.id, e.pos)).collect();
+    assert_eq!(jets.len(), 4);
+    for (i, a) in jets.iter().enumerate() {
+        assert!(jets[i + 1..].iter().all(|b| a.1.distance(b.1) > g2_sim::Fx::from_int(3)), "two on one stand");
+    }
+    assert_eq!(order(&mut w, train("EU Fighter")), Some(Reject::NoStand));
+    assert_eq!(order(&mut w, train("EU Longbow")), None);
+    assert_eq!(order(&mut w, train("EU Bomber")), Some(Reject::NeedsBuilding));
+}
+
+/// Without an airfield a plane stays up while it has something to fire, then loses a tenth of
+/// its hit points a second; with another one it moves there.
+#[test]
+fn a_plane_without_an_airfield_runs_dry() {
+    let forces = [
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (0, "EU Recon Trooper", 225, 200),
+        (1, "GLA Barracks", 250, 200),
+        (0, "EU Airfield", 80, 120),
+    ];
+    for spare in [false, true] {
+        let mut w = scene(&forces[..if spare { 5 } else { 4 }]);
+        let field = w.entities().find(|e| e.def == def("EU Airfield")).unwrap().id;
+        let target = the(&w, P1, "GLA Barracks");
+        let jet = plane(&mut w, field, "EU Fighter");
+        assert_eq!(order(&mut w, CommandKind::Attack { units: vec![jet], target }), None);
+        run(&mut w, 1);
+        assert_eq!(order(&mut w, CommandKind::Sell { building: field }), None);
+        assert_eq!(hits(&mut w, jet, 6 * S).len(), 4);
+        if spare {
+            land(&mut w, jet);
+            assert!(w.entity(jet).unwrap().pos.distance(Vec2::from_int(80, 120)) < g2_sim::Fx::from_int(20));
+        } else {
+            run(&mut w, 12);
+            assert!(w.entity(jet).is_none(), "still flying");
+        }
+    }
+}
+
+/// Planes on the ground can be hit by what hits the ground, and go up with their airfield.
+#[test]
+fn planes_on_the_ground_are_targets() {
+    let mut w = scene(&[
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (1, "GLA Scorpion Tank", 80, 235),
+        (1, "GLA Bomb Truck", 110, 235),
+        (1, "GLA Bomb Truck", 120, 235),
+    ]);
+    let (field, tank) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Scorpion Tank"));
+    let trucks: Vec<_> = w.entities().filter(|e| e.def == def("GLA Bomb Truck")).map(|e| e.id).collect();
+    w.submit(P0, CommandKind::Train { producer: field, def: def("EU Fighter") });
+    run(&mut w, 21);
+    let jet = the(&w, P0, "EU Fighter");
+    // Up in the air a shell can't be fired at it.
+    let kill = CommandKind::Attack { units: vec![tank], target: jet };
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(200, 200) }), None);
+    run(&mut w, 2);
+    w.submit(P1, kill.clone());
+    let refused = (0..4).any(|_| {
+        w.step();
+        w.events().iter().any(|e| matches!(e, Event::Rejected { player: P1, reason: Reject::CannotAttack }))
+    });
+    assert!(refused, "a tank fires at a plane in the air");
+    run(&mut w, 5);
+    land(&mut w, jet);
+    w.submit(P1, kill);
+    assert!(!hits(&mut w, tank, 12 * S).is_empty(), "nor on its stand");
+
+    let mut w = scene(&[
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (1, "GLA Bomb Truck", 250, 235),
+        (1, "GLA Bomb Truck", 260, 235),
+    ]);
+    let field = the(&w, P0, "EU Airfield");
+    let jet = plane(&mut w, field, "EU Fighter");
+    assert_eq!(trucks.len(), 2);
+    let trucks: Vec<_> = w.entities().filter(|e| e.def == def("GLA Bomb Truck")).map(|e| e.id).collect();
+    w.submit(P1, CommandKind::Move { units: trucks.clone(), target: Vec2::from_int(120, 200) });
+    run(&mut w, 12);
+    w.submit(P1, CommandKind::Attack { units: trucks, target: field });
+    run(&mut w, 8);
+    assert!(w.entity(field).is_none(), "the airfield stands");
+    assert!(w.entity(jet).is_none(), "its plane outlived it");
+}
+
+/// A plane never stands still in the air; with nothing to do it goes home after ten seconds, and
+/// is mended there, 10 hit points a second.
+#[test]
+fn an_idle_plane_goes_home_and_is_mended() {
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200), (1, "GLA RPG Trooper", 180, 200)]);
+    let field = the(&w, P0, "EU Airfield");
+    let jet = plane(&mut w, field, "EU Fighter");
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(170, 200) }), None);
+    run(&mut w, 1);
+    let (mut last, mut low) = (Vec2::ZERO, i32::MAX);
+    while !landed(&w, jet) {
+        let e = w.entity(jet).unwrap();
+        assert!(e.pos != last, "it hangs in the air");
+        (last, low) = (e.pos, low.min(e.hp));
+        w.step();
+    }
+    assert!(low < 16_000, "never hit");
+    let hp = w.entity(jet).unwrap().hp;
+    run(&mut w, 2);
+    assert_eq!(w.entity(jet).unwrap().hp, (hp + 2_000).min(16_000));
+    run(&mut w, 15);
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(100, 330) }), None);
+    run(&mut w, 9);
+    assert!(!landed(&w, jet));
+    assert!(land(&mut w, jet) > 5 * S);
+    // Or sooner, when told to.
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(100, 330) }), None);
+    run(&mut w, 4);
+    assert_eq!(order(&mut w, CommandKind::Repair { units: vec![jet], target: field }), None);
+    assert!(land(&mut w, jet) < 7 * S);
+}
+
+/// One bomb from the bomber does two and a half times its 400 to a building, brought in at 480.
+#[test]
+fn the_bomber_drops_one_bomb() {
+    let mut w = scene(&[
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (0, "EU Tech Lab", 60, 290),
+        (0, "EU Recon Trooper", 275, 200),
+        (1, "GLA Barracks", 300, 200),
+    ]);
+    let (field, target) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Barracks"));
+    let jet = plane(&mut w, field, "EU Bomber");
+    assert_eq!(order(&mut w, CommandKind::Attack { units: vec![jet], target }), None);
+    let out = hits(&mut w, jet, 5 * S);
+    assert_eq!(out.iter().map(|h| h.2).collect::<Vec<_>>(), [100_000]);
+    assert!(land(&mut w, jet) > 3 * S, "it comes home more slowly");
+}
+
+/// The Longbow's four missiles go at a tank first, then its gun while they are loaded; men get
+/// the gun alone. It hovers, and needs no stand.
+#[test]
+fn the_longbow_uses_missiles_on_armour() {
+    let fire = |target: &'static str| {
+        let mut w = scene(&[(0, "EU Longbow", 200, 200), (1, target, 240, 200)]);
+        let ship = the(&w, P0, "EU Longbow");
+        let foe = the(&w, P1, target);
+        let out = hits(&mut w, ship, 5 * S);
+        assert!(out.iter().all(|h| h.1 == foe));
+        out.into_iter().map(|h| h.2).collect::<Vec<_>>()
+    };
+    let tank = fire("GLA Scorpion Tank");
+    assert_eq!(tank.iter().filter(|&&d| d == 5_000).count(), 4, "{tank:?}");
+    assert!(tank.iter().skip(4).all(|&d| d == 150), "{tank:?}");
+    let man = fire("GLA Rebel");
+    assert!(!man.is_empty() && man.iter().all(|&d| d == 600), "{man:?}");
+}
+
+/// The transport takes five men across a cliff or a river and lets them out where it is.
+#[test]
+fn the_air_transport_carries_five() {
+    let mut forces = vec![(0, "APA Air Transport", 200, 200)];
+    forces.extend((0..6).map(|k| (0, "APA Red Guard", 190 + 4 * k, 215)));
+    let mut w = scene(&forces);
+    let ship = the(&w, P0, "APA Air Transport");
+    let men: Vec<_> = w.entities().filter(|e| e.def == def("APA Red Guard")).map(|e| e.id).collect();
+    assert_eq!(order(&mut w, CommandKind::Garrison { units: men, container: ship }), None);
+    run(&mut w, 5);
+    assert_eq!(w.occupants(ship).len(), 5);
+    let to = Vec2::from_int(120, 260);
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![ship], target: to }), None);
+    run(&mut w, 8);
+    let riders = w.occupants(ship);
+    assert_eq!(order(&mut w, CommandKind::Evacuate { container: ship }), None);
+    for r in riders {
+        let e = w.entity(r).unwrap();
+        assert!(e.inside.is_none() && e.pos.distance(to) < g2_sim::Fx::from_int(20));
+    }
+}
+
+/// The stealth plane is seen only by what detects it, or once it fires.
+#[test]
+fn the_stealth_plane_is_seen_when_it_fires() {
+    let mut w = scene(&[
+        (0, "EU Power Plant", 30, 330),
+        (0, "EU Airfield", 80, 200),
+        (0, "EU Recon Trooper", 225, 200),
+        (1, "GLA Barracks", 250, 200),
+        (1, "GLA RPG Trooper", 170, 200),
+    ]);
+    let (field, target) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Barracks"));
+    let jet = plane(&mut w, field, "EU Stealth Helicopter");
+    assert_eq!(order(&mut w, CommandKind::Attack { units: vec![jet], target }), None);
+    let (mut seen, mut fired) = (None, None);
+    for _ in 0..8 * S {
+        w.step();
+        if seen.is_none() && w.sees(P1, w.entity(jet).unwrap()) {
+            seen = Some(w.tick());
+        }
+        if fired.is_none() && w.events().iter().any(|e| matches!(e, Event::Hit { shooter, .. } if *shooter == jet)) {
+            fired = Some(w.tick());
+        }
+    }
+    assert!(fired.is_some() && seen >= fired, "seen {seen:?}, fired {fired:?}");
+}
+
+/// What Zero Hour gives a second gun against aircraft has one: gatlings and the gun truck.
+#[test]
+fn gatlings_reach_for_the_sky() {
+    for (name, damage) in [("GLA Gun Truck", 250), ("APA Gatling Tank", 600), ("APA Gatling Turret", 250)] {
+        let mut w = scene(&[(0, "EU Harvester", 200, 200), (1, "APA Power Plant", 300, 60), (1, name, 250, 200)]);
+        let gun = the(&w, P1, name);
+        let out = hits(&mut w, gun, 4 * S);
+        assert!(out.len() > 3 && out.iter().all(|h| h.2 == damage), "{name}: {out:?}");
+    }
+}

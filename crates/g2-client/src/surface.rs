@@ -47,6 +47,7 @@ pub enum Style {
     Paint,
     Metal,
     Matte,
+    Glass,
 }
 
 /// The style for `slot` in `faction`'s colours (`None`, neutral, draws as the GLA palette does);
@@ -70,6 +71,7 @@ pub fn style(faction: Option<Faction>, slot: Slot, vehicle: bool) -> Option<Styl
         Slot::Paint => Style::Paint,
         Slot::Metal => Style::Metal,
         Slot::Matte => Style::Matte,
+        Slot::Glass => Style::Glass,
         Slot::Glow | Slot::Oil => return None,
     })
 }
@@ -362,6 +364,11 @@ fn texel(style: Style, x: f32, y: f32) -> Texel {
             let brush = noise(u, v, 6, 180, 162);
             let tone = 1.0 + (mottle - 0.5) * 0.36 + (brush - 0.5) * 0.14;
             Texel::grey(tone, mottle * 0.004, 1.0 + (mottle - 0.5) * 0.7, 1.0 - (mottle - 0.5) * 0.5)
+        }
+        // Never quite flat: a pane shows a few different bits of sky, not one even colour.
+        Style::Glass => {
+            let film = fbm(u, v, 5, 3, 182);
+            Texel::grey(1.0, fbm(u, v, 4, 2, 181) * 0.07, 1.0 + film, 1.0)
         }
         // A coarse weave with soft creases.
         Style::Matte => {

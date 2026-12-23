@@ -184,6 +184,8 @@ pub enum Reject {
     CannotRepair,
     /// The building can't be sold: unfinished, a civilian one, or a bunker.
     CannotSell,
+    /// Every stand of the airfield has its plane, or one on order.
+    NoStand,
     /// The player has none of the buildings it needs first (`Def::needs`).
     NeedsBuilding,
 }

@@ -279,3 +279,40 @@ melee = 0
 stun = 0
 crush = 50
 subdual_vehicle = 100
+
+[plane]
+small_arms = 120
+gatling = 120
+infantry_missile = 120
+jet_missile = 25
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+[helicopter]
+small_arms = 120
+gatling = 120
+explosion = 130
+infantry_missile = 120
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+# The big ones that carry supplies and troops.
+[transport_helicopter]
+default = 50
+infantry_missile = 25
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+melee = 0
+stun = 0
