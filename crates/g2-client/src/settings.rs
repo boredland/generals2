@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 
 /// OpenRA's Battlefield Camera: how much of the battlefield the default view shows. The
-/// default view is also the furthest out; the wheel zooms in up to twice as close.
+/// wheel zooms in up to twice as close, and out to the same furthest view under each setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Battlefield {
     /// This game's own framing, tuned against the 2013 footage (docs/STYLE.md).
@@ -26,7 +26,7 @@ pub enum Battlefield {
 impl Battlefield {
     pub const ALL: [Battlefield; 3] = [Battlefield::Close, Battlefield::Medium, Battlefield::Far];
 
-    /// Camera distance of the default (furthest) view. OpenRA sizes its views as window
+    /// Camera distance of the default view. OpenRA sizes its views as window
     /// heights in world pixels, Close 480-600, Medium 600-900, Far 900-1300; their midpoints
     /// are 1 : 1.39 : 2.04, so Medium shows 1.4 and Far 2 times as much as Close.
     pub fn distance(self) -> f32 {
@@ -307,12 +307,11 @@ impl Settings {
         if (self.scheme == Scheme::Classic) ^ self.alternate_pan { MouseButton::Right } else { MouseButton::Middle }
     }
 
-    /// The closest and furthest camera distance: the default view is the furthest, the wheel
-    /// zooms in to half of it (OpenRA's `MaxZoomScale` 2). Spectators may also zoom out to twice
-    /// it (OpenRA's observer `UnlockMinimumZoom(0.5)`).
-    pub fn zoom_range(&self, spectating: bool) -> (f32, f32) {
-        let far = self.camera.distance();
-        (far / 2.0, if spectating { far * 2.0 } else { far })
+    /// The closest and furthest camera distance: half the default view (OpenRA's `MaxZoomScale`
+    /// 2), and four times the Close one whatever the setting. OpenRA stops players at their
+    /// default view; here the fog of war already hides what they shouldn't see.
+    pub fn zoom_range(&self) -> (f32, f32) {
+        (self.camera.distance() / 2.0, crate::camera::DEFAULT_DISTANCE * 4.0)
     }
 }
 
