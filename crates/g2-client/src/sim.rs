@@ -429,11 +429,13 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
         .collect();
     for e in world.events() {
         match *e {
-            g2_sim::world::Event::Hit { shooter, target, at, killed, splash, target_def, .. } => {
+            g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
                 let look = if specials.contains(&(shooter, target)) {
                     Some(crate::fx::Look::Beam { rail: true })
+                } else if s.is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some()) {
+                    Some(crate::fx::Look::Ray { jam: false })
                 } else {
                     s.map(|s| crate::fx::Look::of_unit(world, s))
                 };
@@ -459,6 +461,16 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
             g2_sim::world::Event::Landed { at, radius, source } => {
                 hits.0.push(Shot::Blast { at, radius, look: crate::fx::Look::of_shell(world, source) })
             }
+            // A point defence's laser meets the missile short of what it was meant for.
+            g2_sim::world::Event::Intercepted { from, at, .. } => hits.0.push(Shot::Hit {
+                from,
+                at,
+                killed: false,
+                tracer: true,
+                target: None,
+                look: Some(crate::fx::Look::Beam { rail: false }),
+                air: (false, false),
+            }),
             g2_sim::world::Event::Transformed { at, .. } => hits.0.push(Shot::DigIn { at }),
             g2_sim::world::Event::FieldLanded { at, radius, hostile, .. } => {
                 hits.0.push(Shot::Field { at, radius, hostile })

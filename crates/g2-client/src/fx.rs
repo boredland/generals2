@@ -32,6 +32,9 @@ pub enum Look {
     Toxin,
     /// A beam weapon: a laser (`rail: false`) or a railgun's blue line.
     Beam { rail: bool },
+    /// A beam held on its target, pulse after pulse: a designator's red line or, with `jam`, the
+    /// blue one that stops a vehicle or a building.
+    Ray { jam: bool },
     /// An artillery shell lobbed on an arc; `toxic` for GLA toxin shells, `napalm` for fire.
     Shell { toxic: bool, napalm: bool },
     /// A power's bombs and missiles: a long fall or flight and a big blast; `toxic` for the
@@ -50,6 +53,9 @@ impl Look {
         let Some(w) = d.weapon_for(deployed) else { return Look::Bullets { heavy: false } };
         let name = d.name;
         let has = |s: &str| name.contains(s);
+        if w.mark.is_some() || w.kind.is_some_and(|k| k.subdues()) {
+            return Look::Ray { jam: w.mark.is_none() };
+        }
         if w.shell.is_some() {
             return Look::Shell { toxic: has("Toxin"), napalm: has("Napalm") };
         }
@@ -62,7 +68,7 @@ impl Look {
         if has("Railgun") {
             return Look::Beam { rail: true };
         }
-        if has("Laser") {
+        if has("Laser") || has("Assault APC") && w.kind.is_some() {
             return Look::Beam { rail: false };
         }
         // Rockets: anything that can fire at aircraft and hits hard per shot, or a rocket unit.
@@ -70,7 +76,7 @@ impl Look {
             return Look::Rocket;
         }
         // Machine guns fire often for little; guns fire seldom for a lot.
-        let per_shot = w.damage;
+        let per_shot = if w.kind.is_some() { w.damage / 100 } else { w.damage };
         if per_shot >= 35 {
             Look::Cannon { heavy: per_shot >= 80 }
         } else {
@@ -1127,6 +1133,13 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
                 }
             }
         }
+        Look::Ray { jam } => {
+            let fade = if jam { Fade::Plasma } else { Fade::Fire };
+            s.streak(a, b, if jam { 0.3 } else { 0.12 }, 0.12, fade);
+            if jam && rng.next() < 0.4 {
+                s.puff(b, Vec3::Y, 0.25, (0.6, 1.6), fade, 0.0);
+            }
+        }
         // Shells and strikes are drawn by `shell` and their blasts; a direct hit from one
         // (splash) has no line of its own.
         Look::Shell { .. } | Look::Strike { .. } => {}
@@ -1846,6 +1859,7 @@ pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
             (StatusKind::Sight, true) => "scanning",
             (StatusKind::Sight, false) => "blinded",
             (StatusKind::Stun, _) => "stunned",
+            (StatusKind::Marked, _) => "marked",
         };
         let secs = st.until.saturating_sub(tick).div_ceil(g2_sim::TICKS_PER_SECOND);
         out += &format!("  -  {what} {}:{:02}", secs / 60, secs % 60);

@@ -12,10 +12,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Armour, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
-    Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Outer,
-    Perk, PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, Spin, StatusEffect, StatusKind,
-    Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    Ability, AbilityKind, Armour, Aura, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
+    Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, MAX_ABILITIES, Modifier,
+    Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell, Special, Spin, StatusEffect,
+    StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -42,7 +42,7 @@ const ZERO_HOUR: [(&str, &str); 9] = [
     ("zh/buildings.toml", include_str!("../data/zh/buildings.toml")),
     ("zh/units.toml", include_str!("../data/zh/units.toml")),
     ("zh/powers.toml", ""),
-    ("zh/upgrades.toml", ""),
+    ("zh/upgrades.toml", include_str!("../data/zh/upgrades.toml")),
     ("zh/perks.toml", ""),
     ("zh/generals.toml", ""),
     ("zh/armour.toml", include_str!("../data/zh/armour.toml")),
@@ -396,6 +396,7 @@ impl<'a> Val<'a> {
             ("speed", StatusKind::Speed),
             ("sight", StatusKind::Sight),
             ("stun", StatusKind::Stun),
+            ("marked", StatusKind::Marked),
         ])
     }
 
@@ -580,6 +581,8 @@ const KINDS: [(&str, DamageKind); DamageKind::ALL.len()] = [
     ("crush", DamageKind::Crush),
     ("mine", DamageKind::Mine),
     ("stun", DamageKind::Stun),
+    ("subdual_vehicle", DamageKind::SubdualVehicle),
+    ("subdual_building", DamageKind::SubdualBuilding),
 ];
 
 /// The armour tables: by name, the percentage of each damage kind taken. `default` stands for
@@ -591,8 +594,11 @@ fn armour_tables(file: File) -> Res<HashMap<&'static str, &'static Resists>> {
         let mut t = v.table()?;
         let mut table = [t.or("default", 100, percent)?; DamageKind::ALL.len()];
         for (name, kind) in KINDS {
-            if let Some(p) = t.get(name, percent)? {
-                table[kind as usize] = p;
+            match t.get(name, percent)? {
+                Some(p) => table[kind as usize] = p,
+                // Interference only bothers what a table says it does.
+                None if kind.subdues() => table[kind as usize] = 0,
+                None => {}
             }
         }
         t.done()?;
@@ -650,6 +656,12 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
                 radius: s.need("radius", Val::dist)?,
                 speed: s.need("speed", Val::speed)?,
                 min_range: s.or("min_range", Fx::ZERO, Val::dist)?,
+                residue: s.get("cloud", cloud)?.map(|(radius, damage, ticks, kind)| Residue {
+                    radius,
+                    damage,
+                    ticks,
+                    kind,
+                }),
             };
             s.done()?;
             Ok(shell)
@@ -678,6 +690,8 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
         })?,
         spin: t.get("spin", spin)?,
         min_range: t.or("min_range", Fx::ZERO, Val::dist)?,
+        missile: t.or("missile", false, Val::bool)?,
+        mark: t.get("mark", status_effect)?,
     };
     // A landing shell carries its damage and bonus, not this share (`World::land_shells`).
     if w.shell.is_some() && w.structure_percent != 100 {
@@ -1086,6 +1100,35 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
             i.done()?;
             Ok(income)
         })?,
+        second: t.get("second_weapon", |v| weapon(v, ids))?,
+        still: t.or("still", false, Val::bool)?,
+        sight: t.or("sight", Fx::ZERO, Val::dist)?,
+        aura: t.get("aura", |v| {
+            let mut a = v.table()?;
+            let aura = Aura {
+                radius: a.need("radius", Val::dist)?,
+                infantry: a.or("infantry", 0, Val::points)?,
+                vehicles: a.or("vehicles", 0, Val::points)?,
+                damage: a.or("damage", 0, Val::points)?,
+                kind: a.or("kind", DamageKind::Microwave, Val::kind)?,
+            };
+            a.done()?;
+            Ok(aura)
+        })?,
+        guard: t.get("guard", |v| {
+            let mut g = v.table()?;
+            let guard = Guard { range: g.need("range", Val::dist)?, ticks: g.need("every", Val::time)? };
+            g.done()?;
+            Ok(guard)
+        })?,
+        payload: t.get("payload", |v| {
+            let mut p = v.table()?;
+            let payload = (p.need("unit", |v| v.def(ids))?, p.need("count", Val::int)?);
+            p.done()?;
+            Ok(payload)
+        })?,
+        armed_by: t.get("armed_by", |v| v.lookup(&ids.upgrades, "upgrade"))?,
+        wreck: t.get("wreck", |v| v.def(ids))?,
     };
     t.done()?;
     Ok(d)

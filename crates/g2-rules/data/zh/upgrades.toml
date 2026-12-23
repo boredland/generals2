@@ -1,0 +1,9 @@
+# Upgrades. Distances, times and figures: see weapons.toml. So far only what a unit can't do
+# without; the rest follow with the abilities they add.
+
+# Arms every Sentry Drone (its `armed_by`).
+[[upgrade]]
+id = "sentry_gun"
+name = "Sentry Drone Gun"
+cost = 1000
+research_time = 30

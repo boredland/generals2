@@ -492,3 +492,307 @@ pub(super) fn thunderfist(c: &mut Clay) -> Finish {
     });
     finish()
 }
+
+/// The shadow tank: a squat dome bristling with rods, coils round its middle, cables everywhere.
+pub(super) fn shadow(c: &mut Clay) -> Finish {
+    chassis(c);
+    bricks(c, 250);
+    deck(c, 1.49, 1.35, -2.35, 2.1, steel(), deep());
+    c.both(|c| {
+        // Battery racks on the fenders, cables from them to the dome.
+        for z in [0.75, -0.25, -1.25] {
+            c.paint(deep());
+            c.cuboid(v(1.45, 1.47, z), v(0.56, 0.38, 0.8));
+            c.paint(red());
+            c.cuboid(v(1.45, 1.67, z), v(0.4, 0.05, 0.5));
+        }
+        c.matte(rgb(0.1, 0.1, 0.1));
+        c.wire(&[v(1.4, 1.68, -1.3), v(1.35, 1.95, -1.5), v(0.95, 1.8, -1.3), v(0.75, 1.6, -0.9)], 0.07, 7);
+        c.wire(&[v(1.4, 1.68, -0.3), v(1.3, 1.9, -0.4), v(1.05, 1.75, -0.4)], 0.06, 7);
+    });
+    let ring = v(0.0, 1.5, -0.15);
+    c.paint(deep());
+    c.turned(ring - Vec3::Y * 0.05, Vec3::Y, &[(0.0, 1.12), (0.16, 1.08)], 26);
+    c.moving(Motion::Turret(ring));
+    c.paint(steel());
+    c.turned(ring + Vec3::Y * 0.1, Vec3::Y, &[(0.0, 0.98), (0.3, 0.95), (0.62, 0.7), (0.78, 0.4), (0.8, 0.0)], 24);
+    c.metal(rgb(0.45, 0.26, 0.14));
+    for k in 0..3 {
+        c.turned(ring + Vec3::Y * (0.16 + k as f32 * 0.13), Vec3::Y, &[(0.0, 1.02), (0.07, 1.02)], 24);
+    }
+    // A crown of whips, no two of a height, on insulators.
+    for k in 0..6 {
+        let a = (k as f32 + 0.5) * TAU / 6.0;
+        let at = ring + v(a.cos() * 0.62, 0.72, a.sin() * 0.62 - 0.1);
+        let out = v(a.cos() * 0.35, 1.0, a.sin() * 0.35);
+        c.paint(bone());
+        c.turned(at, out, &[(0.0, 0.1), (0.07, 0.06), (0.11, 0.09), (0.18, 0.05), (0.22, 0.03)], 8);
+        gunmetal(c);
+        c.turned(at, out, &[(0.2, 0.025), (0.8 + 0.4 * scatter(260 + k), 0.015)], 5);
+    }
+    c.team();
+    c.both(|c| c.set(ring + v(0.62, 0.62, 0.35), turn(0.9, 0.75, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.42, 0.42, 0.06))));
+    hatch(c, ring + v(0.0, 0.88, -0.25), 0.25, steel());
+    let trunnion = ring + v(0.0, 0.42, 0.65);
+    c.moving(Motion::Barrel { pivot: ring, trunnion });
+    c.paint(deep());
+    c.cuboid(ring + v(0.0, 0.42, 0.85), v(0.8, 0.5, 0.6));
+    // The projector: a coil gun in stacked rings between two prongs.
+    c.paint(steel());
+    c.turned(trunnion + Vec3::Z * 0.4, Vec3::Z, &[(0.0, 0.2), (1.5, 0.14)], 14);
+    c.metal(rgb(0.45, 0.26, 0.14));
+    for k in 0..5 {
+        let r = 0.31 - k as f32 * 0.022;
+        c.turned(trunnion + Vec3::Z * (0.6 + k as f32 * 0.22), Vec3::Z, &[(0.0, r), (0.12, r)], 16);
+    }
+    c.paint(red());
+    c.both(|c| c.slab(0.2, 0.3, &[(1.95, 1.85), (2.2, 1.8), (2.95, 1.86), (2.95, 1.96), (2.2, 2.05), (1.95, 2.0)]));
+    c.glow();
+    c.turned(trunnion + Vec3::Z * 1.9, Vec3::Z, &[(0.0, 0.13), (0.1, 0.17), (0.22, 0.13), (0.28, 0.0)], 14);
+    finish()
+}
+
+/// A bus-long hull on `zs` wheels for the APA's carriers: `y0` to `y1` and the cab forward.
+fn coach(c: &mut Clay, zs: &[f32], y1: f32) {
+    for &z in zs {
+        axle(c, 1.42, z, 0.54, 0.44, red());
+    }
+    c.bevel = 0.05;
+    c.paint(deep());
+    c.cuboid(v(0.0, 0.86, -0.1), v(1.6, 0.4, 6.7));
+    c.paint(steel());
+    // The nose: an upright armoured face with a deep screen.
+    c.slab(-1.3, 1.3, &[(1.85, 0.8), (3.35, 0.72), (3.5, 1.15), (3.35, 1.6), (2.95, y1), (1.85, y1)]);
+    glass(c);
+    let lean = (0.4 / (y1 - 1.6)).atan();
+    c.set(v(0.0, (1.6 + y1) / 2.0, 3.16), turn(0.0, -lean, 0.0), |c| {
+        c.both(|c| c.cuboid(v(0.58, 0.02, 0.02), v(0.98, (y1 - 1.6) * 0.78, 0.07)));
+    });
+    c.both(|c| {
+        glass(c);
+        c.cuboid(v(1.3, (1.6 + y1) / 2.0, 2.4), v(0.05, (y1 - 1.6) * 0.68, 0.7));
+        headlight(c, v(0.95, 1.2, 3.5), 0.13, deep());
+        c.paint(deep());
+        c.slab(1.24, 1.44, &[(1.35, 1.15), (3.05, 1.15), (2.85, 1.3), (1.5, 1.3)]);
+        gunmetal(c);
+        c.wire(&[v(1.28, 1.9, 3.1), v(1.6, 2.0, 3.2), v(1.62, 1.75, 3.2)], 0.03, 5);
+        c.matte(rgb(0.08, 0.08, 0.08)).cuboid(v(1.62, 1.8, 3.2), v(0.08, 0.36, 0.22));
+    });
+    c.paint(red());
+    c.cuboid(v(0.0, 0.86, 3.5), v(2.6, 0.28, 0.25));
+    gunmetal(c);
+    for k in 0..4 {
+        c.cuboid(v(0.0, 1.12 + k as f32 * 0.1, 3.46), v(1.0, 0.05, 0.07));
+    }
+}
+
+/// The troop carrier: a six-wheeled lorry with a ribbed armoured box and doors down its sides.
+pub(super) fn troop_carrier(c: &mut Clay) -> Finish {
+    coach(c, &[2.35, -1.15, -2.45], 2.35);
+    c.paint(brick());
+    c.tapered(1.1, [-1.35, 1.35, -3.6, 1.7], 2.6, [-1.18, 1.18, -3.5, 1.65]);
+    c.paint(steel());
+    for k in 0..6 {
+        let z = -3.4 + k as f32 * 0.98;
+        c.both(|c| c.set(v(1.3, 1.85, z), turn(0.0, 0.0, 0.113), |c| c.cuboid(Vec3::ZERO, v(0.12, 1.5, 0.14))));
+        c.cuboid(v(0.0, 2.62, z), v(2.36, 0.12, 0.14));
+    }
+    c.both(|c| {
+        // Slits to shoot from, the owner's band, lockers below.
+        for k in 0..5 {
+            let z = -2.91 + k as f32 * 0.98;
+            c.set(v(1.25, 2.15, z), turn(0.0, 0.0, 0.113), |c| {
+                gunmetal(c).cuboid(v(0.02, 0.05, 0.0), v(0.06, 0.16, 0.5));
+                c.team();
+                c.cuboid(v(0.0, -0.42, 0.0), v(0.06, 0.3, 0.82));
+            });
+        }
+        c.paint(deep());
+        c.cuboid(v(1.28, 0.95, 0.2), v(0.4, 0.5, 1.5));
+        hatch(c, v(0.55, 2.6, -2.4), 0.3, steel());
+        gunmetal(c);
+        c.wire(&[v(1.0, 2.7, 1.4), v(1.0, 2.85, 1.3), v(1.0, 2.85, -3.1), v(1.0, 2.7, -3.2)], 0.035, 5);
+    });
+    // Rolled packs on the roof, a tail door with a step.
+    for k in 0..4 {
+        c.matte(rgb(0.27, 0.29, 0.2) * (0.85 + 0.3 * scatter(280 + k)));
+        let at = v(-0.85 + 0.3 * scatter(290 + k), 2.8, 1.1 - k as f32 * 0.5);
+        c.turned(at, v(1.0, 0.0, 0.1), &[(0.0, 0.1), (0.02, 0.17), (1.38, 0.17), (1.4, 0.1)], 10);
+    }
+    c.paint(red());
+    c.cuboid(v(0.0, 1.75, -3.62), v(1.5, 1.4, 0.1));
+    gunmetal(c).cuboid(v(0.0, 0.85, -3.7), v(1.6, 0.08, 0.4));
+    aerial(c, v(-1.05, 2.35, 1.95), 1.4);
+    finish()
+}
+
+/// The listening post: the same lorry with a windowless box of instruments, a great mesh drum
+/// and dishes on a mast.
+pub(super) fn listening_post(c: &mut Clay) -> Finish {
+    coach(c, &[2.35, -1.15, -2.45], 2.3);
+    c.paint(steel());
+    c.cuboid(v(0.0, 1.75, -0.95), v(2.5, 1.35, 5.2));
+    c.paint(deep());
+    c.both(|c| {
+        for z in [0.6, -0.9, -2.5] {
+            grille(c, v(0.75, 2.44, z), 0.75, 0.8, 6, deep());
+        }
+        c.paint(brick());
+        c.cuboid(v(1.27, 1.75, 0.45), v(0.08, 1.05, 1.5));
+        c.team();
+        c.cuboid(v(1.27, 1.85, -1.6), v(0.07, 0.4, 2.3));
+        c.paint(red());
+        c.cuboid(v(1.27, 1.35, -1.6), v(0.07, 0.12, 2.3));
+        // Legs let down to steady it.
+        gunmetal(c).rod(v(1.35, 1.2, -3.4), v(1.35, 0.35, -3.4), 0.08, 8);
+        c.turned(v(1.35, 0.3, -3.4), Vec3::Y, &[(0.0, 0.24), (0.1, 0.18)], 10);
+    });
+    // Whips along the edge of the roof.
+    for k in 0..4 {
+        aerial(c, v(if k % 2 == 0 { 1.1 } else { -1.1 }, 2.42, 1.2 - k as f32 * 1.4), 1.0 + scatter(300 + k));
+    }
+    // A coil of cable and a generator behind the cab.
+    c.paint(red());
+    drum(c, v(-0.5, 2.7, 1.1), Vec3::X, 1.0, 0.32);
+    let mast = v(0.0, 2.45, -1.2);
+    c.paint(deep());
+    c.turned(mast, Vec3::Y, &[(0.0, 0.62), (0.18, 0.58), (0.2, 0.25), (1.2, 0.2), (1.22, 0.3), (1.35, 0.3)], 16);
+    gunmetal(c);
+    for k in 0..3 {
+        let a = k as f32 * TAU / 3.0;
+        c.rod(mast + v(a.cos() * 0.9, 0.0, a.sin() * 0.9), mast + v(a.cos() * 0.2, 0.95, a.sin() * 0.2), 0.05, 6);
+    }
+    c.moving(Motion::Spin { pivot: mast, rate: 0.7 });
+    let at = mast + Vec3::Y * 1.75;
+    c.paint(deep());
+    c.cuboid(at - Vec3::Y * 0.28, v(0.5, 0.3, 0.7));
+    c.paint(bone());
+    // The great dish, ribbed behind, and a small one facing the other way.
+    let up = v(0.0, 0.35, 1.0);
+    c.turned(
+        at + v(0.0, 0.1, 0.2),
+        up,
+        &[(0.0, 0.2), (0.08, 0.75), (0.3, 1.25), (0.38, 1.27), (0.35, 1.18), (0.15, 0.65), (0.09, 0.0)],
+        26,
+    );
+    gunmetal(c);
+    let focus = at + v(0.0, 0.1, 0.2) + up.normalize() * 1.15;
+    for s in [-1.0, 1.0] {
+        c.rod(at + v(s * 1.15, 0.2, 0.5), focus, 0.03, 5);
+    }
+    c.rod(at + v(0.0, 1.25, 0.1), focus, 0.03, 5);
+    c.paint(red());
+    c.turned(focus - up.normalize() * 0.18, up, &[(0.0, 0.14), (0.22, 0.1)], 10);
+    c.paint(steel());
+    c.turned(
+        at + v(0.0, 0.05, -0.35),
+        v(0.0, 0.2, -1.0),
+        &[(0.0, 0.1), (0.06, 0.4), (0.18, 0.58), (0.2, 0.52), (0.1, 0.0)],
+        18,
+    );
+    c.moving(Motion::Still);
+    finish()
+}
+
+/// The nuclear gun: a barrel as long as the hull under it, laid on a rail carriage with four
+/// folding legs.
+pub(super) fn sunstorm(c: &mut Clay) -> Finish {
+    for z in [3.6, 2.3, -2.4, -3.6] {
+        axle(c, 1.55, z, 0.6, 0.5, red());
+    }
+    c.bevel = 0.06;
+    c.paint(deep());
+    c.slab(
+        -0.95,
+        0.95,
+        &[(-4.6, 0.85), (4.4, 0.85), (4.4, 1.45), (1.6, 1.45), (1.2, 1.15), (-1.4, 1.15), (-1.8, 1.45), (-4.6, 1.45)],
+    );
+    // A tractor's cab before and a powered bogie behind, set low to clear the barrel.
+    c.paint(steel());
+    c.slab(-1.55, 1.55, &[(1.7, 1.42), (4.75, 1.35), (4.95, 1.65), (4.35, 2.1), (1.7, 2.1)]);
+    c.slab(-1.55, 1.55, &[(-4.9, 1.42), (-1.8, 1.42), (-1.8, 1.95), (-4.7, 1.95)]);
+    glass(c);
+    c.both(|c| c.set(v(0.85, 1.9, 4.66), turn(0.0, -0.93, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.0, 0.44, 0.06))));
+    c.both(|c| {
+        headlight(c, v(1.2, 1.6, 4.9), 0.13, deep());
+        c.paint(brick());
+        for k in 0..3 {
+            c.cuboid(v(1.57, 1.76, 3.9 - k as f32 * 0.95), v(0.1, 0.5, 0.85));
+            c.cuboid(v(1.57, 1.7, -2.35 - k as f32 * 0.95), v(0.1, 0.4, 0.85));
+        }
+        grille(c, v(0.95, 1.96, -3.6), 0.8, 1.5, 8, deep());
+        // The legs, swung out and planted.
+        for (z, s) in [(1.0, 1.0), (-1.3, -1.0)] {
+            c.paint(red());
+            c.set(v(0.9, 1.15, z), turn(PI / 2.0 - s * 0.45, 0.0, 0.0), |c| {
+                c.slab(-0.16, 0.16, &[(0.0, -0.2), (1.5, -0.12), (1.75, 0.08), (1.4, 0.2), (0.0, 0.22)]);
+            });
+            let foot = v(0.9 + 1.55 * 0.9, 0.0, z + s * 1.55 * 0.435);
+            c.metal(rgb(0.5, 0.5, 0.5)).rod(foot + Vec3::Y * 1.2, foot + Vec3::Y * 0.2, 0.09, 8);
+            c.paint(deep());
+            c.turned(foot + Vec3::Y * 0.02, Vec3::Y, &[(0.0, 0.42), (0.1, 0.38), (0.22, 0.14)], 14);
+        }
+        // Warnings on the bogie's flank: yellow bars.
+        c.paint(rgb(0.75, 0.58, 0.08));
+        for k in 0..3 {
+            let z = -4.35 + k as f32 * 0.28;
+            c.slab(1.63, 1.65, &[(z, 1.55), (z + 0.12, 1.55), (z + 0.24, 1.88), (z + 0.12, 1.88)]);
+        }
+    });
+    let ring = v(0.0, 1.2, -0.1);
+    c.paint(deep());
+    c.turned(ring - Vec3::Y * 0.05, Vec3::Y, &[(0.0, 1.05), (0.2, 1.0)], 26);
+    c.moving(Motion::Turret(ring));
+    // The cradle: two cheeks and the rams behind them.
+    c.both(|c| {
+        c.paint(steel());
+        c.slab(0.62, 0.92, &[(-1.45, 1.4), (1.0, 1.4), (0.85, 2.1), (0.25, 2.95), (-0.5, 2.95), (-1.3, 2.1)]);
+        c.team();
+        c.slab(0.91, 0.96, &[(-0.95, 1.6), (0.65, 1.6), (0.55, 2.05), (-0.85, 2.05)]);
+        c.paint(red());
+        c.turned(v(0.9, 2.55, -0.1), Vec3::X, &[(0.0, 0.32), (0.14, 0.3), (0.16, 0.12)], 14);
+    });
+    c.paint(deep());
+    c.cuboid(v(0.0, 1.75, -1.1), v(1.2, 0.5, 0.6));
+    let trunnion = v(0.0, 2.55, -0.1);
+    c.moving(Motion::Barrel { pivot: ring, trunnion });
+    c.paint(steel());
+    c.cuboid(v(0.0, 2.55, -1.3), v(1.05, 1.0, 1.9));
+    c.paint(red());
+    c.cuboid(v(0.0, 2.55, -2.3), v(0.85, 0.8, 0.2));
+    gunmetal(c);
+    c.turned(v(0.0, 2.55, -2.55), Vec3::Z, &[(0.0, 0.2), (0.2, 0.3)], 12);
+    c.paint(steel());
+    c.turned(
+        v(0.0, 2.55, -0.4),
+        Vec3::Z,
+        &[
+            (0.0, 0.46),
+            (1.4, 0.44),
+            (1.45, 0.36),
+            (2.9, 0.31),
+            (2.92, 0.36),
+            (3.1, 0.36),
+            (3.12, 0.29),
+            (5.2, 0.24),
+            (5.22, 0.36),
+            (5.5, 0.38),
+            (5.52, 0.28),
+            (5.62, 0.28),
+            (5.64, 0.38),
+            (5.95, 0.36),
+            (5.95, 0.19),
+            (5.7, 0.18),
+        ],
+        18,
+    );
+    c.both(|c| {
+        c.metal(rgb(0.5, 0.5, 0.5)).rod(v(0.36, 2.98, -1.9), v(0.36, 2.98, 1.1), 0.09, 8);
+        c.paint(deep()).rod(v(0.36, 2.98, -1.9), v(0.36, 2.98, -0.2), 0.15, 10);
+    });
+    c.paint(rgb(0.75, 0.58, 0.08));
+    for z in [2.75, 4.35] {
+        c.turned(v(0.0, 2.55, z), Vec3::Z, &[(0.0, 0.33), (0.14, 0.33)], 16);
+    }
+    finish()
+}

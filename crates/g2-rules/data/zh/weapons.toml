@@ -6,6 +6,9 @@
 #
 # src: Zero Hour 1.04's figures, read one by one with scripts/zh-figures.py (docs/ZERO_HOUR.md).
 #
+# `missile`: a point defence (a unit's `guard`) can shoot it down; every weapon whose kind is a
+# missile's can be. `mark`: it does no harm but lights its target up for others.
+#
 # Not modelled: shells that scatter against infantry, the wait before a first shot, and blasts
 # that hurt their own side (these spare it).
 

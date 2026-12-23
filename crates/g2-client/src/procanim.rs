@@ -582,7 +582,7 @@ mod tests {
     /// bore. The breech stays where it was.
     #[test]
     fn a_laid_barrel_pitches_about_its_breech() {
-        let def = g2_rules::rules().defs.iter().find(|d| d.name == "APA Sunstorm").unwrap();
+        let def = g2_rules::rules().defs.iter().find(|d| d.name == "GLA Toxin Artillery").unwrap();
         let parts = crate::models::parts_for(def, Some(g2_sim::Faction::Apa));
         let barrel = parts.iter().find(|p| matches!(p.motion, Motion::Barrel { .. })).unwrap();
         let Motion::Barrel { trunnion, .. } = barrel.motion else { unreachable!() };

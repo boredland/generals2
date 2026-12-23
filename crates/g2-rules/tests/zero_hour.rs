@@ -173,7 +173,10 @@ fn the_rules_are_whole() {
     }
     for d in r.defs {
         assert!(d.resists.is_some(), "{}", d.name);
-        assert!(d.weapon().is_none_or(|w| w.kind.is_some() && w.range > Fx::ZERO), "{}", d.name);
+        let guns = d.weapon().into_iter().chain(d.second).chain(d.deploy.map(|dep| dep.weapon));
+        for w in guns {
+            assert!((w.kind.is_some() || w.mark.is_some()) && w.range > Fx::ZERO, "{}", d.name);
+        }
     }
 }
 
@@ -400,4 +403,177 @@ fn markets_and_drop_zones_pay() {
         assert_eq!(w.player(P0).credits, 50_000 + credits, "{name}");
         assert!(short < 50_000 + credits, "{name} paid early");
     }
+}
+
+/// Runs `w` for `seconds`.
+fn run(w: &mut World, seconds: u32) {
+    for _ in 0..seconds * S {
+        w.step();
+    }
+}
+
+/// The Shadow Tank's beam stops a tank once it has done as much as the tank has hit points, does
+/// it no harm, and lets go: soon after the beam ends the tank fires again.
+#[test]
+fn a_jammed_vehicle_stops_and_comes_round() {
+    let mut w = scene(&[(0, "APA Shadow Tank", 200, 200), (1, "GLA Scorpion Tank", 225, 200)]);
+    let (jammer, tank) = (the(&w, P0, "APA Shadow Tank"), the(&w, P1, "GLA Scorpion Tank"));
+    run(&mut w, 3);
+    assert!(w.entity(tank).unwrap().stunned(), "still going");
+    assert_eq!(w.entity(tank).unwrap().hp, 37_000);
+    let before = w.entity(jammer).unwrap().hp;
+    run(&mut w, 2);
+    assert_eq!(w.entity(jammer).unwrap().hp, before, "a stunned tank fired");
+    w.submit(P0, CommandKind::Move { units: vec![jammer], target: Vec2::from_int(60, 200) });
+    run(&mut w, 8);
+    assert!(!w.entity(tank).unwrap().stunned(), "never came round");
+}
+
+/// The Railgun Tank's beam shuts a building down: nothing is trained there. Its field kills the
+/// infantry near it and leaves a tank alone.
+#[test]
+fn a_microwaved_building_stops_working() {
+    let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+    let mut w = scene(&[
+        (0, "EU Railgun Tank", 200, 200),
+        (1, "GLA Barracks", 200 + r + 15, 200),
+        (1, "GLA Worker", 200, 218),
+        (1, "GLA Radar Van", 200, 182),
+    ]);
+    let (barracks, worker, van) =
+        (the(&w, P1, "GLA Barracks"), the(&w, P1, "GLA Worker"), the(&w, P1, "GLA Radar Van"));
+    run(&mut w, 5);
+    assert!(w.entity(barracks).unwrap().stunned());
+    assert_eq!(w.entity(barracks).unwrap().hp, 100_000);
+    w.submit(P1, CommandKind::Train { producer: barracks, def: def("GLA Rebel") });
+    run(&mut w, 8);
+    assert_eq!(count(&w, "GLA Rebel"), 0, "trained in a dead building");
+    assert!(w.entity(worker).is_none(), "the worker stood in the field and lived");
+    assert_eq!(w.entity(van).unwrap().hp, 20_000);
+}
+
+/// A Heavy Assault Laser shoots down every rocket that comes at it a second apart, and a second
+/// launcher's get through.
+#[test]
+fn a_point_defence_stops_a_missile_a_second() {
+    let rockets = |n: usize| {
+        let mut forces = vec![(0, "EU Heavy Assault Laser", 200, 200)];
+        forces.extend([(1, "GLA RPG Trooper", 235, 200), (1, "GLA RPG Trooper", 235, 206)].iter().take(n));
+        let mut w = scene(&forces);
+        let tank = the(&w, P0, "EU Heavy Assault Laser");
+        for _ in 0..2 * S {
+            w.step();
+        }
+        50_000 - w.entity(tank).unwrap().hp
+    };
+    assert_eq!(rockets(1), 0);
+    assert!(rockets(2) > 0);
+}
+
+/// Standing still a Sentry Drone is hidden and unarmed; driving it shows. With the upgrade it
+/// shoots.
+#[test]
+fn a_sentry_hides_while_it_stands_and_needs_its_gun() {
+    let mut w = scene(&[(0, "EU Sentry Drone", 200, 200), (0, "EU War Factory", 60, 340), (1, "GLA Worker", 220, 200)]);
+    let (drone, worker) = (the(&w, P0, "EU Sentry Drone"), the(&w, P1, "GLA Worker"));
+    run(&mut w, 2);
+    assert!(w.hidden(w.entity(drone).unwrap()));
+    assert_eq!(w.entity(worker).unwrap().hp, 10_000);
+    w.submit(P0, CommandKind::Move { units: vec![drone], target: Vec2::from_int(190, 175) });
+    run(&mut w, 1);
+    assert!(!w.hidden(w.entity(drone).unwrap()), "hidden on the move");
+    let lab = the(&w, P0, "EU War Factory");
+    w.submit(P0, CommandKind::Research { producer: lab, upgrade: g2_sim::defs::UpgradeId(0) });
+    run(&mut w, 34);
+    assert!(w.entity(worker).is_none(), "the worker outlived the gun");
+}
+
+/// An APC mends the tank beside it, 5 hit points a second, and not itself; whoever rides in it is
+/// whole again within 4 s.
+#[test]
+fn an_apc_mends_those_around_it() {
+    let mut w = scene(&[(0, "EU Aegis Tank", 200, 200), (1, "GLA RPG Trooper", 235, 200), (0, "EU Sniper", 180, 200)]);
+    let tank = the(&w, P0, "EU Aegis Tank");
+    run(&mut w, 6);
+    let hurt = w.entity(tank).unwrap().hp;
+    assert!(hurt < 48_000);
+    let healed = |with: bool| {
+        let mut forces = vec![(0, "EU Aegis Tank", 200, 200), (1, "GLA RPG Trooper", 235, 200)];
+        if with {
+            forces.push((0, "EU APC", 200, 212));
+        }
+        let mut w = scene(&forces);
+        let tank = the(&w, P0, "EU Aegis Tank");
+        run(&mut w, 6);
+        w.entity(tank).unwrap().hp
+    };
+    let gain = healed(true) - healed(false);
+    assert!((2_000..=3_000).contains(&gain), "{gain} in 6 s");
+}
+
+/// A Troop Carrier rolls out with eight Red Guards aboard; a Battle Bus's riders fight on from
+/// its wreck.
+#[test]
+fn riders_come_with_the_carrier_and_outlive_the_bus() {
+    let mut w = skirmish(Faction::Apa);
+    build(&mut w, "APA Crane", "APA Power Plant", (60, 110));
+    build(&mut w, "APA Crane", "APA Supply Center", (106, 60));
+    build(&mut w, "APA Crane", "APA War Factory", (110, 112));
+    let factory = the(&w, P0, "APA War Factory");
+    order(&mut w, CommandKind::Train { producer: factory, def: def("APA Troop Carrier") });
+    run(&mut w, 17);
+    let carrier = the(&w, P0, "APA Troop Carrier");
+    assert_eq!(w.occupants(carrier).len(), 8);
+    order(&mut w, CommandKind::Evacuate { container: carrier });
+    assert!(w.occupants(carrier).is_empty());
+
+    let mut w = scene(&[
+        (1, "GLA Battle Bus", 200, 200),
+        (1, "GLA Rebel", 206, 200),
+        (0, "EU Aegis Tank", 170, 190),
+        (0, "EU Aegis Tank", 170, 200),
+    ]);
+    let (bus, rebel) = (the(&w, P1, "GLA Battle Bus"), the(&w, P1, "GLA Rebel"));
+    w.submit(P1, CommandKind::Garrison { units: vec![rebel], container: bus });
+    run(&mut w, 12);
+    let wreck = the(&w, P1, "GLA Battle Bus Wreck");
+    assert_eq!(w.occupants(wreck), [rebel]);
+}
+
+/// A Sunstorm stops and sets up to fire on order, then its crater burns what stands in it; a
+/// Bomb Truck takes the building it is sent at with it.
+#[test]
+fn heavy_ordnance_goes_off() {
+    let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+    let mut w = scene(&[(0, "APA Sunstorm", 200, 200), (1, "GLA Barracks", 280 + r, 200), (0, "EU Sniper", 270, 230)]);
+    let (gun, target) = (the(&w, P0, "APA Sunstorm"), the(&w, P1, "GLA Barracks"));
+    w.submit(P0, CommandKind::Attack { units: vec![gun], target });
+    run(&mut w, 10);
+    assert_eq!(w.entity(gun).unwrap().deploy, g2_sim::entity::DeployState::Deployed);
+    assert_eq!(w.entity(target).unwrap().hp, 60_000);
+    assert_eq!(w.clouds().len(), 1);
+
+    let mut w = scene(&[(0, "GLA Bomb Truck", 200, 200), (1, "GLA Barracks", 215 + r, 200)]);
+    let (truck, target) = (the(&w, P0, "GLA Bomb Truck"), the(&w, P1, "GLA Barracks"));
+    w.submit(P0, CommandKind::Attack { units: vec![truck], target });
+    run(&mut w, 5);
+    assert!(w.entity(truck).is_none(), "never went off");
+    let left = w.entity(target).map_or(0, |t| t.hp);
+    assert!(left <= 10_000, "{left}");
+}
+
+/// A target an Assault APC points out is fired at half again as fast.
+#[test]
+fn a_marked_target_draws_faster_fire() {
+    let shots = |marked: bool| {
+        let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+        let mut forces = vec![(0, "EU Aegis Tank", 200, 200), (1, "GLA Barracks", 230 + r, 200)];
+        if marked {
+            forces.push((0, "EU Assault APC", 200, 215));
+        }
+        let mut w = scene(&forces);
+        let tank = the(&w, P0, "EU Aegis Tank");
+        hits(&mut w, tank, 13 * S).len()
+    };
+    assert_eq!((shots(false), shots(true)), (7, 10));
 }

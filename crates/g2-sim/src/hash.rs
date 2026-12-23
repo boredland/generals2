@@ -175,6 +175,13 @@ impl World {
             if let Some(t) = e.decoy_until {
                 h.u64(0x6465_636f_0000_0000 | t as u64);
             }
+            // Only once touched by interference or a point defence.
+            if e.subdued != 0 {
+                h.u64(0x7375_6264_0000_0000 | e.subdued as u64);
+            }
+            if e.guard_at != 0 {
+                h.u64(0x6775_6172_0000_0000 | e.guard_at as u64);
+            }
             // Only for units inside something, so matches without garrisons hash as before.
             if let Some(c) = e.inside {
                 h.u64(0x6761_7272);

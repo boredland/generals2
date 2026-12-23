@@ -102,10 +102,14 @@ pub enum DamageKind {
     Mine,
     /// Flash bangs: clears infantry, harmless to everything else.
     Stun,
+    /// Not harm but interference (`World::subdue`): enough of it and a vehicle, or a building,
+    /// stops working until it wears off.
+    SubdualVehicle,
+    SubdualBuilding,
 }
 
 impl DamageKind {
-    pub const ALL: [DamageKind; 20] = [
+    pub const ALL: [DamageKind; 22] = [
         DamageKind::SmallArms,
         DamageKind::Gatling,
         DamageKind::Vulcan,
@@ -126,7 +130,14 @@ impl DamageKind {
         DamageKind::Crush,
         DamageKind::Mine,
         DamageKind::Stun,
+        DamageKind::SubdualVehicle,
+        DamageKind::SubdualBuilding,
     ];
+
+    /// Interference rather than harm.
+    pub fn subdues(self) -> bool {
+        matches!(self, DamageKind::SubdualVehicle | DamageKind::SubdualBuilding)
+    }
 }
 
 /// The percentage of each `DamageKind` a thing takes, by `DamageKind as usize` (Zero Hour's
@@ -225,9 +236,47 @@ pub struct Weapon {
     pub spin: Option<Spin>,
     /// No firing at targets whose edge is closer than this.
     pub min_range: Fx,
+    /// It fires missiles, which a point defence can shoot down (`Guard`); those of a missile
+    /// `kind` always are.
+    pub missile: bool,
+    /// It doesn't hurt: it puts this status on what it hits (a target designator).
+    pub mark: Option<StatusEffect>,
+}
+
+/// Lasers that shoot down enemy missiles about to hit within `range` of the unit, one every
+/// `ticks` (Zero Hour's `PointDefenseLaserUpdate`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Guard {
+    pub range: Fx,
+    pub ticks: u32,
+}
+
+/// What a unit does to those near it every second: hit points its own side's infantry and
+/// ground vehicles (other than itself) regain, and damage of `kind` to enemies on the ground.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Aura {
+    pub radius: Fx,
+    pub infantry: i32,
+    pub vehicles: i32,
+    pub damage: i32,
+    pub kind: DamageKind,
+}
+
+/// What a shell leaves where it lands: `damage` of `kind` a second for `ticks`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Residue {
+    pub radius: Fx,
+    pub damage: i32,
+    pub ticks: u32,
+    pub kind: Option<DamageKind>,
 }
 
 impl Weapon {
+    pub fn is_missile(&self) -> bool {
+        use DamageKind::*;
+        self.missile || matches!(self.kind, Some(InfantryMissile | JetMissile | StealthJetMissile))
+    }
+
     /// At least 1, so every hit counts.
     pub fn damage_vs(&self, armour: Armour) -> i32 {
         let d = (self.damage + self.bonus[armour as usize]).max(1);
@@ -245,7 +294,7 @@ impl Weapon {
     /// Whether it can hurt a `def` at all: it reaches its domain (ground or air), and the def
     /// isn't proof against it.
     pub fn harms(&self, def: &Def) -> bool {
-        self.targets.hits(def.flies()) && (self.suicidal || self.damage_to(def) > 0)
+        self.targets.hits(def.flies()) && (self.suicidal || self.mark.is_some() || self.damage_to(def) > 0)
     }
 
     /// The closest a target's edge may be: its own minimum range or its shell's.
@@ -268,6 +317,7 @@ pub struct Shell {
     pub speed: Fx,
     /// No firing at targets whose edge is closer than this.
     pub min_range: Fx,
+    pub residue: Option<Residue>,
 }
 
 /// A unit that must stop and set up to use its main gun (the Thunderfist's howitzer). It moves
@@ -315,8 +365,10 @@ pub enum StatusKind {
     Speed,
     /// How far it sees.
     Sight,
-    /// It neither moves nor fires; the percent is unused.
+    /// It neither moves nor fires; the percent is unused. A building stops working.
     Stun,
+    /// Lit up for its enemies: they fire at it at this percent of their rate.
+    Marked,
 }
 
 /// A status a power or ability puts on an entity: `kind` at `percent` of normal for `ticks`.
@@ -529,6 +581,21 @@ pub struct Def {
     pub regen: i32,
     /// Credits a finished building pays, and how many ticks apart.
     pub income: Option<(i64, u32)>,
+    /// A second weapon, used where the first can't be: the Assault APC's designator against
+    /// what is on the ground.
+    pub second: Option<Weapon>,
+    /// A stealth unit that is hidden only while it stands still.
+    pub still: bool,
+    /// How far it sees, for one that sees further than its weapon reaches; zero otherwise.
+    pub sight: Fx,
+    pub aura: Option<Aura>,
+    pub guard: Option<Guard>,
+    /// Who is inside when it leaves the factory, and how many.
+    pub payload: Option<(DefId, u32)>,
+    /// It has its weapon only once its player has researched this.
+    pub armed_by: Option<UpgradeId>,
+    /// As `becomes`, but only when it is destroyed.
+    pub wreck: Option<DefId>,
 }
 
 /// Zero Hour's `BaseRegenDelay`, 3 s.

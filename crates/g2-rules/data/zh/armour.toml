@@ -4,7 +4,8 @@
 #
 # src: Zero Hour 1.04's armour figures, read one by one with scripts/zh-figures.py (its files
 # are EA's and aren't copied here, docs/ZERO_HOUR.md). The table names are ours. Its kinds this
-# game has no weapon for (hijacking, subdual, falling, clean-up) are left out.
+# game has no weapon for (hijacking, falling, clean-up) are left out. The two `subdual` kinds
+# are interference, not harm: 0 where they aren't listed.
 
 [infantry]
 armour_piercing = 10
@@ -28,6 +29,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 # A tank's, and safe from mines.
 [dozer]
@@ -44,6 +46,7 @@ melee = 0
 stun = 0
 crush = 50
 mine = 0
+subdual_vehicle = 100
 
 # Proof against fire.
 [dragon_tank]
@@ -60,6 +63,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 [truck]
 small_arms = 50
@@ -73,6 +77,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 # Trucks and light tanks that hunt aircraft: hard for a jet's missiles.
 [anti_air]
@@ -89,6 +94,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 # The same, with some protection from fire: jeeps and gun trucks.
 [jeep]
@@ -106,6 +112,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 # Sealed: proof against poison and radiation.
 [sealed_truck]
@@ -121,6 +128,7 @@ laser = 0
 melee = 0
 stun = 0
 crush = 50
+subdual_vehicle = 100
 
 [structure]
 small_arms = 50
@@ -138,6 +146,7 @@ particle_beam = 200
 melee = 0
 mine = 0
 stun = 0
+subdual_building = 100
 
 # Command centers and superweapons.
 [structure_tough]
@@ -157,6 +166,7 @@ particle_beam = 25
 melee = 0
 mine = 0
 stun = 0
+subdual_building = 100
 
 [base_defence]
 small_arms = 50
@@ -176,6 +186,7 @@ particle_beam = 200
 melee = 0
 mine = 0
 stun = 0
+subdual_building = 100
 
 [fire_base]
 small_arms = 50
@@ -194,3 +205,39 @@ particle_beam = 200
 melee = 0
 mine = 0
 stun = 0
+subdual_building = 100
+
+# The Assault APC: as other vehicles that hunt aircraft, harder still for a jet's missiles.
+[assault_apc]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 23
+stealth_jet_missile = 30
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# Nobody inside to poison.
+[drone]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+flame = 50
+poison = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100

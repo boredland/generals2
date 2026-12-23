@@ -138,6 +138,7 @@ pub fn sight(rules: &Rules, def: DefId, complete: bool, acquire: Fx) -> Fx {
     let d = rules.def(def);
     let weapon = d.deploy.map(|dep| dep.weapon).into_iter().chain(d.weapon()).map(|w| w.range).max();
     match weapon {
+        _ if d.sight > Fx::ZERO && complete => d.sight + d.radius,
         Some(range) => range + acquire + d.radius,
         None if d.is_building() && complete => BUILDING_SIGHT + d.radius,
         None if d.is_unit() || d.is_building() => UNIT_SIGHT + d.radius,
@@ -146,10 +147,12 @@ pub fn sight(rules: &Rules, def: DefId, complete: bool, acquire: Fx) -> Fx {
 }
 
 /// Whether `e` is stealthed at `tick`: a stealth unit that hasn't fired in the last
-/// `STEALTH_REVEAL_TICKS`, or a unit under a cloaking power (which firing ends).
+/// `STEALTH_REVEAL_TICKS` (nor walks, if it must keep still), or a unit under a cloaking power (which firing ends).
 pub fn hidden(rules: &Rules, e: &Entity, tick: u32) -> bool {
     let quiet = e.revealed_until.is_none_or(|t| tick >= t);
-    quiet && (rules.def(e.def).stealth || e.cloaked_until.is_some_and(|t| tick < t))
+    let d = rules.def(e.def);
+    let still = !d.still || e.vel == Vec2::ZERO;
+    quiet && (d.stealth && still || e.cloaked_until.is_some_and(|t| tick < t))
 }
 
 /// Recomputes every player's visible cells, the enemy stealth units their side's detectors

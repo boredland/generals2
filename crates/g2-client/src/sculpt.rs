@@ -47,7 +47,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 48] = [
+static MODELS: [Model; 62] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -96,6 +96,20 @@ static MODELS: [Model; 48] = [
     model("GLA War Factory", 8.93, gla_buildings::war_factory),
     model("GLA Tech Lab", 8.93, gla_buildings::tech_lab),
     model("GLA Black Market", 6.25, gla_buildings::black_market),
+    model("EU APC", 2.75, eu_vehicles::apc),
+    model("EU Heavy Assault Laser", 3.5, eu_vehicles::laser),
+    model("EU Assault APC", 3.5, eu_vehicles::assault_apc),
+    model("EU Railgun Tank", 3.5, eu_vehicles::railgun),
+    model("EU Sentry Drone", 2.25, eu_vehicles::sentry),
+    model("APA Shadow Tank", 3.5, apa_vehicles::shadow),
+    model("APA Troop Carrier", 3.75, apa_vehicles::troop_carrier),
+    model("APA Listening Post", 3.75, apa_vehicles::listening_post),
+    model("APA Sunstorm", 5.0, apa_vehicles::sunstorm),
+    model("GLA Radar Van", 3.0, gla_vehicles::radar_van),
+    model("GLA Battle Bus", 3.5, gla_vehicles::battle_bus),
+    model("GLA Bomb Truck", 3.5, gla_vehicles::bomb_truck),
+    model("GLA Rocket Artillery", 3.0, gla_vehicles::artillery),
+    model("GLA Battle Bus Wreck", 3.5, gla_vehicles::bus_wreck),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -1144,6 +1158,7 @@ mod tests {
     /// budget: triangles for phones, pieces because each is a draw.
     #[test]
     fn sculpted_models_are_sound_and_within_budget() {
+        let mut heavy = Vec::new();
         for (k, &Model { name, radius, .. }) in MODELS.iter().enumerate() {
             assert!(def(name).is_some(), "no def is called {name}");
             assert!(faction(k as u8).is_some(), "{name} is nobody's");
@@ -1153,7 +1168,9 @@ mod tests {
             let each: Vec<_> = pieces.iter().map(|p| (p.slot, p.shape.index.len() / 3)).collect();
             let far: usize = built.far.iter().map(|s| s.index.len() / 3).sum();
             println!("{name}: {} pieces, {triangles} triangles, {far} far off: {each:?}", pieces.len());
-            assert!(far * 3 < triangles || far < 1_000, "{name} keeps {far} of {triangles} triangles far off");
+            if far * 3 >= triangles && far >= 1_000 {
+                heavy.push(format!("{name} keeps {far} of {triangles} triangles far off"));
+            }
             let (most, draws) = if radius > 5.0 { (32_000, 24) } else { (20_000, 20) };
             assert!(triangles <= most, "{name} has {triangles} triangles");
             assert!(pieces.len() <= draws, "{name} has {} pieces", pieces.len());
@@ -1167,6 +1184,7 @@ mod tests {
                 assert!(p.shape.color.iter().all(|c| c.min_element() >= 0.0), "{name}: a negative colour");
             }
         }
+        assert!(heavy.is_empty(), "{heavy:#?}");
     }
 
     /// The tangents worked out from the map's lie are those the usual way finds from triangles.

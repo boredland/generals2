@@ -357,3 +357,436 @@ pub(super) fn howitzer(c: &mut Clay) -> Finish {
     c.turned(v(0.0, 2.3, 3.5), Vec3::Z, &[(0.0, 0.158), (0.1, 0.157)], 14);
     finish()
 }
+
+/// A wheeled carrier's boat hull under the EU's transports: `x` half its width over `zs` wheels,
+/// from `z0` to `z1`, its roof at `top`.
+fn carrier(c: &mut Clay, x: f32, zs: &[f32], r: f32, z0: f32, z1: f32, top: f32) {
+    for &z in zs {
+        axle(c, x + 0.1, z, r, 0.34, slate());
+    }
+    let sill = r * 2.0 + 0.12;
+    c.bevel = 0.05;
+    c.paint(slate());
+    c.slab(-x + 0.3, x - 0.3, &[(z0 + 0.15, r * 0.9), (z1 - 0.75, r * 0.85), (z1 - 0.1, sill), (z0, sill)]);
+    c.paint(grey());
+    c.loft(
+        &[
+            v(-x, sill, z0),
+            v(x, sill, z0),
+            v(x, sill, z1 - 0.7),
+            v(x * 0.55, sill, z1),
+            v(-x * 0.55, sill, z1),
+            v(-x, sill, z1 - 0.7),
+        ],
+        &[
+            v(-x + 0.24, top, z0 + 0.14),
+            v(x - 0.24, top, z0 + 0.14),
+            v(x - 0.24, top, z1 - 1.45),
+            v(x * 0.45, top, z1 - 1.15),
+            v(-x * 0.45, top, z1 - 1.15),
+            v(-x + 0.24, top, z1 - 1.45),
+        ],
+    );
+    c.both(|c| {
+        c.paint(slate());
+        c.slab(
+            x - 0.12,
+            x + 0.12,
+            &[(z0, sill - 0.05), (z1 - 0.65, sill - 0.05), (z1 - 0.8, sill + 0.09), (z0, sill + 0.09)],
+        );
+        headlight(c, v(x * 0.42, sill + 0.14, z1 - 0.05), 0.1, slate());
+    });
+    // The ramp behind, its frame and its lamps.
+    c.paint(slate());
+    let mid = (sill + top) / 2.0;
+    c.cuboid(v(0.0, mid - 0.05, z0 + 0.02), v(x * 1.25, (top - sill) * 0.92, 0.12));
+    c.paint(orange());
+    c.both(|c| c.cuboid(v(x * 0.74, mid, z0 + 0.03), v(0.12, 0.26, 0.08)));
+}
+
+/// The APC: four pairs of wheels under a boat hull, a one-man gun turret and a rescue kit on the
+/// roof.
+pub(super) fn apc(c: &mut Clay) -> Finish {
+    carrier(c, 1.02, &[1.65, 0.6, -0.5, -1.55], 0.4, -2.45, 2.6, 1.95);
+    c.both(|c| {
+        // Plates bolted along the side, and the owner's colour on the middle one.
+        for (k, z) in [1.0, 0.0, -1.0, -1.85].into_iter().enumerate() {
+            c.set(v(0.95, 1.45, z), turn(0.0, 0.0, 0.225), |c| {
+                if k == 1 {
+                    c.team()
+                } else {
+                    c.paint(pale())
+                };
+                c.cuboid(Vec3::ZERO, v(0.07, 0.62, 0.82));
+            });
+        }
+        gunmetal(c);
+        c.wire(&[v(0.72, 1.98, -0.9), v(0.72, 2.1, -0.95), v(0.72, 2.1, -1.9), v(0.72, 1.98, -1.95)], 0.03, 5);
+        c.paint(slate());
+        c.cuboid(v(0.5, 2.02, -1.85), v(0.36, 0.16, 0.6));
+    });
+    glass(c);
+    c.set(v(0.0, 1.62, 2.0), turn(0.0, -0.93, 0.0), |c| {
+        c.both(|c| c.cuboid(v(0.24, 0.0, 0.03), v(0.36, 0.42, 0.06)));
+    });
+    // Two hatches down the spine, a stretcher and a kit box lashed between.
+    hatch(c, v(0.0, 1.95, -1.35), 0.3, pale());
+    grille(c, v(0.5, 1.96, 0.75), 0.42, 0.6, 5, slate());
+    c.paint(orange());
+    c.cuboid(v(-0.5, 2.03, -1.75), v(0.42, 0.2, 0.7));
+    c.paint(pale() * 1.15);
+    for (w, d) in [(0.3, 0.09), (0.09, 0.3)] {
+        c.set(v(-0.5, 2.135, -1.75), FLAT, |c| {
+            c.mark(&[(-w / 2.0, d / 2.0), (w / 2.0, d / 2.0), (w / 2.0, -d / 2.0), (-w / 2.0, -d / 2.0)])
+        });
+    }
+    aerial(c, v(-0.66, 1.95, -0.4), 1.4);
+    aerial(c, v(0.66, 1.95, -0.4), 1.1);
+    let ring = v(0.0, 2.0, 0.1);
+    c.paint(dark());
+    c.turned(ring - Vec3::Y * 0.06, Vec3::Y, &[(0.0, 0.52), (0.1, 0.5)], 18);
+    c.moving(Motion::Turret(ring));
+    c.paint(pale());
+    c.plan_both(2.05, 2.42, 0.1, &[(0.2, 0.52), (0.42, 0.2), (0.42, -0.4), (0.25, -0.58)]);
+    c.glow();
+    c.cuboid(v(0.22, 2.34, 0.4), v(0.12, 0.1, 0.06));
+    c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 2.24, 0.35) });
+    gunmetal(c);
+    c.turned(
+        v(0.0, 2.24, 0.3),
+        Vec3::Z,
+        &[(0.0, 0.11), (0.35, 0.11), (0.37, 0.055), (1.35, 0.05), (1.37, 0.08), (1.6, 0.08)],
+        9,
+    );
+    finish()
+}
+
+/// The laser tank: a low hull that is mostly power plant, coils stood along its spine, and a
+/// lens the width of a man on a yoke.
+pub(super) fn laser(c: &mut Clay) -> Finish {
+    hull(c);
+    // Capacitors on the fenders with lit gauges, radiators behind.
+    c.both(|c| {
+        for k in 0..3 {
+            let z = 0.6 - k as f32 * 1.0;
+            c.paint(pale());
+            drum(c, v(1.42, 1.42, z - 0.42), Vec3::Z, 0.84, 0.24);
+            c.glow();
+            c.cuboid(v(1.42, 1.67, z), v(0.1, 0.04, 0.4));
+        }
+        grille(c, v(0.55, 1.4, -2.55), 0.85, 1.0, 8, slate());
+        c.matte(rgb(0.1, 0.1, 0.1));
+        c.wire(&[v(1.3, 1.6, -1.9), v(1.0, 1.75, -2.1), v(0.5, 1.7, -1.75), v(0.25, 1.6, -1.2)], 0.07, 7);
+    });
+    let ring = v(0.0, 1.44, -0.25);
+    c.paint(dark());
+    c.turned(ring - Vec3::Y * 0.06, Vec3::Y, &[(0.0, 1.0), (0.16, 0.97)], 24);
+    c.moving(Motion::Turret(ring));
+    c.bevel = 0.05;
+    c.paint(grey());
+    c.plan_both(1.55, 1.95, 0.12, &[(0.4, 0.75), (0.95, 0.25), (0.98, -1.1), (0.6, -1.5)]);
+    // The yoke's two arms, and the generator hung between them behind.
+    c.both(|c| {
+        c.paint(pale());
+        c.slab(0.62, 0.86, &[(-1.0, 1.9), (0.45, 1.9), (0.62, 2.35), (0.35, 2.75), (-0.35, 2.75), (-0.9, 2.3)]);
+        c.team();
+        c.slab(0.85, 0.89, &[(-0.7, 2.0), (0.3, 2.0), (0.38, 2.32), (-0.55, 2.32)]);
+        c.paint(orange());
+        c.turned(v(0.86, 2.4, 0.05), Vec3::X, &[(0.0, 0.24), (0.07, 0.22), (0.08, 0.1)], 14);
+    });
+    c.paint(slate());
+    c.cuboid(v(0.0, 2.2, -1.1), v(1.1, 0.55, 0.7));
+    grille(c, v(0.0, 2.48, -1.1), 0.9, 0.55, 5, dark());
+    // The small ball on the roof that shoots missiles down.
+    c.paint(pale());
+    c.turned(v(0.0, 2.5, -1.62), Vec3::Y, &[(-0.5, 0.16), (0.1, 0.14), (0.14, 0.2), (0.34, 0.2), (0.46, 0.08)], 12);
+    c.glow();
+    c.turned(v(0.0, 2.72, -1.44), Vec3::Z, &[(0.0, 0.08), (0.05, 0.06)], 8);
+    c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 2.4, 0.05) });
+    c.paint(slate());
+    c.turned(v(0.0, 2.4, -0.65), Vec3::Z, &[(0.0, 0.2), (0.1, 0.36), (0.9, 0.36), (1.0, 0.3), (1.8, 0.24)], 18);
+    c.paint(pale());
+    for k in 0..if c.far { 0 } else { 4 } {
+        c.turned(v(0.0, 2.4, 0.4 + k as f32 * 0.24), Vec3::Z, &[(0.0, 0.36), (0.1, 0.36)], 18);
+    }
+    c.paint(grey());
+    c.turned(
+        v(0.0, 2.4, 1.1),
+        Vec3::Z,
+        &[(0.0, 0.26), (0.12, 0.42), (0.62, 0.46), (0.66, 0.42), (0.6, 0.36), (0.5, 0.0)],
+        20,
+    );
+    c.glow();
+    c.turned(v(0.0, 2.4, 1.61), Vec3::Z, &[(0.0, 0.33), (0.05, 0.2), (0.06, 0.0)], 18);
+    gunmetal(c);
+    for k in 0..3 {
+        let a = k as f32 * TAU / 3.0 + 0.5;
+        c.rod(v(a.cos() * 0.44, 2.4 + a.sin() * 0.44, 1.4), v(a.cos() * 0.3, 2.4 + a.sin() * 0.3, 2.25), 0.035, 6);
+    }
+    c.turned(v(0.0, 2.4, 2.2), Vec3::Z, &[(0.0, 0.33), (0.08, 0.33), (0.08, 0.26), (0.0, 0.26), (0.0, 0.33)], 16);
+    finish()
+}
+
+/// The tracked hull under the EU's beam tanks.
+fn hull(c: &mut Clay) {
+    tracks(
+        c,
+        &Tracks {
+            x: 1.38,
+            width: 0.58,
+            r: 0.34,
+            zs: &[-2.0, -1.2, -0.4, 0.4, 1.2, 2.0],
+            ends: &[(2.75, 0.72, 0.3), (-2.75, 0.72, 0.3)],
+            disc: slate(),
+        },
+    );
+    c.bevel = 0.05;
+    c.paint(slate());
+    c.slab(-1.05, 1.05, &[(-3.0, 0.45), (2.3, 0.42), (2.95, 0.85), (-3.1, 0.95)]);
+    c.paint(grey());
+    c.slab(-1.68, 1.68, &[(-3.15, 0.98), (2.75, 0.98), (3.05, 1.06), (1.45, 1.4), (-3.15, 1.4)]);
+    c.both(|c| {
+        c.paint(pale());
+        for k in 0..5 {
+            let z = 2.45 - k as f32 * 1.06;
+            c.slab(1.69, 1.79, &[(z - 1.0, 0.78), (z - 0.06, 0.78), (z, 1.32), (z - 1.0, 1.32)]);
+        }
+        headlight(c, v(1.25, 1.18, 2.75), 0.1, slate());
+        c.paint(orange());
+        c.cuboid(v(1.35, 1.2, -3.17), v(0.3, 0.14, 0.05));
+    });
+    hatch(c, v(0.0, 1.38, 1.3), 0.26, pale());
+    // Plates let into the glacis and a splash board across it, the crew's kit on the deck.
+    c.set(v(0.0, 1.24, 2.22), turn(0.0, 0.212, 0.0), |c| {
+        c.both(|c| {
+            c.paint(pale()).cuboid(v(0.62, 0.02, 0.1), v(0.85, 0.08, 1.05));
+            c.paint(orange());
+            c.set(v(0.62, 0.065, 0.1), FLAT, |c| {
+                c.mark(&[(-0.3, 0.05), (0.0, 0.3), (0.3, 0.05), (0.3, -0.12), (0.0, 0.13), (-0.3, -0.12)])
+            });
+        });
+        c.paint(slate());
+        c.set(v(0.0, 0.1, -0.52), FLAT, |c| c.both(|c| c.cuboid(v(0.62, 0.0, 0.0), v(1.1, 0.2, 0.06))));
+    });
+    c.both(|c| {
+        c.paint(slate());
+        c.cuboid(v(1.35, 1.5, 1.05), v(0.5, 0.22, 0.62));
+        gunmetal(c).cuboid(v(1.35, 1.52, 1.38), v(0.12, 0.1, 0.05));
+    });
+}
+
+/// The assault carrier: heavier than the other, angular, eight wheels, launchers either side of a
+/// tall sight.
+pub(super) fn assault_apc(c: &mut Clay) -> Finish {
+    carrier(c, 1.36, &[2.2, 0.95, -0.75, -2.0], 0.5, -3.15, 3.25, 2.05);
+    c.both(|c| {
+        c.paint(pale());
+        for (k, z) in [1.45, 0.3, -0.95, -2.2].into_iter().enumerate() {
+            c.set(v(1.3, 1.62, z), turn(0.0, 0.0, 0.25), |c| {
+                if k == 2 {
+                    c.team()
+                } else {
+                    c.paint(pale())
+                };
+                c.cuboid(Vec3::ZERO, v(0.09, 0.62, if k == 0 { 0.8 } else { 1.05 }));
+                gunmetal(c).cuboid(v(0.07, 0.12, 0.0), v(0.06, 0.09, 0.3));
+            });
+        }
+        grille(c, v(0.72, 2.06, 1.05), 0.55, 0.75, 6, slate());
+        hatch(c, v(0.55, 2.05, -2.35), 0.3, pale());
+        smoke(c, v(0.86, 1.98, 1.75), 3, slate());
+    });
+    glass(c);
+    c.set(v(0.0, 1.74, 2.55), turn(0.0, -0.96, 0.0), |c| {
+        for x in [-0.4, 0.0, 0.4] {
+            c.cuboid(v(x, 0.0, 0.03), v(0.34, 0.34, 0.06));
+        }
+    });
+    aerial(c, v(-0.95, 2.05, -1.5), 1.5);
+    let ring = v(0.0, 2.08, -0.55);
+    c.paint(dark());
+    c.turned(ring - Vec3::Y * 0.06, Vec3::Y, &[(0.0, 0.88), (0.14, 0.85)], 22);
+    c.moving(Motion::Turret(ring));
+    c.paint(grey());
+    c.plan_both(2.16, 2.62, 0.14, &[(0.28, 0.85), (0.62, 0.45), (0.68, -0.6), (0.4, -0.95)]);
+    // The designator: a mast with a square eye, a red lens in it.
+    c.paint(slate());
+    c.turned(v(0.0, 2.6, -0.95), Vec3::Y, &[(0.0, 0.2), (0.1, 0.12), (0.5, 0.1)], 10);
+    c.paint(pale());
+    c.cuboid(v(0.0, 3.25, -0.92), v(0.5, 0.42, 0.5));
+    glass(c);
+    c.cuboid(v(-0.1, 3.27, -0.66), v(0.22, 0.24, 0.05));
+    c.stuff(Slot::Paint, rgb(0.85, 0.07, 0.04), 0.0);
+    c.turned(v(0.14, 3.27, -0.68), Vec3::Z, &[(0.0, 0.08), (0.05, 0.07), (0.06, 0.0)], 10);
+    c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 2.55, -0.35) });
+    c.both(|c| {
+        // A box of two missiles on each shoulder.
+        c.paint(pale());
+        c.cuboid(v(0.95, 2.62, -0.2), v(0.42, 0.72, 1.5));
+        c.paint(orange());
+        c.cuboid(v(0.95, 2.62, -0.62), v(0.45, 0.75, 0.12));
+        for y in [2.45, 2.8] {
+            c.paint(dark());
+            c.turned(v(0.95, y, 0.5), Vec3::Z, &[(0.0, 0.15), (0.1, 0.15), (0.1, 0.12), (0.02, 0.11), (0.02, 0.0)], 12);
+            c.paint(pale() * 1.1);
+            c.turned(v(0.95, y, 0.4), Vec3::Z, &[(0.0, 0.1), (0.1, 0.09), (0.17, 0.0)], 10);
+        }
+    });
+    gunmetal(c);
+    c.turned(v(0.0, 2.4, 0.3), Vec3::Z, &[(0.0, 0.1), (0.4, 0.1), (0.42, 0.05), (1.3, 0.045)], 8);
+    finish()
+}
+
+/// The microwave tank: a broad shallow dish on a boom over a deck of transformers, waveguides up
+/// its back.
+pub(super) fn railgun(c: &mut Clay) -> Finish {
+    hull(c);
+    c.both(|c| {
+        // Ribbed transformers stood along the deck.
+        for z in [0.2, -2.35] {
+            c.paint(slate());
+            c.cuboid(v(1.2, 1.72, z), v(0.72, 0.62, 0.95));
+            c.metal(rgb(0.42, 0.33, 0.2));
+            for k in 0..4 {
+                c.cuboid(v(1.2, 1.72, z - 0.36 + k as f32 * 0.24), v(0.82, 0.68, 0.07));
+            }
+            c.paint(bone_white());
+            for x in [1.0, 1.4] {
+                c.turned(
+                    v(x, 2.02, z),
+                    Vec3::Y,
+                    &[(0.0, 0.1), (0.06, 0.06), (0.1, 0.1), (0.16, 0.06), (0.2, 0.1), (0.28, 0.03)],
+                    9,
+                );
+            }
+        }
+        gunmetal(c);
+        c.wire(&[v(1.0, 2.28, 0.2), v(1.05, 2.42, -1.0), v(1.0, 2.28, -2.35)], 0.03, 5);
+    });
+    let ring = v(0.0, 1.44, -1.0);
+    c.paint(dark());
+    c.turned(ring - Vec3::Y * 0.06, Vec3::Y, &[(0.0, 0.82), (0.18, 0.78)], 22);
+    c.moving(Motion::Turret(ring));
+    c.paint(grey());
+    c.plan_both(1.56, 2.15, 0.16, &[(0.4, 0.0), (0.72, -0.4), (0.72, -1.55), (0.45, -1.9)]);
+    c.team();
+    c.both(|c| c.set(v(0.66, 1.9, -1.0), turn(0.0, 0.0, 0.26), |c| c.cuboid(Vec3::ZERO, v(0.06, 0.3, 0.9))));
+    c.paint(slate());
+    c.both(|c| c.slab(0.32, 0.5, &[(-1.5, 2.1), (-0.7, 2.1), (-0.75, 2.85), (-1.15, 2.85)]));
+    c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 2.7, -0.95) });
+    c.paint(orange());
+    c.turned(v(-0.36, 2.7, -0.95), Vec3::X, &[(0.0, 0.2), (0.72, 0.2)], 12);
+    // The waveguide, square and flanged, out to the back of the dish.
+    c.paint(pale());
+    c.cuboid(v(0.0, 2.7, -0.75), v(0.3, 0.34, 1.7));
+    c.paint(slate());
+    for z in [-1.5, -1.0, -0.45] {
+        c.cuboid(v(0.0, 2.7, z), v(0.42, 0.46, 0.07));
+    }
+    c.paint(pale());
+    c.turned(
+        v(0.0, 2.7, 0.0),
+        Vec3::Z,
+        &[
+            (0.0, 0.2),
+            (0.05, 0.62),
+            (0.2, 1.05),
+            (0.42, 1.35),
+            (0.5, 1.38),
+            (0.47, 1.3),
+            (0.26, 0.95),
+            (0.14, 0.5),
+            (0.12, 0.0),
+        ],
+        28,
+    );
+    c.metal(rgb(0.42, 0.33, 0.2));
+    for (z, r) in [(0.17, 0.5), (0.29, 0.92)] {
+        c.turned(
+            v(0.0, 2.7, z),
+            Vec3::Z,
+            &[(0.0, r + 0.03), (0.03, r + 0.03), (0.03, r - 0.03), (0.0, r - 0.03), (0.0, r + 0.03)],
+            24,
+        );
+    }
+    // The horn at its focus on three struts.
+    gunmetal(c);
+    for k in 0..3 {
+        let a = k as f32 * TAU / 3.0 + PI / 2.0;
+        c.rod(v(a.cos() * 1.32, 2.7 + a.sin() * 1.32, 0.44), v(a.cos() * 0.12, 2.7 + a.sin() * 0.12, 1.25), 0.035, 6);
+    }
+    c.paint(slate());
+    c.turned(v(0.0, 2.7, 0.95), Vec3::Z, &[(0.0, 0.24), (0.1, 0.18), (0.32, 0.15), (0.5, 0.05)], 12);
+    c.glow();
+    c.turned(v(0.0, 2.7, 0.92), Vec3::Z, &[(0.0, 0.0), (0.0, 0.17), (0.03, 0.2)], 12);
+    finish()
+}
+
+/// Glazed porcelain.
+fn bone_white() -> Vec3 {
+    rgb(0.74, 0.73, 0.68)
+}
+
+/// The sentry: an unmanned tracked thing no higher than a man's chest, eyes on a stalk.
+pub(super) fn sentry(c: &mut Clay) -> Finish {
+    tracks(
+        c,
+        &Tracks {
+            x: 0.88,
+            width: 0.46,
+            r: 0.26,
+            zs: &[-0.95, -0.3, 0.35, 1.0],
+            ends: &[(1.6, 0.66, 0.24), (-1.55, 0.6, 0.24)],
+            disc: slate(),
+        },
+    );
+    c.bevel = 0.045;
+    c.paint(slate());
+    c.slab(-0.64, 0.64, &[(-1.75, 0.35), (1.4, 0.35), (1.75, 0.7), (-1.8, 0.75)]);
+    c.paint(grey());
+    c.slab(-0.68, 0.68, &[(-1.8, 0.74), (1.75, 0.68), (1.85, 0.78), (0.75, 1.12), (-1.8, 1.12)]);
+    c.both(|c| {
+        c.paint(pale());
+        c.slab(1.02, 1.14, &[(-1.3, 0.62), (1.05, 0.62), (1.3, 0.98), (-1.35, 0.98)]);
+        c.cuboid(v(0.88, 1.0, -0.1), v(0.5, 0.06, 2.6));
+        c.paint(orange());
+        c.slab(1.13, 1.16, &[(0.4, 0.68), (0.62, 0.68), (0.8, 0.92), (0.58, 0.92)]);
+        headlight(c, v(0.42, 0.95, 1.4), 0.09, slate());
+        // Folded legs of the ground sensors on the tail.
+        c.paint(slate());
+        c.turned(v(0.4, 0.95, -1.95), Vec3::Y, &[(0.0, 0.1), (0.5, 0.1), (0.55, 0.05)], 8);
+    });
+    grille(c, v(0.0, 1.13, -1.35), 0.9, 0.55, 6, slate());
+    c.team();
+    c.set(v(0.0, 0.96, 1.33), turn(0.0, 0.3, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.5, 0.05, 0.6)));
+    aerial(c, v(-0.55, 1.12, -1.5), 1.2);
+    let ring = v(0.0, 1.14, -0.25);
+    c.paint(dark());
+    c.turned(ring - Vec3::Y * 0.04, Vec3::Y, &[(0.0, 0.55), (0.1, 0.52), (0.12, 0.3)], 18);
+    c.moving(Motion::Turret(ring));
+    c.paint(pale());
+    c.plan_both(1.24, 1.56, 0.1, &[(0.18, 0.35), (0.42, 0.1), (0.42, -0.45), (0.22, -0.65)]);
+    c.paint(slate());
+    c.turned(v(0.0, 1.55, -0.4), Vec3::Y, &[(0.0, 0.12), (0.45, 0.08)], 8);
+    c.paint(pale());
+    c.cuboid(v(0.0, 2.12, -0.36), v(0.62, 0.3, 0.32));
+    c.both(|c| {
+        glass(c);
+        c.turned(v(0.17, 2.12, -0.21), Vec3::Z, &[(0.0, 0.11), (0.06, 0.1), (0.05, 0.0)], 12);
+    });
+    c.glow();
+    c.cuboid(v(0.0, 2.29, -0.36), v(0.3, 0.05, 0.06));
+    c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 1.4, 0.1) });
+    gunmetal(c);
+    c.both(|c| {
+        c.cuboid(v(0.54, 1.4, 0.0), v(0.18, 0.26, 0.8));
+        c.turned(
+            v(0.54, 1.4, 0.35),
+            Vec3::Z,
+            &[(0.0, 0.07), (0.1, 0.045), (0.95, 0.04), (0.97, 0.065), (1.1, 0.065)],
+            8,
+        );
+    });
+    c.rod(v(-0.5, 1.4, 0.05), v(0.5, 1.4, 0.05), 0.07, 8);
+    finish()
+}

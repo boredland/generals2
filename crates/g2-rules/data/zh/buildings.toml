@@ -92,7 +92,8 @@ name = "EU War Factory"
 faction = "eu"
 role = "factory"
 power = -1
-produces = ["eu_fox", "eu_aegis", "eu_howitzer"]
+produces = ["eu_fox", "eu_apc", "eu_aegis", "eu_howitzer", "eu_sentry", "eu_assault_apc", "eu_railgun", "eu_laser"]
+researches = ["sentry_gun"]
 hp = 2000
 resists = "structure"
 cost = 2000
@@ -214,7 +215,7 @@ name = "APA War Factory"
 faction = "apa"
 role = "factory"
 power = -1
-produces = ["apa_warlord", "apa_gatling", "apa_dragon", "apa_thunderfist", "apa_heavy_tank"]
+produces = ["apa_warlord", "apa_gatling", "apa_dragon", "apa_thunderfist", "apa_heavy_tank", "apa_troop_carrier", "apa_listening_post", "apa_shadow", "apa_sunstorm"]
 hp = 2000
 resists = "structure"
 cost = 2000
@@ -301,7 +302,7 @@ id = "gla_factory"
 name = "GLA War Factory"
 faction = "gla"
 role = "factory"
-produces = ["gla_technical", "gla_cycle", "gla_scorpion", "gla_gun_truck", "gla_rocket_buggy", "gla_mobile_chemist", "gla_shrapnel_tank"]
+produces = ["gla_technical", "gla_cycle", "gla_scorpion", "gla_gun_truck", "gla_rocket_buggy", "gla_mobile_chemist", "gla_shrapnel_tank", "gla_radar_van", "gla_battle_bus", "gla_bomb_truck", "gla_artillery"]
 hp = 2000
 resists = "structure"
 cost = 2500
@@ -336,3 +337,15 @@ radius = 35
 experience = 200
 needs = ["gla_tech_lab"]
 income = { credits = 20, every = 2 }
+
+# What is left of a destroyed Battle Bus: those inside fight on from it.
+[[building]]
+id = "gla_bus_wreck"
+name = "GLA Battle Bus Wreck"
+faction = "gla"
+role = "bunker"
+hp = 650
+resists = "structure"
+radius = 14
+experience = 50
+garrison = { capacity = 8, fires = true }

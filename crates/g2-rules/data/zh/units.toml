@@ -1,7 +1,11 @@
 # Units. Distances, times and figures: see weapons.toml. Speeds are a second's.
 #
-# So far the ground units that need nothing but a gun and wheels; the rest of the roster in
-# docs/ZERO_HOUR.md follows with the abilities, transports, stealth and aircraft it needs.
+# So far every ground vehicle and the soldiers that need nothing but a gun; the rest of the
+# roster in docs/ZERO_HOUR.md follows with the abilities and aircraft it needs.
+#
+# `still`: hidden (`stealth`) only while it stands. `sight`: how far it sees, where that is
+# further than it shoots. `aura`: what it does to all near it each second. `guard`: lasers that
+# shoot down missiles. `payload`: who is inside from the start. `wreck`: what is left of it.
 
 # What a rank brings, the same for every unit: veteran, elite, heroic, in percent of a
 # recruit's; a heroic unit also mends itself, `heal` hit points a second. A unit's own `ranks`
@@ -132,8 +136,100 @@ radius = 14
 speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
-weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, range = 350, min_range = 100, cooldown = 7, shell = { radius = 10, speed = 200 } }
+weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, range = 350, min_range = 100, cooldown = 7, shell = { radius = 10, speed = 200 }, missile = true }
 needs = ["eu_tech_lab"]
+
+[[unit]]
+id = "eu_apc"
+name = "EU APC"
+faction = "eu"
+hp = 240
+armour = "light"
+resists = "sealed_truck"
+cost = 600
+build_time = 10
+radius = 11
+speed = 60
+experience = 50
+# It mends whoever stands near, and faster whoever rides in it. Its hose that washes toxins
+# and radiation away is left out.
+aura = { radius = 100, infantry = 4, vehicles = 5 }
+garrison = { capacity = 3, heal_time = 4 }
+sight = 400
+
+[[unit]]
+id = "eu_laser"
+name = "EU Heavy Assault Laser"
+faction = "eu"
+hp = 500
+armour = "heavy"
+resists = "tank"
+cost = 1100
+build_time = 12
+radius = 14
+speed = 30
+experience = [100, 100, 200, 400]
+ranks = { at = [200, 300, 600] }
+weapon = "tank_gun"
+guard = { range = 65, every = 1 }
+
+[[unit]]
+id = "eu_assault_apc"
+name = "EU Assault APC"
+faction = "eu"
+hp = 300
+armour = "light"
+resists = "assault_apc"
+cost = 2000
+build_time = 10
+radius = 14
+speed = 30
+experience = [100, 100, 200, 400]
+ranks = { at = [200, 300, 600] }
+# Two lasers of 10 against aircraft; on the ground it only points targets out, at which everyone
+# then fires half again as fast. Two more lasers against missiles, 0.5 s each.
+weapon = { damage = 20, kind = "small_arms", range = 300, cooldown = 0.2, targets = "air" }
+second_weapon = { damage = 0, kind = "laser", range = 200, cooldown = 0.2, mark = { status = "marked", percent = 150, duration = 0.25 } }
+guard = { range = 100, every = 0.25 }
+
+[[unit]]
+id = "eu_railgun"
+name = "EU Railgun Tank"
+faction = "eu"
+hp = 480
+armour = "heavy"
+resists = "tank"
+cost = 800
+build_time = 10
+radius = 14
+speed = 30
+experience = [100, 100, 200, 400]
+ranks = { at = [200, 300, 600] }
+# Zero Hour's microwave tank: its beam shuts a building down, its field cooks infantry near it
+# (8 every quarter second). Clearing a garrison out is left out.
+weapon = { damage = 50, kind = "subdual_building", range = 200, cooldown = 0.1 }
+aura = { radius = 100, damage = 32, kind = "microwave" }
+needs = ["eu_tech_lab"]
+
+[[unit]]
+id = "eu_sentry"
+name = "EU Sentry Drone"
+faction = "eu"
+hp = 300
+armour = "light"
+resists = "drone"
+cost = 800
+build_time = 10
+radius = 9
+speed = 60
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 150, 300] }
+weapon = { damage = 8, kind = "vulcan", range = 150, cooldown = 0.2 }
+armed_by = "sentry_gun"
+stealth = true
+still = true
+detection = 225
+sight = 350
 
 # ---- APA --------------------------------------------------------------------------------
 [[unit]]
@@ -273,6 +369,78 @@ ranks = { at = [100, 200, 400] }
 weapon = { damage = 30, kind = "explosion", range = 300, min_range = 50, cooldown = 4, shell = { radius = 15, speed = 250 } }
 needs = ["apa_tech_lab"]
 
+[[unit]]
+id = "apa_shadow"
+name = "APA Shadow Tank"
+faction = "apa"
+hp = 300
+armour = "heavy"
+resists = "tank"
+cost = 800
+build_time = 10
+radius = 14
+speed = 40
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 150, 300] }
+# Zero Hour's ECM tank: its beam stops a vehicle, and it jams missiles, a pulse every 0.65 s.
+weapon = { damage = 24, kind = "subdual_vehicle", range = 200, cooldown = 0.1 }
+guard = { range = 150, every = 0.65 }
+needs = ["apa_tech_lab"]
+
+[[unit]]
+id = "apa_troop_carrier"
+name = "APA Troop Carrier"
+faction = "apa"
+hp = 240
+armour = "heavy"
+resists = "tank"
+cost = 1400
+build_time = 15
+radius = 15
+speed = 40
+experience = 50
+# Sending its squad out to attack and calling it back in is left out.
+garrison = { capacity = 8, heal_time = 10 }
+payload = { unit = "apa_red_guard", count = 8 }
+detection = 175
+sight = 400
+
+[[unit]]
+id = "apa_listening_post"
+name = "APA Listening Post"
+faction = "apa"
+hp = 240
+armour = "heavy"
+resists = "tank"
+cost = 800
+build_time = 15
+radius = 15
+speed = 40
+experience = 50
+garrison = { capacity = 2, fires = true, heal_time = 10 }
+payload = { unit = "apa_tank_hunter", count = 2 }
+stealth = true
+still = true
+detection = 300
+sight = 500
+
+[[unit]]
+id = "apa_sunstorm"
+name = "APA Sunstorm"
+faction = "apa"
+hp = 240
+armour = "heavy"
+resists = "tank"
+cost = 1600
+build_time = 20
+radius = 20
+speed = 20
+experience = [50, 100, 200, 400]
+ranks = { at = [400, 600, 1000] }
+# It has to set up to fire. The crater glows for 30 s: 15 every three quarters of a second.
+deploy = { time = 3.333, weapon = { damage = 400, kind = "explosion", outer = { damage = 20, radius = 60 }, range = 350, min_range = 150, cooldown = 10, shell = { radius = 50, speed = 200, cloud = { radius = 50, damage = 20, duration = 30, kind = "radiation" } } } }
+needs = ["apa_tech_lab"]
+
 # ---- GLA --------------------------------------------------------------------------------
 [[unit]]
 id = "gla_worker"
@@ -378,7 +546,7 @@ radius = 11
 speed = 90
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
-weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 6, reload = 6 } }
+weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 6, reload = 6 }, missile = true }
 needs = ["gla_tech_lab"]
 
 [[unit]]
@@ -425,3 +593,69 @@ speed = 120
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
 weapon = { damage = 8, kind = "small_arms", range = 150, cooldown = 0.1, clip = { shots = 6, reload = 0.7 } }
+
+[[unit]]
+id = "gla_radar_van"
+name = "GLA Radar Van"
+faction = "gla"
+hp = 200
+armour = "light"
+resists = "truck"
+cost = 500
+build_time = 10
+radius = 12
+speed = 40
+experience = 20
+detection = 250
+sight = 500
+
+[[unit]]
+id = "gla_battle_bus"
+name = "GLA Battle Bus"
+faction = "gla"
+hp = 400
+armour = "light"
+resists = "truck"
+cost = 1000
+build_time = 15
+radius = 14
+speed = 70
+experience = 50
+garrison = { capacity = 8, fires = true }
+wreck = "gla_bus_wreck"
+needs = ["gla_tech_lab"]
+
+[[unit]]
+id = "gla_bomb_truck"
+name = "GLA Bomb Truck"
+faction = "gla"
+hp = 220
+armour = "light"
+resists = "truck"
+cost = 1200
+build_time = 15
+radius = 14
+speed = 50
+experience = 50
+sight = 150
+# It goes off beside what it was sent at, and wherever it is destroyed. Its disguise is left out.
+weapon = { damage = 1000, kind = "explosion", range = 18, cooldown = 1, suicidal = true }
+blast = { damage = 1000, kind = "explosion", radius = 40, outer = { damage = 100, radius = 65 } }
+needs = ["gla_tech_lab"]
+
+[[unit]]
+id = "gla_artillery"
+name = "GLA Rocket Artillery"
+faction = "gla"
+hp = 180
+armour = "light"
+resists = "truck"
+cost = 1200
+build_time = 15
+radius = 12
+speed = 20
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 200, 400] }
+# The explosive warhead; the toxin one is left out.
+weapon = { damage = 300, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, shell = { radius = 50, speed = 200 }, missile = true }
+needs = ["gla_tech_lab"]

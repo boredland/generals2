@@ -175,6 +175,10 @@ pub struct Entity {
     /// orders and fires, dealing no damage, until the tick it vanishes, or until it is hit.
     /// `None` for every real entity.
     pub decoy_until: Option<u32>,
+    /// Interference taken and not yet worn off (`World::subdue`).
+    pub subdued: i32,
+    /// The tick from which its point defence can fire again (`Def::guard`).
+    pub guard_at: u32,
 }
 
 /// One timed change on an entity: `percent` of normal for its `kind` (`Stun` ignores it),
@@ -418,6 +422,8 @@ mod tests {
             vel: Vec2::ZERO,
             statuses: Vec::new(),
             decoy_until: None,
+            subdued: 0,
+            guard_at: 0,
         }
     }
 

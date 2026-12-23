@@ -129,6 +129,7 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
             StatusKind::Damage => "damage",
             StatusKind::Speed => "speed",
             StatusKind::Sight => "sight",
+            StatusKind::Marked => "rate of fire at it",
             StatusKind::Stun => return format!("stunned for {}", seconds(st.ticks)),
         };
         format!("{kind} {}% for {}", st.percent, seconds(st.ticks))
