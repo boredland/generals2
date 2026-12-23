@@ -148,10 +148,11 @@
         <em>Generals 2</em>. Pick one of fourteen generals, build an economy, field an army, and take on the AI,
         the Onslaught's waves alone or with a friend, or a short campaign, on the original Generals and Zero Hour maps.</p>
       <div class="cta">
-        <a class="btn" href="https://github.com/boredland/generals2/releases/latest">Download</a>
+        <a class="btn" href="play/">Play in your browser</a>
+        <a class="btn ghost" href="https://github.com/boredland/generals2/releases/latest">Download</a>
         <a class="btn ghost" href="https://github.com/boredland/generals2">Browse the source</a>
       </div>
-      <div class="fine">Linux AppImage · Windows zip · macOS app · no game files needed · GPL-3.0</div>
+      <div class="fine">Linux AppImage · Windows zip · macOS app · browsers with WebGL 2, touch too · no game files needed · GPL-3.0</div>
     </div>
   </section>
 
@@ -299,6 +300,10 @@
     <tr><th>Extras</th><td><b>G</b> arms your general's power, <b>F1–F6</b> your support powers (click to aim), <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
   </table>
 
+  <p>On a phone or tablet, <a href="play/">in the browser</a>: tap to select and to give orders, drag to look
+    around, pinch to zoom, hold still and then drag to select many. Tap the build grid, then drag the building
+    into place. Buttons on the right stand in for the keys.</p>
+
   <h2 id="build">Build and run</h2>
   <p class="lede">Rust 1.99+, nothing else. The engine needs no game files.</p>
   <pre><span class="c"># run the game (Linux; X11)</span>
@@ -310,7 +315,9 @@ cargo run -p g2-client --release -- --faction gla --enemy apa --map <span class=
 <span class="c"># tests: unit, economy, determinism, golden replay</span>
 cargo test --workspace</pre>
   <p>Or grab a build from the <a href="https://github.com/boredland/generals2/releases/latest">releases page</a>:
-    a Linux AppImage, a Windows zip or a macOS disk image, each with the original maps.</p>
+    a Linux AppImage, a Windows zip or a macOS disk image, each with the original maps. The <a href="play/">browser version</a>
+    downloads about 10 MB, and each map as you pick it. It keeps saves in the browser, and has no
+    internet play.</p>
 
   <h2 id="legal">Status and licensing</h2>
   <p class="lede">Active development. The engine is original work under GPL-3.0. Not affiliated

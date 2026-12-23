@@ -1,40 +1,82 @@
 name: Pages
 
+# The site (site/) with the browser version of the game under play/.
 on:
   push:
     branches: [main]
-    paths: [site/**]
+    paths:
+      - site/**
+      - web/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - scripts/build-web.sh
+      - scripts/copy-maps.sh
+      - .github/workflows/pages.yml
+  # On another branch: builds everything and keeps it as an artifact, deploys nothing.
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/configure-pages@v5
+      # The optimised build takes long, and most changes to the site don't touch the game.
+      - uses: actions/cache@v4
+        id: game
         with:
-          # Enable Pages here if it is not already on, so the workflow is self-contained.
-          enablement: true
+          path: dist/web
+          key: web-${{ hashFiles('crates/**', 'web/**', 'Cargo.toml', 'Cargo.lock', 'scripts/build-web.sh', 'scripts/copy-maps.sh') }}
 
-      # The site is static HTML over the screenshots the game itself renders; no build step.
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.game.outputs.cache-hit != 'true'
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.game.outputs.cache-hit != 'true'
+
+      - name: Build the game
+        if: steps.game.outputs.cache-hit != 'true'
+        run: |
+          git submodule update --init --depth 1 vendor/ea/CnC_Modding_Support
+          bindgen=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print }' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$bindgen"
+          npm install --global binaryen@134.0.0
+          scripts/build-web.sh
+
+      # What the browser gets must at least load: the size pass can write what none can read.
+      - name: Check the game compiles as WebAssembly
+        run: node -e 'WebAssembly.compile(require("fs").readFileSync("dist/web/g2-client_bg.wasm"))'
+
+      - name: Put it on the site
+        run: cp -r dist/web site/play
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
