@@ -461,6 +461,20 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
             g2_sim::world::Event::Landed { at, radius, source } => {
                 hits.0.push(Shot::Blast { at, radius, look: crate::fx::Look::of_shell(world, source) })
             }
+            // A round through a driver's window; the vehicle itself takes no harm.
+            g2_sim::world::Event::Done { unit, at, act: g2_sim::defs::Act::Unman, .. } => {
+                if let Some(s) = world.entity(unit) {
+                    hits.0.push(Shot::Hit {
+                        from: s.pos,
+                        at,
+                        killed: false,
+                        tracer: true,
+                        target: None,
+                        look: Some(crate::fx::Look::of_unit(world, s)),
+                        air: (false, false),
+                    });
+                }
+            }
             // A point defence's laser meets the missile short of what it was meant for.
             g2_sim::world::Event::Intercepted { from, at, .. } => hits.0.push(Shot::Hit {
                 from,

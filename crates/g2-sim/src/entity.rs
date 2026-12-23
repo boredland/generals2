@@ -179,6 +179,9 @@ pub struct Entity {
     pub subdued: i32,
     /// The tick from which its point defence can fire again (`Def::guard`).
     pub guard_at: u32,
+    /// When what it is busy with (`Order::Cast` of an ability that takes time) is done; 0 while
+    /// it isn't at it yet.
+    pub busy_until: u32,
 }
 
 /// One timed change on an entity: `percent` of normal for its `kind` (`Stun` ignores it),
@@ -424,6 +427,7 @@ mod tests {
             decoy_until: None,
             subdued: 0,
             guard_at: 0,
+            busy_until: 0,
         }
     }
 

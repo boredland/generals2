@@ -165,6 +165,28 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
         AbilityKind::Shot { weapon } => {
             format!("one shot of {} (+{} vs heavy) at range {}", weapon.damage, weapon.bonus[2], r(weapon.range))
         }
+        AbilityKind::Act { range, ticks, act } => {
+            use g2_sim::defs::Act;
+            let what = match act {
+                Act::Capture => "takes over a building".to_owned(),
+                Act::Disable { hold: true, .. } => "keeps a building shut down".to_owned(),
+                Act::Disable { ticks, vehicle, .. } => {
+                    format!("stops a {} for {}", if vehicle { "vehicle" } else { "building" }, seconds(ticks))
+                }
+                Act::Steal { credits } => format!("takes ${credits} from a supply center"),
+                Act::Hijack => "takes a vehicle for good".to_owned(),
+                Act::Unman => "kills a vehicle's crew".to_owned(),
+                Act::Sabotage { ticks, credits } => {
+                    format!("goes into a building: ${credits} from a supply center, others stop for {}", seconds(ticks))
+                }
+                Act::Charge { fuse: Some(f), blast } => format!("charge of {} on a {} fuse", blast.damage, seconds(f)),
+                Act::Charge { blast, .. } => format!("charge of {}, set off by hand", blast.damage),
+            };
+            let takes = if ticks > 0 { format!(", takes {}", seconds(ticks)) } else { String::new() };
+            format!("{what} at range {}{takes}", r(range))
+        }
+        AbilityKind::Earn { credits, every, .. } => format!("${credits} every {} while it stays put", seconds(every)),
+        AbilityKind::TouchOff => "sets off its charges".to_owned(),
         AbilityKind::Trap { range, radius, damage } => {
             format!("hidden trap at range {}: {damage} to aircraft within {}, once", r(range), r(radius))
         }

@@ -384,3 +384,311 @@ pub(super) fn worker(c: &mut Clay) -> Finish {
     });
     done(gla::finish())
 }
+
+/// The EU Commando: no helmet but a bandanna, bare arms, a heavy vest hung with charges and a
+/// short gun with a drum.
+pub(super) fn eu_commando(c: &mut Clay) -> Finish {
+    legs(c, rgb(0.26, 0.28, 0.24), eu::dark(), eu::slate());
+    trunk(c, rgb(0.22, 0.24, 0.23), skin(0));
+    vest(c, eu::dark(), eu::orange() * 0.6);
+    shoulders(c);
+    c.matte(rgb(0.2, 0.13, 0.08)).lump(v(0.0, 2.45, -0.03), FLAT, v(0.34, 0.28, 0.38), 10);
+    c.team();
+    c.turned(v(0.0, 2.38, 0.03), v(0.0, 1.0, -0.12), &[(0.0, 0.185), (0.09, 0.185), (0.1, 0.14)], 12);
+    c.set(v(0.03, 2.3, -0.24), turn(0.2, 0.3, 0.15), |c| c.cuboid(Vec3::ZERO, v(0.12, 0.3, 0.03)));
+    // The charges he sets: three bricks with a lit timer each, on a rack behind.
+    pack(c, eu::slate(), 0.56, 0.6, 0.2);
+    for (k, y) in [1.5, 1.68, 1.86].into_iter().enumerate() {
+        c.matte(rgb(0.66, 0.60, 0.42)).cuboid(v(0.0, y, -0.5), v(0.42, 0.13, 0.12));
+        c.matte(if k == 1 { eu::orange() } else { eu::dark() }).cuboid(v(0.1, y, -0.57), v(0.12, 0.1, 0.04));
+    }
+    // A knife down the thigh.
+    c.matte(steel());
+    c.set(v(0.36, 1.12, 0.05), turn(0.0, 0.1, 0.1), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.4, 0.1)));
+    gun(c, skin(0), eu::dark(), |c| {
+        c.cuboid(v(0.0, 0.0, 0.42), v(0.11, 0.2, 0.74));
+        c.rod(v(0.0, 0.02, 0.7), v(0.0, 0.02, 1.5), 0.045, 7);
+        c.turned(v(0.0, 0.02, 0.86), Vec3::Z, &[(0.0, 0.07), (0.42, 0.07)], 8);
+        c.turned(v(-0.07, -0.18, 0.6), Vec3::X, &[(0.0, 0.17), (0.15, 0.17)], 12);
+        c.matte(eu::grey()).cuboid(v(0.0, 0.14, 0.42), v(0.07, 0.09, 0.34));
+    });
+    done(eu::finish())
+}
+
+/// The APA Saboteur: a coat, a satchel of batteries with an aerial, a flat cap, and a computer
+/// open on one arm.
+pub(super) fn apa_saboteur(c: &mut Clay) -> Finish {
+    let coat = rgb(0.23, 0.27, 0.31);
+    legs(c, apa::deep(), rgb(0.09, 0.085, 0.08), apa::deep());
+    trunk(c, coat, skin(1));
+    c.matte(coat);
+    c.turned(v(0.0, 0.8, -0.03), Vec3::Y, &[(0.0, 0.43), (0.3, 0.39), (0.6, 0.34)], 10);
+    shoulders(c);
+    c.matte(apa::bone() * 0.55);
+    c.lump(v(0.0, 2.5, 0.0), FLAT, v(0.40, 0.2, 0.42), 11);
+    c.cuboid(v(0.0, 2.45, 0.24), v(0.28, 0.03, 0.18));
+    // Earphones, and glasses that catch the light.
+    c.matte(rgb(0.07, 0.07, 0.07));
+    c.both(|c| c.lump(v(0.18, 2.34, 0.02), FLAT, v(0.09, 0.2, 0.18), 7));
+    c.matte(rgb(0.55, 0.7, 0.72)).cuboid(v(0.0, 2.36, 0.2), v(0.26, 0.07, 0.04));
+    pack(c, apa::steel(), 0.54, 0.66, 0.26);
+    c.matte(apa::red());
+    for x in [-0.15, 0.0, 0.15] {
+        c.rod(v(x, 1.42, -0.52), v(x, 1.78, -0.52), 0.06, 7);
+    }
+    c.matte(steel());
+    c.rod(v(0.2, 1.95, -0.4), v(0.26, 3.0, -0.46), 0.018, 5);
+    c.wire(&[v(-0.2, 1.9, -0.45), v(-0.45, 1.7, -0.2), v(-0.35, 1.6, 0.2), v(-0.1, 1.62, 0.5)], 0.025, 5);
+    c.moving(on(Limb::Arms(SHOULDER)));
+    arms(c, coat, skin(1), v(-0.16, 1.68, 0.5), v(0.22, 1.58, 0.52));
+    c.bevel = 0.015;
+    c.matte(rgb(0.16, 0.17, 0.18)).cuboid(v(0.04, 1.6, 0.62), v(0.58, 0.05, 0.4));
+    c.set(v(0.04, 1.8, 0.84), turn(0.0, 0.3, 0.0), |c| {
+        c.cuboid(Vec3::ZERO, v(0.58, 0.4, 0.04));
+        c.glow();
+        c.cuboid(v(0.0, 0.0, -0.025), v(0.5, 0.32, 0.02));
+    });
+    done(apa::finish())
+}
+
+/// The APA Commando: a slim dark suit, a hood with a red band, a long scarf, tools on the wrist
+/// and a pistol she hardly needs.
+pub(super) fn apa_commando(c: &mut Clay) -> Finish {
+    let suit = rgb(0.105, 0.11, 0.125);
+    legs(c, suit, rgb(0.05, 0.05, 0.05), apa::red() * 0.7);
+    c.moving(on(Limb::Body));
+    c.matte(suit);
+    c.lump(v(0.0, 1.27, 0.0), FLAT, v(0.58, 0.42, 0.42), 10);
+    c.lump(v(0.0, 1.66, 0.0), FLAT, v(0.64, 0.9, 0.44), 12);
+    c.lump(v(0.0, 2.36, -0.01), FLAT, v(0.40, 0.48, 0.44), 12);
+    c.matte(skin(1)).lump(v(0.0, 2.33, 0.13), FLAT, v(0.25, 0.26, 0.22), 9);
+    c.matte(apa::red());
+    c.turned(v(0.0, 2.40, 0.0), v(0.0, 1.0, -0.1), &[(0.0, 0.212), (0.07, 0.212), (0.08, 0.15)], 12);
+    c.set(v(0.0, 1.62, 0.02), turn(0.0, 0.0, 0.7), |c| c.cuboid(Vec3::ZERO, v(0.09, 0.95, 0.46)));
+    c.turned(v(0.0, 1.32, 0.0), Vec3::Y, &[(0.0, 0.31), (0.09, 0.31)], 10);
+    // A scarf in her side's colour, flying out behind.
+    c.team();
+    c.lump(v(0.0, 2.06, 0.0), FLAT, v(0.46, 0.2, 0.42), 10);
+    for (k, (y, z, a)) in [(1.94, -0.36, 0.95), (1.76, -0.62, 1.05), (1.64, -0.92, 1.25)].into_iter().enumerate() {
+        c.set(v(0.06 * k as f32, y, z), turn(0.1, a, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.28, 0.36, 0.035)));
+    }
+    c.both(|c| c.lump(v(0.34, 1.98, 0.0), turn(0.0, 0.0, -0.45), v(0.24, 0.13, 0.3), 8));
+    c.moving(on(Limb::Arms(SHOULDER)));
+    arms(c, suit, apa::red() * 0.8, v(-0.2, 1.86, 0.78), v(0.16, 1.66, 0.46));
+    c.matte(steel());
+    c.cuboid(v(-0.2, 1.94, 0.92), v(0.06, 0.1, 0.36));
+    c.cuboid(v(-0.2, 1.85, 0.8), v(0.05, 0.16, 0.08));
+    c.glow();
+    c.set(v(0.14, 1.75, 0.42), turn(0.0, -0.5, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.16, 0.03, 0.2)));
+    done(apa::finish())
+}
+
+/// The terrorist: a heavy coat over a belt of sticks, wires, and a switch held up.
+pub(super) fn terrorist(c: &mut Clay) -> Finish {
+    gla_kit(c, rgb(0.34, 0.30, 0.24), gla::rust() * 0.8);
+    c.matte(rgb(0.40, 0.33, 0.24));
+    c.both(|c| c.set(v(0.29, 1.5, 0.12), turn(0.35, 0.0, 0.05), |c| c.cuboid(Vec3::ZERO, v(0.2, 0.95, 0.34))));
+    c.cuboid(v(0.0, 1.45, -0.26), v(0.66, 1.05, 0.12));
+    c.matte(rgb(0.62, 0.12, 0.07));
+    for k in 0..5 {
+        let x = (k as f32 - 2.0) * 0.105;
+        c.rod(v(x, 1.42, 0.33), v(x, 1.8, 0.32), 0.05, 7);
+        c.rod(v(x, 1.42, -0.38), v(x, 1.8, -0.38), 0.055, 7);
+    }
+    c.matte(rgb(0.09, 0.08, 0.07));
+    c.cuboid(v(0.0, 1.6, 0.36), v(0.58, 0.06, 0.07));
+    c.cuboid(v(0.0, 1.6, -0.42), v(0.6, 0.06, 0.07));
+    c.wire(&[v(-0.2, 1.8, 0.34), v(-0.3, 2.0, 0.2), v(-0.46, 1.9, 0.12)], 0.02, 5);
+    c.glow();
+    c.cuboid(v(0.0, 1.5, 0.4), v(0.12, 0.07, 0.03));
+    c.moving(on(Limb::Arms(SHOULDER)));
+    arms(c, rgb(0.40, 0.33, 0.24), skin(2), v(-0.42, 2.0, 0.62), v(0.36, 1.68, 0.42));
+    c.matte(rgb(0.1, 0.1, 0.1)).rod(v(-0.42, 1.92, 0.62), v(-0.42, 2.2, 0.64), 0.05, 7);
+    c.matte(rgb(0.8, 0.1, 0.05)).rod(v(-0.42, 2.18, 0.64), v(-0.42, 2.24, 0.645), 0.035, 7);
+    done(gla::finish())
+}
+
+/// The hijacker: a mechanic's jacket and cap, a crowbar, a bag of number plates.
+pub(super) fn hijacker(c: &mut Clay) -> Finish {
+    let jacket = rgb(0.20, 0.16, 0.13);
+    legs(c, gla::blue() * 0.8, rgb(0.12, 0.09, 0.07), gla::blue() * 0.7);
+    trunk(c, jacket, skin(2));
+    c.bevel = 0.05;
+    c.matte(jacket);
+    c.tapered(1.24, [-0.36, 0.36, -0.28, 0.28], 1.98, [-0.33, 0.33, -0.23, 0.23]);
+    c.matte(gla::sack()).cuboid(v(0.0, 1.62, 0.27), v(0.14, 0.66, 0.06));
+    shoulders(c);
+    // A scarf over the mouth, goggles pushed up on the cap.
+    c.team();
+    c.lump(v(0.0, 2.2, 0.06), FLAT, v(0.36, 0.22, 0.36), 9);
+    c.set(v(0.0, 2.05, 0.22), turn(0.0, -0.2, 0.785), |c| c.cuboid(Vec3::ZERO, v(0.24, 0.24, 0.05)));
+    c.matte(gla::primer()).lump(v(0.0, 2.47, 0.0), FLAT, v(0.38, 0.24, 0.42), 11);
+    c.cuboid(v(0.0, 2.44, 0.24), v(0.26, 0.03, 0.2));
+    c.matte(rgb(0.12, 0.2, 0.22));
+    c.both(|c| c.turned(v(0.08, 2.52, 0.17), v(0.0, 0.3, 1.0), &[(0.0, 0.08), (0.05, 0.07)], 8));
+    c.matte(gla::rust());
+    c.lump(v(0.2, 1.3, -0.4), turn(0.0, 0.0, 0.2), v(0.5, 0.44, 0.3), 9);
+    c.matte(rgb(0.72, 0.70, 0.62));
+    c.set(v(0.16, 1.55, -0.42), turn(0.0, 0.0, 0.3), |c| c.cuboid(Vec3::ZERO, v(0.42, 0.14, 0.03)));
+    c.matte(rgb(0.25, 0.16, 0.09));
+    c.set(v(0.0, 1.66, 0.0), turn(0.0, 0.0, 0.72), |c| c.cuboid(Vec3::ZERO, v(0.07, 0.98, 0.62)));
+    c.moving(on(Limb::Arms(SHOULDER)));
+    let (right, left) = (v(-0.34, 1.7, 0.48), v(0.22, 1.72, 0.52));
+    arms(c, jacket, rgb(0.14, 0.12, 0.1), right, left);
+    c.matte(rgb(0.45, 0.12, 0.08));
+    c.wire(&[v(-0.5, 1.66, 0.4), v(0.5, 1.78, 0.66), v(0.62, 1.82, 0.66), v(0.66, 1.92, 0.62)], 0.035, 6);
+    done(gla::finish())
+}
+
+/// The GLA Saboteur: workman's overalls and a hard hat to pass for one, a tool box in hand and a
+/// coil of cable over the shoulder.
+pub(super) fn gla_saboteur(c: &mut Clay) -> Finish {
+    let cloth = rgb(0.24, 0.31, 0.40);
+    legs(c, cloth, rgb(0.17, 0.12, 0.08), cloth * 0.8);
+    trunk(c, gla::sack(), skin(2));
+    c.bevel = 0.05;
+    c.matte(cloth);
+    c.tapered(1.2, [-0.35, 0.35, -0.27, 0.28], 1.76, [-0.32, 0.32, -0.23, 0.25]);
+    c.both(|c| c.cuboid(v(0.18, 1.86, 0.0), v(0.09, 0.3, 0.52)));
+    c.matte(rgb(0.72, 0.52, 0.10));
+    c.turned(
+        v(0.0, 2.4, 0.02),
+        Vec3::Y,
+        &[(0.0, 0.30), (0.03, 0.30), (0.05, 0.235), (0.18, 0.2), (0.26, 0.09), (0.27, 0.0)],
+        13,
+    );
+    c.cuboid(v(0.0, 2.58, 0.0), v(0.07, 0.14, 0.36));
+    shoulders(c);
+    c.team().lump(v(0.0, 2.05, 0.02), FLAT, v(0.44, 0.17, 0.42), 9);
+    c.matte(rgb(0.09, 0.08, 0.08));
+    for k in 0..3 {
+        let o = 0.05 * k as f32;
+        let ring: Vec<Vec3> = (0..=8)
+            .map(|i| {
+                let a = i as f32 * TAU / 8.0;
+                v(0.12 + a.cos() * (0.42 - o * 0.3), 1.72 + a.sin() * 0.46, 0.05 - a.cos() * 0.1 + o - 0.05)
+            })
+            .collect();
+        c.wire(&ring, 0.035, 5);
+    }
+    c.moving(on(Limb::Arms(SHOULDER)));
+    arms(c, gla::sack(), skin(2), v(-0.46, 1.36, 0.24), v(0.34, 1.6, 0.46));
+    c.bevel = 0.02;
+    c.matte(rgb(0.52, 0.12, 0.08)).cuboid(v(-0.48, 1.1, 0.26), v(0.24, 0.26, 0.56));
+    c.matte(steel());
+    c.wire(&[v(-0.48, 1.22, 0.08), v(-0.48, 1.34, 0.12), v(-0.48, 1.34, 0.4), v(-0.48, 1.22, 0.44)], 0.025, 5);
+    c.rod(v(0.34, 1.5, 0.4), v(0.34, 1.86, 0.62), 0.03, 6);
+    c.lump(v(0.34, 1.9, 0.64), FLAT, v(0.08, 0.14, 0.14), 6);
+    done(gla::finish())
+}
+
+/// The GLA Agent: a long desert coat and head cloth and the longest rifle of all, wrapped in rag.
+pub(super) fn gla_agent(c: &mut Clay) -> Finish {
+    let coat = rgb(0.50, 0.43, 0.31);
+    gla_kit(c, coat, gla::rust() * 0.7);
+    c.matte(coat);
+    c.turned(v(0.0, 0.55, -0.05), Vec3::Y, &[(0.0, 0.5), (0.35, 0.45), (0.8, 0.36)], 11);
+    c.matte(rgb(0.42, 0.35, 0.25));
+    c.set(v(0.0, 1.62, 0.02), turn(0.0, 0.0, -0.7), |c| c.cuboid(Vec3::ZERO, v(0.12, 1.0, 0.6)));
+    c.matte(rgb(0.62, 0.44, 0.16));
+    for k in 0..6 {
+        let t = (k as f32 - 2.5) * 0.12;
+        c.set(v(t * 0.64, 1.62 + t * 0.76, 0.33), turn(0.0, 0.0, -0.7), |c| c.cuboid(Vec3::ZERO, v(0.15, 0.045, 0.05)));
+    }
+    // A short beard, dark glasses, a bedroll low on the back.
+    c.matte(rgb(0.10, 0.075, 0.06)).lump(v(0.0, 2.22, 0.16), FLAT, v(0.24, 0.2, 0.18), 8);
+    c.matte(rgb(0.03, 0.03, 0.03)).cuboid(v(0.0, 2.37, 0.21), v(0.27, 0.07, 0.05));
+    c.matte(gla::green()).rod(v(-0.34, 1.42, -0.38), v(0.34, 1.42, -0.38), 0.12, 9);
+    gun(c, coat, skin(2), |c| {
+        c.matte(wood());
+        c.slab(-0.045, 0.045, &[(-0.04, -0.15), (0.4, -0.06), (0.4, 0.05), (-0.04, 0.0)]);
+        c.cuboid(v(0.0, -0.01, 0.92), v(0.09, 0.1, 0.62));
+        c.matte(steel());
+        c.cuboid(v(0.0, 0.01, 0.55), v(0.085, 0.13, 0.36));
+        c.rod(v(0.0, 0.03, 1.1), v(0.0, 0.03, 2.15), 0.03, 7);
+        c.turned(v(0.0, 0.03, 2.05), Vec3::Z, &[(0.0, 0.055), (0.22, 0.055)], 8);
+        c.turned(v(0.0, 0.18, 0.3), Vec3::Z, &[(0.0, 0.05), (0.12, 0.04), (0.42, 0.04), (0.56, 0.07), (0.62, 0.07)], 8);
+        c.matte(gla::sack());
+        for z in [0.8, 1.0, 1.5] {
+            c.turned(v(0.0, 0.01, z), v(0.1, 0.0, 1.0), &[(0.0, 0.07), (0.1, 0.07)], 7);
+        }
+    });
+    done(gla::finish())
+}
+
+/// The angry mob: a knot of townspeople with whatever they had, one with a banner.
+pub(super) fn mob(c: &mut Clay) -> Finish {
+    let shirts = [
+        gla::sand() * 1.2,
+        gla::blue() * 1.2,
+        rgb(0.50, 0.24, 0.17),
+        rgb(0.66, 0.62, 0.52),
+        gla::green() * 1.1,
+        rgb(0.36, 0.28, 0.36),
+    ];
+    let at = [(0.1, 1.75), (-1.5, 0.75), (1.55, 0.6), (-0.75, -0.6), (0.85, -0.95), (-1.6, -1.55)];
+    for (k, ((x, z), shirt)) in at.into_iter().zip(shirts).enumerate() {
+        let feet = v(x, 0.0, z);
+        let on = |limb: Limb| Motion::Soldier { k: k as u8, feet, hip: HIP, limb };
+        let trousers = [gla::rust() * 0.8, gla::sack() * 0.7, gla::green() * 0.8][k % 3];
+        c.speck = 0.3;
+        c.set(feet, FLAT, |c| {
+            for (limb, s) in [(Limb::LeftLeg, 1.0), (Limb::RightLeg, -1.0)] {
+                c.moving(on(limb));
+                c.matte(trousers);
+                c.turned(v(s * 0.19, HIP, 0.0), v(s * 0.05, -1.05, 0.0), &[(0.0, 0.19), (0.5, 0.15), (1.1, 0.11)], 7);
+                c.matte(rgb(0.17, 0.12, 0.09)).lump(v(s * 0.24, 0.1, 0.06), FLAT, v(0.22, 0.22, 0.46), 7);
+            }
+            c.moving(on(Limb::Body));
+            c.matte(shirt);
+            c.lump(v(0.0, 1.27, 0.0), FLAT, v(0.64, 0.42, 0.44), 9);
+            c.lump(v(0.0, 1.66, 0.0), FLAT, v(0.72, 0.92, 0.46), 10);
+            c.turned(v(0.0, 1.0, 0.0), Vec3::Y, &[(0.0, 0.36), (0.3, 0.33)], 9);
+            c.matte(skin([2, 1, 2][k % 3])).lump(v(0.0, 2.3, 0.04), FLAT, v(0.31, 0.42, 0.35), 9);
+            if k % 2 == 0 {
+                c.team();
+                c.lump(v(0.0, 2.45, -0.02), FLAT, v(0.42, 0.3, 0.46), 9);
+                c.set(v(0.04, 2.1, -0.25), turn(0.1, 0.2, 0.1), |c| c.cuboid(Vec3::ZERO, v(0.24, 0.5, 0.05)));
+            } else {
+                c.matte(rgb(0.09, 0.065, 0.05)).lump(v(0.0, 2.42, -0.03), FLAT, v(0.35, 0.28, 0.4), 9);
+                c.team();
+                c.turned(v(0.0, 1.27, 0.0), Vec3::Y, &[(0.0, 0.355), (0.13, 0.355)], 9);
+            }
+            // The banner stays up whatever its bearer does.
+            if k != 3 {
+                c.moving(on(Limb::Arms(SHOULDER)));
+            }
+            let up = v(-0.42, 2.45, 0.42);
+            if k == 3 {
+                // The banner, on two poles' worth of broom handle.
+                arms(c, shirt, skin(2), v(-0.2, 1.75, 0.45), v(0.16, 2.05, 0.42));
+                c.matte(wood()).rod(v(-0.3, 1.5, 0.46), v(0.32, 3.6, 0.36), 0.035, 6);
+                c.team();
+                c.set(v(0.24, 3.2, 0.37), turn(0.0, 0.0, -0.29), |c| c.cuboid(v(-0.62, 0.0, 0.0), v(1.15, 0.62, 0.04)));
+            } else {
+                arms(c, shirt, skin(2), if k % 2 == 0 { up } else { v(-0.24, 1.86, 0.62) }, v(0.34, 1.62, 0.4));
+                match k {
+                    0 | 4 => {
+                        // A bottle with a rag alight.
+                        c.matte(rgb(0.12, 0.26, 0.14));
+                        c.turned(
+                            up - Vec3::Y * 0.02,
+                            Vec3::Y,
+                            &[(0.0, 0.08), (0.24, 0.08), (0.34, 0.03), (0.42, 0.03)],
+                            8,
+                        );
+                        c.matte(rgb(1.0, 0.45, 0.08)).lump(up + Vec3::Y * 0.5, FLAT, v(0.1, 0.24, 0.1), 7);
+                    }
+                    2 => {
+                        c.matte(rgb(0.42, 0.40, 0.37)).lump(up + v(0.0, 0.12, 0.02), FLAT, v(0.26, 0.22, 0.24), 7);
+                    }
+                    _ => {
+                        c.matte(steel()).cuboid(v(-0.24, 1.95, 0.76), v(0.06, 0.1, 0.36));
+                        c.cuboid(v(-0.24, 1.86, 0.65), v(0.05, 0.16, 0.08));
+                    }
+                }
+            }
+        });
+    }
+    done(gla::finish())
+}

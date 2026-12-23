@@ -3,7 +3,7 @@
 //! Hit points and damage are in hundredths.
 
 use g2_rules::{crater_ridge, zero_hour};
-use g2_sim::command::Reject;
+use g2_sim::command::{Aim, Reject};
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
 use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, MatchSetup, Order, PlayerId, PlayerSetup, Rules, Vec2, World};
@@ -576,4 +576,218 @@ fn a_marked_target_draws_faster_fire() {
         hits(&mut w, tank, 13 * S).len()
     };
     assert_eq!((shots(false), shots(true)), (7, 10));
+}
+
+/// Seat 0's `unit` uses ability `slot` on `target`; why it was refused, if it was.
+fn act(w: &mut World, unit: EntityId, slot: u8, target: EntityId) -> Option<Reject> {
+    order(w, CommandKind::Ability { units: vec![unit], slot, aim: Aim::Unit(target) })
+}
+
+/// How far from a barracks' centre to stand to be `gap` from its wall.
+fn beside(gap: i64) -> i64 {
+    zero_hour().def(def("GLA Barracks")).radius.floor_int() + gap
+}
+
+/// Riflemen take buildings over once their barracks has researched it: 23 s at the wall. The
+/// building is then their player's, its queue dropped, and trains what it always did. A
+/// defence can't be taken.
+#[test]
+fn riflemen_capture_a_building_once_they_know_how() {
+    let mut w = scene(&[
+        (0, "EU Barracks", 60, 300),
+        (0, "EU Recon Trooper", 200 - beside(3), 200),
+        (1, "GLA Barracks", 200, 200),
+    ]);
+    let (own, man, target) = (the(&w, P0, "EU Barracks"), the(&w, P0, "EU Recon Trooper"), the(&w, P1, "GLA Barracks"));
+    assert_eq!(act(&mut w, man, 0, target), Some(Reject::AbilityNotReady));
+    let capture = g2_sim::defs::UpgradeId(1);
+    assert_eq!(order(&mut w, CommandKind::Research { producer: own, upgrade: capture }), None);
+    // He shoots at it meanwhile; it is still mostly there.
+    run(&mut w, 31);
+    w.submit(P1, CommandKind::Train { producer: target, def: def("GLA RPG Trooper") });
+    assert_eq!(act(&mut w, man, 0, target), None);
+    run(&mut w, 22);
+    assert_eq!(w.entity(target).unwrap().owner, Some(P1), "too soon");
+    run(&mut w, 2);
+    let t = w.entity(target).unwrap();
+    assert_eq!((t.owner, t.queue.len()), (Some(P0), 0));
+    assert_eq!(order(&mut w, CommandKind::Train { producer: target, def: def("GLA Rebel") }), None);
+    run(&mut w, 6);
+    assert_eq!(count(&w, "GLA Rebel"), 1);
+
+    let mut w = scene(&[(0, "APA Commando", 200, 200), (1, "APA Gatling Turret", 230, 200)]);
+    let (lotus, turret) = (the(&w, P0, "APA Commando"), the(&w, P1, "APA Gatling Turret"));
+    assert_eq!(act(&mut w, lotus, 0, turret), Some(Reject::InvalidTarget));
+}
+
+/// Two who would get into one abandoned van in the same tick both fail, whichever was made
+/// first: it stays nobody's.
+#[test]
+fn a_contested_vehicle_is_nobodys() {
+    let mut w = scene(&[
+        (0, "GLA Agent", 200, 160),
+        (1, "GLA Radar Van", 200, 200),
+        (0, "GLA Hijacker", 180, 200),
+        (1, "GLA Hijacker", 220, 200),
+    ]);
+    let (agent, van) = (the(&w, P0, "GLA Agent"), the(&w, P1, "GLA Radar Van"));
+    let (a, b) = (the(&w, P0, "GLA Hijacker"), the(&w, P1, "GLA Hijacker"));
+    assert_eq!(act(&mut w, agent, 0, van), None);
+    w.submit(P0, CommandKind::Move { units: vec![agent], target: Vec2::from_int(200, 60) });
+    w.submit(P0, CommandKind::Garrison { units: vec![a], container: van });
+    w.submit(P1, CommandKind::Garrison { units: vec![b], container: van });
+    run(&mut w, 6);
+    assert!(w.crewless(van));
+    assert!(w.entity(a).is_some() && w.entity(b).is_some());
+    // One gives up, and the other has it.
+    w.submit(P1, CommandKind::Stop { units: vec![b] });
+    run(&mut w, 1);
+    assert_eq!(w.entity(van).unwrap().owner, Some(P0));
+}
+
+/// Black Lotus steals $1,000 from a supply center and stops a tank for 15 s from 150 off. She is
+/// seen while she works and hidden again after.
+#[test]
+fn lotus_steals_and_stops_vehicles() {
+    let mut w =
+        scene(&[(0, "APA Commando", 200, 200), (1, "GLA Supply Stash", 230, 200), (1, "GLA Scorpion Tank", 200, 235)]);
+    let (lotus, stash, tank) =
+        (the(&w, P0, "APA Commando"), the(&w, P1, "GLA Supply Stash"), the(&w, P1, "GLA Scorpion Tank"));
+    run(&mut w, 1);
+    assert!(w.hidden(w.entity(lotus).unwrap()));
+    // The tank would shoot her once she shows.
+    assert_eq!(act(&mut w, lotus, 1, tank), None);
+    run(&mut w, 1);
+    assert!(!w.hidden(w.entity(lotus).unwrap()), "hidden at work");
+    let left = w.entity(lotus).unwrap().hp;
+    run(&mut w, 4);
+    assert!(w.entity(tank).unwrap().stunned() && left > 0);
+    let (mine, theirs) = (w.player(P0).credits, w.player(P1).credits);
+    assert_eq!(act(&mut w, lotus, 2, stash), None);
+    run(&mut w, 13);
+    assert_eq!((w.player(P0).credits, w.player(P1).credits), (mine + 1_000, theirs - 1_000));
+    assert_eq!(w.entity(lotus).unwrap().experience, 20);
+    run(&mut w, 5);
+    assert!(!w.entity(tank).unwrap().stunned());
+}
+
+/// A hacker shuts a building down for as long as it stays at it, and earns $5 every 2 s when
+/// it settles down to that instead.
+#[test]
+fn a_hacker_disables_and_earns() {
+    let mut w = scene(&[(0, "APA Saboteur", 200, 200), (1, "GLA Barracks", 200 + beside(20), 200)]);
+    let (hacker, target) = (the(&w, P0, "APA Saboteur"), the(&w, P1, "GLA Barracks"));
+    assert_eq!(act(&mut w, hacker, 0, target), None);
+    run(&mut w, 10);
+    assert!(!w.entity(target).unwrap().stunned());
+    run(&mut w, 1);
+    for _ in 0..10 * S {
+        w.step();
+        assert!(w.entity(target).unwrap().stunned());
+    }
+    let before = w.player(P0).credits;
+    order(&mut w, CommandKind::Ability { units: vec![hacker], slot: 1, aim: Aim::Here });
+    run(&mut w, 18);
+    assert!(!w.entity(target).unwrap().stunned(), "no one is at it");
+    assert_eq!(w.player(P0).credits, before + 25);
+}
+
+/// The Hijacker drives off in the tank and is gone. The Agent kills a tank's crew: it stands
+/// there, nobody's, until infantry gets in.
+#[test]
+fn vehicles_change_hands() {
+    let mut w = scene(&[(0, "GLA Hijacker", 200, 200), (1, "GLA Rocket Artillery", 230, 200)]);
+    let (thief, truck) = (the(&w, P0, "GLA Hijacker"), the(&w, P1, "GLA Rocket Artillery"));
+    assert_eq!(act(&mut w, thief, 0, truck), None);
+    run(&mut w, 5);
+    assert!(w.entity(thief).is_none());
+    assert_eq!(w.entity(truck).unwrap().owner, Some(P0));
+
+    let mut w = scene(&[
+        (0, "GLA Agent", 200, 200),
+        (1, "GLA Radar Van", 240, 200),
+        (0, "EU Recon Trooper", 210, 220),
+        (0, "EU Recon Trooper", 210, 230),
+    ]);
+    let (agent, van) = (the(&w, P0, "GLA Agent"), the(&w, P1, "GLA Radar Van"));
+    let men: Vec<_> = w.entities().filter(|e| e.def == def("EU Recon Trooper")).map(|e| e.id).collect();
+    assert_eq!(act(&mut w, agent, 0, van), None);
+    run(&mut w, 2);
+    assert_eq!(w.entity(van).unwrap().owner, None);
+    assert_eq!(act(&mut w, agent, 0, van), Some(Reject::AbilityNotReady));
+    assert_eq!(order(&mut w, CommandKind::Garrison { units: men.clone(), container: van }), None);
+    run(&mut w, 8);
+    assert_eq!(w.entity(van).unwrap().owner, Some(P0));
+    assert_eq!(men.iter().filter(|&&m| w.entity(m).is_some()).count(), 1, "one drives");
+}
+
+/// The GLA Saboteur in a power plant takes the whole grid down for 30 s, in a supply center it
+/// takes $1,000.
+#[test]
+fn a_saboteur_goes_in_and_is_gone() {
+    let mut w = scene(&[
+        (0, "GLA Saboteur", 200, 200),
+        (1, "EU Power Plant", 220, 200),
+        (1, "EU Power Plant", 300, 300),
+        (1, "GLA Supply Stash", 200, 240),
+    ]);
+    let grid = |w: &World| w.player(P1).power_supply;
+    run(&mut w, 1);
+    let full = grid(&w);
+    let man = the(&w, P0, "GLA Saboteur");
+    let plant = w.entities().find(|e| e.def == def("EU Power Plant")).unwrap().id;
+    assert_eq!(act(&mut w, man, 0, plant), None);
+    run(&mut w, 4);
+    assert!(w.entity(man).is_none());
+    assert_eq!((full, grid(&w)), (10, 0));
+    run(&mut w, 30);
+    assert_eq!(grid(&w), full);
+}
+
+/// The Commando's charges: one on a fuse of 20 s, one for when he says. Neither goes off at
+/// him if he is away, and the building is gone.
+#[test]
+fn charges_bring_a_building_down() {
+    let mut w = scene(&[
+        (0, "EU Commando", 200 - beside(4), 200),
+        (1, "GLA Barracks", 200, 200),
+        (1, "GLA Barracks", 200, 240),
+    ]);
+    let man = the(&w, P0, "EU Commando");
+    let barracks: Vec<_> = w.entities().filter(|e| e.def == def("GLA Barracks")).map(|e| e.id).collect();
+    assert_eq!(act(&mut w, man, 0, barracks[0]), None);
+    run(&mut w, 6);
+    assert_eq!(act(&mut w, man, 1, barracks[1]), None);
+    run(&mut w, 15);
+    assert!(w.entity(barracks[0]).is_some(), "went off early");
+    assert_eq!(order(&mut w, CommandKind::Move { units: vec![man], target: Vec2::from_int(150, 220) }), None);
+    run(&mut w, 8);
+    assert!(w.entity(barracks[0]).is_none() && w.entity(barracks[1]).is_some());
+    assert_eq!(order(&mut w, CommandKind::Ability { units: vec![man], slot: 2, aim: Aim::Here }), None);
+    run(&mut w, 1);
+    assert!(w.entity(barracks[1]).is_none());
+    let man = w.entity(man).unwrap();
+    assert_eq!(man.hp, w.max_hp(man), "hurt");
+}
+
+/// A mob of ten does what those left of it can, and its numbers come back in time. A Terrorist
+/// is worth 500 at arm's length.
+#[test]
+fn a_mob_thins_out_and_a_terrorist_goes_off() {
+    let mut w =
+        scene(&[(0, "GLA Angry Mob", 200, 200), (1, "GLA Black Market", 235, 200), (1, "GLA Combat Cycle", 200, 238)]);
+    let mob = the(&w, P0, "GLA Angry Mob");
+    let shots = hits(&mut w, mob, 20 * S);
+    let hurt = w.entity(mob).unwrap().hp;
+    let last = shots.last().unwrap().2;
+    assert!(hurt < 50_000 && last < 10_000 && last % 1_000 == 0, "{hurt} left, last did {last}");
+
+    let mut w = scene(&[(0, "GLA Angry Mob", 200, 200), (1, "GLA Black Market", 230, 200)]);
+    let mob = the(&w, P0, "GLA Angry Mob");
+    assert_eq!(hits(&mut w, mob, 5 * S)[0].2, 10_000);
+    let mut w = scene(&[(0, "GLA Terrorist", 200, 200), (1, "GLA Scorpion Tank", 220, 200)]);
+    let (man, tank) = (the(&w, P0, "GLA Terrorist"), the(&w, P1, "GLA Scorpion Tank"));
+    w.submit(P0, CommandKind::Attack { units: vec![man], target: tank });
+    run(&mut w, 5);
+    assert!(w.entity(man).is_none() && w.entity(tank).is_none());
 }

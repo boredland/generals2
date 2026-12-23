@@ -12,10 +12,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Armour, Aura, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
-    Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, MAX_ABILITIES, Modifier,
-    Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell, Special, Spin, StatusEffect,
-    StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def,
+    DefId, Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, MAX_ABILITIES,
+    Modifier, Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell, Special, Spin,
+    StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -38,7 +38,7 @@ pub const FILES: [(&str, &str); 8] = [
 /// no generals to pick.
 const ZERO_HOUR: [(&str, &str); 9] = [
     ("zh/weapons.toml", include_str!("../data/zh/weapons.toml")),
-    ("zh/abilities.toml", ""),
+    ("zh/abilities.toml", include_str!("../data/zh/abilities.toml")),
     ("zh/buildings.toml", include_str!("../data/zh/buildings.toml")),
     ("zh/units.toml", include_str!("../data/zh/units.toml")),
     ("zh/powers.toml", ""),
@@ -583,6 +583,7 @@ const KINDS: [(&str, DamageKind); DamageKind::ALL.len()] = [
     ("stun", DamageKind::Stun),
     ("subdual_vehicle", DamageKind::SubdualVehicle),
     ("subdual_building", DamageKind::SubdualBuilding),
+    ("molotov", DamageKind::Molotov),
 ];
 
 /// The armour tables: by name, the percentage of each damage kind taken. `default` stands for
@@ -800,7 +801,18 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
     let name = t.need("name", Val::str)?;
     let cooldown_ticks = t.need("cooldown", Val::time)?;
     let kind = t.need("kind", |v| {
-        v.pick(&[("boost", 0), ("detonate", 1), ("throw", 2), ("area", 3), ("shot", 4), ("trap", 5), ("sacrifice", 6)])
+        v.pick(&[
+            ("boost", 0),
+            ("detonate", 1),
+            ("throw", 2),
+            ("area", 3),
+            ("shot", 4),
+            ("trap", 5),
+            ("sacrifice", 6),
+            ("act", 7),
+            ("earn", 8),
+            ("touch_off", 9),
+        ])
     })?;
     let kind = match kind {
         0 => {
@@ -843,14 +855,58 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
             radius: t.need("radius", Val::dist)?,
             damage: t.need("damage", Val::int)?,
         },
+        7 => AbilityKind::Act {
+            range: t.need("range", Val::dist)?,
+            ticks: t.or("takes", 0, Val::time)?,
+            act: t.need("act", act)?,
+        },
+        8 => AbilityKind::Earn {
+            ticks: t.need("takes", Val::time)?,
+            credits: t.need("credits", Val::int)?,
+            every: t.need("every", Val::time)?,
+        },
+        9 => AbilityKind::TouchOff,
         _ => AbilityKind::Sacrifice {
             range: t.need("range", Val::dist)?,
             radius: t.need("radius", Val::dist)?,
             blast: t.need("blast", blast)?,
         },
     };
+    let needs = t.get("needs", |v| v.lookup(&ids.upgrades, "upgrade"))?;
     t.done()?;
-    Ok(Ability { name, kind, cooldown_ticks })
+    Ok(Ability { name, kind, cooldown_ticks, needs })
+}
+
+/// What an "act" ability does to its target.
+fn act(v: &Val) -> Res<Act> {
+    let mut t = v.table()?;
+    let what = t.need("do", |v| {
+        v.pick(&[
+            ("capture", 0),
+            ("disable_building", 1),
+            ("disable_vehicle", 2),
+            ("steal", 3),
+            ("hijack", 4),
+            ("unman", 5),
+            ("sabotage", 6),
+            ("charge", 7),
+        ])
+    })?;
+    let a = match what {
+        0 => Act::Capture,
+        1 | 2 => Act::Disable {
+            ticks: t.need("lasts", Val::time)?,
+            vehicle: what == 2,
+            hold: t.or("hold", false, Val::bool)?,
+        },
+        3 => Act::Steal { credits: t.need("credits", Val::int)? },
+        4 => Act::Hijack,
+        5 => Act::Unman,
+        6 => Act::Sabotage { ticks: t.need("lasts", Val::time)?, credits: t.need("credits", Val::int)? },
+        _ => Act::Charge { fuse: t.get("fuse", Val::time)?, blast: t.need("blast", blast)? },
+    };
+    t.done()?;
+    Ok(a)
 }
 
 fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
@@ -1129,6 +1185,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         })?,
         armed_by: t.get("armed_by", |v| v.lookup(&ids.upgrades, "upgrade"))?,
         wreck: t.get("wreck", |v| v.def(ids))?,
+        crowd: t.or("crowd", 0, Val::int)?,
     };
     t.done()?;
     Ok(d)

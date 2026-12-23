@@ -10,7 +10,7 @@
 //! (`spring_traps`) and production (`has_or_trains`).
 
 use crate::command::{Aim, CommandKind, Reject};
-use crate::defs::{AbilityAim, AbilityKind, Armour, Burst, DefId, Weapon};
+use crate::defs::{AbilityAim, AbilityKind, Act, Armour, Burst, DefId, Weapon};
 use crate::entity::{EntityId, Order, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::world::{
@@ -106,7 +106,12 @@ impl World {
             .into_iter()
             .filter(|&u| {
                 let e = self.entities.get(u).unwrap();
-                e.ability_at[slot as usize] <= tick && e.inside.is_none() && !e.stunned() && e.decoy_until.is_none()
+                let needs = self.rules.def(e.def).abilities[slot as usize].needs;
+                needs.is_none_or(|u| self.player(player).upgrades.contains(&u))
+                    && e.ability_at[slot as usize] <= tick
+                    && e.inside.is_none()
+                    && !e.stunned()
+                    && e.decoy_until.is_none()
             })
             .collect();
         if ready.is_empty() {
@@ -122,6 +127,7 @@ impl World {
                 (AbilityAim::Unit(weapon), Aim::Unit(t)) => {
                     w.attackable(player, t) && weapon.harms(w.rules.def(w.entities.get(t).unwrap().def))
                 }
+                (AbilityAim::Do(_, act), Aim::Unit(t)) => w.attackable(player, t) && w.can_do(act, t),
                 _ => false,
             }
         };
@@ -130,7 +136,12 @@ impl World {
             return Err(Reject::InvalidTarget);
         }
         for u in fitting {
-            if aim == Aim::Here { self.use_ability(u, slot, aim) } else { self.send_to_cast(u, slot, aim) }
+            let kind = self.rules.def(self.entities.get(u).unwrap().def).abilities[slot as usize].kind;
+            if aim == Aim::Here && !matches!(kind, AbilityKind::Earn { .. }) {
+                self.use_ability(u, slot, aim)
+            } else {
+                self.send_to_cast(u, slot, aim)
+            }
         }
         Ok(())
     }
@@ -139,6 +150,7 @@ impl World {
         let e = self.entities.get_mut(unit).unwrap();
         e.order = Order::Cast { slot, aim };
         e.home = None;
+        e.busy_until = 0;
     }
 
     /// One tick of `Order::Cast` for unit `id` at `pos`: close to within the ability's reach
@@ -152,7 +164,22 @@ impl World {
         if e.ability_at[slot as usize] > self.tick {
             return (pos, Order::Idle);
         }
+        if let AbilityKind::Earn { ticks, credits, every } = a.kind {
+            self.earn_step(id, ticks, credits, every);
+            return (pos, order);
+        }
         let (at, reach, edge) = match (a.kind.aim(), aim) {
+            (AbilityAim::Do(range, act), Aim::Unit(t)) => {
+                let detected = |t: &crate::Entity| self.visions[owner.0 as usize].detected.contains(&t.id);
+                let Some(t) = self.live_enemy(owner, t).filter(|t| !self.hidden(t) || detected(t)) else {
+                    return (pos, Order::Idle);
+                };
+                if !self.can_do(act, t.id) {
+                    return (pos, Order::Idle);
+                }
+                // From edge to edge: some of it is done at arm's length.
+                (t.pos, range, self.rules.def(t.def).radius + self.rules.def(e.def).radius)
+            }
             (AbilityAim::Point(range), Aim::Point(p)) => (p, range, Fx::ZERO),
             (AbilityAim::Unit(w), Aim::Unit(t)) => {
                 let detected = |t: &crate::Entity| self.visions[owner.0 as usize].detected.contains(&t.id);
@@ -168,7 +195,20 @@ impl World {
         if at.distance(pos) - edge > reach {
             // Just inside reach, so separation can't push it back out.
             let contact = (edge + reach - SLACK).max(Fx::ZERO);
+            self.entities.get_mut(id).unwrap().busy_until = 0;
             return (self.approach(id, at, contact, speed).0, order);
+        }
+        if let (AbilityKind::Act { ticks, act, .. }, Aim::Unit(t)) = (a.kind, aim) {
+            if !self.busy(id, ticks) {
+                return (pos, order);
+            }
+            if let Act::Disable { ticks, hold: true, .. } = act {
+                // Again just before it would come round.
+                self.entities.get_mut(id).unwrap().busy_until = self.tick + ticks.saturating_sub(2).max(1);
+                self.acts.push((id, t, act));
+                return (pos, order);
+            }
+            self.entities.get_mut(id).unwrap().busy_until = 0;
         }
         self.use_ability(id, slot, aim);
         (pos, Order::Idle)
@@ -272,6 +312,17 @@ impl World {
                     self.events.push(Event::SpecialFired { shooter: id, target: t, from: pos, at: tpos });
                 }
             }
+            AbilityKind::Act { act, .. } => {
+                if let Some((t, ..)) = target {
+                    self.acts.push((id, t, act));
+                }
+            }
+            AbilityKind::TouchOff => {
+                for b in self.blasts.iter_mut().filter(|b| b.shooter == id && b.lands == u32::MAX) {
+                    b.lands = tick + 1;
+                }
+            }
+            AbilityKind::Earn { .. } => unreachable!("earned step by step"),
             AbilityKind::Trap { radius, damage, .. } => {
                 self.traps.push(Trap { shooter: id, owner, def, slot, at, radius, damage });
             }
@@ -297,7 +348,8 @@ impl World {
                 for (u, upos) in fallen {
                     self.entities.get_mut(u).unwrap().hp = 0;
                     self.stats[owner.0 as usize].units_lost += 1;
-                    self.blasts.push(PendingBlast { shooter: u, owner, def, at: upos, lands: tick + 1, blast });
+                    let lands = tick + 1;
+                    self.blasts.push(PendingBlast { shooter: u, owner, def, at: upos, lands, blast, on: None });
                 }
             }
         }

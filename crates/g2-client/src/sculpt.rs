@@ -47,7 +47,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 62] = [
+static MODELS: [Model; 70] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -110,6 +110,14 @@ static MODELS: [Model; 62] = [
     model("GLA Bomb Truck", 3.5, gla_vehicles::bomb_truck),
     model("GLA Rocket Artillery", 3.0, gla_vehicles::artillery),
     model("GLA Battle Bus Wreck", 3.5, gla_vehicles::bus_wreck),
+    model("EU Commando", 1.75, infantry::eu_commando),
+    model("APA Saboteur", 1.75, infantry::apa_saboteur),
+    model("APA Commando", 1.75, infantry::apa_commando),
+    model("GLA Terrorist", 1.75, infantry::terrorist),
+    model("GLA Angry Mob", 3.0, infantry::mob),
+    model("GLA Hijacker", 1.75, infantry::hijacker),
+    model("GLA Saboteur", 1.75, infantry::gla_saboteur),
+    model("GLA Agent", 1.75, infantry::gla_agent),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -1171,7 +1179,12 @@ mod tests {
             if far * 3 >= triangles && far >= 1_000 {
                 heavy.push(format!("{name} keeps {far} of {triangles} triangles far off"));
             }
-            let (most, draws) = if radius > 5.0 { (32_000, 24) } else { (20_000, 20) };
+            // A crowd stands for as many soldiers of five pieces each.
+            let (most, draws) = match radius {
+                _ if def(name).unwrap().crowd > 0 => (20_000, 32),
+                r if r > 5.0 => (32_000, 24),
+                _ => (20_000, 20),
+            };
             assert!(triangles <= most, "{name} has {triangles} triangles");
             assert!(pieces.len() <= draws, "{name} has {} pieces", pieces.len());
             for p in pieces {

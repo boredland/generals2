@@ -50,6 +50,7 @@ subdual_vehicle = 100
 
 # Proof against fire.
 [dragon_tank]
+molotov = 20
 small_arms = 25
 gatling = 25
 vulcan = 25

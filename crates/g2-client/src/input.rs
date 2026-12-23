@@ -347,7 +347,7 @@ fn ability_ready(sim: &Sim, sel: &[EntityId], slot: u8) -> (Vec<EntityId>, bool)
     for (id, kind) in ready {
         match kind {
             AbilityAim::Here => now.push(id),
-            AbilityAim::Point(_) | AbilityAim::Unit(_) => aimed = true,
+            AbilityAim::Point(_) | AbilityAim::Unit(_) | AbilityAim::Do(..) => aimed = true,
         }
     }
     (now, aimed)
@@ -364,7 +364,7 @@ fn aimed_ability(sim: &Sim, sel: &[EntityId], slot: u8, here: g2_sim::Vec2) -> C
         world
             .entity(id)
             .and_then(|e| world.rules.def(e.def).abilities.get(slot as usize))
-            .is_some_and(|a| matches!(a.kind.aim(), AbilityAim::Unit(_)))
+            .is_some_and(|a| matches!(a.kind.aim(), AbilityAim::Unit(_) | AbilityAim::Do(..)))
     });
     let me = sim.local;
     let enemy = shoots.then(|| pick(sim, here, |e| e.owner.is_some_and(|o| o != me))).flatten();

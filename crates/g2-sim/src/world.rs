@@ -187,6 +187,14 @@ pub enum Event {
         container: EntityId,
         at: Vec2,
     },
+    /// `player`'s `unit` has done `act` to `target` at `at`. Output only.
+    Done {
+        player: PlayerId,
+        unit: EntityId,
+        target: EntityId,
+        at: Vec2,
+        act: crate::defs::Act,
+    },
     /// `player`'s unit of def `from` at `at` turned into a `into` (the Battle Bus into its
     /// bunker). Output only.
     Transformed {
@@ -329,8 +337,11 @@ pub struct PendingBlast {
     pub owner: PlayerId,
     pub def: DefId,
     pub at: Vec2,
+    /// `u32::MAX`: when its shooter says so.
     pub lands: u32,
     pub blast: crate::defs::Blast,
+    /// What it is stuck to: it goes where that goes, and with it.
+    pub on: Option<EntityId>,
 }
 
 pub struct World {
@@ -359,6 +370,8 @@ pub struct World {
     pub(crate) shots: Vec<(EntityId, PlayerId, EntityId, i32, bool)>,
     /// Interference and marks dealt this tick, applied with the shots. Empty between ticks.
     touches: Vec<(EntityId, Touch)>,
+    /// What units have done with their hands this tick (`Act`): who, to what.
+    pub(crate) acts: Vec<(EntityId, EntityId, crate::defs::Act)>,
     /// Shells in flight, in firing order.
     pub(crate) shells: Vec<ShellInFlight>,
     /// Toxin clouds, in order of creation.
@@ -472,6 +485,7 @@ impl World {
             nav_key: u64::MAX,
             shots: Vec::new(),
             touches: Vec::new(),
+            acts: Vec::new(),
             shells: Vec::new(),
             clouds: Vec::new(),
             fields: Vec::new(),
@@ -603,6 +617,7 @@ impl World {
             decoy_until: None,
             subdued: 0,
             guard_at: 0,
+            busy_until: 0,
         }
     }
 
@@ -937,6 +952,11 @@ impl World {
     /// shots divided by the rate.
     fn tuned_weapon(&self, e: &Entity, mut w: crate::defs::Weapon) -> crate::defs::Weapon {
         let (mut damage, mut rate, mut range) = (100, 100, 100);
+        // Of a crowd only those still standing fire.
+        let (crowd, max) = (self.rules.def(e.def).crowd as i64, self.max_hp(e).max(1) as i64);
+        if crowd > 0 {
+            w.damage = (w.damage as i64 * ((e.hp as i64 * crowd + max - 1) / max) / crowd) as i32;
+        }
         if let Some(owner) = e.owner {
             for x in self.effects(owner, e.def) {
                 match x {
@@ -1095,6 +1115,7 @@ impl World {
         self.radiate();
         self.resolve_shots();
         self.resolve_touches();
+        self.resolve_acts();
         self.resolve_bridge_hits();
         // After the shots, so a unit hit this tick has its quiet spell restart before it heals.
         self.update_repairs();
@@ -1231,13 +1252,16 @@ impl World {
     }
 
     fn enterable(&self, player: PlayerId, container: EntityId) -> bool {
+        if self.crewless(container) {
+            return true;
+        }
         self.garrison_room(player, container).is_some_and(|room| room > 0)
     }
 
     /// Everyone inside `container` steps out around it, idle (from a tunnel, everyone in its
     /// network, whichever tunnel they went in by); a civilian building left empty is neutral
     /// again.
-    fn evacuate(&mut self, container: EntityId) {
+    pub(crate) fn evacuate(&mut self, container: EntityId) {
         let Some(c) = self.entities.get(container) else { return };
         let (at, r) = (c.pos, self.rules.def(c.def).radius);
         for (k, u) in self.occupants(container).into_iter().enumerate() {
@@ -2380,6 +2404,10 @@ impl World {
 
     fn update_unit(&mut self, id: EntityId) {
         let e = self.entities.get(id).unwrap();
+        // One with its crew dead stands where it is.
+        if e.owner.is_none() {
+            return;
+        }
         if let Order::Sortie { aim, exit, slot, dropped } = e.order {
             self.fly_sortie(id, aim, exit, slot, dropped);
             return;
@@ -2412,7 +2440,9 @@ impl World {
         // Stunned: it stays put and holds fire (its gun still reloads), its orders kept for
         // when it comes round.
         if self.entities.get(id).unwrap().stunned() {
-            self.entities.get_mut(id).unwrap().route = Route::default();
+            let e = self.entities.get_mut(id).unwrap();
+            e.route = Route::default();
+            e.busy_until = 0;
             return;
         }
         // Setting up and packing up take time, during which the unit neither moves nor fires.
@@ -2437,6 +2467,9 @@ impl World {
             DeployState::Packed | DeployState::Deployed => {}
         }
         let deployed = state == DeployState::Deployed;
+        if !matches!(order, Order::Cast { .. }) {
+            self.entities.get_mut(id).unwrap().busy_until = 0;
+        }
         let e = self.entities.get(id).unwrap();
         let armed = d.armed_by.is_none_or(|u| self.player(owner).upgrades.contains(&u));
         let weapon = d.weapon_for(deployed).filter(|_| armed).map(|w| self.unit_weapon(e, w));
@@ -2606,6 +2639,10 @@ impl World {
                 Some(c) if self.enterable(owner, container) => {
                     let (cpos, cr) = (c.pos, self.rules.def(c.def).radius);
                     let (p, arrived) = self.approach(id, cpos, cr + radius, speed);
+                    if arrived && self.crewless(container) {
+                        self.acts.push((id, container, crate::defs::Act::Hijack));
+                        return;
+                    }
                     if arrived {
                         self.enter(id, container);
                         return;
@@ -2809,7 +2846,7 @@ impl World {
             Some(blast) => {
                 let lands = tick + (pos.distance(tpos) / Fx::from_int(10)).floor_int().max(1) as u32;
                 let def = self.entities.get(id).unwrap().def;
-                self.blasts.push(PendingBlast { shooter: id, owner, def, at: tpos, lands, blast });
+                self.blasts.push(PendingBlast { shooter: id, owner, def, at: tpos, lands, blast, on: None });
             }
         }
         self.events.push(Event::SpecialFired { shooter: id, target, from: pos, at: tpos });
@@ -3178,6 +3215,7 @@ impl World {
     /// spared), joining this tick's shots; a lingering cloud starts where it has one.
     fn land_blasts(&mut self) {
         let tick = self.tick;
+        self.carry_charges();
         let (due, later): (Vec<_>, Vec<_>) =
             core::mem::take(&mut self.blasts).into_iter().partition(|b| b.lands <= tick);
         self.blasts = later;
@@ -3565,7 +3603,7 @@ impl World {
     /// by its owner's experience effects. A rank reached raises its maximum hit points by the
     /// rank's health and its current ones by the same amount, as Zero Hour keeps the ratio when
     /// a promotion raises the maximum.
-    fn gain_experience(&mut self, shooter: EntityId, xp: u32) {
+    pub(crate) fn gain_experience(&mut self, shooter: EntityId, xp: u32) {
         let Some(e) = self.entities.get(shooter) else { return };
         let Some(v) = self.rules.def(e.def).veterancy else { return };
         let (before, owner, at) = (self.rank(e), e.owner, e.pos);
@@ -3862,7 +3900,7 @@ impl World {
                     && e.hp <= 0
                 {
                     let (at, def, lands) = (e.pos, e.def, self.tick + 1);
-                    self.blasts.push(PendingBlast { shooter: id, owner, def, at, lands, blast });
+                    self.blasts.push(PendingBlast { shooter: id, owner, def, at, lands, blast, on: None });
                 }
                 self.entities.despawn(id);
             }

@@ -106,10 +106,12 @@ pub enum DamageKind {
     /// stops working until it wears off.
     SubdualVehicle,
     SubdualBuilding,
+    /// What a mob throws and fires.
+    Molotov,
 }
 
 impl DamageKind {
-    pub const ALL: [DamageKind; 22] = [
+    pub const ALL: [DamageKind; 23] = [
         DamageKind::SmallArms,
         DamageKind::Gatling,
         DamageKind::Vulcan,
@@ -132,6 +134,7 @@ impl DamageKind {
         DamageKind::Stun,
         DamageKind::SubdualVehicle,
         DamageKind::SubdualBuilding,
+        DamageKind::Molotov,
     ];
 
     /// Interference rather than harm.
@@ -387,6 +390,8 @@ pub struct Ability {
     pub name: &'static str,
     pub kind: AbilityKind,
     pub cooldown_ticks: u32,
+    /// The upgrade its player needs to use it.
+    pub needs: Option<UpgradeId>,
 }
 
 /// The most abilities one unit has (the alpha's heroes have three active ones).
@@ -417,6 +422,54 @@ pub enum AbilityKind {
     /// Aimed at a point within `range`: every other armed infantry unit of the player's within
     /// `radius` of it is destroyed, each setting off `blast` where it stood.
     Sacrifice { range: Fx, radius: Fx, blast: Blast },
+    /// Aimed at one enemy whose edge is within `range` of its own: the unit stands there for `ticks`, in
+    /// plain sight even if it is stealthy, and `act` is done.
+    Act { range: Fx, ticks: u32, act: Act },
+    /// The unit settles where it stands for `ticks`, then earns `credits` every `every` ticks
+    /// until it is given another order (Zero Hour's hackers).
+    Earn { ticks: u32, credits: i64, every: u32 },
+    /// The charges with no fuse that the unit has set (`Act::Charge`) go off.
+    TouchOff,
+}
+
+/// What a unit does to one enemy with its hands (`AbilityKind::Act`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Act {
+    /// The building is its player's from now on. Defences can't be taken.
+    Capture,
+    /// The building, or with `vehicle` the vehicle, is stunned for `ticks`; with `hold` again
+    /// and again for as long as the unit stays.
+    Disable { ticks: u32, vehicle: bool, hold: bool },
+    /// Takes up to `credits` from the owner of a supply center.
+    Steal { credits: i64 },
+    /// The unit gets into the vehicle, which is its player's from now on.
+    Hijack,
+    /// Kills a vehicle's crew: it stands there for whoever's infantry gets in first.
+    Unman,
+    /// The unit goes into the building and is gone. A power plant takes all its owner's plants
+    /// off the grid for `ticks`, a supply center loses its owner `credits`, any other stops
+    /// for `ticks`.
+    Sabotage { ticks: u32, credits: i64 },
+    /// A charge on a building or vehicle that goes off after `fuse` ticks, or without one at
+    /// the unit's `TouchOff`.
+    Charge { fuse: Option<u32>, blast: Blast },
+}
+
+impl Act {
+    /// Whether it can be done to a (finished) `def` at all.
+    pub fn takes(&self, def: &Def) -> bool {
+        let vehicle = def.is_unit() && !def.flies() && def.armour != Armour::Infantry;
+        let role = def.role();
+        let fixed = matches!(role, Some(BuildingRole::Defense | BuildingRole::Bunker | BuildingRole::Civilian));
+        match self {
+            Act::Capture => def.is_building() && !fixed,
+            Act::Disable { vehicle: true, .. } | Act::Hijack | Act::Unman => vehicle,
+            Act::Disable { .. } => def.is_building(),
+            Act::Steal { .. } => matches!(role, Some(BuildingRole::SupplyCenter { .. })),
+            Act::Sabotage { .. } => def.is_building() && !fixed,
+            Act::Charge { .. } => def.is_building() || vehicle,
+        }
+    }
 }
 
 /// What an ability is aimed at, and from how far.
@@ -428,12 +481,17 @@ pub enum AbilityAim {
     Point(Fx),
     /// An enemy whose edge is within this distance (its weapon's reach).
     Unit(Weapon),
+    /// An enemy this can be done to, whose edge is within this distance of the unit's.
+    Do(Fx, Act),
 }
 
 impl AbilityKind {
     pub fn aim(&self) -> AbilityAim {
         match *self {
-            AbilityKind::Boost { .. } | AbilityKind::Detonate => AbilityAim::Here,
+            AbilityKind::Boost { .. } | AbilityKind::Detonate | AbilityKind::Earn { .. } | AbilityKind::TouchOff => {
+                AbilityAim::Here
+            }
+            AbilityKind::Act { range, act, .. } => AbilityAim::Do(range, act),
             AbilityKind::Throw { range, .. }
             | AbilityKind::Area { range, .. }
             | AbilityKind::Trap { range, .. }
@@ -596,6 +654,9 @@ pub struct Def {
     pub armed_by: Option<UpgradeId>,
     /// As `becomes`, but only when it is destroyed.
     pub wreck: Option<DefId>,
+    /// How many people a crowd is that is one unit (0: not a crowd): with each part of its hit
+    /// points lost it is one fewer, and does that much less damage.
+    pub crowd: u8,
 }
 
 /// Zero Hour's `BaseRegenDelay`, 3 s.
@@ -730,7 +791,8 @@ impl Def {
     /// Armed infantry, the only units that enter garrisons (the alpha's `IncludeInfantry`;
     /// constructors and collectors stay out).
     pub fn can_garrison(&self) -> bool {
-        self.is_unit() && !self.flies() && self.armour == Armour::Infantry && self.weapon().is_some()
+        let able = self.weapon().is_some() || !self.abilities.is_empty();
+        self.is_unit() && !self.flies() && self.armour == Armour::Infantry && able && self.crowd == 0
     }
 
     pub fn role(&self) -> Option<BuildingRole> {

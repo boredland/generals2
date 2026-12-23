@@ -179,6 +179,9 @@ impl World {
             if e.subdued != 0 {
                 h.u64(0x7375_6264_0000_0000 | e.subdued as u64);
             }
+            if e.busy_until != 0 {
+                h.u64(0x6275_7379_0000_0000 | e.busy_until as u64);
+            }
             if e.guard_at != 0 {
                 h.u64(0x6775_6172_0000_0000 | e.guard_at as u64);
             }
@@ -306,6 +309,9 @@ impl World {
             if let Some(o) = x.outer {
                 h.i64(o.damage as i64);
                 h.i64(o.radius.0);
+            }
+            if let Some(on) = b.on {
+                id(&mut h, on);
             }
         }
         // Only while a trap lies, so matches without them hash as before.

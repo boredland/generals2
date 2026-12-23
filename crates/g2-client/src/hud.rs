@@ -1513,7 +1513,7 @@ fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
     let slot = aim.checked_sub(crate::input::ABILITY)? as usize;
     let a = defs().find_map(|d| d.abilities.get(slot))?;
     let what = match a.kind.aim() {
-        g2_sim::defs::AbilityAim::Unit(_) => "click an enemy",
+        g2_sim::defs::AbilityAim::Unit(_) | g2_sim::defs::AbilityAim::Do(..) => "click an enemy",
         _ => "click the ground",
     };
     Some(format!("{}: {what}", a.name.to_uppercase()))

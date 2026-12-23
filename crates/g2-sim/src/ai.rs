@@ -1363,7 +1363,10 @@ impl Ai {
                         })
                         .map(Aim::Point)
                 }
-                AbilityKind::Detonate => None,
+                // Zero Hour's: its AI comes with step 6 of docs/ZERO_HOUR.md.
+                AbilityKind::Detonate | AbilityKind::Act { .. } | AbilityKind::Earn { .. } | AbilityKind::TouchOff => {
+                    None
+                }
             };
             if let Some(aim) = aim {
                 out.push(CommandKind::Ability { units: vec![h.id], slot, aim });
