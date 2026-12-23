@@ -1413,6 +1413,9 @@ pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
             _ => Vec::new(),
         };
     }
+    if let Some(at) = crate::sculpt::stacks(def.name, def.radius.to_f32()) {
+        return at;
+    }
     let w = def.radius.to_f32() * 1.75;
     match (def.faction, role) {
         // `plant`: twin cooling stacks 8.7 high at (±0.22 w, -0.36 w).

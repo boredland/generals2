@@ -6,12 +6,13 @@
 //! Overlays (collector counts, health bars) are drawn by `hud.rs`; `overlay_anchor` and
 //! `depot_label` supply their position and data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use g2_sim::{BuildingRole, Class, EntityId, Faction};
 
 use crate::models::{self, Part, Prim, Slot};
+use crate::sculpt::PieceMeshes;
 use crate::sim::{Previous, Sim, to_world};
 
 /// Links a render entity to its sim entity.
@@ -74,40 +75,24 @@ pub struct FreezeEffects;
 #[derive(Resource, Default)]
 pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 
-/// The procedural look's part meshes by `surface::key`, one for every part size a model can
-/// have: UVs in metres for that size, so the surface maps keep their scale. Every def's model,
-/// scaffold and outriggers in every faction. Track bands get theirs per step of their run
-/// (`surface::tread_mesh`), under the same key.
-///
-/// With an imported alpha (`sculpted_only`) the boxes and cylinders are drawn plain, so only the
-/// sculpted pieces need theirs.
-fn part_meshes(meshes: &mut Assets<Mesh>, sculpted_only: bool) -> PartMeshes {
+const FACTIONS: [Faction; 3] = [Faction::Eu, Faction::Apa, Faction::Gla];
+
+/// The procedural look's part meshes by `surface::key`, one for every part size a box-built
+/// model can have: UVs in metres for that size, so the surface maps keep their scale. Every
+/// def's model, scaffold and outriggers in every faction. Track bands get theirs per step of
+/// their run (`surface::tread_mesh`), under the same key.
+fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
-    // The plain version of each sculpted piece, for a view from far off.
-    for p in crate::sculpt::all_parts() {
-        let Prim::Sculpt { model, piece } = p.prim else { continue };
-        let near = if p.motion == models::Motion::Tread {
-            let run = std::array::from_fn(|phase| meshes.add(crate::sculpt::mesh(model, piece, phase, false)));
-            let far: [Handle<Mesh>; crate::surface::TREAD_PHASES] =
-                std::array::from_fn(|phase| meshes.add(crate::sculpt::mesh(model, piece, phase, true)));
-            out.far.extend(run.iter().map(Handle::id).zip(far.iter().cloned()));
-            out.treads.insert(crate::surface::key(&p), run);
-            continue;
-        } else {
-            meshes.add(crate::sculpt::mesh(model, piece, 0, false))
-        };
-        out.far.insert(near.id(), meshes.add(crate::sculpt::mesh(model, piece, 0, true)));
-        out.parts.insert(crate::surface::key(&p), near);
-    }
     for def in g2_rules::rules().defs.iter() {
         let r = def.radius.to_f32();
         let mut parts = models::scaffold(r * 1.75, 7.0);
         parts.extend(models::outriggers(r));
-        for f in [None, Some(Faction::Eu), Some(Faction::Apa), Some(Faction::Gla)] {
-            parts.extend(models::parts_for(def, f));
+        parts.extend(models::parts_for(def, None));
+        if !models::sculpted(def) {
+            parts.extend(FACTIONS.iter().flat_map(|&f| models::parts_for(def, Some(f))));
         }
-        for p in parts.iter().filter(|p| !sculpted_only || matches!(p.prim, Prim::Sculpt { .. })) {
-            let key = crate::surface::key(p);
+        for p in parts {
+            let key = crate::surface::key(&p);
             if p.motion == models::Motion::Tread {
                 out.treads
                     .entry(key)
@@ -122,10 +107,41 @@ fn part_meshes(meshes: &mut Assets<Mesh>, sculpted_only: bool) -> PartMeshes {
 
 #[derive(Default)]
 struct PartMeshes {
-    /// The far version of each sculpted mesh, by the near one's id.
-    far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
     parts: BTreeMap<(u8, [i32; 3]), Handle<Mesh>>,
     treads: BTreeMap<(u8, [i32; 3]), [Handle<Mesh>; crate::surface::TREAD_PHASES]>,
+}
+
+/// The sculpted models' meshes. They take a while to make and much memory, so a model's are made
+/// when a match first needs it, and kept for the matches after.
+#[derive(Default)]
+struct SculptMeshes {
+    made: BTreeSet<u8>,
+    /// The far version of each mesh, by the near one's id.
+    far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
+    pieces: PartMeshes,
+}
+
+impl SculptMeshes {
+    /// Makes the meshes of the def called `name`, if it is sculpted and they aren't there yet.
+    fn stock(&mut self, name: &str, meshes: &mut Assets<Mesh>) {
+        let Some(model) = crate::sculpt::model_of(name).filter(|&m| self.made.insert(m)) else { return };
+        for (part, piece) in crate::sculpt::meshes(model) {
+            let mut add = |pair: [Mesh; 2]| {
+                let [near, far] = pair.map(|m| meshes.add(m));
+                self.far.insert(near.id(), far);
+                near
+            };
+            let key = crate::surface::key(&part);
+            match piece {
+                PieceMeshes::Still(pair) => drop(self.pieces.parts.insert(key, add(*pair))),
+                PieceMeshes::Belt(run) => {
+                    let mut run = run.into_iter().map(&mut add);
+                    let run = std::array::from_fn(|_| run.next().expect("a mesh for every phase"));
+                    self.pieces.treads.insert(key, run);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -133,9 +149,12 @@ pub(crate) struct Assets3d {
     cube: Handle<Mesh>,
     cylinder: Handle<Mesh>,
     sphere: Handle<Mesh>,
-    /// `part_meshes`; with an imported alpha, only the sculpted ones: any other part it has no
-    /// model for (scaffolds, mostly) is drawn on the plain primitives above, as before.
+    /// `part_meshes`; none with an imported alpha: a part it has no model for (scaffolds,
+    /// mostly) is drawn on the plain primitives above.
     parts: PartMeshes,
+    sculpts: SculptMeshes,
+    /// The factions whose sculpted models are all made (`stock_match`).
+    stocked: Vec<Faction>,
     /// Every slot but `Team` per faction (`None` for neutral resources); `SlotKey::vehicle`
     /// keys hold the vehicles' variants of the metal slots.
     materials: BTreeMap<(Option<Faction>, SlotKey), Handle<StandardMaterial>>,
@@ -155,19 +174,43 @@ pub(crate) struct Assets3d {
 impl Assets3d {
     /// The plainer mesh that stands for `near` in a view from far off, or `near` itself.
     pub(crate) fn far_mesh(&self, near: &Mesh3d) -> Mesh3d {
-        Mesh3d(self.parts.far.get(&near.id()).unwrap_or(&near.0).clone())
+        Mesh3d(self.sculpts.far.get(&near.id()).unwrap_or(&near.0).clone())
+    }
+
+    /// Makes the meshes that `def`'s model needs and that aren't there yet.
+    fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
+        if models::sculpted(def) && !self.alpha.contains_key(def.name) {
+            self.sculpts.stock(def.name, meshes);
+        }
+    }
+
+    /// Those of every def of the factions in `sim`: its players' and any whose units are there.
+    fn stock_match(&mut self, sim: &Sim, meshes: &mut Assets<Mesh>) {
+        let world = &sim.world;
+        let there = world.entities().filter_map(|e| world.rules.def(e.def).faction);
+        for f in world.players().iter().map(|p| p.faction).chain(there) {
+            if !self.stocked.contains(&f) {
+                self.stocked.push(f);
+                world.rules.defs.iter().filter(|d| d.faction == Some(f)).for_each(|d| self.stock(d, meshes));
+            }
+        }
+    }
+
+    /// The table `key` is in: sculpted pieces have their own.
+    fn table(&self, p: &Part) -> &PartMeshes {
+        if matches!(p.prim, Prim::Sculpt { .. }) { &self.sculpts.pieces } else { &self.parts }
     }
 
     fn mesh(&self, p: &Part) -> Handle<Mesh> {
-        let key = crate::surface::key(p);
-        match (self.parts.parts.get(&key), self.parts.treads.get(&key)) {
+        let (key, table) = (crate::surface::key(p), self.table(p));
+        match (table.parts.get(&key), table.treads.get(&key)) {
             (Some(mesh), _) if p.motion != models::Motion::Tread => mesh.clone(),
             (_, Some(run)) if p.motion == models::Motion::Tread => run[0].clone(),
             _ => match p.prim {
-                Prim::Box => self.cube.clone(),
+                // A sculpted piece is always in stock; were one not, a box is better than a crash.
+                Prim::Box | Prim::Sculpt { .. } => self.cube.clone(),
                 Prim::Cylinder => self.cylinder.clone(),
                 Prim::Sphere => self.sphere.clone(),
-                Prim::Sculpt { .. } => unreachable!("part_meshes has every sculpted piece"),
             },
         }
     }
@@ -207,6 +250,7 @@ impl Plugin for ViewPlugin {
                 setup_scene.run_if(crate::menu::scene_start),
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 crate::procanim::leave_bodies,
+                stock,
                 sync_entities,
                 interpolate,
                 choose_detail,
@@ -240,6 +284,8 @@ pub(crate) fn setup_scene(
     mut surfaces: Local<BTreeMap<crate::surface::Style, SurfaceMaps>>,
     cache: Option<Res<crate::alpha::Cache>>,
     server: Res<AssetServer>,
+    before: Option<ResMut<Assets3d>>,
+    (sim, sheet): (Option<Res<Sim>>, Option<Res<crate::studio::Sheet>>),
 ) {
     let mut table = BTreeMap::new();
     let all_slots = [
@@ -302,11 +348,13 @@ pub(crate) fn setup_scene(
         }
     }
     let team = models::TEAM_PALETTE.iter().map(|&c| materials.add(material(c, None, Slot::Team, false))).collect();
-    commands.insert_resource(Assets3d {
+    let mut assets = Assets3d {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
         sphere: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
-        parts: part_meshes(&mut meshes, !textured),
+        parts: if textured { part_meshes(&mut meshes) } else { PartMeshes::default() },
+        sculpts: before.map(|mut b| std::mem::take(&mut b.sculpts)).unwrap_or_default(),
+        stocked: Vec::new(),
         materials: table,
         team,
         rubble: materials.add(StandardMaterial {
@@ -322,7 +370,14 @@ pub(crate) fn setup_scene(
         }),
         alpha: cache.map_or_else(BTreeMap::new, |c| alpha_models(&c, &server)),
         ring: meshes.add(Torus::new(0.94, 1.0)),
-    });
+    };
+    if let Some(sim) = sim {
+        assets.stock_match(&sim, &mut meshes);
+    }
+    for def in sheet.iter().flat_map(|s| &s.models).filter_map(|m| crate::sculpt::def(m)) {
+        assets.stock(def, &mut meshes);
+    }
+    commands.insert_resource(assets);
     crate::look::spawn_lights(&mut commands);
 }
 
@@ -420,7 +475,7 @@ fn spawn_parts(
     for p in parts {
         let bundle = part_bundle(assets, faction, team, vehicle, p);
         let rest = bundle.2;
-        let far = assets.parts.far.get(&bundle.0.id()).cloned();
+        let far = assets.sculpts.far.get(&bundle.0.id()).cloned();
         let near = bundle.0.0.clone();
         let mut e = parent.spawn(bundle);
         if let Some(far) = far.filter(|_| p.motion != models::Motion::Tread) {
@@ -429,7 +484,7 @@ fn spawn_parts(
         if let Some(owner) = owner.filter(|_| p.motion != models::Motion::Still) {
             e.insert(crate::procanim::Moving { owner, rest, motion: p.motion });
         }
-        if let (models::Motion::Tread, Some(run)) = (p.motion, assets.parts.treads.get(&crate::surface::key(p))) {
+        if let (models::Motion::Tread, Some(run)) = (p.motion, assets.table(p).treads.get(&crate::surface::key(p))) {
             let far = std::array::from_fn(|k| assets.far_mesh(&Mesh3d(run[k].clone())).0);
             e.insert(crate::procanim::Tread { near: run.clone(), far });
         }
@@ -563,6 +618,12 @@ pub fn alpha_models_loaded(world: &World) -> bool {
         return true;
     };
     assets.alpha.values().all(|(scene, ..)| server.is_loaded_with_dependencies(scene))
+}
+
+/// Sees to it that the models of a side that turns up in the middle of a match are there.
+fn stock(mut assets: ResMut<Assets3d>, mut meshes: ResMut<Assets<Mesh>>, sim: Res<Sim>) {
+    let assets = assets.bypass_change_detection();
+    assets.stock_match(&sim, &mut meshes);
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]

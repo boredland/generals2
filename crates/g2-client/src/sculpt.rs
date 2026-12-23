@@ -9,13 +9,17 @@
 //! worn to metal along edges, dust low down and on top, and the shade in corners and under
 //! overhangs, which also stands in for ambient occlusion where the browser has none.
 
+mod apa_buildings;
 mod apa_vehicles;
+mod eu_buildings;
 mod eu_vehicles;
 mod factory;
+mod gla_buildings;
 mod gla_vehicles;
 mod infantry;
 mod kit;
 mod tanks;
+mod yard;
 
 use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
@@ -43,7 +47,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 28] = [
+static MODELS: [Model; 48] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -72,6 +76,26 @@ static MODELS: [Model; 28] = [
     model("GLA Worker", 1.5, infantry::worker),
     model("GLA Rebel", 1.5, infantry::rebel),
     model("GLA RPG Trooper", 1.5, infantry::rpg),
+    model("EU Command Center", 10.7, eu_buildings::command_center),
+    model("EU Power Plant", 4.64, eu_buildings::power_plant),
+    model("EU Supply Center", 7.86, eu_buildings::supply_center),
+    model("EU Barracks", 8.57, eu_buildings::barracks),
+    model("EU Cannon Turret", 4.64, eu_buildings::cannon_turret),
+    model("EU Tech Lab", 9.29, eu_buildings::tech_lab),
+    model("EU Supply Drop Zone", 4.82, eu_buildings::drop_zone),
+    model("APA Command Center", 10.7, apa_buildings::command_center),
+    model("APA Power Plant", 5.36, apa_buildings::power_plant),
+    model("APA Supply Center", 8.57, apa_buildings::supply_center),
+    model("APA Barracks", 7.14, apa_buildings::barracks),
+    model("APA War Factory", 10.36, apa_buildings::war_factory),
+    model("APA Gatling Turret", 2.86, apa_buildings::gatling_turret),
+    model("APA Tech Lab", 7.86, apa_buildings::tech_lab),
+    model("GLA Command Center", 10.7, gla_buildings::command_center),
+    model("GLA Supply Stash", 6.43, gla_buildings::stash),
+    model("GLA Barracks", 7.86, gla_buildings::barracks),
+    model("GLA War Factory", 8.93, gla_buildings::war_factory),
+    model("GLA Tech Lab", 8.93, gla_buildings::tech_lab),
+    model("GLA Black Market", 6.25, gla_buildings::black_market),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -106,40 +130,71 @@ impl Model {
     }
 }
 
-/// Model `k`, shaped when it is first asked for.
-fn built(k: usize) -> &'static Built {
-    static BUILT: [OnceLock<Built>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
-    BUILT[k].get_or_init(|| {
-        let [near, far] = [false, true].map(|far| {
-            let stored = stored(k, far);
-            let (pieces, cast) = MODELS[k].cast(far, stored);
-            // A stale store is no use: every count after the first difference is off.
-            if stored.is_some_and(|s| s.len() == cast.len()) { pieces } else { MODELS[k].cast(far, None).0 }
-        });
-        let mut far: BTreeMap<usize, Piece> = far.into_iter().collect();
-        let far = near.iter().map(|(k, _)| far.remove(k).map(|p| p.shape).unwrap_or_default()).collect();
-        Built { near: near.into_iter().map(|(_, p)| p).collect(), far }
+/// Model `k`, near or far, shaded from the store.
+fn cast(k: usize, far: bool) -> Vec<(usize, Piece)> {
+    let stored = stored(k, far);
+    let (pieces, cast) = MODELS[k].cast(far, stored);
+    // A stale store is no use: every count after the first difference is off.
+    if stored.is_some_and(|s| s.len() == cast.len()) { pieces } else { MODELS[k].cast(far, None).0 }
+}
+
+/// Model `k`, shaped anew: it takes long and holds much, so what is made of it is what to keep.
+fn built(k: usize) -> Built {
+    let near = cast(k, false);
+    let mut far: BTreeMap<usize, Piece> = cast(k, true).into_iter().collect();
+    let far = near.iter().map(|(k, _)| far.remove(k).map(|p| p.shape).unwrap_or_default()).collect();
+    Built { near: near.into_iter().map(|(_, p)| p).collect(), far }
+}
+
+/// The pieces of model `k` as parts at its own size: all that outlives the making of it.
+fn parts(k: usize, shaped: Option<&[Piece]>) -> &'static [Part] {
+    static PARTS: [OnceLock<Vec<Part>>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
+    let part = |(piece, p): (usize, &Piece)| Part {
+        prim: Prim::Sculpt { model: k as u8, piece: piece as u8 },
+        slot: p.slot,
+        at: p.at,
+        size: p.size,
+        yaw: 0.0,
+        motion: p.motion,
+    };
+    PARTS[k].get_or_init(|| match shaped {
+        Some(pieces) => pieces.iter().enumerate().map(part).collect(),
+        None => cast(k, false).iter().map(|(_, p)| p).enumerate().map(part).collect(),
     })
 }
 
-/// Every sculpted piece as a part, for the meshes to be made of.
+/// Every sculpted piece as a part.
+#[cfg(test)]
 pub fn all_parts() -> Vec<Part> {
-    MODELS.iter().flat_map(|m| parts_for(m.name, m.radius).expect("it has a model")).collect()
+    (0..MODELS.len()).flat_map(|k| parts(k, None)).copied().collect()
+}
+
+/// Which sculpted model the def called `name` has, if any.
+pub fn model_of(name: &str) -> Option<u8> {
+    MODELS.iter().position(|m| m.name == name).map(|k| k as u8)
 }
 
 /// The parts of the sculpted model of the def called `name` with radius `r`, if it has one.
 pub fn parts_for(name: &str, r: f32) -> Option<Vec<Part>> {
-    let model = MODELS.iter().position(|m| m.name == name)?;
+    let model = model_of(name)? as usize;
     let s = r / MODELS[model].radius;
-    let part = |(k, p): (usize, &Piece)| Part {
-        prim: Prim::Sculpt { model: model as u8, piece: k as u8 },
-        slot: p.slot,
-        at: p.at * s,
-        size: p.size * s,
-        yaw: 0.0,
-        motion: p.motion.scaled(s),
+    let part = |p: &Part| Part { at: p.at * s, size: p.size * s, motion: p.motion.scaled(s), ..*p };
+    Some(parts(model, None).iter().map(part).collect())
+}
+
+/// The mouths of the chimneys on the sculpted model of the def called `name` with radius `r`,
+/// where it steams.
+pub fn stacks(name: &str, r: f32) -> Option<Vec<Vec3>> {
+    let model = MODELS.iter().find(|m| m.name == name)?;
+    let at: &[[f32; 3]] = match name {
+        "EU Power Plant" => &[[-1.95, 5.7, -1.95], [1.95, 5.7, -1.95]],
+        "EU War Factory" => &[[-8.35, 9.7, -7.0], [-8.35, 9.0, -5.55], [-8.35, 8.3, -4.1]],
+        "APA Power Plant" => &[[-1.9, 6.9, -1.9], [4.1, 5.9, 0.4]],
+        "APA War Factory" => &[[-7.4, 9.7, -7.2], [-5.4, 9.1, -7.2]],
+        "GLA War Factory" => &[[4.9, 8.5, -6.0], [3.4, 7.7, -6.0]],
+        _ => &[],
     };
-    Some(built(model).near.iter().enumerate().map(part).collect())
+    Some(at.iter().map(|&p| Vec3::from(p) * r / model.radius).collect())
 }
 
 /// Whose materials sculpted model `model` is drawn in, whoever holds it.
@@ -153,17 +208,29 @@ pub fn def(name: &str) -> Option<&'static g2_sim::Def> {
     [g2_rules::zero_hour(), g2_rules::rules()].into_iter().find_map(|r| r.defs.iter().find(|d| d.name == name))
 }
 
-/// The mesh of a sculpted part, filling the unit cube about the origin as every part mesh does
-/// (the part's transform scales it up); a track band at `phase` of its run. `far` is the plainer
-/// one for a zoomed-out view.
-pub fn mesh(model: u8, piece: u8, phase: usize, far: bool) -> Mesh {
+/// The meshes of one piece, near and far, each filling the unit cube about the origin as every
+/// part mesh does (the part's transform scales it up).
+pub enum PieceMeshes {
+    /// Boxed as a mesh is hundreds of bytes itself.
+    Still(Box<[Mesh; 2]>),
+    /// A track band's, near and then far, at every phase of its run.
+    Belt(Vec<[Mesh; 2]>),
+}
+
+/// The meshes of every piece of `model`, in order.
+pub fn meshes(model: u8) -> Vec<(Part, PieceMeshes)> {
     let built = built(model as usize);
-    let p = &built.near[piece as usize];
-    match &p.belt {
-        Some(belt) => belt.shape(phase, far).mesh(p.at, p.size),
-        None if far => built.far[piece as usize].mesh(p.at, p.size),
-        None => p.shape.mesh(p.at, p.size),
-    }
+    let parts = parts(model as usize, Some(&built.near));
+    let of = |((part, p), far): ((&Part, &Piece), &Shape)| {
+        let mesh = match &p.belt {
+            Some(belt) => PieceMeshes::Belt(
+                (0..TREAD_PHASES).map(|k| [false, true].map(|far| belt.shape(k, far).mesh(p.at, p.size))).collect(),
+            ),
+            None => PieceMeshes::Still(Box::new([p.shape.mesh(p.at, p.size), far.mesh(p.at, p.size)])),
+        };
+        (*part, mesh)
+    };
+    parts.iter().zip(&built.near).zip(&built.far).map(of).collect()
 }
 
 /// Everything of one material that moves as one.
@@ -183,6 +250,8 @@ struct Shape {
     pos: Vec<Vec3>,
     normal: Vec<Vec3>,
     uv: Vec<Vec2>,
+    /// Which way the map's `u` and `v` run at each vertex.
+    run: Vec<[Vec3; 2]>,
     color: Vec<Vec3>,
     index: Vec<u32>,
 }
@@ -192,16 +261,18 @@ impl Shape {
         // The map is laid flat on the axis the face looks along, `v` running down walls so
         // that rain streaks hang the right way.
         let a = face.abs();
-        let uv = if a.y >= a.x && a.y >= a.z {
-            Vec2::new(pos.x, pos.z)
+        let [u, v, flat] = if a.y >= a.x && a.y >= a.z {
+            [Vec3::X, Vec3::Z, Vec3::Y]
         } else if a.x >= a.z {
-            Vec2::new(pos.z, -pos.y)
+            [Vec3::Z, Vec3::NEG_Y, Vec3::X]
         } else {
-            Vec2::new(pos.x, -pos.y)
+            [Vec3::X, Vec3::NEG_Y, Vec3::Z]
         };
         self.pos.push(pos);
         self.normal.push(normal);
-        self.uv.push(uv / TILE);
+        self.uv.push(Vec2::new(pos.dot(u), pos.dot(v)) / TILE);
+        // On the face itself, which may slope away from that axis.
+        self.run.push([u, v].map(|d| d - flat * (face.dot(d) / face.dot(flat))));
         self.color.push(color);
         self.pos.len() as u32 - 1
     }
@@ -212,18 +283,35 @@ impl Shape {
         ((lo + hi) / 2.0, (hi - lo).max(Vec3::splat(0.01)))
     }
 
+    /// The tangent the normal map is laid along at vertex `k`, in the unit cube's space, and
+    /// which side of it `v` runs. The map lies flat, so it needs no working out from triangles.
+    fn tangent(&self, k: usize, size: Vec3) -> [f32; 4] {
+        let (n, [u, v]) = (self.normal[k], self.run[k]);
+        let t = (u - n * n.dot(u)).normalize_or(n.any_orthonormal_vector());
+        // The sign the engine expects, whose maps count `v` upward.
+        let side = if n.cross(t).dot(v) < 0.0 { 1.0 } else { -1.0 };
+        (t / size).normalize().extend(side).to_array()
+    }
+
+    /// Only the renderer gets it: nothing here reads a model's mesh back.
     fn mesh(&self, at: Vec3, size: Vec3) -> Mesh {
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-        let pos: Vec<[f32; 3]> = self.pos.iter().map(|&p| ((p - at) / size).to_array()).collect();
-        // The part's transform stretches the unit mesh, and normals by the inverse of that.
-        let normal: Vec<[f32; 3]> = self.normal.iter().map(|&n| (n * size).normalize().to_array()).collect();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normal);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv.iter().map(|u| u.to_array()).collect::<Vec<_>>());
-        let color: Vec<[f32; 4]> = self.color.iter().map(|c| [c.x, c.y, c.z, 1.0]).collect();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, color);
-        mesh.insert_indices(Indices::U32(self.index.clone()));
-        if self.pos.is_empty() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        // What is buried in other solids left corners behind that no triangle uses.
+        let mut place = vec![u32::MAX; self.pos.len()];
+        let mut used = Vec::new();
+        let index: Vec<u32> = self
+            .index
+            .iter()
+            .map(|&i| {
+                let to = &mut place[i as usize];
+                if *to == u32::MAX {
+                    *to = used.len() as u32;
+                    used.push(i as usize);
+                }
+                *to
+            })
+            .collect();
+        if used.is_empty() {
             // Nothing of the piece is left this far off; a point draws nothing.
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3]);
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; 3]);
@@ -233,7 +321,18 @@ impl Shape {
             mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
             return mesh;
         }
-        mesh.generate_tangents().expect("a triangle list with normals and UVs");
+        let pos: Vec<[f32; 3]> = used.iter().map(|&k| ((self.pos[k] - at) / size).to_array()).collect();
+        // The part's transform stretches the unit mesh, and normals by the inverse of that.
+        let normal: Vec<[f32; 3]> = used.iter().map(|&k| (self.normal[k] * size).normalize().to_array()).collect();
+        let uv: Vec<[f32; 2]> = used.iter().map(|&k| self.uv[k].to_array()).collect();
+        let color: Vec<[f32; 4]> = used.iter().map(|&k| self.color[k].extend(1.0).to_array()).collect();
+        let tangent: Vec<[f32; 4]> = used.iter().map(|&k| self.tangent(k, size)).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normal);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, color);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangent);
+        mesh.insert_indices(Indices::U32(index));
         mesh
     }
 }
@@ -1048,10 +1147,11 @@ mod tests {
         for (k, &Model { name, radius, .. }) in MODELS.iter().enumerate() {
             assert!(def(name).is_some(), "no def is called {name}");
             assert!(faction(k as u8).is_some(), "{name} is nobody's");
-            let pieces = &built(k).near;
+            let built = built(k);
+            let pieces = &built.near;
             let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();
             let each: Vec<_> = pieces.iter().map(|p| (p.slot, p.shape.index.len() / 3)).collect();
-            let far: usize = built(k).far.iter().map(|s| s.index.len() / 3).sum();
+            let far: usize = built.far.iter().map(|s| s.index.len() / 3).sum();
             println!("{name}: {} pieces, {triangles} triangles, {far} far off: {each:?}", pieces.len());
             assert!(far * 3 < triangles || far < 1_000, "{name} keeps {far} of {triangles} triangles far off");
             let (most, draws) = if radius > 5.0 { (32_000, 24) } else { (20_000, 20) };
@@ -1067,6 +1167,34 @@ mod tests {
                 assert!(p.shape.color.iter().all(|c| c.min_element() >= 0.0), "{name}: a negative colour");
             }
         }
+    }
+
+    /// The tangents worked out from the map's lie are those the usual way finds from triangles.
+    #[test]
+    fn tangents_lie_along_the_map() {
+        let of = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_TANGENT) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(t)) => t.clone(),
+            _ => panic!("no tangents"),
+        };
+        let (mut all, mut off, mut side) = (0, 0, 0);
+        for name in ["EU Aegis Tank", "GLA Supply Stash", "APA Gatling Turret"] {
+            let Some(k) = model_of(name) else { continue };
+            for p in built(k as usize).near {
+                let mine = p.shape.mesh(p.at, p.size);
+                let mut usual = mine.clone();
+                usual.generate_tangents().unwrap();
+                for (a, b) in of(&mine).into_iter().zip(of(&usual)) {
+                    all += 1;
+                    side += (a[3] != b[3]) as usize;
+                    off += (Vec3::from_slice(&a).dot(Vec3::from_slice(&b)) < 0.9) as usize;
+                }
+            }
+        }
+        // Where faces mapped along different axes share a rounded corner the two may differ.
+        assert!(
+            all > 10_000 && off * 20 < all && side * 1000 < all,
+            "{off} of {all} tangents are off, {side} mirrored"
+        );
     }
 
     /// The stored shade is what the models cast today; with `G2_BAKE` set, it is written anew.

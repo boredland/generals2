@@ -52,15 +52,17 @@ Proportions are the alpha's: footprints are its `EntityRadius` and build grids, 
 
 ### Sculpted models (`sculpt.rs`)
 
-The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 19 ground vehicles and all 8 soldiers in the new rules, and the EU war factory. A new one is a function in `sculpt/{eu,apa,gla}_vehicles.rs` or `infantry.rs` and a line at the end of `MODELS`.
+The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 19 ground vehicles, all 8 soldiers and all 21 buildings in the new rules. A new one is a function in `sculpt/{eu,apa,gla}_{vehicles,buildings}.rs` or `infantry.rs` and a line at the end of `MODELS`.
 
 - **Ours**: every shape, texture and marking is designed for this game and made by its code. We take a unit's role and a faction's general character, never a model, a texture, a logo or a recognisable part-by-part layout of EA's. No real or fictional emblems either; markings are numbers, stripes and chevrons.
 - **Made of**: bevelled plates, turned shapes, track links, stencils (`Clay`), merged into one mesh per material that moves together. A tank is about 13 draws where the box models took 25 to 30.
 - **Baked into vertex colours**: paint rubbed to bare metal along edges, dust from the ground up, shade in corners and under overhangs (so browsers, which have no ambient occlusion pass, get it too). The `Paint`, `Metal` and `Matte` maps in `surface.rs` add runs, scratches, chips and weave.
 - **Two of each**: from 135 units away (the default view is 105) a unit is drawn by its far version: the same function run without bevels, small fittings and spare sides, with a sixth to a third of the triangles (the motorbike 40%) in the same pieces. It keeps the outline and the team colour.
 - **The shade is stored** in `sculpt/shade.bin`, as working it out takes a phone seconds. After changing a model run `G2_BAKE=1 cargo test -p g2-client sculpt`, or the test that compares them fails.
+- **Made when needed**: a match makes the meshes of the sides in it only (`view::SculptMeshes`), hands them to the graphics card without a copy, and keeps them for the next match.
 - **Budget** (tested): a vehicle has at most 20,000 triangles in 20 pieces, a building 32,000 in 24.
 - **Soldiers** (`infantry.rs`) are one figure a unit, as Zero Hour's, in five pieces: each leg, the body, its team colour, and the arms with the gun, which `procanim.rs` lowers unless he is firing. Headgear and shoulders are in the team's colour. The rules still played by have squads of three, which keep their plain figures.
+- **Buildings** are put together from `yard.rs` (slabs, cladding, gates, windows, stacks, crates), modelled at 0.7 of the rules' size so that a door is as big on one as on the next. Each side builds its own way: the EU cut-cornered blocks with orange lines round their decks, the APA buttressed walls with toothed parapets and red banners, the GLA mud brick, odd iron sheets and striped awnings. Where a chimney steams is in `sculpt::stacks`.
 - **EU**: cool light greys, big clean modules with even gaps, chamfered corners, lit glass, small orange accents. **APA**: green-grey steel, cast curves under courses of bolted bricks, heavy guns, drums and logs, red. **GLA**: sand, rust, primer and odd plates that don't match, sandbags, bar cages, everything tied on.
 - **Team colour** covers a patch the steep camera sees from any side: turret roof and flanks, a building's roof and front.
 - **Looking at one**: `g2-client --screenshot sheet.png --models "EU Aegis Tank,GLA Scorpion Tank"` (also `--pitch`, `--zoom`, `--size`, and `--far` for the far versions) stands models on bare ground, front and back.

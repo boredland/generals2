@@ -1603,11 +1603,19 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
 /// use), so ours are scaled up to match its proportions to the buildings.
 const VEHICLE_SCALE: f32 = 1.5;
 
-pub fn parts_for(def: &Def, faction: Option<Faction>) -> Vec<Part> {
-    let r = def.radius.to_f32();
+/// Whether `def` has a sculpted model (`sculpt.rs`) and is drawn with it when somebody's.
+pub fn sculpted(def: &Def) -> bool {
     // The 2013 rules' infantry are squads of three, Zero Hour's a man each.
     let squad = def.armour == g2_sim::Armour::Infantry && g2_rules::rules().defs.iter().any(|d| std::ptr::eq(d, def));
-    if let Some(p) = crate::sculpt::parts_for(def.name, r).filter(|_| faction.is_some() && !squad) {
+    crate::sculpt::model_of(def.name).is_some() && !squad
+}
+
+pub fn parts_for(def: &Def, faction: Option<Faction>) -> Vec<Part> {
+    let r = def.radius.to_f32();
+    if faction.is_some()
+        && sculpted(def)
+        && let Some(p) = crate::sculpt::parts_for(def.name, r)
+    {
         return p;
     }
     match (def.class, faction) {

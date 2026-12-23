@@ -42,7 +42,8 @@ In the order they are to be built. The old game stays online until step 6 is don
    Left out so far: the drop zone's plane, which pays straight in, and the APA plant's overcharge.
 3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
    transports, stealth and detection, salvage crates, GLA holes that rebuild a building, demo traps.
-   Done so far: the ground units that need nothing but their gun, each with its own model.
+   Done so far: the ground units that need nothing but their gun, and models for
+   them and for every building in the rules so far.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm.
 5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
    one point each and three at the fifth, spent on units and powers; the three superweapons with

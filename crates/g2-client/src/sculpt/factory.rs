@@ -10,13 +10,13 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
 }
 
 /// The outline `(x, y)` seen from the front, from `z0` to `z1`.
-fn bay(c: &mut Clay, z0: f32, z1: f32, outline: &[(f32, f32)]) {
+pub(super) fn bay(c: &mut Clay, z0: f32, z1: f32, outline: &[(f32, f32)]) {
     let ring = |z: f32| outline.iter().map(|&(x, y)| v(x, y, z)).collect::<Vec<_>>();
     c.loft(&ring(z0), &ring(z1));
 }
 
 /// A guard rail along `path`: posts, a top rail and a knee rail, `h` high.
-fn rail(c: &mut Clay, path: &[Vec3], h: f32) {
+pub(super) fn rail(c: &mut Clay, path: &[Vec3], h: f32) {
     for w in path.windows(2) {
         let n = (w[0].distance(w[1]) / 1.6).ceil().max(1.0) as usize;
         for k in 0..=n {
@@ -30,7 +30,7 @@ fn rail(c: &mut Clay, path: &[Vec3], h: f32) {
 }
 
 /// A big roof ventilator: a flared ring with turning blades under its guard.
-fn ventilator(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
+pub(super) fn ventilator(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
     c.paint(tint);
     let ring =
         [(0.0, r * 1.18), (0.18, r * 1.15), (0.5, r * 1.04), (0.62, r * 1.08), (0.64, r * 0.96), (0.25, r * 0.94)];
@@ -57,7 +57,7 @@ fn ventilator(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
 }
 
 /// A box of roof plant: louvred sides, a fan on top, feet.
-fn chiller(c: &mut Clay, at: Vec3, size: Vec3, tint: Vec3) {
+pub(super) fn chiller(c: &mut Clay, at: Vec3, size: Vec3, tint: Vec3) {
     c.paint(tint);
     c.cuboid(at + Vec3::Y * (size.y / 2.0 + 0.12), size);
     c.metal(rgb(0.15, 0.15, 0.16));
@@ -75,7 +75,7 @@ fn chiller(c: &mut Clay, at: Vec3, size: Vec3, tint: Vec3) {
 }
 
 /// A lamp on a post, lit downward.
-fn lamp(c: &mut Clay, at: Vec3, h: f32) {
+pub(super) fn lamp(c: &mut Clay, at: Vec3, h: f32) {
     c.metal(rgb(0.16, 0.17, 0.18));
     c.turned(at, Vec3::Y, &[(0.0, 0.16), (0.12, 0.14), (0.14, 0.06), (h, 0.05)], 8);
     c.cuboid(at + v(0.0, h, 0.2), v(0.28, 0.1, 0.6));
@@ -322,7 +322,7 @@ pub(super) fn eu_war_factory(c: &mut Clay) -> Finish {
             18,
         );
         c.paint(orange);
-        c.turned(v(-8.35, h - 0.35, z), Vec3::Y, &[(0.0, 0.508), (0.25, 0.508)], 18);
+        super::yard::hoop(c, v(-8.35, h - 0.35, z), Vec3::Y, 0.52, 0.25);
         c.matte(rgb(0.02, 0.02, 0.02));
         c.turned(v(-8.35, h - 0.35, z), Vec3::Y, &[(0.0, 0.36), (0.02, 0.36)], 14);
         c.metal(rgb(0.18, 0.18, 0.19));

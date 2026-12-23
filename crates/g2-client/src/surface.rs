@@ -463,9 +463,6 @@ pub const TREAD_PHASES: usize = 8;
 /// TREAD_PHASES`. Driving forward, the top run moves forward over the hull and the rest (the
 /// run on the ground, seen on the sides and underneath) backward, as a track's links do.
 pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
-    if let (SCULPT, [model, piece, _]) = key {
-        return crate::sculpt::mesh(model as u8, piece as u8, phase, false);
-    }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
     let shift = phase as f32 * TREAD_PITCH / TREAD_PHASES as f32;
     let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
@@ -514,9 +511,6 @@ pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
 /// line. Vertex colours darken the foot of every wall, fading out over its lowest metre: the
 /// dirt line along the ground the footage's buildings and vehicles show.
 pub fn part_mesh(key: (u8, [i32; 3])) -> Mesh {
-    if let (SCULPT, [model, piece, _]) = key {
-        return crate::sculpt::mesh(model as u8, piece as u8, 0, false);
-    }
     let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
     if key.0 == BOX {
         return box_mesh(size);
