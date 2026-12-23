@@ -227,11 +227,11 @@ impl From<Slot> for SlotKey {
 }
 
 impl SlotKey {
-    /// The key of `s` on a vehicle: hull, panel and dark metal have their own materials there
-    /// (`surface::Style::Armour`), the rest are shared with buildings.
+    /// The key of `s` on a vehicle: hull, panel, dark metal and paint have their own materials there
+    /// (`surface::Style::Armour`, `Paint`), the rest are shared with buildings.
     fn vehicle(s: Slot) -> SlotKey {
         match s {
-            Slot::Hull | Slot::Panel | Slot::Dark => SlotKey(32 + SlotKey::from(s).0),
+            Slot::Hull | Slot::Panel | Slot::Dark | Slot::Paint => SlotKey(32 + SlotKey::from(s).0),
             _ => SlotKey::from(s),
         }
     }

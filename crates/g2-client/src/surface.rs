@@ -45,6 +45,8 @@ pub enum Style {
     /// A sculpted model's finishes, whose colours and plates are in the model: painted metal,
     /// bare metal, cloth and rubber.
     Paint,
+    /// Paint on a building, which stands in the rain and is seldom knocked about.
+    Coat,
     Metal,
     Matte,
     Glass,
@@ -68,7 +70,8 @@ pub fn style(faction: Option<Faction>, slot: Slot, vehicle: bool) -> Option<Styl
         Slot::Concrete => Style::Concrete,
         Slot::Wood => Style::Wood,
         Slot::Crate(_) => Style::Crate,
-        Slot::Paint => Style::Paint,
+        Slot::Paint if vehicle => Style::Paint,
+        Slot::Paint => Style::Coat,
         Slot::Metal => Style::Metal,
         Slot::Matte => Style::Matte,
         Slot::Glass => Style::Glass,
@@ -136,7 +139,23 @@ pub fn maps(style: Style, roughness: f32, metallic: f32) -> Maps {
             surface.extend_from_slice(&[255, (r * 255.0) as u8, (m * 255.0) as u8, 255]);
         }
     }
-    Maps { albedo: image(albedo), normal: image(normal), surface: image(surface), mean }
+    let (normal, mut surface) = (image(normal), image(surface));
+    calm(&normal, &mut surface);
+    Maps { albedo: image(albedo), normal, surface, mean }
+}
+
+/// Makes the smaller levels of `surface` as much duller as the bumps of `normal` that no longer
+/// show in them scattered the light: from far off a dented plate gleams broadly, and doesn't
+/// sparkle.
+fn calm(normal: &Image, surface: &mut Image) {
+    let (Some(normal), Some(surface)) = (&normal.data, &mut surface.data) else { return };
+    for (n, s) in normal.as_chunks::<4>().0.iter().zip(surface.as_chunks_mut::<4>().0).skip(SIZE * SIZE) {
+        // Averaged over normals that disagree, a normal comes out short.
+        let long = Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32) / 127.5 - 1.0;
+        let rough = s[1] as f32 / 255.0;
+        let lost = (1.0 - long.length() - 0.01).max(0.0);
+        s[1] = ((rough.powi(2) + lost * 0.6).sqrt().min(1.0) * 255.0) as u8;
+    }
 }
 
 /// A repeating, mipmapped, anisotropically filtered map: walls are seen at grazing angles and
@@ -340,23 +359,58 @@ fn texel(style: Style, x: f32, y: f32) -> Texel {
             let tone = 1.0 + (fbm(u, v, 4, 3, 121) - 0.5) * 0.04 - (1.0 - seam) * 0.12;
             Texel::grey(tone, seam * 0.008, 1.0 + (1.0 - seam) * 0.2, 1.0)
         }
-        // Sprayed paint: an orange-peel grain, rain streaks, scuffs, and scratches and small
-        // chips down to darker metal. No joints: the model has its own.
+        // Sprayed paint: most of it whole, with an orange-peel grain and faint rain streaks. The
+        // damage keeps to a few patches, where the paint has flaked to its primer and in the
+        // middle of that to steel, with rust washed down from it, and scratches run across. No
+        // joints: the model has its own.
         Style::Paint => {
             let mottle = fbm(u, v, 6, 4, 151);
             let run = smoothstep(0.5, 0.95, noise(u, v, 56, 3, 152)) * smoothstep(0.35, 0.7, fbm(u, v, 5, 2, 153));
-            // Fine lines, two ways across, only where something has brushed past.
+            // How far the paint is gone: over 0 to primer, over 1 to steel.
+            let gone = |v: f32| {
+                let patch = smoothstep(0.56, 0.74, fbm(u, v, 3, 2, 156));
+                ((fbm(u, v, 14, 4, 157) - 0.74 + patch * 0.24) * 9.0).min(2.0)
+            };
+            let (here, patch) = (gone(v), smoothstep(0.52, 0.72, fbm(u, v, 3, 2, 156)));
+            let (primer, steel) = (smoothstep(0.0, 0.25, here), smoothstep(0.55, 0.8, here));
+            // Rust runs down from bare steel above, in thin threads.
+            let above = (1..=5).map(|k| {
+                let k = k as f32;
+                smoothstep(0.55, 0.8, gone(v - k * 0.022)) * (1.0 - k / 6.0)
+            });
+            let rust = above.fold(0.0, f32::max) * smoothstep(0.42, 0.7, noise(u, v, 90, 4, 159)) * (1.0 - steel);
             let line = |cx: i32, cy: i32, seed: u32| smoothstep(0.9, 0.96, noise(u, v, cx, cy, seed));
-            let rubbed = smoothstep(0.5, 0.7, fbm(u, v, 7, 2, 156));
-            let scratch = line(220, 14, 154).max(line(12, 200, 155)) * rubbed;
-            let chip = smoothstep(0.73, 0.78, fbm(u, v, 40, 2, 157)) * (0.35 + 0.65 * rubbed);
-            let tone = 1.0 + (mottle - 0.5) * 0.24 - run * 0.16 + scratch * 0.2 - chip * 0.38;
-            Texel::grey(
-                tone,
-                (1.0 - chip) * 0.003 + mottle * 0.003 + noise(u, v, 96, 96, 158) * 0.0008,
-                1.0 + (mottle - 0.5) * 0.35 + run * 0.15 - scratch * 0.3,
-                1.0 + chip * 2.5 + scratch * 2.0,
-            )
+            let scratch = line(220, 14, 154).max(line(12, 200, 155)) * patch * (1.0 - primer);
+            let paint = 1.0 + (mottle - 0.5) * 0.16 - run * 0.14 + scratch * 0.22;
+            let shade = Vec3::splat(paint)
+                .lerp(Vec3::new(0.62, 0.43, 0.34), primer * 0.8)
+                .lerp(Vec3::new(0.56, 0.56, 0.57), steel)
+                * Vec3::ONE.lerp(Vec3::new(0.80, 0.56, 0.38), rust * 0.7);
+            Texel {
+                shade,
+                height: (1.0 - primer) * 0.003 + mottle * 0.002 + noise(u, v, 96, 96, 158) * 0.0006,
+                rough: 1.0 + (mottle - 0.5) * 0.35 + run * 0.15 + primer * 0.3 - steel * 0.65 - scratch * 0.3
+                    + rust * 0.3,
+                metal: 1.0 + steel * 5.0 + scratch * 3.0,
+            }
+        }
+        // The same paint on a wall: it has faded and washed in broad bands, dirt hangs in long
+        // streaks, and only pinpricks have rusted through, each with its thread below it.
+        Style::Coat => {
+            let mottle = fbm(u, v, 5, 4, 191);
+            let wash = fbm(u, v, 9, 1, 192) * 0.5 + noise(u, v, 26, 2, 193) * 0.5;
+            let dirt = smoothstep(0.5, 0.95, noise(u, v, 70, 3, 194)) * smoothstep(0.4, 0.7, fbm(u, v, 4, 2, 195));
+            let pin = |v: f32| smoothstep(0.80, 0.86, fbm(u, v, 34, 2, 196));
+            let hole = pin(v);
+            let above = (1..=8).map(|k| pin(v - k as f32 * 0.012) * (1.0 - k as f32 / 9.0));
+            let rust = above.fold(hole, f32::max);
+            let tone = 1.0 + (mottle - 0.5) * 0.12 + (wash - 0.5) * 0.14 - dirt * 0.2;
+            Texel {
+                shade: tone * Vec3::ONE.lerp(Vec3::new(0.66, 0.44, 0.28), rust * 0.75),
+                height: mottle * 0.002 + noise(u, v, 96, 96, 158) * 0.0006 - hole * 0.002,
+                rough: 1.0 + (mottle - 0.5) * 0.3 + dirt * 0.25 + rust * 0.3,
+                metal: 1.0 - rust,
+            }
         }
         // Worked steel: brushed, patchy with oil and heat.
         Style::Metal => {

@@ -971,11 +971,22 @@ fn finish_color(fin: &Finish, f: &Face, p: Vec3, n: Vec3, open: f32) -> Vec3 {
     // Only the sculpted finishes hold their whole colour here; on the others it multiplies the
     // slot's own.
     let own = matches!(f.slot, Slot::Paint | Slot::Metal | Slot::Matte | Slot::Glass);
-    // Paint fades unevenly over a metre or two.
-    c *= 1.0 + (noise3(p * 0.7) - 0.5) * 0.16;
+    // Paint fades unevenly over a metre or two, and no two plates came out of the shop alike.
+    c *= 1.0 + (noise3(p * 0.7) - 0.5) * 0.12;
+    if f.block != usize::MAX && f.wear > 0.0 {
+        c *= 1.0 + (scatter(f.block as u32 ^ 0x51ed) - 0.5) * 0.14;
+    }
+    // Hands, boots and branches rub the same few edges down to the metal; the rest only catch
+    // the light.
     if f.edge {
-        let rubbed = ((noise3(p * 1.9 + 7.0) - 0.35) * 2.4).clamp(0.0, 1.0) * f.wear;
-        c = (c * 1.18).lerp(if own { fin.bare } else { c * 1.4 }, rubbed);
+        let often = ((noise3(p * 0.9 + 7.0) - 0.52) * 5.0).clamp(0.0, 1.0);
+        let rubbed = often * (0.5 + 0.5 * noise3(p * 4.1 + 3.0)) * f.wear;
+        c = (c * 1.2).lerp(if own { fin.bare } else { c * 1.4 }, rubbed);
+    }
+    // Oil and soot gather where neither rain nor a cloth gets to.
+    if matches!(f.slot, Slot::Paint | Slot::Metal) {
+        let shut = ((0.72 - open) * 2.2).clamp(0.0, 1.0) * (0.55 + 0.45 * noise3(p * 1.7 + 51.0));
+        c = c.lerp(c * Vec3::new(0.44, 0.38, 0.31), shut);
     }
     if f.slot != Slot::Glow {
         let low = (-(p.y.max(0.0)) / fin.dust_height).exp();
