@@ -26,9 +26,10 @@ radius = 12
 speed = 30
 constructor = true
 experience = 0
-builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_cannon_turret", "eu_cc"]
+builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_tech_lab", "eu_drop_zone", "eu_cannon_turret", "eu_cc"]
 
-# Gathering is still the older rules': loads and times are placeholders until the economy's turn.
+# A collector carries boxes of 75 credits, loaded one at a time and unloaded together: this one
+# 8 at 1.2 s, the APA's 4 at 1 s, a GLA worker 1.
 [[unit]]
 id = "eu_harvester"
 name = "EU Harvester"
@@ -41,7 +42,7 @@ build_time = 10
 radius = 14
 speed = 150
 experience = 50
-collector = { capacity = 600, load_time = 4, unload_time = 1 }
+collector = { capacity = 600, load_time = 9.6, unload_time = 2.9 }
 
 [[unit]]
 id = "eu_ranger"
@@ -132,6 +133,7 @@ speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
 weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, range = 350, min_range = 100, cooldown = 7, shell = { radius = 10, speed = 200 } }
+needs = ["eu_tech_lab"]
 
 # ---- APA --------------------------------------------------------------------------------
 [[unit]]
@@ -147,7 +149,7 @@ radius = 12
 speed = 30
 constructor = true
 experience = 0
-builds = ["apa_power", "apa_supply", "apa_barracks", "apa_factory", "apa_gatling_turret", "apa_cc"]
+builds = ["apa_power", "apa_supply", "apa_barracks", "apa_factory", "apa_tech_lab", "apa_gatling_turret", "apa_cc"]
 
 [[unit]]
 id = "apa_harvester"
@@ -161,7 +163,7 @@ build_time = 10
 radius = 12
 speed = 40
 experience = 50
-collector = { capacity = 300, load_time = 2, unload_time = 1 }
+collector = { capacity = 300, load_time = 4, unload_time = 0.4 }
 
 [[unit]]
 id = "apa_red_guard"
@@ -177,6 +179,7 @@ speed = 25
 experience = [5, 5, 10, 20]
 ranks = { at = [20, 40, 80] }
 weapon = { damage = 15, kind = "small_arms", range = 100, cooldown = 1 }
+batch = 2
 
 [[unit]]
 id = "apa_tank_hunter"
@@ -222,6 +225,7 @@ speed = 20
 experience = [200, 200, 400, 600]
 ranks = { at = [400, 600, 1200] }
 weapon = { damage = 80, kind = "armour_piercing", splash = 5, outer = { damage = 20, radius = 10 }, range = 175, cooldown = 0.3, clip = { shots = 2, reload = 2 } }
+needs = ["apa_tech_lab"]
 
 [[unit]]
 id = "apa_dragon"
@@ -252,6 +256,7 @@ speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 30, kind = "explosion", range = 300, min_range = 50, cooldown = 4, shell = { radius = 15, speed = 250 } }
+needs = ["apa_tech_lab"]
 
 # ---- GLA --------------------------------------------------------------------------------
 [[unit]]
@@ -267,8 +272,8 @@ radius = 7
 speed = 25
 constructor = true
 experience = 0
-collector = { capacity = 75, load_time = 1, unload_time = 1 }
-builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_cc"]
+collector = { capacity = 75, load_time = 0.15, unload_time = 0.15 }
+builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_cc"]
 
 [[unit]]
 id = "gla_rebel"
@@ -359,6 +364,7 @@ speed = 90
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
 weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 6, reload = 6 } }
+needs = ["gla_tech_lab"]
 
 [[unit]]
 id = "gla_mobile_chemist"

@@ -257,8 +257,8 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
         out.push(Line::Warn(format!("Not enough money: ${} short", cost - world.player(me).credits)));
     }
     let builds = focus.is_some_and(|e| rules.def(e.def).is_constructor());
-    if !builds && focus.is_some_and(|e| e.queue.len() >= g2_sim::world::MAX_QUEUE) {
-        out.push(Line::Warn(format!("Queue full ({} items)", g2_sim::world::MAX_QUEUE)));
+    if !builds && focus.is_some_and(|e| e.queue.len() >= world.rules.economy.queue) {
+        out.push(Line::Warn(format!("Queue full ({} items)", world.rules.economy.queue)));
     }
     if !builds
         && let Some(item) = slot.product()

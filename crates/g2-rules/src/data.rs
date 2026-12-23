@@ -13,9 +13,9 @@ use std::path::Path;
 
 use g2_sim::defs::{
     Ability, AbilityKind, Armour, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
-    Deploy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Outer, Perk,
-    PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, StatusEffect, StatusKind, Targets, Upgrade,
-    UpgradeId, Veterancy, Weapon,
+    Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Outer,
+    Perk, PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, StatusEffect, StatusKind, Targets,
+    Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -195,6 +195,7 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
 
     Ok(Rules {
         hp_scale: if old { 1 } else { FINE },
+        economy: if old { Economy::OLD } else { Economy::ZERO_HOUR },
         defs: leak(defs),
         generals: leak(generals),
         upgrades: leak(upgrades),
@@ -954,7 +955,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
             (Some(role), _) => {
                 let role = match role {
                     BuildingRole::SupplyCenter { .. } => {
-                        BuildingRole::SupplyCenter { collector_cap: t.need("collector_cap", Val::int)? }
+                        BuildingRole::SupplyCenter { collector_cap: t.or("collector_cap", u32::MAX, Val::int)? }
                     }
                     BuildingRole::OilDerrick { .. } => {
                         BuildingRole::OilDerrick { credits_per_second: t.need("credits_per_second", Val::int)? }
@@ -1053,6 +1054,24 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         abilities,
         unique: t.or("unique", false, Val::bool)?,
         blast: t.get("blast", blast)?,
+        needs: t.or("needs", &[][..], |v| {
+            // A name, or a list of names any one of which will do.
+            let group = |v: &Val| match v.v.get_ref() {
+                DeValue::Array(_) => v.defs(ids),
+                _ => Ok(leak(vec![v.def(ids)?])),
+            };
+            Ok(leak(v.array()?.iter().map(group).collect::<Res<_>>()?))
+        })?,
+        needs_power: t.or("needs_power", false, Val::bool)?,
+        batch: t.or("batch", 1, Val::int)?,
+        comes_with: t.get("comes_with", |v| v.def(ids))?,
+        regen: t.or("regen", 0, Val::int)?,
+        income: t.get("income", |v| {
+            let mut i = v.table()?;
+            let income = (i.need("credits", Val::int)?, i.need("every", Val::time)?);
+            i.done()?;
+            Ok(income)
+        })?,
     };
     t.done()?;
     Ok(d)

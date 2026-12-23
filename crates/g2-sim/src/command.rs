@@ -184,6 +184,8 @@ pub enum Reject {
     CannotRepair,
     /// The building can't be sold: unfinished, a civilian one, or a bunker.
     CannotSell,
+    /// The player has none of the buildings it needs first (`Def::needs`).
+    NeedsBuilding,
 }
 
 /// What a unit ability is aimed at (`AbilityKind::aim`).

@@ -1,10 +1,12 @@
-//! Zero Hour's damage rules (`g2_rules::zero_hour`): armour tables, clips, outer blasts,
-//! minimum ranges and ranks, each on a staged scene. Hit points and damage are in hundredths.
+//! Zero Hour's rules (`g2_rules::zero_hour`), each on a staged scene: armour tables, clips, outer
+//! blasts, minimum ranges and ranks; then the economy: what needs what, power, docks, income.
+//! Hit points and damage are in hundredths.
 
 use g2_rules::{crater_ridge, zero_hour};
+use g2_sim::command::Reject;
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
-use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, Order, PlayerId, Rules, World};
+use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, MatchSetup, Order, PlayerId, PlayerSetup, Rules, Vec2, World};
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -17,7 +19,7 @@ fn def(name: &str) -> DefId {
 /// Crater Ridge with `forces`: `(seat, unit, x, y)`, the seats' command centers in far corners.
 fn scene(forces: &[(u8, &str, i64, i64)]) -> World {
     let base = zero_hour();
-    let side = |faction| Side { faction, credits: 0, ai: None, general: None, builds: None };
+    let side = |faction| Side { faction, credits: 50_000, ai: None, general: None, builds: None };
     let mut all =
         vec![Force::new(0, def("EU Command Center"), 30, 370), Force::new(1, def("GLA Command Center"), 370, 30)];
     all.extend(forces.iter().map(|&(seat, name, x, y)| Force::new(seat, def(name), x, y)));
@@ -172,5 +174,206 @@ fn the_rules_are_whole() {
     for d in r.defs {
         assert!(d.resists.is_some(), "{}", d.name);
         assert!(d.weapon().is_none_or(|w| w.kind.is_some() && w.range > Fx::ZERO), "{}", d.name);
+    }
+}
+
+/// Both sides' real start, with Zero Hour's $10,000.
+fn skirmish(f: Faction) -> World {
+    let seat = |faction| PlayerSetup {
+        faction,
+        starting_credits: 10_000,
+        ai: None,
+        general: None,
+        perks: Vec::new(),
+        rank: 1,
+        team: 0,
+    };
+    World::new(&MatchSetup { map: crater_ridge(), seed: 1, players: vec![seat(f), seat(Faction::Gla)] }, zero_hour())
+}
+
+/// Submits `kind` for seat 0 and runs until it is applied; why it was refused, if it was.
+fn order(w: &mut World, kind: CommandKind) -> Option<Reject> {
+    w.submit(P0, kind);
+    let mut refused = None;
+    for _ in 0..=INPUT_DELAY {
+        w.step();
+        for e in w.events() {
+            if let Event::Rejected { player: P0, reason } = *e {
+                refused = Some(reason);
+            }
+        }
+    }
+    refused
+}
+
+fn count(w: &World, name: &str) -> usize {
+    w.entities().filter(|e| e.owner == Some(P0) && e.def == def(name)).count()
+}
+
+/// Has the constructor `builder` build `name` at `(x, y)` and waits until it stands.
+fn build(w: &mut World, builder: &str, name: &str, (x, y): (i64, i64)) {
+    let builder = w.entities().find(|e| e.owner == Some(P0) && e.def == def(builder)).unwrap().id;
+    assert_eq!(order(w, CommandKind::Build { builder, def: def(name), pos: Vec2::from_int(x, y) }), None, "{name}");
+    let site = the(w, P0, name);
+    for _ in 0..120 * S {
+        if w.entity(site).unwrap().is_complete() {
+            return;
+        }
+        w.step();
+    }
+    panic!("{name} never finished");
+}
+
+/// A match opens with a command center and one constructor. A supply center is refused before a
+/// power plant stands; then it brings its first collector, which goes to work and delivers a
+/// full load of eight boxes of 75. It can't be put right up against the supplies.
+#[test]
+fn a_base_grows_in_order_and_supplies_come_in() {
+    let mut w = skirmish(Faction::Eu);
+    let mine: Vec<_> = w.entities().filter(|e| e.owner == Some(P0)).map(|e| w.rules.def(e.def).name).collect();
+    assert_eq!(mine, ["EU Command Center", "EU Bulldozer"]);
+    let supply = |w: &World, x| CommandKind::Build {
+        builder: the(w, P0, "EU Bulldozer"),
+        def: def("EU Supply Center"),
+        pos: Vec2::from_int(x, 60),
+    };
+    let first = supply(&w, 105);
+    assert_eq!(order(&mut w, first), Some(Reject::NeedsBuilding));
+    build(&mut w, "EU Bulldozer", "EU Power Plant", (60, 110));
+    let touching = supply(&w, 130 - 11 - 4 - 1);
+    assert_eq!(order(&mut w, touching), Some(Reject::InvalidPlacement));
+    build(&mut w, "EU Bulldozer", "EU Supply Center", (106, 60));
+    assert_eq!((count(&w, "EU Harvester"), w.player(P0).credits), (1, 10_000 - 800 - 2_000));
+    let delivered = (0..40 * S).find_map(|_| {
+        w.step();
+        w.events().iter().find_map(|e| match *e {
+            Event::Delivered { player: P0, credits, .. } => Some(credits),
+            _ => None,
+        })
+    });
+    assert_eq!(delivered, Some(600));
+}
+
+/// One dock loads one truck at a time: of two arriving together, the second drives off a whole
+/// load, four seconds, after the first.
+#[test]
+fn a_dock_serves_one_truck_at_a_time() {
+    let mut w =
+        scene(&[(0, "APA Supply Center", 200, 175), (0, "APA Harvester", 197, 152), (0, "APA Harvester", 203, 152)]);
+    let trucks: Vec<_> = w.entities().filter(|e| e.def == def("APA Harvester")).map(|e| e.id).collect();
+    let pile = w.entities().find(|e| e.resource > 0 && e.pos == Vec2::from_int(200, 140)).unwrap().id;
+    w.submit(P0, CommandKind::Gather { units: trucks.clone(), pile });
+    let mut loaded = [None; 2];
+    for _ in 0..20 * S {
+        w.step();
+        for (at, &t) in loaded.iter_mut().zip(&trucks) {
+            if at.is_none() && w.entity(t).unwrap().cargo == 300 {
+                *at = Some(w.tick());
+            }
+        }
+    }
+    let (a, b) = (loaded[0].unwrap(), loaded[1].unwrap());
+    // The second's turn begins on the very tick the first's ends.
+    assert_eq!(a.abs_diff(b), 4 * S - 1, "{a} and {b}");
+}
+
+/// Four gatling turrets draw 12 of a plant's 10: they fall silent and the barracks trains at
+/// 80% of its speed, however little is missing. A second plant brings both back.
+#[test]
+fn a_short_grid_slows_work_and_stops_turrets() {
+    let run = |plants: usize| {
+        let mut forces = vec![
+            (0, "APA Barracks", 100, 200),
+            (0, "APA Gatling Turret", 200, 200),
+            (0, "APA Gatling Turret", 60, 100),
+            (0, "APA Gatling Turret", 80, 100),
+            (0, "APA Gatling Turret", 100, 100),
+            (1, "GLA Supply Stash", 240, 200),
+        ];
+        forces.extend([(0, "APA Power Plant", 100, 250), (0, "APA Power Plant", 130, 250)].into_iter().take(plants));
+        let mut w = scene(&forces);
+        let producer = the(&w, P0, "APA Barracks");
+        assert_eq!(order(&mut w, CommandKind::Train { producer, def: def("APA Tank Hunter") }), None);
+        let mut hits = 0;
+        let ticks = (1..60 * S)
+            .find(|_| {
+                w.step();
+                hits += w.events().iter().filter(|e| matches!(e, Event::Hit { by: P0, .. })).count();
+                count(&w, "APA Tank Hunter") == 1
+            })
+            .unwrap();
+        (w.build_speed(P0), ticks, hits > 0)
+    };
+    let (slow, full) = (run(1), run(2));
+    assert_eq!((slow.0, slow.2), (80, false));
+    assert_eq!((full.0, full.2), (100, true));
+    // Five seconds, or that over 0.8; both less the ticks `order` ran on for.
+    assert!((slow.1 as i64 - full.1 as i64 - (5 * S / 4) as i64).abs() <= 1, "{} against {}", slow.1, full.1);
+}
+
+/// One order for Red Guards brings two for its one price; a second tech lab is refused.
+#[test]
+fn red_guards_come_in_pairs_and_one_tech_lab_is_enough() {
+    let mut w = scene(&[
+        (0, "APA Barracks", 100, 200),
+        (0, "EU War Factory", 140, 200),
+        (0, "EU Tech Lab", 100, 250),
+        (0, "EU Power Plant", 60, 200),
+        (0, "EU Bulldozer", 150, 250),
+    ]);
+    let producer = the(&w, P0, "APA Barracks");
+    assert_eq!(order(&mut w, CommandKind::Train { producer, def: def("APA Red Guard") }), None);
+    for _ in 0..14 * S {
+        w.step();
+    }
+    assert_eq!((count(&w, "APA Red Guard"), w.player(P0).credits), (2, 50_000 - 300));
+    let builder = the(&w, P0, "EU Bulldozer");
+    let again = CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300) };
+    assert_eq!(order(&mut w, again), Some(Reject::LimitReached));
+}
+
+/// An EU building mends 0.3% of its hit points a second once it has been left alone for three;
+/// a GLA one doesn't. Selling it pays half its price.
+#[test]
+fn eu_buildings_mend_themselves_and_sell_for_half() {
+    let mut w = scene(&[
+        (0, "EU Barracks", 200, 200),
+        (0, "GLA Barracks", 200, 240),
+        (1, "GLA Technical", 230, 200),
+        (1, "GLA Technical", 230, 240),
+    ]);
+    for _ in 0..5 * S {
+        w.step();
+    }
+    let foes: Vec<_> = w.entities().filter(|e| e.def == def("GLA Technical")).map(|e| e.id).collect();
+    w.submit(P1, CommandKind::Move { units: foes, target: Vec2::from_int(350, 100) });
+    for _ in 0..4 * S {
+        w.step();
+    }
+    let hp = |w: &World| ["EU Barracks", "GLA Barracks"].map(|n| w.entity(the(w, P0, n)).unwrap().hp);
+    let before = hp(&w);
+    assert!(before.iter().all(|&h| h < 98_000), "{before:?}");
+    for _ in 0..5 * S {
+        w.step();
+    }
+    let after = hp(&w);
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [5 * 300, 0]);
+    let building = the(&w, P0, "EU Barracks");
+    assert_eq!(order(&mut w, CommandKind::Sell { building }), None);
+    assert_eq!(w.player(P0).credits, 50_000 + 300);
+}
+
+/// The buildings that earn: a black market $20 every 2 s, a drop zone $1,500 every 2 minutes.
+#[test]
+fn markets_and_drop_zones_pay() {
+    for (name, seconds, credits) in [("GLA Black Market", 10, 100), ("EU Supply Drop Zone", 120, 1_500)] {
+        let mut w = scene(&[(0, name, 200, 200)]);
+        for _ in 0..seconds * S - 1 {
+            w.step();
+        }
+        let short = w.player(P0).credits;
+        w.step();
+        assert_eq!(w.player(P0).credits, 50_000 + credits, "{name}");
+        assert!(short < 50_000 + credits, "{name} paid early");
     }
 }

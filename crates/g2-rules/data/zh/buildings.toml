@@ -1,9 +1,10 @@
 # Buildings and map features. Distances, times and figures: see weapons.toml.
 #
-# So far those a match needs to raise an army. What each needs before it can be built, power as
-# one grid, the supply docks and one queue a building come with the economy (docs/ZERO_HOUR.md);
-# until then a power plant reaches the whole map and `collector_cap` is a placeholder. Radii are
-# circles about the size of Zero Hour's boxes.
+# `needs`: what must stand before it can be built, one of each group. `needs_power`: it stops
+# while the grid is short; every other building works on. `regen`: its own repair in thousandths
+# of its hit points a second; only the EU's (the USA's) buildings have one. Radii are circles
+# about the size of Zero Hour's boxes. Airfields, superweapons and what holds infantry follow with
+# the rest of the roster.
 
 [[building]]
 id = "supply_pile"
@@ -37,6 +38,7 @@ resists = "structure_tough"
 cost = 2000
 build_time = 45
 radius = 60
+regen = 3
 experience = 200
 
 [[building]]
@@ -45,12 +47,12 @@ name = "EU Power Plant"
 faction = "eu"
 role = "power_plant"
 power = 5
-power_radius = 100000
 hp = 800
 resists = "structure"
 cost = 800
 build_time = 10
 radius = 26
+regen = 3
 experience = 100
 
 [[building]]
@@ -59,14 +61,16 @@ name = "EU Supply Center"
 faction = "eu"
 role = "supply_center"
 power = -1
-collector_cap = 8
 produces = ["eu_harvester"]
 hp = 2000
 resists = "structure"
 cost = 2000
 build_time = 10
 radius = 44
+regen = 3
 experience = 200
+needs = ["eu_power"]
+comes_with = "eu_harvester"
 
 [[building]]
 id = "eu_barracks"
@@ -79,6 +83,7 @@ resists = "structure"
 cost = 600
 build_time = 10
 radius = 48
+regen = 3
 experience = 100
 
 [[building]]
@@ -93,7 +98,9 @@ resists = "structure"
 cost = 2000
 build_time = 15
 radius = 56
+regen = 3
 experience = 200
+needs = ["eu_supply"]
 
 [[building]]
 id = "eu_cannon_turret"
@@ -106,7 +113,42 @@ resists = "fire_base"
 cost = 1000
 build_time = 25
 radius = 26
+regen = 3
 experience = 200
+needs = ["eu_power"]
+
+[[building]]
+id = "eu_tech_lab"
+name = "EU Tech Lab"
+faction = "eu"
+role = "lab"
+hp = 1500
+resists = "structure"
+cost = 2500
+build_time = 60
+radius = 52
+regen = 3
+experience = 250
+power = -2
+needs = ["eu_factory"]
+unique = true
+
+# A plane drops six crates of $250 every two minutes: paid straight in until there are planes.
+[[building]]
+id = "eu_drop_zone"
+name = "EU Supply Drop Zone"
+faction = "eu"
+role = "lab"
+hp = 1000
+resists = "structure"
+cost = 2500
+build_time = 45
+radius = 27
+regen = 3
+experience = 200
+power = -4
+needs = ["eu_tech_lab"]
+income = { credits = 1500, every = 120 }
 
 # ---- APA --------------------------------------------------------------------------------
 
@@ -130,7 +172,6 @@ name = "APA Power Plant"
 faction = "apa"
 role = "power_plant"
 power = 10
-power_radius = 100000
 hp = 1500
 resists = "structure"
 cost = 1000
@@ -144,7 +185,6 @@ name = "APA Supply Center"
 faction = "apa"
 role = "supply_center"
 power = -1
-collector_cap = 8
 produces = ["apa_harvester"]
 hp = 2000
 resists = "structure"
@@ -152,6 +192,8 @@ cost = 1500
 build_time = 10
 radius = 48
 experience = 200
+needs = ["apa_power"]
+comes_with = "apa_harvester"
 
 [[building]]
 id = "apa_barracks"
@@ -179,6 +221,7 @@ cost = 2000
 build_time = 15
 radius = 58
 experience = 200
+needs = ["apa_supply"]
 
 [[building]]
 id = "apa_gatling_turret"
@@ -193,6 +236,22 @@ cost = 1200
 build_time = 25
 radius = 16
 experience = 200
+needs = ["apa_power"]
+needs_power = true
+
+[[building]]
+id = "apa_tech_lab"
+name = "APA Tech Lab"
+faction = "apa"
+role = "lab"
+hp = 1000
+resists = "structure"
+cost = 2000
+build_time = 45
+radius = 44
+experience = 200
+power = -2
+needs = ["apa_factory"]
 
 # ---- GLA --------------------------------------------------------------------------------
 
@@ -215,7 +274,6 @@ id = "gla_stash"
 name = "GLA Supply Stash"
 faction = "gla"
 role = "supply_center"
-collector_cap = 8
 produces = ["gla_worker"]
 hp = 2000
 resists = "structure"
@@ -223,6 +281,7 @@ cost = 1500
 build_time = 10
 radius = 36
 experience = 200
+comes_with = "gla_worker"
 
 [[building]]
 id = "gla_barracks"
@@ -249,3 +308,31 @@ cost = 2500
 build_time = 15
 radius = 50
 experience = 200
+needs = ["gla_stash"]
+
+[[building]]
+id = "gla_tech_lab"
+name = "GLA Tech Lab"
+faction = "gla"
+role = "lab"
+hp = 3000
+resists = "structure"
+cost = 2500
+build_time = 45
+radius = 50
+experience = 300
+needs = ["gla_factory"]
+
+[[building]]
+id = "gla_black_market"
+name = "GLA Black Market"
+faction = "gla"
+role = "lab"
+hp = 1000
+resists = "structure"
+cost = 2500
+build_time = 30
+radius = 35
+experience = 200
+needs = ["gla_tech_lab"]
+income = { credits = 20, every = 2 }

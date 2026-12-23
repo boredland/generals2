@@ -12,7 +12,6 @@ use crate::rng::Pcg32;
 pub const TICKS_PER_SECOND: u32 = 30;
 /// Ticks between a command being issued and taking effect; leaves room for lockstep networking.
 pub const INPUT_DELAY: u32 = 2;
-pub const MAX_QUEUE: usize = 5;
 /// What selling a building pays back, in percent of its price: Zero Hour's `SellPercentage`.
 pub const SELL_PERCENT: i64 = 50;
 /// How much of its full hit points a unit gets back each second at a building that trains it:
@@ -511,7 +510,9 @@ impl World {
             let offset = offset * world.toward_centre(spawn);
             world.spawn_owned(dozer, owner, world.map.clamp(spawn + Vec2::new(Fx::ZERO, offset)));
             debug_assert!(world.entities.get(cc_id).is_some());
-            world.spawn_start_economy(owner, p.faction, spawn);
+            if rules.economy.head_start {
+                world.spawn_start_economy(owner, p.faction, spawn);
+            }
         }
         if let Some((id, difficulty)) = mission {
             world.start_mission(id, difficulty);
@@ -997,9 +998,15 @@ impl World {
             && pos.y - r >= Fx::ZERO
             && pos.x + r <= self.map.width
             && pos.y + r <= self.map.height;
+        let depot = matches!(role, BuildingRole::SupplyCenter { .. });
         let blocked = self.entities.iter().any(|e| {
             let od = self.rules.def(e.def);
-            !od.is_unit() && e.pos.distance(pos) < od.radius + r
+            let border = if depot && matches!(od.class, Class::SupplyPile) {
+                self.rules.economy.supply_border
+            } else {
+                Fx::ZERO
+            };
+            !od.is_unit() && e.pos.distance(pos) < od.radius + r + border
         });
         if !inside || blocked || self.map.terrain_within(pos, r) {
             return Err(Reject::InvalidPlacement);
@@ -1341,6 +1348,12 @@ impl World {
                 if !self.offers_of(player, b.def).contains(def) {
                     return Err(Reject::CannotBuild);
                 }
+                if !self.has_needs(player, *def) {
+                    return Err(Reject::NeedsBuilding);
+                }
+                if self.rules.def(*def).unique && self.has_or_trains(player, *def) {
+                    return Err(Reject::LimitReached);
+                }
                 let (pos, well) = self.check_placement(*def, *pos)?;
                 self.afford(player, Product::Unit(*def))?;
                 self.pay(player, Product::Unit(*def), 1);
@@ -1371,7 +1384,10 @@ impl World {
                 if !p.is_complete() || !self.offers_of(player, p.def).contains(def) {
                     return Err(Reject::CannotProduce);
                 }
-                if p.queue.len() >= MAX_QUEUE {
+                if !self.has_needs(player, *def) {
+                    return Err(Reject::NeedsBuilding);
+                }
+                if p.queue.len() >= self.rules.economy.queue {
                     return Err(Reject::QueueFull);
                 }
                 if let (Some(_), Some(BuildingRole::SupplyCenter { collector_cap })) =
@@ -1394,7 +1410,7 @@ impl World {
                 if !p.is_complete() || !self.rules.def(p.def).researches.contains(upgrade) {
                     return Err(Reject::CannotProduce);
                 }
-                if p.queue.len() >= MAX_QUEUE {
+                if p.queue.len() >= self.rules.economy.queue {
                     return Err(Reject::QueueFull);
                 }
                 if self.researched_or_queued(player, *upgrade) {
@@ -1798,10 +1814,62 @@ impl World {
         self.entities.get(id).map_or(Fx::ZERO, |e| self.rules.def(e.def).radius)
     }
 
+    /// Whether `player` has a finished building of every group `def` needs (`Def::needs`).
+    pub fn has_needs(&self, player: PlayerId, def: DefId) -> bool {
+        self.rules.def(def).needs.iter().all(|group| {
+            self.entities
+                .iter()
+                .any(|e| e.owner == Some(player) && e.is_complete() && e.hp > 0 && group.contains(&e.def))
+        })
+    }
+
+    /// How fast `player` builds and trains, in percent: 100, or less while their grid is short
+    /// of power (`Economy::grid`; Zero Hour's `ThingTemplate::calcTimeToBuild`).
+    pub fn build_speed(&self, player: PlayerId) -> i32 {
+        let p = self.player(player);
+        if !self.rules.economy.grid || p.power_supply >= p.power_drain {
+            return 100;
+        }
+        (p.power_supply as i64 * 100 / p.power_drain as i64).clamp(50, 80) as i32
+    }
+
+    /// Whether work done at `percent` of full speed moves on this tick: on that share of all
+    /// ticks, evenly spread.
+    fn works_now(&self, percent: i32) -> bool {
+        let done = |t: u64| t * percent as u64 / 100;
+        done(self.tick as u64 + 1) > done(self.tick as u64)
+    }
+
+    /// `update_power` where each player has one grid (`Economy::grid`).
+    fn update_grid(&mut self) {
+        for e in self.entities.iter() {
+            if let (Class::Building { power, .. }, Some(owner), true) =
+                (self.rules.def(e.def).class, e.owner, e.is_complete())
+            {
+                let p = &mut self.players[owner.0 as usize];
+                p.power_supply += power.max(0);
+                p.power_drain += (-power).max(0);
+            }
+        }
+        for id in self.entities.ids() {
+            let e = self.entities.get(id).unwrap();
+            let (d, Some(owner)) = (self.rules.def(e.def), e.owner) else { continue };
+            if !d.is_building() {
+                continue;
+            }
+            let p = self.player(owner);
+            let short = p.faction.uses_power() && p.power_supply < p.power_drain;
+            self.entities.get_mut(id).unwrap().powered = !(d.needs_power && short);
+        }
+    }
+
     fn update_power(&mut self) {
         for p in &mut self.players {
             p.power_supply = 0;
             p.power_drain = 0;
+        }
+        if self.rules.economy.grid {
+            return self.update_grid();
         }
         // (source id, owner, pos, radius, remaining capacity)
         let mut sources: Vec<(EntityId, PlayerId, Vec2, Fx, i32)> = Vec::new();
@@ -1850,8 +1918,13 @@ impl World {
             }
             let owner = e.owner.unwrap();
             let need = self.item_ticks(owner, e.queue[0].item) * 2;
+            // Research goes on at full speed without power, as Zero Hour's.
+            let grid = self.rules.economy.grid;
+            if e.queue[0].unit().is_some() && !self.works_now(self.build_speed(owner)) {
+                continue;
+            }
             let e = self.entities.get_mut(id).unwrap();
-            let step = if e.powered { 2 } else { 1 };
+            let step = if e.powered || grid { 2 } else { 1 };
             let front = &mut e.queue[0];
             front.progress_halves += step;
             let item = front.item;
@@ -1872,23 +1945,28 @@ impl World {
             let ud = self.rules.def(def);
             // On the side facing the map centre, so mirrored starts produce mirrored units.
             let side = self.toward_centre(pos);
-            let spawn_at = self.map.clamp(pos + Vec2::new(Fx::ZERO, (radius + ud.radius + SLACK) * side));
-            let unit = self.spawn_owned(def, owner, spawn_at);
-            self.stats[owner.0 as usize].units_built += 1;
-            self.events.push(Event::Produced { player: owner, def, at: spawn_at });
-            if is_depot
-                && ud.collector().is_some()
-                && let Some(pile) = self.nearest_pile(pos)
-            {
-                let u = self.entities.get_mut(unit).unwrap();
-                u.home = Some(id);
-                u.order = Order::Gather { pile, phase: GatherPhase::ToPile };
-            } else if let Some(rally) = rally {
-                // OpenRA's `RallyPoint`: a new unit walks to its building's rally point, to
-                // the slot a move order there would give it (off buildings and cliffs).
-                let (_, dest) = self.formation(&[unit], rally)[0];
-                let u = self.entities.get_mut(unit).unwrap();
-                u.order = Order::Move { target: dest, pace: ud.speed() };
+            let front = pos + Vec2::new(Fx::ZERO, (radius + ud.radius + SLACK) * side);
+            for k in 0..ud.batch as i64 {
+                // Side by side, in the middle of that side.
+                let across = (ud.radius * Fx::from_int(2) + SLACK) * Fx::from_ratio(2 * k - (ud.batch as i64 - 1), 2);
+                let spawn_at = self.map.clamp(front + Vec2::new(across, Fx::ZERO));
+                let unit = self.spawn_owned(def, owner, spawn_at);
+                self.stats[owner.0 as usize].units_built += 1;
+                self.events.push(Event::Produced { player: owner, def, at: spawn_at });
+                if is_depot
+                    && ud.collector().is_some()
+                    && let Some(pile) = self.nearest_pile(pos)
+                {
+                    let u = self.entities.get_mut(unit).unwrap();
+                    u.home = Some(id);
+                    u.order = Order::Gather { pile, phase: GatherPhase::ToPile };
+                } else if let Some(rally) = rally {
+                    // OpenRA's `RallyPoint`: a new unit walks to its building's rally point, to
+                    // the slot a move order there would give it (off buildings and cliffs).
+                    let (_, dest) = self.formation(&[unit], rally)[0];
+                    let u = self.entities.get_mut(unit).unwrap();
+                    u.order = Order::Move { target: dest, pace: ud.speed() };
+                }
             }
         }
     }
@@ -1937,7 +2015,13 @@ impl World {
                 .filter(|g| g.heal_ticks > 0)
                 .map_or(0, |g| (max.max(0) as u64 * TICKS_PER_SECOND as u64).div_ceil(g.heal_ticks as u64) as i32);
             let heroic = self.rules.def(e.def).veterancy.and_then(|v| v.gains).filter(|_| self.rank(e) >= 3);
-            let heal = repair + idle.map_or(0, |v| v.idle_regen) + heroic.map_or(0, |g| g.heal) + mend;
+            let d = self.rules.def(e.def);
+            let own = if d.regen > 0 && calm(crate::defs::REGEN_CALM_TICKS) {
+                (max as i64 * d.regen as i64 / 1000).max(1) as i32
+            } else {
+                0
+            };
+            let heal = own + repair + idle.map_or(0, |v| v.idle_regen) + heroic.map_or(0, |g| g.heal) + mend;
             if heal > 0 && e.hp < max {
                 let e = self.entities.get_mut(id).unwrap();
                 e.hp = (e.hp + heal).min(max);
@@ -1956,14 +2040,18 @@ impl World {
             if !working {
                 continue;
             }
-            let progress = progress + 1;
             let owner = s.owner.unwrap();
+            if !self.works_now(self.build_speed(owner)) {
+                continue;
+            }
+            let progress = progress + 1;
             let (def, at) = (s.def, s.pos);
             let done = progress >= self.build_ticks_for(owner, s.def);
             self.entities.get_mut(site).unwrap().construction = (!done).then_some(progress);
             if done {
                 self.stats[owner.0 as usize].buildings_built += 1;
                 self.events.push(Event::Completed { player: owner, def, at });
+                self.bring_along(site);
                 for b in self.entities.ids() {
                     let b = self.entities.get_mut(b).unwrap();
                     if b.order == (Order::Construct { site }) {
@@ -1972,6 +2060,42 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Building `id` is finished: what it brings along (`Def::comes_with`) steps out, a
+    /// collector straight to work.
+    fn bring_along(&mut self, id: EntityId) {
+        let b = self.entities.get(id).unwrap();
+        let (pos, owner, d) = (b.pos, b.owner.unwrap(), self.rules.def(b.def));
+        let Some(def) = d.comes_with else { return };
+        let ud = self.rules.def(def);
+        let out = (d.radius + ud.radius + SLACK) * self.toward_centre(pos);
+        let unit = self.spawn_owned(def, owner, self.map.clamp(pos + Vec2::new(Fx::ZERO, out)));
+        if ud.collector().is_some()
+            && let Some(pile) = self.nearest_pile(pos)
+        {
+            let u = self.entities.get_mut(unit).unwrap();
+            u.home = Some(id);
+            u.order = Order::Gather { pile, phase: GatherPhase::ToPile };
+        }
+    }
+
+    /// Whether another collector is being served where `id` is about to be, so it must wait
+    /// (`Economy::single_dock`). `full` is how long a turn takes: a collector with less than that
+    /// left has begun its own. Of several waiting, the lowest id goes first.
+    fn dock_taken(&self, id: EntityId, at: EntityId, full: impl Fn(crate::defs::CollectorSpec) -> u32) -> bool {
+        self.rules.economy.single_dock
+            && self.entities.iter().any(|e| {
+                let left = match e.order {
+                    Order::Gather { pile, phase: GatherPhase::Loading { ticks_left } } if pile == at => ticks_left,
+                    Order::Gather { phase: GatherPhase::Unloading { depot, ticks_left }, .. } if depot == at => {
+                        ticks_left
+                    }
+                    _ => return false,
+                };
+                let begun = self.rules.def(e.def).collector().is_some_and(|c| left < full(c));
+                e.id != id && e.hp > 0 && (begun || e.id < id)
+            })
     }
 
     /// Rebuilds the blocked-cell grid when the set of statics (buildings, foundations, piles,
@@ -3287,6 +3411,11 @@ impl World {
                     if arrived { GatherPhase::Loading { ticks_left: spec.load_ticks } } else { GatherPhase::ToPile };
                 (p, Order::Gather { pile, phase })
             }
+            GatherPhase::Loading { ticks_left }
+                if ticks_left == spec.load_ticks && self.dock_taken(id, pile, |c| c.load_ticks) =>
+            {
+                (pos, Order::Gather { pile, phase })
+            }
             GatherPhase::Loading { ticks_left } if ticks_left > 1 => {
                 (pos, Order::Gather { pile, phase: GatherPhase::Loading { ticks_left: ticks_left - 1 } })
             }
@@ -3328,6 +3457,11 @@ impl World {
                     (p, Order::Gather { pile, phase })
                 }
             },
+            GatherPhase::Unloading { depot, ticks_left }
+                if ticks_left == spec.unload_ticks && self.dock_taken(id, depot, |c| c.unload_ticks) =>
+            {
+                (pos, Order::Gather { pile, phase })
+            }
             GatherPhase::Unloading { depot, ticks_left } if ticks_left > 1 => {
                 (pos, Order::Gather { pile, phase: GatherPhase::Unloading { depot, ticks_left: ticks_left - 1 } })
             }
@@ -3429,6 +3563,18 @@ impl World {
     fn update_derricks(&mut self) {
         for id in self.entities.ids() {
             let e = self.entities.get(id).unwrap();
+            if let (Some((credits, every)), Some(owner), true) =
+                (self.rules.def(e.def).income, e.owner, e.is_complete())
+            {
+                let e = self.entities.get_mut(id).unwrap();
+                e.income_ticks += 1;
+                if e.income_ticks >= every {
+                    e.income_ticks = 0;
+                    self.players[owner.0 as usize].credits += credits;
+                    self.stats[owner.0 as usize].earned += credits;
+                }
+                continue;
+            }
             let Some(BuildingRole::OilDerrick { credits_per_second }) = self.rules.def(e.def).role() else { continue };
             let (Some(well), Some(owner), true) = (e.on_well, e.owner, e.is_complete()) else { continue };
             let e = self.entities.get_mut(id).unwrap();

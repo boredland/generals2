@@ -17,6 +17,7 @@ fn with(missions: Vec<Mission>) -> &'static Rules {
     let base = rules();
     Box::leak(Box::new(Rules {
         hp_scale: 1,
+        economy: g2_sim::defs::Economy::OLD,
         defs: base.defs,
         generals: base.generals,
         upgrades: base.upgrades,

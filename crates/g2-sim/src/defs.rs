@@ -504,6 +504,51 @@ pub struct Def {
     pub unique: bool,
     /// What goes off where it is destroyed (`Blast`); `None` for everything else.
     pub blast: Option<Blast>,
+    /// Buildings its player must have standing before it can be built or trained: one of each
+    /// group.
+    pub needs: &'static [&'static [DefId]],
+    /// Shut down while its player's grid is short of power (`Economy::grid`).
+    pub needs_power: bool,
+    /// How many of it one order trains, for one price (Zero Hour's pair of Red Guards).
+    pub batch: u32,
+    /// What a building brings along when it is finished: a supply center its first collector.
+    pub comes_with: Option<DefId>,
+    /// A building's own repair, in thousandths of its hit points a second, once it hasn't been
+    /// hit for `REGEN_CALM_TICKS`.
+    pub regen: i32,
+    /// Credits a finished building pays, and how many ticks apart.
+    pub income: Option<(i64, u32)>,
+}
+
+/// Zero Hour's `BaseRegenDelay`, 3 s.
+pub const REGEN_CALM_TICKS: u32 = 3 * crate::world::TICKS_PER_SECOND;
+
+/// How a match's economy works, where the older rules and Zero Hour's differ.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Economy {
+    /// Power is one grid a player: what buildings supply against what they draw. Short of it,
+    /// buildings that need power stop and everything is built slower, at the share supplied
+    /// but at no less than 50% and no more than 80%. Otherwise plants power what stands within
+    /// their radius, and what is unpowered works at half speed.
+    pub grid: bool,
+    /// A match opens with a supply center and collectors at work, not just a command center and
+    /// a constructor.
+    pub head_start: bool,
+    /// A supply dock or center serves one collector at a time; the others wait.
+    pub single_dock: bool,
+    /// The most items in one building's queue.
+    pub queue: usize,
+    /// No supply center closer to a supply source than this, edge to edge.
+    pub supply_border: Fx,
+}
+
+impl Economy {
+    pub const OLD: Economy =
+        Economy { grid: false, head_start: true, single_dock: false, queue: 5, supply_border: Fx::ZERO };
+    /// src: Zero Hour's `GameData` (`SupplyBuildBorder` 20 of its units) and its command bar's
+    /// nine queue slots.
+    pub const ZERO_HOUR: Economy =
+        Economy { grid: true, head_start: false, single_dock: true, queue: 9, supply_border: Fx::from_int(5) };
 }
 
 /// What a unit gains by rank, after the alpha's `RtsVeterancyComponentData`: three ranks at
@@ -829,6 +874,7 @@ pub struct Rules {
     /// How many points of `hp` and damage make one shown to a player: 1, or 100 under Zero
     /// Hour's rules, whose small shots (5 at 25%) need the finer grain.
     pub hp_scale: i32,
+    pub economy: Economy,
     pub defs: &'static [Def],
     pub generals: &'static [General],
     pub upgrades: &'static [Upgrade],
