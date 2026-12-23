@@ -791,3 +791,173 @@ fn a_mob_thins_out_and_a_terrorist_goes_off() {
     run(&mut w, 5);
     assert!(w.entity(man).is_none() && w.entity(tank).is_none());
 }
+
+/// Hackers in the Network Center earn $5 each every 1.8 s and mend; nobody else gets in, and
+/// nobody takes it from them.
+#[test]
+fn hackers_work_faster_in_their_center() {
+    let mut w = scene(&[
+        (0, "APA Network Center", 200, 200),
+        (0, "APA Saboteur", 200, 185),
+        (0, "APA Saboteur", 200, 215),
+        (0, "GLA Rebel", 185, 200),
+    ]);
+    let container = the(&w, P0, "APA Network Center");
+    let rebel = the(&w, P0, "GLA Rebel");
+    let hackers: Vec<_> = w.entities().filter(|e| e.def == def("APA Saboteur")).map(|e| e.id).collect();
+    let go = |units: &[EntityId]| CommandKind::Garrison { units: units.to_vec(), container };
+    assert_eq!(order(&mut w, go(&[rebel])), Some(Reject::CannotGarrison));
+    assert_eq!(order(&mut w, go(&[hackers[0], rebel, hackers[1]])), None);
+    run(&mut w, 5);
+    assert!(hackers.iter().all(|&h| w.entity(h).unwrap().inside == Some(container)));
+    assert_eq!(w.entity(rebel).unwrap().inside, None);
+    let before = w.player(P0).credits;
+    run(&mut w, 18);
+    assert_eq!(w.player(P0).credits - before, 2 * 10 * 5);
+    let capture = g2_sim::defs::Act::Capture;
+    assert!(
+        !capture.takes(w.rules.def(def("APA Network Center"))) && capture.takes(w.rules.def(def("GLA Scud Storm")))
+    );
+}
+
+/// Near a Propaganda Tower a tank fires at 125% of its rate and mends 2% a second; not while the
+/// tower has no power.
+#[test]
+fn propaganda_mends_and_spurs_on() {
+    let shots = |plant: bool| {
+        let mut forces = vec![
+            (0, "APA Propaganda Tower", 200, 180),
+            (0, "EU Aegis Tank", 200, 200),
+            (1, "GLA Black Market", 200, 236),
+        ];
+        forces.extend(plant.then_some((0, "APA Power Plant", 100, 250)));
+        let mut w = scene(&forces);
+        let tank = the(&w, P0, "EU Aegis Tank");
+        let at: Vec<u32> = hits(&mut w, tank, 12 * S).iter().map(|h| h.0).collect();
+        at.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>()
+    };
+    let (with, without) = (shots(true), shots(false));
+    assert!(without.iter().all(|&g| g == 2 * S), "{without:?}");
+    assert!(with[1..].iter().all(|&g| g == 2 * S * 4 / 5), "{with:?}");
+
+    let mut w = scene(&[
+        (0, "APA Power Plant", 100, 250),
+        (0, "APA Propaganda Tower", 200, 180),
+        (0, "EU Aegis Tank", 200, 200),
+        (1, "GLA Shrapnel Tank", 200, 225),
+    ]);
+    let tank = the(&w, P0, "EU Aegis Tank");
+    let foe = the(&w, P1, "GLA Shrapnel Tank");
+    while w.entity(foe).is_some() {
+        w.step();
+    }
+    let hurt = w.entity(tank).unwrap().hp;
+    run(&mut w, 1);
+    assert!(hurt < 47_000, "{hurt}");
+    assert_eq!(w.entity(tank).unwrap().hp - hurt, 960);
+}
+
+/// Five men fire out of a bunker; there is no room for a sixth, and it can be sold.
+#[test]
+fn a_bunker_holds_five_who_fire_out() {
+    let mut forces = vec![(0, "APA Bunker", 200, 200), (1, "GLA Barracks", 200, 238)];
+    forces.extend((0..6).map(|k| (0, "EU Recon Trooper", 180 + 6 * k, 185)));
+    let mut w = scene(&forces);
+    let container = the(&w, P0, "APA Bunker");
+    let men: Vec<_> = w.entities().filter(|e| e.def == def("EU Recon Trooper")).map(|e| e.id).collect();
+    assert_eq!(order(&mut w, CommandKind::Garrison { units: men.clone(), container }), None);
+    run(&mut w, 8);
+    let inside: Vec<_> = men.iter().copied().filter(|&m| w.entity(m).unwrap().inside == Some(container)).collect();
+    assert_eq!((inside.len(), w.garrison_room(P0, container)), (5, Some(0)));
+    assert!(!hits(&mut w, inside[0], 2 * S).is_empty());
+    assert_eq!(order(&mut w, CommandKind::Sell { building: container }), None);
+    assert!(men.iter().all(|&m| w.entity(m).unwrap().inside.is_none()));
+}
+
+/// A finished tunnel has two RPG troopers in it, the next brings two more, and its gun fires.
+#[test]
+fn a_tunnel_brings_its_crew_and_shoots() {
+    let mut w = skirmish(Faction::Gla);
+    build(&mut w, "GLA Worker", "GLA Barracks", (60, 110));
+    build(&mut w, "GLA Worker", "GLA Tunnel Network", (100, 100));
+    let tunnel = the(&w, P0, "GLA Tunnel Network");
+    assert_eq!((count(&w, "GLA RPG Trooper"), w.garrison_room(P0, tunnel)), (2, Some(8)));
+    assert_eq!(order(&mut w, CommandKind::Evacuate { container: tunnel }), None);
+    assert!(w.entities().filter(|e| e.def == def("GLA RPG Trooper")).all(|e| e.inside.is_none()));
+
+    let mut w = scene(&[(0, "GLA Tunnel Network", 200, 200), (1, "GLA Technical", 200, 240)]);
+    let tunnel = the(&w, P0, "GLA Tunnel Network");
+    assert!(hits(&mut w, tunnel, S).len() >= 3);
+}
+
+/// The rocket defences fire in bursts: the EU's four and then two seconds' wait, the GLA's three
+/// every two seconds. The EU's needs power.
+#[test]
+fn rocket_defences_fire_in_bursts() {
+    let gaps = |name: &str, plant: bool| {
+        let mut forces = vec![(0, name, 200, 200), (1, "GLA Barracks", 200, 250)];
+        forces.extend(plant.then_some((0, "EU Power Plant", 100, 250)));
+        let mut w = scene(&forces);
+        let gun = the(&w, P0, name);
+        let at: Vec<u32> = hits(&mut w, gun, 5 * S).iter().map(|h| h.0).collect();
+        at.windows(2).map(|p| p[1] - p[0]).take(5).collect::<Vec<_>>()
+    };
+    let short = S.div_ceil(4);
+    assert_eq!(gaps("EU Rocket Turret", true), [short, short, short, 2 * S, short]);
+    assert!(gaps("EU Rocket Turret", false).is_empty());
+    let site = gaps("GLA Rocket Site", false);
+    assert_eq!(site[..3].iter().sum::<u32>(), 2 * S, "{site:?}");
+}
+
+/// A Demo Trap isn't seen. An enemy who drives up to it is blown up with it, the owner's own
+/// tanks aren't; it goes off when told to, but not while it is being built.
+#[test]
+fn a_demo_trap_waits() {
+    let mut w = scene(&[
+        (0, "GLA Demo Trap", 200, 200),
+        (0, "GLA Scorpion Tank", 208, 200),
+        (1, "GLA Scorpion Tank", 200, 260),
+    ]);
+    let (trap, foe) = (the(&w, P0, "GLA Demo Trap"), the(&w, P1, "GLA Scorpion Tank"));
+    run(&mut w, 2);
+    assert!(w.entity(trap).is_some());
+    w.submit(P1, CommandKind::Move { units: vec![foe], target: Vec2::from_int(200, 232) });
+    run(&mut w, 4);
+    assert!(w.vision(P1).is_visible(Vec2::from_int(200, 200)), "in sight");
+    assert!(!w.sees(P1, w.entity(trap).unwrap()) && !w.vision(P1).memory.contains_key(&trap));
+    w.submit(P1, CommandKind::Move { units: vec![foe], target: Vec2::from_int(200, 196) });
+    run(&mut w, 8);
+    assert!(w.entity(trap).is_none() && w.entity(foe).is_none());
+    assert_eq!(count(&w, "GLA Scorpion Tank"), 1);
+
+    let mut w = scene(&[(0, "GLA Demo Trap", 200, 200), (1, "GLA Black Market", 200, 218)]);
+    let (trap, market) = (the(&w, P0, "GLA Demo Trap"), the(&w, P1, "GLA Black Market"));
+    let before = w.entity(market).unwrap().hp;
+    assert_eq!(order(&mut w, CommandKind::Ability { units: vec![trap], slot: 0, aim: Aim::Here }), None);
+    run(&mut w, 1);
+    assert!(w.entity(trap).is_none());
+    assert_eq!(before - w.entity(market).unwrap().hp, 40_000);
+}
+
+/// An airfield opens the way to the EU's tech lab as a war factory does.
+#[test]
+fn an_airfield_leads_to_the_tech_lab() {
+    for (first, open) in [("EU Airfield", true), ("EU Barracks", false)] {
+        let mut w = scene(&[(0, first, 100, 200), (0, "EU Bulldozer", 150, 250), (0, "EU Power Plant", 60, 260)]);
+        let builder = the(&w, P0, "EU Bulldozer");
+        let lab = CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300) };
+        assert_eq!(order(&mut w, lab), (!open).then_some(Reject::NeedsBuilding));
+    }
+}
+
+/// Every building a side has can be put up by its constructor, bar what a bus leaves behind.
+#[test]
+fn constructors_can_build_everything() {
+    let r = zero_hour();
+    for f in Faction::ALL {
+        let offers = r.def(r.starting_constructor(f)).builds;
+        for (k, d) in r.defs.iter().enumerate().filter(|(_, d)| d.is_building() && d.faction == Some(f)) {
+            assert_eq!(offers.contains(&DefId(k as u16)), d.build_ticks > 0, "{}", d.name);
+        }
+    }
+}

@@ -731,9 +731,7 @@ fn give_orders(
         }
         // Infantry get into a building or vehicle with room for them; the rest move there.
         Some(t) if sim.world.garrison_room(me, t.id).is_some_and(|room| room > 0) => {
-            let (infantry, others): (Vec<_>, Vec<_>) = units
-                .into_iter()
-                .partition(|id| sim.world.entity(*id).is_some_and(|e| rules.def(e.def).can_garrison()));
+            let (infantry, others): (Vec<_>, Vec<_>) = units.into_iter().partition(|&id| sim.world.admits(t.id, id));
             [
                 (!infantry.is_empty()).then_some(CommandKind::Garrison { units: infantry, container: t.id }),
                 (!others.is_empty()).then_some(CommandKind::Move { units: others, target: here }),
@@ -788,7 +786,7 @@ fn overrides_selection(sim: &Sim, sel: &Selection, here: g2_sim::Vec2) -> bool {
     let Some(own) = pick(sim, here, |e| e.owner == Some(me)).and_then(|id| sim.world.entity(id)) else {
         return true;
     };
-    let infantry = sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| rules.def(e.def).can_garrison()));
+    let infantry = sel.0.iter().any(|&id| sim.world.admits(own.id, id));
     let mends = sel.0.iter().any(|&id| sim.world.repairs_at(id, own.id));
     own.construction.is_some()
         || mends

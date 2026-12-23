@@ -30,7 +30,7 @@ radius = 12
 speed = 30
 constructor = true
 experience = 0
-builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_tech_lab", "eu_drop_zone", "eu_cannon_turret", "eu_cc"]
+builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_airfield", "eu_tech_lab", "eu_drop_zone", "eu_rocket_turret", "eu_cannon_turret", "eu_orbital_cannon", "eu_cc"]
 
 # A collector carries boxes of 75 credits, loaded one at a time and unloaded together: this one
 # 8 at 1.2 s, the APA's 4 at 1 s, a GLA worker 1.
@@ -266,7 +266,7 @@ radius = 12
 speed = 30
 constructor = true
 experience = 0
-builds = ["apa_power", "apa_supply", "apa_barracks", "apa_factory", "apa_tech_lab", "apa_gatling_turret", "apa_cc"]
+builds = ["apa_power", "apa_supply", "apa_barracks", "apa_factory", "apa_airfield", "apa_tech_lab", "apa_network", "apa_bunker", "apa_gatling_turret", "apa_tower", "apa_silo", "apa_cc"]
 
 [[unit]]
 id = "apa_harvester"
@@ -515,7 +515,7 @@ speed = 25
 constructor = true
 experience = 0
 collector = { capacity = 75, load_time = 0.15, unload_time = 0.15 }
-builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_cc"]
+builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_tunnel", "gla_rocket_site", "gla_demo_trap", "gla_scud", "gla_cc"]
 
 [[unit]]
 id = "gla_rebel"

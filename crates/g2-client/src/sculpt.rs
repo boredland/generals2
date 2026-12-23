@@ -47,7 +47,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 70] = [
+static MODELS: [Model; 82] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -118,6 +118,18 @@ static MODELS: [Model; 70] = [
     model("GLA Hijacker", 1.75, infantry::hijacker),
     model("GLA Saboteur", 1.75, infantry::gla_saboteur),
     model("GLA Agent", 1.75, infantry::gla_agent),
+    model("EU Airfield", 16.07, eu_buildings::airfield),
+    model("EU Rocket Turret", 2.86, eu_buildings::rocket_turret),
+    model("EU Orbital Cannon", 8.93, eu_buildings::orbital_cannon),
+    model("APA Airfield", 14.29, apa_buildings::airfield),
+    model("APA Propaganda Tower", 1.43, apa_buildings::tower),
+    model("APA Network Center", 8.93, apa_buildings::network),
+    model("APA Bunker", 3.57, apa_buildings::bunker),
+    model("APA Nuclear Silo", 9.29, apa_buildings::silo),
+    model("GLA Tunnel Network", 4.46, gla_buildings::tunnel),
+    model("GLA Rocket Site", 6.43, gla_buildings::rocket_site),
+    model("GLA Demo Trap", 1.07, gla_buildings::demo_trap),
+    model("GLA Scud Storm", 12.14, gla_buildings::scud_storm),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left

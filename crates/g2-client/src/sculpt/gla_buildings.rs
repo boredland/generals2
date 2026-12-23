@@ -726,3 +726,324 @@ pub(super) fn black_market(c: &mut Clay) -> Finish {
     }
     done(finish())
 }
+
+/// The tunnel network's mouth: a timbered way down into a mound, a machine gun in a nest of bags
+/// over it.
+pub(super) fn tunnel(c: &mut Clay) -> Finish {
+    ground(c, 3.9);
+    c.bevel = 0.05;
+    c.matte(rgb(0.42, 0.33, 0.21)).lump(v(0.0, 0.1, -0.9), FLAT, v(6.6, 3.6, 5.2), 16);
+    c.matte(rgb(0.47, 0.37, 0.24)).lump(v(-1.9, 0.1, 0.1), FLAT, v(3.2, 2.2, 3.4), 12);
+    c.lump(v(2.0, 0.1, 0.0), FLAT, v(3.0, 2.0, 3.2), 12);
+    // The mouth: steps down in the dark, a frame of beams, an iron lid thrown back.
+    c.matte(rgb(0.02, 0.02, 0.02)).cuboid(v(0.0, G + 0.75, 1.0), v(1.9, 1.5, 1.3));
+    c.matte(wood());
+    for x in [-1.1, 1.1] {
+        c.cuboid(v(x, G + 0.9, 1.75), v(0.32, 1.9, 0.32));
+        c.rod(v(x, G + 1.7, 1.8), v(x * 1.5, G, 2.7), 0.09, 6);
+    }
+    c.cuboid(v(0.0, G + 1.85, 1.75), v(2.9, 0.34, 0.46));
+    c.cuboid(v(0.0, G + 1.6, 1.75), v(2.2, 0.16, 0.3));
+    for k in 0..3 {
+        c.cuboid(v(0.0, G + 0.06 + 0.1 * k as f32, 2.6 - k as f32 * 0.35), v(1.9, 0.12, 0.3));
+    }
+    c.glow().cuboid(v(0.75, G + 1.35, 1.72), v(0.2, 0.3, 0.2));
+    iron(c, [v(-1.5, G + 2.05, 1.0), v(-1.5, G + 1.9, 2.4), v(1.5, G + 1.9, 2.4), v(1.5, G + 2.05, 1.0)], rust());
+    c.team();
+    sheet(c, [v(-0.8, G + 2.11, 1.0), v(-0.8, G + 1.97, 2.42), v(0.8, G + 1.97, 2.42), v(0.8, G + 2.11, 1.0)], 0.05);
+    for (x, yaw, n, seed) in [(-3.1, -0.5, 5, 81), (1.4, 0.5, 5, 83)] {
+        c.set(v(x, G, if yaw < 0.0 { 1.8 } else { 2.7 }), turn(yaw, 0.0, 0.0), |c| bags(c, Vec3::ZERO, n, seed));
+    }
+    // The nest.
+    let nest = v(0.0, 1.62, -1.1);
+    for k in 0..7 {
+        let a = (k as f32 - 3.0) * 0.72;
+        c.set(nest + v(a.sin() * 1.25, 0.0, a.cos() * 1.25), turn(a, 0.0, 0.0), |c| {
+            c.set(v(-0.36, 0.0, 0.0), FLAT, |c| bags(c, Vec3::ZERO, 3, 90 + k * 5));
+        });
+    }
+    c.matte(wood()).turned(nest - Vec3::Y * 0.1, Vec3::Y, &[(0.0, 1.0), (0.14, 1.0)], 12);
+    c.matte(wood());
+    for (x, z) in [(-1.35, -1.0), (1.35, -1.0)] {
+        c.rod(nest + v(x, -0.6, z), nest + v(x, 1.9, z), 0.08, 5);
+        c.rod(nest + v(x, -0.6, 0.5), nest + v(x, 1.55, 0.5), 0.07, 5);
+    }
+    c.team();
+    sheet(
+        c,
+        [nest + v(-1.6, 1.9, -1.3), nest + v(-1.6, 1.55, 0.15), nest + v(1.6, 1.55, 0.15), nest + v(1.6, 1.9, -1.3)],
+        0.06,
+    );
+    let hub = nest + Vec3::Y * 0.05;
+    c.moving(Motion::Turret(hub));
+    gunmetal(c).turned(hub, Vec3::Y, &[(0.0, 0.3), (0.06, 0.28), (0.08, 0.08), (0.7, 0.07)], 10);
+    c.set(hub + v(0.0, 0.8, 0.0), FLAT, |c| {
+        c.paint(green());
+        for s in [-1.0, 1.0] {
+            c.set(v(s * 0.38, 0.1, 0.42), turn(s * 0.35, 0.0, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.6, 0.8, 0.05)));
+        }
+    });
+    let trunnion = hub + v(0.0, 0.85, 0.0);
+    c.moving(Motion::Barrel { pivot: hub, trunnion });
+    gunmetal(c).cuboid(trunnion + v(0.0, 0.0, 0.0), v(0.2, 0.26, 0.9));
+    c.turned(
+        trunnion + v(0.0, 0.03, 0.4),
+        Vec3::Z,
+        &[(0.0, 0.09), (0.9, 0.08), (0.92, 0.05), (1.5, 0.05), (1.52, 0.08), (1.7, 0.08)],
+        9,
+    );
+    c.paint(green()).cuboid(trunnion + v(0.24, -0.06, 0.05), v(0.26, 0.3, 0.4));
+    c.moving(Motion::Still);
+    goods(c, v(-2.7, G, -2.3), 4, 73);
+    goods(c, v(2.6, G, -1.9), 3, 77);
+    barrel(c, 2.9, 1.6, blue());
+    barrel(c, 3.2, 0.9, rust());
+    aerial(c, v(1.9, 0.9, -2.2), 2.4);
+    done(finish())
+}
+
+/// A man standing at `at` with a launcher on his shoulder, turning with the gun.
+fn rocketeer(c: &mut Clay, at: Vec3, shirt: Vec3) {
+    c.moving(Motion::Turret(at));
+    c.set(at, FLAT, |c| {
+        c.speck = 0.3;
+        for s in [-1.0, 1.0] {
+            c.matte(sack() * 0.7);
+            c.turned(v(s * 0.2, 1.12, 0.0), v(s * 0.06, -1.05, s * 0.18), &[(0.0, 0.19), (0.5, 0.15), (1.1, 0.11)], 7);
+            c.matte(rgb(0.17, 0.12, 0.09)).lump(v(s * 0.27, 0.1, s * 0.18 + 0.06), FLAT, v(0.22, 0.22, 0.46), 7);
+        }
+        c.matte(shirt).lump(v(0.0, 1.27, 0.0), FLAT, v(0.64, 0.42, 0.44), 8);
+        c.lump(v(0.0, 1.66, 0.0), FLAT, v(0.74, 0.92, 0.46), 10);
+        for (a, b, d) in [
+            (v(-0.4, 1.86, 0.0), v(-0.62, 1.6, 0.25), v(-0.4, 1.92, 0.5)),
+            (v(0.4, 1.86, 0.0), v(0.42, 1.6, 0.42), v(-0.2, 1.94, 0.8)),
+        ] {
+            c.rod(a, b, 0.11, 6);
+            c.rod(b, d, 0.09, 6);
+        }
+        c.matte(rgb(0.44, 0.30, 0.21)).lump(v(0.0, 2.3, 0.04), FLAT, v(0.31, 0.42, 0.35), 9);
+        c.team().lump(v(0.0, 2.44, -0.02), FLAT, v(0.42, 0.32, 0.46), 9);
+        c.turned(v(0.0, 1.27, 0.0), Vec3::Y, &[(0.0, 0.355), (0.14, 0.355)], 9);
+        c.matte(green());
+        let tube = [(0.0, 0.19), (0.2, 0.13), (0.7, 0.12), (2.2, 0.12), (2.25, 0.16), (2.5, 0.16), (2.5, 0.09)];
+        c.turned(v(-0.4, 2.16, -1.0), v(0.0, 0.12, 1.0), &tube, 10);
+        c.matte(rust()).turned(v(-0.4, 2.44, 1.4), v(0.0, 0.12, 1.0), &[(0.0, 0.09), (0.3, 0.12), (0.7, 0.0)], 9);
+        c.matte(rgb(0.13, 0.13, 0.14)).cuboid(v(-0.64, 2.38, 0.35), v(0.2, 0.24, 0.36));
+    });
+    c.moving(Motion::Still);
+}
+
+/// The rocket site: three men with launchers in a ring of bags and rubble, their rockets in
+/// racks, a net over the stores.
+pub(super) fn rocket_site(c: &mut Clay) -> Finish {
+    ground(c, 5.7);
+    c.matte(rgb(0.36, 0.28, 0.18)).turned(v(0.0, G - 0.02, 0.0), Vec3::Y, &[(0.0, 3.7), (0.05, 3.7)], 20);
+    // The ring, open at the back, higher over the front.
+    for k in 0..15u32 {
+        let a = (k as f32 - 7.0) * 0.385;
+        c.set(v(a.sin() * 4.4, G, a.cos() * 4.4), turn(a, 0.0, 0.0), |c| {
+            c.set(v(-0.72, 0.0, 0.0), FLAT, |c| bags(c, Vec3::ZERO, 5, 300 + k * 11));
+            if k % 2 == 0 {
+                c.set(v(-0.54, 0.35, 0.05), FLAT, |c| bags(c, Vec3::ZERO, 4, 500 + k * 11));
+            }
+        });
+    }
+    c.bevel = 0.08;
+    for (x, z, yaw, h) in [(-3.4, 3.4, 0.7, 1.3), (3.5, 3.2, -0.8, 1.6), (0.2, 4.75, 0.05, 1.1)] {
+        c.set(v(x, G, z), turn(-yaw, 0.0, 0.08), |c| {
+            clad(c).tapered(-0.1, [-0.9, 0.9, -0.22, 0.28], h, [-0.75, 0.6, -0.16, 0.2]);
+            c.matte(rust()).rod(v(-0.4, h - 0.1, 0.0), v(-0.5, h + 0.5, 0.1), 0.03, 4);
+            c.rod(v(0.3, h - 0.1, 0.0), v(0.4, h + 0.35, -0.1), 0.03, 4);
+        });
+    }
+    c.bevel = 0.04;
+    rocketeer(c, v(0.0, G, 2.2), blue());
+    rocketeer(c, v(-2.2, G, -0.6), sand());
+    rocketeer(c, v(2.2, G, -0.5), green() * 0.9);
+    // Racks of rockets behind each, a table with the radio, the net.
+    for (x, z, yaw) in [(-0.9, 0.4, 0.2), (-2.9, -2.4, 0.9), (2.9, -2.2, -0.8)] {
+        c.set(v(x, G, z), turn(yaw, 0.0, 0.0), |c| {
+            c.matte(wood());
+            for z in [-0.5, 0.5] {
+                c.cuboid(v(0.0, 0.35, z), v(1.2, 0.1, 0.12));
+                for x in [-0.55, 0.55] {
+                    c.cuboid(v(x, 0.3, z), v(0.1, 0.6, 0.1));
+                }
+            }
+            for k in 0..3 {
+                c.matte(if k == 1 { rust() } else { green() });
+                let ring = [(0.0, 0.06), (0.1, 0.13), (1.1, 0.13), (1.4, 0.09), (1.7, 0.0)];
+                c.turned(v((k as f32 - 1.0) * 0.36, 0.52, -0.85), Vec3::Z, &ring, 9);
+            }
+        });
+    }
+    c.matte(wood());
+    for (x, z) in [(-1.7, -4.6), (1.7, -4.6), (1.7, -2.4), (-1.7, -2.4)] {
+        c.rod(v(x, G, z), v(x, 2.7, z), 0.08, 5);
+    }
+    c.team();
+    sheet(c, [v(-0.6, 2.86, -5.0), v(-0.6, 2.56, -2.1), v(0.6, 2.56, -2.1), v(0.6, 2.86, -5.0)], 0.06);
+    c.matte(sack());
+    for s in [-1.0, 1.0] {
+        sheet(c, [v(s * 0.6, 2.84, -5.0), v(s * 0.6, 2.54, -2.1), v(s * 2.0, 2.36, -2.1), v(s * 2.0, 2.6, -5.0)], 0.06);
+    }
+    c.matte(wood()).cuboid(v(0.0, G + 0.75, -3.6), v(1.9, 0.1, 0.9));
+    c.paint(green()).cuboid(v(-0.4, G + 1.05, -3.6), v(0.7, 0.5, 0.4));
+    c.glow().cuboid(v(-0.4, G + 1.1, -3.38), v(0.4, 0.14, 0.05));
+    aerial(c, v(-0.7, G + 1.3, -3.7), 3.0);
+    goods(c, v(0.9, G, -4.3), 4, 95);
+    barrel(c, 3.9, -3.6, rust());
+    barrel(c, -4.2, -3.2, blue());
+    done(finish())
+}
+
+/// The demo trap: fuel drums strapped round a shell, wires, a phone for a trigger.
+pub(super) fn demo_trap(c: &mut Clay) -> Finish {
+    c.speck = 0.2;
+    c.bevel = 0.03;
+    c.matte(rgb(0.42, 0.33, 0.21)).turned(Vec3::ZERO, Vec3::Y, &[(0.0, 1.0), (0.1, 0.92), (0.12, 0.0)], 14);
+    for k in 0..3 {
+        let a = (k as f32 + 0.5) * TAU / 3.0;
+        c.paint([rust(), blue(), primer()][k]);
+        drum(c, v(a.sin() * 0.44, 0.08, a.cos() * 0.44), Vec3::Y, 0.92, 0.33);
+        c.matte(sack());
+        c.lump(v((a + 1.05).sin() * 0.72, 0.17, (a + 1.05).cos() * 0.72), turn(a, 0.0, 0.0), v(0.5, 0.26, 0.3), 8);
+    }
+    c.paint(green());
+    c.turned(v(0.0, 0.2, 0.0), Vec3::Y, &[(0.0, 0.16), (0.9, 0.16), (1.15, 0.12), (1.42, 0.0)], 12);
+    c.paint(rust()).turned(v(0.0, 1.05, 0.0), Vec3::Y, &[(0.0, 0.17), (0.07, 0.17)], 12);
+    c.team();
+    hoop(c, v(0.0, 0.62, 0.0), Vec3::Y, 0.8, 0.14);
+    c.matte(rgb(0.10, 0.10, 0.11)).cuboid(v(0.0, 0.72, 0.84), v(0.36, 0.44, 0.12));
+    c.glow().cuboid(v(0.0, 0.8, 0.91), v(0.24, 0.14, 0.03));
+    c.matte(rgb(0.6, 0.12, 0.08));
+    for (s, k) in [(-0.1, 0), (0.1, 1)] {
+        let end = (k as f32 * 2.0 + 0.6).sin_cos();
+        c.wire(&[v(s, 0.92, 0.86), v(s * 2.0, 1.25, 0.6), v(end.0 * 0.4, 1.02, end.1 * 0.4)], 0.025, 5);
+    }
+    aerial(c, v(0.12, 0.94, 0.82), 0.8);
+    done(finish())
+}
+
+/// The scud storm: nine rockets in a leaning rack of scrap girders, a control hut, the tanker
+/// that fuels them.
+pub(super) fn scud_storm(c: &mut Clay) -> Finish {
+    ground(c, 10.2);
+    // The bed: concrete thrown down in slabs, sleepers over it.
+    c.stuff(Slot::Concrete, Vec3::splat(0.85), 0.4);
+    for (x, z) in [(-3.6, -4.2), (1.2, -4.2), (-3.6, 0.4), (1.2, 0.4)] {
+        c.cuboid(v(x, G + 0.08 + 0.04 * scatter((x * 3.0) as i32 as u32), z), v(4.7, 0.24, 4.5));
+    }
+    c.matte(wood() * 0.8);
+    for k in 0..7 {
+        c.cuboid(v(-1.2, G + 0.3, -5.6 + k as f32 * 1.25), v(8.8, 0.22, 0.42));
+    }
+    // Three rows of three, tipped forward in their rack.
+    let lean = 0.16f32;
+    let up = v(0.0, lean.cos(), lean.sin());
+    for row in 0..3 {
+        for k in 0..3 {
+            let at = v(-4.2 + k as f32 * 3.0, G + 1.0, -5.0 + row as f32 * 2.7);
+            let n = row * 3 + k;
+            missile(
+                c,
+                at,
+                up,
+                7.6,
+                0.62,
+                [green(), sand(), primer() * 1.1][n % 3],
+                if n % 2 == 0 { rust() } else { tan() },
+            );
+            if k == 1 || row == 0 {
+                c.team().turned(at + up * 3.6, up, &[(0.0, 0.635), (0.55, 0.635)], 14);
+            }
+            c.metal(rust() * 0.8).cuboid(at - v(0.0, 0.42, 0.0), v(1.5, 0.34, 1.5));
+            c.matte(rgb(0.03, 0.03, 0.03)).turned(at - Vec3::Y * 0.22, Vec3::Y, &[(0.0, 0.5), (0.05, 0.5)], 12);
+        }
+    }
+    for k in 0..4 {
+        let x = -5.7 + k as f32 * 3.0;
+        c.paint([rust(), primer(), rust() * 0.8, blue()][k]);
+        for row in 0..4 {
+            let foot = v(x, G + 0.3, -6.35 + row as f32 * 2.7);
+            c.rod(foot, foot + up * (6.2 - row as f32 * 0.35), 0.13, 6);
+        }
+        c.metal(rust() * 0.7);
+        for y in [2.0, 4.4] {
+            let a = v(x, G + 0.3, -6.35) + up * y;
+            c.rod(a, a + v(0.0, 0.0, 8.1), 0.09, 5);
+        }
+        c.rod(v(x, G + 0.4, -6.2), v(x, G + 0.3, 1.75) + up * 4.4, 0.07, 5);
+    }
+    for row in 0..4 {
+        for y in [2.0, 4.4] {
+            c.metal(rust() * 0.75);
+            let a = v(-5.7, G + 0.3, -6.35 + row as f32 * 2.7) + up * y;
+            c.rod(a, a + v(9.0, 0.0, 0.0), 0.09, 5);
+        }
+    }
+    // A catwalk along the front of the rack, a ladder up to it.
+    let walk = v(-1.2, G + 0.3, 2.4) + up * 3.9;
+    c.matte(wood());
+    for k in 0..14 {
+        c.matte(wood() * (0.8 + 0.5 * scatter(k + 19)));
+        c.cuboid(walk + v((k as f32 - 6.5) * 0.66, 0.0, 0.0), v(0.6, 0.09, 1.0));
+    }
+    c.matte(wood());
+    for x in [-4.5, -1.5, 1.5, 4.5] {
+        c.rod(v(walk.x + x, G, walk.z + 0.4), walk + v(x, 0.9, 0.4), 0.08, 5);
+    }
+    c.rod(walk + v(-4.6, 0.85, 0.4), walk + v(4.6, 0.85, 0.4), 0.05, 4);
+    for s in [-0.25, 0.25] {
+        c.rod(v(1.0 + s, G, walk.z + 1.9), walk + v(2.2 + s, 0.2, 0.5), 0.05, 4);
+    }
+    c.team().cuboid(walk + v(0.0, 0.42, 0.5), v(3.4, 0.75, 0.05));
+    // The hut that gives the word.
+    let hut = [5.2, 9.0, -6.4, -2.6];
+    let top = mud(c, hut, 0.1, 3.1, 0.22);
+    wall(c, hut, 0, |c, _| {
+        c.set(v(0.0, 0.0, -0.06), FLAT, |c| {
+            planks(c, -0.7, 1.1, 1.9);
+            window(c, 0.9, 1.9, 4);
+        });
+    });
+    wall(c, hut, 3, |c, _| c.set(v(0.0, 0.0, -0.06), FLAT, |c| window(c, 0.0, 1.9, 1)));
+    dish(c, v(6.3, top, -5.3), 0.95, tan(), 0.6);
+    aerial(c, v(8.3, top, -5.8), 3.0);
+    c.set(v(5.7, top, -3.0), FLAT, |c| bags(c, Vec3::ZERO, 7, 111));
+    awning(c, v(7.1, 2.7, -2.7), 0.0, 3.4, 2.2, 0.5, sack(), true);
+    // The tanker: a cab, a rusty tank on wheels, hoses to the rack.
+    c.set(v(7.0, G, 3.0), turn(0.12, 0.0, 0.0), |c| {
+        c.paint(primer());
+        c.turned(v(0.0, 1.75, -2.4), Vec3::Z, &[(0.0, 0.5), (0.15, 1.0), (3.9, 1.0), (4.05, 0.5)], 18);
+        c.paint(sand());
+        for z in [-1.3, 0.6] {
+            c.turned(v(0.0, 1.75, z), Vec3::Z, &[(0.0, 1.04), (0.25, 1.04)], 18);
+        }
+        c.paint(green()).cuboid(v(0.0, 1.35, 2.75), v(1.9, 1.5, 1.4));
+        c.cuboid(v(0.0, 0.85, 3.7), v(1.6, 0.7, 0.8));
+        c.matte(rgb(0.08, 0.1, 0.11)).cuboid(v(0.0, 1.7, 3.44), v(1.6, 0.6, 0.06));
+        c.metal(rust() * 0.7).cuboid(v(0.0, 0.7, 0.6), v(1.2, 0.24, 6.0));
+        c.stuff(Slot::Paint, rgb(0.095, 0.092, 0.088), 0.0);
+        for z in [-1.7, -0.7, 3.2] {
+            for x in [-1.0, 0.7] {
+                c.turned(v(x, 0.5, z), Vec3::X, &[(0.0, 0.4), (0.06, 0.5), (0.24, 0.5), (0.3, 0.4)], 14);
+            }
+        }
+    });
+    c.matte(rgb(0.07, 0.065, 0.06));
+    for (z, x) in [(0.8, 1.6), (1.4, -1.4)] {
+        c.wire(&[v(6.0, 1.0, z), v(4.4, G + 0.15, z + 1.2), v(3.6, G + 0.5, z), v(x, G + 0.7, 1.0)], 0.1, 6);
+    }
+    // Drums, spare warheads, a wall of bags and containers.
+    for (k, (x, z)) in [(3.8, 5.6), (4.5, 5.9), (4.1, 6.4), (-7.4, 3.0), (-7.0, 3.7)].into_iter().enumerate() {
+        barrel(c, x, z, scrap(k as u32 + 160));
+    }
+    container(c, v(-8.0, G, -3.0), 0.04, 4.0, rust());
+    container(c, v(-7.9, G + 1.5, -3.3), -0.06, 3.4, blue());
+    goods(c, v(-7.4, G, 0.8), 6, 171);
+    bags(c, v(-6.4, G, 7.0), 8, 121);
+    bags(c, v(-0.6, G, 7.6), 8, 127);
+    flag(c, v(-4.6, G, 6.0), 6.4);
+    done(finish())
+}

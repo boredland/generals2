@@ -1706,7 +1706,7 @@ impl Cue {
             (StatusKind::Stun, _) => Cue::Stun,
             (StatusKind::Speed, true) => Cue::Boost,
             (StatusKind::Speed, false) => Cue::Sputter,
-            (StatusKind::Damage, true) => Cue::Fury,
+            (StatusKind::Damage | StatusKind::Rate, true) => Cue::Fury,
             (StatusKind::Damage, false) => Cue::Weak,
             (StatusKind::Sight, true) => Cue::Scan,
             _ => return None,
@@ -1860,6 +1860,8 @@ pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
             (StatusKind::Sight, false) => "blinded",
             (StatusKind::Stun, _) => "stunned",
             (StatusKind::Marked, _) => "marked",
+            (StatusKind::Rate, true) => "firing faster",
+            (StatusKind::Rate, false) => "firing slower",
         };
         let secs = st.until.saturating_sub(tick).div_ceil(g2_sim::TICKS_PER_SECOND);
         out += &format!("  -  {what} {}:{:02}", secs / 60, secs % 60);

@@ -981,13 +981,23 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
     Ok(Power { name, kind, first_ticks, cooldown_ticks, blind, requires, rank })
 }
 
-fn garrison(v: &Val) -> Res<Garrison> {
+/// `{ credits, every }`.
+fn income(v: &Val) -> Res<(i64, u32)> {
+    let mut i = v.table()?;
+    let income = (i.need("credits", Val::int)?, i.need("every", Val::time)?);
+    i.done()?;
+    Ok(income)
+}
+
+fn garrison(v: &Val, ids: &Ids) -> Res<Garrison> {
     let mut t = v.table()?;
     let g = Garrison {
         capacity: t.need("capacity", Val::int)?,
         fires: t.or("fires", false, Val::bool)?,
         range_bonus: t.or("range_bonus", Fx::ZERO, Val::dist)?,
         heal_ticks: t.or("heal_time", 0, Val::time)?,
+        only: t.or("only", &[][..], |v| v.defs(ids))?,
+        earn: t.get("earn", income)?,
     };
     t.done()?;
     Ok(g)
@@ -1120,7 +1130,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
             _ => Ok([v.int()?; 4]),
         })?,
         veterancy,
-        garrison: t.get("garrison", garrison)?,
+        garrison: t.get("garrison", |v| garrison(v, ids))?,
         stealth: t.or("stealth", false, Val::bool)?,
         detection: t.or("detection", Fx::ZERO, Val::dist)?,
         becomes: t.get("becomes", |v| v.def(ids))?,
@@ -1150,12 +1160,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         batch: t.or("batch", 1, Val::int)?,
         comes_with: t.get("comes_with", |v| v.def(ids))?,
         regen: t.or("regen", 0, Val::int)?,
-        income: t.get("income", |v| {
-            let mut i = v.table()?;
-            let income = (i.need("credits", Val::int)?, i.need("every", Val::time)?);
-            i.done()?;
-            Ok(income)
-        })?,
+        income: t.get("income", income)?,
         second: t.get("second_weapon", |v| weapon(v, ids))?,
         still: t.or("still", false, Val::bool)?,
         sight: t.or("sight", Fx::ZERO, Val::dist)?,
@@ -1165,6 +1170,8 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
                 radius: a.need("radius", Val::dist)?,
                 infantry: a.or("infantry", 0, Val::points)?,
                 vehicles: a.or("vehicles", 0, Val::points)?,
+                share: a.or("share", 0, Val::int)?,
+                rate: a.or("rate", 100, Val::int)?,
                 damage: a.or("damage", 0, Val::points)?,
                 kind: a.or("kind", DamageKind::Microwave, Val::kind)?,
             };
@@ -1185,6 +1192,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         })?,
         armed_by: t.get("armed_by", |v| v.lookup(&ids.upgrades, "upgrade"))?,
         wreck: t.get("wreck", |v| v.def(ids))?,
+        trip: t.or("trip", Fx::ZERO, Val::dist)?,
         crowd: t.or("crowd", 0, Val::int)?,
     };
     t.done()?;

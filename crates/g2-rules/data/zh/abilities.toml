@@ -92,6 +92,12 @@ range = 5
 act = { do = "sabotage", lasts = 30, credits = 1000 }
 cooldown = 0
 
+# The Demo Trap's, for when its owner won't wait.
+[set_off]
+name = "Set Off"
+kind = "detonate"
+cooldown = 0
+
 # The GLA Agent's (Jarmen Kell's) other round.
 [kill_crew]
 name = "Kill Vehicle Crew"

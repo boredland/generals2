@@ -147,11 +147,11 @@ pub fn sight(rules: &Rules, def: DefId, complete: bool, acquire: Fx) -> Fx {
 }
 
 /// Whether `e` is stealthed at `tick`: a stealth unit that hasn't fired in the last
-/// `STEALTH_REVEAL_TICKS` (nor walks, if it must keep still), or a unit under a cloaking power (which firing ends).
+/// `STEALTH_REVEAL_TICKS` (nor walks, if it must keep still, nor is still being built), or a unit under a cloaking power (which firing ends).
 pub fn hidden(rules: &Rules, e: &Entity, tick: u32) -> bool {
     let quiet = e.revealed_until.is_none_or(|t| tick >= t);
     let d = rules.def(e.def);
-    let still = !d.still || e.vel == Vec2::ZERO;
+    let still = (!d.still || e.vel == Vec2::ZERO) && e.is_complete();
     quiet && (d.stealth && still || e.cloaked_until.is_some_and(|t| tick < t))
 }
 
@@ -212,7 +212,8 @@ pub fn update(visions: &mut [Vision], teams: &[u8], entities: &Entities, rules: 
             {
                 continue;
             }
-            if v.is_visible(e.pos) {
+            // One that is hidden isn't seen, so not remembered either.
+            if v.is_visible(e.pos) && (!hidden(rules, e, tick) || v.detected.contains(&e.id)) {
                 v.memory.insert(e.id, Seen { def: e.def, owner, pos: e.pos });
             }
         }

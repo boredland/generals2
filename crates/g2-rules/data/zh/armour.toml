@@ -169,6 +169,43 @@ mine = 0
 stun = 0
 subdual_building = 100
 
+# The hackers' network center.
+[network]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+explosion = 70
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 20
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+# Three men in a ring of sandbags.
+[rocket_site]
+small_arms = 50
+gatling = 30
+vulcan = 50
+infantry_missile = 25
+bomb = 200
+flame = 50
+radiation = 0
+microwave = 1
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
 [base_defence]
 small_arms = 50
 gatling = 25

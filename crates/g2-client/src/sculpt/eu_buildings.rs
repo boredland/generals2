@@ -510,3 +510,219 @@ pub(super) fn drop_zone(c: &mut Clay) -> Finish {
     barrel(c, -0.2, -2.7, slate());
     done(finish())
 }
+
+/// The airfield: a runway along the front, four faceted shelters behind it and the tower.
+pub(super) fn airfield(c: &mut Clay) -> Finish {
+    apron(c, [-14.2, 14.2, -8.6, 8.6], 1.8);
+    runway(c, [-13.4, 13.4, 3.6, 7.4], rgb(0.82, 0.82, 0.79));
+    drive(c, [-13.2, 6.0, -2.6, 2.6], 0.62);
+    for (k, x) in [-11.0, -6.6, -2.2, 2.2].into_iter().enumerate() {
+        shelter(c, v(x, G, -8.0), 1.85, 2.7, 5.2, 0.22, 6, grey(), pale());
+        c.team();
+        c.set(v(x, G + 2.99, -5.6), FLAT, |c| c.cuboid(Vec3::ZERO, v(1.5, 0.1, 2.0)));
+        c.set(v(x, G + 0.04, 0.4), FLAT, |c| {
+            c.paint(orange());
+            c.mark(&[(-0.07, 2.9), (0.07, 2.9), (0.07, -4.6), (-0.07, -4.6)]);
+            for s in [-1.0, 1.0] {
+                c.mark(&[
+                    (s * 1.7 - 0.06, -0.4),
+                    (s * 1.7 + 0.06, -0.4),
+                    (s * 1.7 + 0.06, -2.8),
+                    (s * 1.7 - 0.06, -2.8),
+                ]);
+            }
+            c.set(v(-1.0, 0.0, 1.6), FLAT, |c| c.stencil(["1", "2", "3", "4"][k], 0.9));
+        });
+        // A trolley with bombs by every other one.
+        if k % 2 == 1 {
+            c.paint(slate()).cuboid(v(x + 2.2, G + 0.35, -1.6), v(0.7, 0.16, 1.7));
+            c.paint(rgb(0.30, 0.34, 0.30));
+            for s in [-0.18, 0.18] {
+                let ring = [(0.0, 0.05), (0.2, 0.15), (1.0, 0.15), (1.4, 0.0)];
+                c.turned(v(x + 2.2 + s, G + 0.58, -2.3), Vec3::Z, &ring, 9);
+            }
+        }
+    }
+    // The terminal, and the tower at its corner: a stalk under a cab of leaning glass.
+    let hall = [5.6, 13.2, -7.9, -3.4];
+    let low = block(c, hall, 0.9, G, 3.2, 0.08, dark(), pale());
+    trim(c, hall, 0.9, low);
+    wall(c, hall, 0, |c, _| {
+        panes(c, -3.0, 0.4, 2.1, 0.7, 4, 140);
+        door(c, 1.5, orange());
+        c.team().cuboid(v(-1.0, 2.86, 0.05), v(4.4, 0.3, 0.16));
+    });
+    for side in [1, 2, 3] {
+        wall(c, hall, side, |c, len| {
+            c.paint(grey());
+            ribs(c, len - 2.0, G, 2.8, (len / 1.6) as usize, 0.32, 0.36);
+            panes(c, -len * 0.3, len * 0.3, 2.3, 0.5, (len / 1.6) as usize, 141 + side as u32);
+        });
+    }
+    let ring = |w: f32| oct([-w, w, -w, w], w * 0.55);
+    c.set(v(11.0, 0.0, -5.6), FLAT, |c| {
+        c.bevel = 0.06;
+        clad(c).plan(low - 0.1, 7.2, 0.25, &ring(1.35));
+        c.paint(orange()).plan(6.2, 6.4, 0.0, &ring(1.22));
+        c.paint(slate()).plan(7.15, 7.5, -0.6, &ring(1.3));
+        c.paint(pale()).plan(7.5, 7.85, 0.0, &ring(2.0));
+        glass(c).plan(7.85, 9.1, -0.32, &ring(1.75));
+        c.paint(slate());
+        for p in ring(1.8) {
+            c.rod(v(p.0, 7.8, p.1), v(p.0 * 1.17, 9.15, p.1 * 1.17), 0.08, 5);
+        }
+        c.glow().plan(8.0, 8.12, 0.0, &ring(1.82));
+        c.paint(pale()).plan(9.1, 9.45, 0.15, &ring(2.35));
+        c.team().plan(9.44, 9.53, 0.04, &ring(1.85));
+        dish(c, v(0.0, 9.45, 0.0), 0.85, pale(), 1.3);
+    });
+    lattice(c, v(7.0, low, -6.5), 0.8, 0.35, 3.4, 4);
+    aerial(c, v(7.0, low + 3.4, -6.5), 1.6);
+    c.bevel = 0.05;
+    chiller(c, v(8.6, low, -5.0), v(1.5, 0.8, 1.2), grey());
+    // Fuel, a wind sock's mast, lamps.
+    for z in [-1.6, 0.4] {
+        c.paint(pale());
+        let tank = [(0.0, 0.3), (0.15, 0.75), (3.4, 0.75), (3.55, 0.3)];
+        c.turned(v(8.6, G + 0.95, z), Vec3::X, &tank, 16);
+        c.paint(orange()).turned(v(9.9, G + 0.95, z), Vec3::X, &[(0.0, 0.77), (0.5, 0.77)], 16);
+        c.paint(slate());
+        for x in [9.2, 11.6] {
+            c.cuboid(v(x, G + 0.25, z), v(0.3, 0.5, 1.3));
+        }
+    }
+    rail(c, &[v(7.8, G, 1.7), v(12.9, G, 1.7), v(12.9, G, -2.8)], 0.8);
+    flag(c, v(-13.4, G, 8.0), 5.4);
+    lamp(c, v(-13.4, G, -0.6), 3.4);
+    lamp(c, v(4.5, G, -1.4), 3.4);
+    done(finish())
+}
+
+/// The rocket turret: two boxes of four missiles on a turning mount, a radar plate between them.
+pub(super) fn rocket_turret(c: &mut Clay) -> Finish {
+    pad(c, 2.5, 0.8);
+    c.bevel = 0.05;
+    let ring = |w: f32| oct([-w, w, -w, w], w * 0.58);
+    c.paint(slate()).plan(G, G + 0.3, 0.05, &ring(2.1));
+    clad(c).plan(G + 0.25, 1.35, 0.35, &ring(1.75));
+    c.paint(orange());
+    rim(c, &ring(1.42), 1.3, 0.1, 0.12);
+    for k in 0..4 {
+        c.set(Vec3::ZERO, turn(k as f32 * PI / 2.0, 0.0, 0.0), |c| {
+            c.paint(pale()).tapered(G, [-0.45, 0.45, 1.5, 2.15], 1.0, [-0.35, 0.35, 1.3, 1.55]);
+            if k == 0 {
+                c.glow().cuboid(v(0.0, 0.85, 1.75), v(0.5, 0.1, 0.12));
+            }
+        });
+    }
+    let hub = v(0.0, 1.4, 0.0);
+    c.paint(dark()).turned(hub, Vec3::Y, &[(0.0, 1.15), (0.18, 1.1), (0.2, 0.8)], 20);
+    c.moving(Motion::Turret(hub));
+    c.set(hub + Vec3::Y * 0.18, FLAT, |c| {
+        c.paint(grey()).turned(Vec3::ZERO, Vec3::Y, &[(0.0, 0.85), (0.3, 0.8), (0.32, 0.55), (0.8, 0.5)], 16);
+        c.slab(-0.38, 0.38, &[(-0.9, 0.3), (0.6, 0.3), (0.45, 1.35), (-0.2, 1.75), (-0.8, 1.5)]);
+        c.team().cuboid(v(0.0, 1.72, -0.45), v(0.72, 0.1, 0.62));
+        c.set(v(0.0, 1.2, 0.62), turn(0.0, -0.35, 0.0), |c| {
+            c.paint(dark()).cuboid(Vec3::ZERO, v(0.66, 0.66, 0.1));
+            c.paint(orange()).cuboid(v(0.0, 0.0, 0.06), v(0.4, 0.05, 0.04));
+        });
+    });
+    let trunnion = hub + v(0.0, 1.2, -0.1);
+    c.moving(Motion::Barrel { pivot: hub, trunnion });
+    c.set(trunnion, FLAT, |c| {
+        c.paint(slate()).rod(v(-0.9, 0.0, 0.0), v(0.9, 0.0, 0.0), 0.17, 10);
+        for s in [-1.05, 1.05] {
+            c.bevel = 0.04;
+            c.paint(pale()).cuboid(v(s, 0.0, 0.15), v(0.98, 0.98, 2.3));
+            c.paint(orange()).cuboid(v(s, 0.0, 1.02), v(1.02, 1.02, 0.12));
+            c.team().cuboid(v(s, 0.5, -0.15), v(0.72, 0.05, 1.3));
+            for (x, y) in [(-0.23, -0.23), (0.23, -0.23), (-0.23, 0.23), (0.23, 0.23)] {
+                c.matte(rgb(0.03, 0.03, 0.035)).cuboid(v(s + x, y, 1.29), v(0.4, 0.4, 0.05));
+                c.paint(rgb(0.75, 0.75, 0.72));
+                c.turned(v(s + x, y, 1.2), Vec3::Z, &[(0.0, 0.13), (0.12, 0.12), (0.26, 0.0)], 8);
+            }
+        }
+    });
+    c.moving(Motion::Still);
+    crate_(c, v(-1.9, G, 1.8), 0.4, 0.55, rgb(0.30, 0.34, 0.30));
+    done(finish())
+}
+
+/// The orbital cannon's ground station: a great lens in a cradle between three leaning pylons,
+/// coils round its foot, over a sunken hall.
+pub(super) fn orbital_cannon(c: &mut Clay) -> Finish {
+    pad(c, 8.3, 2.2);
+    drive(c, [-1.9, 1.9, 5.0, 8.2], 0.62);
+    stripes(c, -1.8, 1.8, 7.7, 0.45, yellow());
+    let ring = |w: f32, n: usize| {
+        (0..n).map(|k| ((k as f32 + 0.5) * TAU / n as f32).sin_cos()).map(|(s, z)| (s * w, z * w)).collect::<Vec<_>>()
+    };
+    c.bevel = 0.08;
+    c.paint(dark()).plan(G, G + 0.5, 0.05, &ring(6.6, 12));
+    clad(c).plan(G + 0.4, 2.8, 0.35, &ring(6.35, 12));
+    c.paint(pale());
+    rim(c, &ring(5.95, 12), 2.65, 0.45, 0.3);
+    c.stuff(Slot::Deck, Vec3::ONE, 0.3).plan(2.7, 2.86, 0.0, &ring(5.8, 12));
+    c.paint(orange());
+    rim(c, &ring(5.4, 12), 2.83, 0.09, 0.14);
+    for k in 0..12 {
+        let a = (k + 1) as f32 * TAU / 12.0;
+        c.set(Vec3::ZERO, turn(a, 0.0, 0.0), |c| {
+            c.set(v(0.0, 0.0, 6.0), turn(0.0, 0.14, 0.0).inverse(), |c| {
+                if k == 11 {
+                    return;
+                }
+                if k % 3 == 1 {
+                    louvre(c, 0.0, 1.5, 2.0, 1.0);
+                } else {
+                    panes(c, -1.1, 1.1, 1.9, 0.5, 3, 150 + k as u32);
+                }
+            });
+        });
+    }
+    c.set(v(0.0, 0.0, 6.0), FLAT, |c| gate(c, 0.0, 2.6, 2.1, pale(), slate()));
+    // The well: rings of coil, the light between them.
+    c.paint(slate()).turned(v(0.0, 2.8, 0.0), Vec3::Y, &[(0.0, 3.5), (0.5, 3.4), (0.55, 2.7), (0.1, 2.6)], 28);
+    c.matte(rgb(0.03, 0.03, 0.03)).turned(v(0.0, 2.85, 0.0), Vec3::Y, &[(0.0, 2.7), (0.05, 2.7)], 24);
+    for k in 0..4 {
+        let y = 3.0 + k as f32 * 0.62;
+        c.paint(if k % 2 == 0 { grey() } else { rgb(0.55, 0.28, 0.13) });
+        c.turned(v(0.0, y, 0.0), Vec3::Y, &[(0.0, 1.6), (0.08, 1.9), (0.3, 1.9), (0.38, 1.6)], 24);
+        c.glow().turned(v(0.0, y + 0.36, 0.0), Vec3::Y, &[(0.0, 1.45), (0.28, 1.45)], 20);
+    }
+    c.paint(dark()).turned(v(0.0, 5.45, 0.0), Vec3::Y, &[(0.0, 1.7), (0.3, 1.9), (0.8, 1.2), (1.6, 1.0)], 24);
+    // Three pylons holding the lens.
+    for k in 0..3 {
+        c.set(Vec3::ZERO, turn((k as f32 + 0.5) * TAU / 3.0, 0.0, 0.0), |c| {
+            c.bevel = 0.07;
+            clad(c);
+            c.slab(-0.55, 0.55, &[(3.6, 2.7), (5.2, 2.7), (4.7, 6.4), (3.2, 10.2), (2.5, 10.4), (3.5, 6.2)]);
+            c.paint(orange());
+            for s in [-0.58, 0.58] {
+                c.slab(s - 0.03, s + 0.03, &[(4.3, 3.2), (4.55, 3.2), (4.2, 6.2), (3.0, 9.6), (2.9, 9.4), (3.95, 6.2)]);
+            }
+            c.team().set(v(0.0, 8.3, 4.08), turn(0.0, -0.38, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.8, 2.4, 0.1)));
+            c.paint(slate()).cuboid(v(0.0, 9.8, 2.6), v(0.9, 0.7, 0.9));
+            c.glow().cuboid(v(0.0, 3.6, 5.06), v(0.5, 0.9, 0.12));
+            c.metal(rgb(0.14, 0.14, 0.15));
+            for x in [-0.3, 0.3] {
+                c.wire(&[v(x, 3.0, 3.4), v(x, 5.4, 3.0), v(x, 6.4, 1.2)], 0.09, 6);
+            }
+        });
+    }
+    c.paint(pale());
+    c.turned(v(0.0, 9.3, 0.0), Vec3::Y, &[(0.0, 2.0), (0.0, 2.5), (0.9, 2.7), (0.95, 2.3), (0.0, 2.0)], 30);
+    c.team();
+    hoop(c, v(0.0, 9.55, 0.0), Vec3::Y, 2.74, 0.5);
+    glass(c).turned(v(0.0, 9.0, 0.0), Vec3::Y, &[(0.0, 0.4), (0.3, 1.5), (0.6, 2.1), (0.9, 1.6), (1.15, 0.4)], 26);
+    c.glow().turned(v(0.0, 7.0, 0.0), Vec3::Y, &[(0.0, 0.5), (2.05, 0.28)], 14);
+    // Beside it: the dish that aims, cooling plant.
+    dish(c, v(-6.4, G, 5.6), 1.35, pale(), 0.5);
+    c.bevel = 0.05;
+    chiller(c, v(6.4, G, 5.6), v(1.8, 1.1, 1.8), grey());
+    vessel(c, v(6.5, G, -5.8), 0.9, 1.9, pale(), orange());
+    vessel(c, v(-6.5, G, -5.8), 0.9, 1.9, pale(), orange());
+    lamp(c, v(-2.6, G, 7.5), 3.0);
+    lamp(c, v(2.6, G, 7.5), 3.0);
+    done(finish())
+}

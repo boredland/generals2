@@ -52,7 +52,7 @@ Proportions are the alpha's: footprints are its `EntityRadius` and build grids, 
 
 ### Sculpted models (`sculpt.rs`)
 
-The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 32 ground vehicles, 16 kinds of soldier and all 21 buildings in the new rules, and the battle bus's wreck. A new one is a function in `sculpt/{eu,apa,gla}_{vehicles,buildings}.rs` or `infantry.rs` and a line at the end of `MODELS`.
+The new look, unit by unit as the Zero Hour roster goes in (`docs/ZERO_HOUR.md`). So far: all 32 ground vehicles, 16 kinds of soldier and all 33 buildings in the new rules, and the battle bus's wreck. A new one is a function in `sculpt/{eu,apa,gla}_{vehicles,buildings}.rs` or `infantry.rs` and a line at the end of `MODELS`.
 
 - **Ours**: every shape, texture and marking is designed for this game and made by its code. We take a unit's role and a faction's general character, never a model, a texture, a logo or a recognisable part-by-part layout of EA's. No real or fictional emblems either; markings are numbers, stripes and chevrons.
 - **Made of**: bevelled plates, turned shapes, track links, stencils (`Clay`), merged into one mesh per material that moves together. A tank is about 13 draws where the box models took 25 to 30.

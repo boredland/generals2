@@ -255,12 +255,16 @@ pub struct Guard {
 }
 
 /// What a unit does to those near it every second: hit points its own side's infantry and
-/// ground vehicles (other than itself) regain, and damage of `kind` to enemies on the ground.
+/// ground vehicles (other than itself) regain, or `share` percent of all they can have if that
+/// is more, and damage of `kind` to enemies on the ground. Its own side's units near it fire at
+/// `rate` percent of their rate. Several don't add up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Aura {
     pub radius: Fx,
     pub infantry: i32,
     pub vehicles: i32,
+    pub share: i32,
+    pub rate: i32,
     pub damage: i32,
     pub kind: DamageKind,
 }
@@ -336,13 +340,16 @@ pub struct Deploy {
 /// up to `capacity` units (a squad takes one place). With `fires`, they shoot out from its edge
 /// with `range_bonus` added to their weapons' reach; inside they can't be targeted, and die
 /// with it. With `heal_ticks` above 0, a unit inside regains its full hit points over that
-/// long (Zero Hour's tunnel `TimeForFullHeal`).
+/// long (Zero Hour's tunnel `TimeForFullHeal`). `only` those defs may enter, if it names any,
+/// and each inside earns `earn`'s credits every so many ticks (its Internet Center).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Garrison {
     pub capacity: u32,
     pub fires: bool,
     pub range_bonus: Fx,
     pub heal_ticks: u32,
+    pub only: &'static [DefId],
+    pub earn: Option<(i64, u32)>,
 }
 
 /// A unit's aimed special shot (the Shadow Tank's Particle Accelerator): fired once at a
@@ -372,6 +379,8 @@ pub enum StatusKind {
     Stun,
     /// Lit up for its enemies: they fire at it at this percent of their rate.
     Marked,
+    /// How fast its weapons fire.
+    Rate,
 }
 
 /// A status a power or ability puts on an entity: `kind` at `percent` of normal for `ticks`.
@@ -462,7 +471,8 @@ impl Act {
         let role = def.role();
         let fixed = matches!(role, Some(BuildingRole::Defense | BuildingRole::Bunker | BuildingRole::Civilian));
         match self {
-            Act::Capture => def.is_building() && !fixed,
+            // Hackers at work lock their own doors.
+            Act::Capture => def.is_building() && !fixed && def.garrison.is_none_or(|g| g.only.is_empty()),
             Act::Disable { vehicle: true, .. } | Act::Hijack | Act::Unman => vehicle,
             Act::Disable { .. } => def.is_building(),
             Act::Steal { .. } => matches!(role, Some(BuildingRole::SupplyCenter { .. })),
@@ -567,6 +577,7 @@ pub enum BuildingRole {
     /// garrison it; while they do, it belongs to their player.
     Civilian,
     /// A base defence: fires its weapon from where it stands, while powered.
+    /// Without one of its own, those inside do the firing, or it does something else for them.
     Defense,
     /// Launches its faction's superweapon power (`Power::requires`); nothing else.
     Superweapon,
@@ -648,12 +659,15 @@ pub struct Def {
     pub sight: Fx,
     pub aura: Option<Aura>,
     pub guard: Option<Guard>,
-    /// Who is inside when it leaves the factory, and how many.
+    /// Who is inside when it leaves the factory or is finished, and how many.
     pub payload: Option<(DefId, u32)>,
     /// It has its weapon only once its player has researched this.
     pub armed_by: Option<UpgradeId>,
     /// As `becomes`, but only when it is destroyed.
     pub wreck: Option<DefId>,
+    /// It destroys itself, to let off its `blast`, once an enemy on the ground is this near;
+    /// zero for everything that doesn't.
+    pub trip: Fx,
     /// How many people a crowd is that is one unit (0: not a crowd): with each part of its hit
     /// points lost it is one fewer, and does that much less damage.
     pub crowd: u8,

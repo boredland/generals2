@@ -101,8 +101,7 @@ impl World {
     ) -> Result<(), Reject> {
         let tick = self.tick;
         let ready: Vec<EntityId> = self
-            .own_units(player, units, |d| d.abilities.len() > slot as usize)
-            .map_err(|_| Reject::AbilityNotReady)?
+            .able(player, units, |d| d.abilities.len() > slot as usize)
             .into_iter()
             .filter(|&u| {
                 let e = self.entities.get(u).unwrap();
@@ -256,8 +255,7 @@ impl World {
             }
             AbilityKind::Detonate => {
                 // Its blast goes off as it is swept away (`cleanup`).
-                self.entities.get_mut(id).unwrap().hp = 0;
-                self.stats[owner.0 as usize].units_lost += 1;
+                self.go_off(id);
             }
             AbilityKind::Throw { blast, shells, every_ticks, spread, speed, .. } => {
                 let mut last = tick;

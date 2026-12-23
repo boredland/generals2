@@ -352,3 +352,87 @@ pub(super) fn block(c: &mut Clay, r: [f32; 4], cut: f32, y0: f32, y1: f32, lean:
     c.stuff(Slot::Deck, Vec3::ONE, 0.3).plan(y1 - 0.05, y1 + 0.06, 0.0, &oct(grown(r, -0.1 - lean), cut));
     y1 + 0.06
 }
+
+/// A slab `r` for what isn't square.
+pub(super) fn apron(c: &mut Clay, r: [f32; 4], cut: f32) {
+    c.speck = 0.9;
+    c.bevel = 0.08;
+    c.stuff(Slot::Concrete, Vec3::ONE, 0.3).plan(0.0, G, 0.06, &oct(r, cut));
+    c.bevel = 0.04;
+}
+
+/// A runway along `X`, its markings in `mark`: keys at both ends, a broken line, lamps down the
+/// sides.
+pub(super) fn runway(c: &mut Clay, r: [f32; 4], mark: Vec3) {
+    let [x0, x1, z0, z1] = r;
+    let (mid, w) = ((z0 + z1) / 2.0, z1 - z0);
+    drive(c, r, 0.34);
+    c.set(v(0.0, G + 0.04, 0.0), FLAT, |c| {
+        c.paint(mark);
+        let bar =
+            |c: &mut Clay, a: f32, b: f32, z: f32, h: f32| c.mark(&[(a, z + h), (b, z + h), (b, z - h), (a, z - h)]);
+        for k in 0..6 {
+            let z = mid + (k as f32 - 2.5) * w / 6.6;
+            bar(c, x0 + 0.5, x0 + 2.0, z, w * 0.045);
+            bar(c, x1 - 2.0, x1 - 0.5, z, w * 0.045);
+        }
+        let n = ((x1 - x0 - 6.0) / 2.0) as usize;
+        for k in 0..n {
+            let x = x0 + 3.4 + k as f32 * (x1 - x0 - 6.8) / (n - 1) as f32;
+            bar(c, x - 0.55, x + 0.55, mid, 0.1);
+        }
+    });
+    c.glow();
+    let n = ((x1 - x0) / 2.2) as usize;
+    for k in 0..=n {
+        let x = x0 + 0.2 + k as f32 * (x1 - x0 - 0.4) / n as f32;
+        for z in [z0 - 0.12, z1 + 0.12] {
+            c.cuboid(v(x, G + 0.09, z), v(0.16, 0.14, 0.16));
+        }
+    }
+}
+
+/// An arched shelter open toward `+Z`: `w` either way of its middle and `h` high at `at`, `d`
+/// deep, of `n` plates `t` thick; a dark back wall with a strip of light.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shelter(c: &mut Clay, at: Vec3, w: f32, h: f32, d: f32, t: f32, n: usize, tint: Vec3, lip: Vec3) {
+    c.set(at, FLAT, |c| {
+        // Steeper at the foot than a circle, so that a wing fits under it.
+        let p = |k: usize, o: f32| {
+            let (s, x) = (k as f32 / n as f32 * PI).sin_cos();
+            (x.signum() * x.abs().powf(0.7) * (w + o), s.abs().powf(0.8) * (h + o))
+        };
+        let arch = |c: &mut Clay, z0: f32, z1: f32, a: f32, b: f32| {
+            for k in 0..n {
+                let ring = [p(k, a), p(k, b), p(k + 1, b), p(k + 1, a)];
+                super::factory::bay(c, z0, z1, &ring);
+            }
+        };
+        c.paint(tint);
+        arch(c, 0.0, d, 0.0, t);
+        c.paint(lip);
+        arch(c, d - 0.3, d + 0.12, -0.04, t + 0.14);
+        arch(c, d * 0.45, d * 0.45 + 0.3, t - 0.05, t + 0.12);
+        let back: Vec<_> = (0..=n).map(|k| p(k, 0.05)).collect();
+        c.matte(rgb(0.07, 0.07, 0.075));
+        super::factory::bay(c, 0.0, 0.25, &back);
+        c.glow().cuboid(v(0.0, h * 0.62, 0.3), v(w * 0.9, 0.12, 0.08));
+    });
+}
+
+/// A missile standing at `at`, `l` long and `r` thick, along `dir`.
+pub(super) fn missile(c: &mut Clay, at: Vec3, dir: Vec3, l: f32, r: f32, body: Vec3, nose: Vec3) {
+    c.paint(body);
+    let foot = [(0.0, r * 0.7), (l * 0.03, r * 0.86), (l * 0.06, r), (l * 0.7, r)];
+    c.turned(at, dir, &foot, 14);
+    c.paint(nose);
+    let tip = [(l * 0.7, r), (l * 0.8, r * 0.88), (l * 0.9, r * 0.56), (l * 0.97, r * 0.2), (l, 0.0)];
+    c.turned(at, dir, &tip, 14);
+    c.turned(at, dir, &[(l * 0.34, r * 1.03), (l * 0.38, r * 1.03)], 14);
+    let q = Quat::from_rotation_arc(Vec3::Y, dir.normalize());
+    for k in 0..4 {
+        c.set(at, q * turn((k as f32 + 0.5) * PI / 2.0, 0.0, 0.0), |c| {
+            c.slab(-0.04, 0.04, &[(r * 0.8, 0.0), (r * 2.1, 0.0), (r * 2.1, l * 0.07), (r * 0.8, l * 0.19)]);
+        });
+    }
+}

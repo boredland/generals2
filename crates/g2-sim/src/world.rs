@@ -975,6 +975,7 @@ impl World {
             rate += g.rate[rank - 1] - 100;
         }
         damage += e.status_percent(StatusKind::Damage) - 100;
+        rate += e.status_percent(StatusKind::Rate) - 100;
         rate += e.spun(&w, self.tick) - 100;
         let (damage, rate, range) = (damage.max(0) as i64, rate.max(1) as u32, range.max(0) as i64);
         let scaled = |v: i32| (v as i64 * damage / 100) as i32;
@@ -1100,7 +1101,7 @@ impl World {
                 if steers && let Some(e) = self.entities.get_mut(id) {
                     e.vel = if e.inside.is_none() { e.pos - from } else { Vec2::ZERO };
                 }
-            } else if d.role() == Some(BuildingRole::Defense) {
+            } else if d.weapon().is_some() {
                 self.update_defense(id);
             }
         }
@@ -1108,6 +1109,7 @@ impl World {
         // damage joins the same simultaneous resolution.
         self.land_bridge_shells();
         self.land_shells();
+        self.trip_mines();
         self.land_blasts();
         self.land_fields();
         self.poison_clouds();
@@ -1251,6 +1253,13 @@ impl World {
         Some(g.capacity.saturating_sub(self.occupants(container).len() as u32))
     }
 
+    /// Whether `unit` is of a kind that may get into `container`.
+    pub fn admits(&self, container: EntityId, unit: EntityId) -> bool {
+        let (Some(c), Some(u)) = (self.entities.get(container), self.entities.get(unit)) else { return false };
+        let only = self.rules.def(c.def).garrison.map_or(&[][..], |g| g.only);
+        self.rules.def(u.def).can_garrison() && (only.is_empty() || only.contains(&u.def))
+    }
+
     fn enterable(&self, player: PlayerId, container: EntityId) -> bool {
         if self.crewless(container) {
             return true;
@@ -1270,6 +1279,7 @@ impl World {
             let spot = self.nav.free_point(self.map.clamp(at + around(k as u32, ring)));
             let e = self.entities.get_mut(u).unwrap();
             e.inside = None;
+            e.busy_until = 0;
             e.pos = spot;
             e.order = Order::Idle;
             e.route = Route::default();
@@ -1627,7 +1637,12 @@ impl World {
                 if !self.enterable(player, *container) {
                     return Err(Reject::CannotGarrison);
                 }
-                let units = self.own_units(player, units, |d| d.can_garrison()).map_err(|_| Reject::CannotGarrison)?;
+                let mut units =
+                    self.own_units(player, units, |d| d.can_garrison()).map_err(|_| Reject::CannotGarrison)?;
+                units.retain(|&u| self.admits(*container, u));
+                if units.is_empty() {
+                    return Err(Reject::CannotGarrison);
+                }
                 for u in units {
                     let e = self.entities.get_mut(u).unwrap();
                     // A hologram has nowhere to go inside.
@@ -1839,6 +1854,24 @@ impl World {
             let e = self.entities.get_mut(whom).unwrap();
             e.hp = (e.hp + (max * percent / 100).max(1)).min(max);
         }
+    }
+
+    /// Of `ids`, `player`'s units and finished buildings `filter` picks, for their abilities.
+    pub(crate) fn able(
+        &self,
+        player: PlayerId,
+        ids: &[EntityId],
+        filter: impl Fn(&crate::defs::Def) -> bool,
+    ) -> Vec<EntityId> {
+        let mut out = ids.to_vec();
+        out.retain(|&id| {
+            self.entities.get(id).is_some_and(|e| {
+                let d = self.rules.def(e.def);
+                e.owner == Some(player) && e.is_complete() && !d.is_support_jet() && filter(d)
+            })
+        });
+        out.dedup();
+        out
     }
 
     /// The subset of `ids` that are live units owned by `player` and match `filter`.
@@ -2060,21 +2093,36 @@ impl World {
             .entities
             .iter()
             .filter(|e| e.hp > 0 && e.is_complete() && e.inside.is_none() && !e.stunned())
+            .filter(|e| e.powered || !self.rules.def(e.def).needs_power)
             .filter_map(|e| Some((e.id, e.owner?, e.pos, self.rules.def(e.def).aura?)))
             .collect();
+        let tick = self.tick;
         for id in self.entities.ids() {
             let e = self.entities.get(id).unwrap();
             let (Some(owner), true, true) = (e.owner, e.hp > 0, e.is_complete()) else { continue };
+            let most = self.max_hp(e) as i64;
+            let near = |m: &&(EntityId, PlayerId, Vec2, crate::defs::Aura)| {
+                m.0 != id && self.allied(m.1, owner) && e.pos.distance(m.2) <= m.3.radius
+            };
             let tended = menders
                 .iter()
-                .filter(|m| m.0 != id && self.allied(m.1, owner) && e.pos.distance(m.2) <= m.3.radius)
-                .map(|m| match self.rules.def(e.def) {
-                    d if !d.is_unit() || d.flies() => 0,
-                    d if d.armour == crate::defs::Armour::Infantry => m.3.infantry,
-                    _ => m.3.vehicles,
+                .filter(near)
+                .map(|m| {
+                    match self.rules.def(e.def) {
+                        d if !d.is_unit() || d.flies() => 0,
+                        d if d.armour == crate::defs::Armour::Infantry => m.3.infantry,
+                        _ => m.3.vehicles,
+                    }
+                    .max(if self.rules.def(e.def).is_unit() {
+                        (most * m.3.share as i64 / 100) as i32
+                    } else {
+                        0
+                    })
                 })
                 .max()
                 .unwrap_or(0);
+            let percent = menders.iter().filter(near).map(|m| m.3.rate).max().unwrap_or(100);
+            let spurred = percent != 100 && self.rules.def(e.def).is_unit();
             let calm = |t: u32| e.last_hit.is_none_or(|h| self.tick >= h + t);
             let repair: i32 = self
                 .effects(owner, e.def)
@@ -2099,9 +2147,14 @@ impl World {
                 0
             };
             let heal = tended + own + repair + idle.map_or(0, |v| v.idle_regen) + heroic.map_or(0, |g| g.heal) + mend;
+            let e = self.entities.get_mut(id).unwrap();
             if heal > 0 && e.hp < max {
-                let e = self.entities.get_mut(id).unwrap();
                 e.hp = (e.hp + heal).min(max);
+            }
+            if spurred {
+                // Until the next second's.
+                let effect = crate::defs::StatusEffect { kind: StatusKind::Rate, percent, ticks: TICKS_PER_SECOND + 1 };
+                e.add_status(effect, tick);
             }
         }
     }
@@ -2140,10 +2193,17 @@ impl World {
     }
 
     /// Building `id` is finished: what it brings along (`Def::comes_with`) steps out, a
-    /// collector straight to work.
+    /// collector straight to work, and its crew (`Def::payload`) is inside.
     fn bring_along(&mut self, id: EntityId) {
         let b = self.entities.get(id).unwrap();
         let (pos, owner, d) = (b.pos, b.owner.unwrap(), self.rules.def(b.def));
+        if let Some((rider, count)) = d.payload {
+            // As many as its network has room for.
+            for _ in 0..count.min(self.garrison_room(owner, id).unwrap_or(0)) {
+                let rider = self.spawn_owned(rider, owner, pos);
+                self.entities.get_mut(rider).unwrap().inside = Some(id);
+            }
+        }
         let Some(def) = d.comes_with else { return };
         let ud = self.rules.def(def);
         let out = (d.radius + ud.radius + SLACK) * self.toward_centre(pos);
@@ -2435,6 +2495,10 @@ impl World {
         }
         if let Some(container) = self.entities.get(id).unwrap().inside {
             self.fire_from_inside(id, container);
+            let c = self.entities.get(container).filter(|c| c.hp > 0 && !c.stunned());
+            if let Some((credits, every)) = c.and_then(|c| self.rules.def(c.def).garrison?.earn) {
+                self.earn_step(id, 0, credits, every);
+            }
             return;
         }
         // Stunned: it stays put and holds fire (its gun still reloads), its orders kept for
@@ -2705,6 +2769,7 @@ impl World {
         let (cpos, owner) = (self.entities.get(container).unwrap().pos, self.entities.get(unit).unwrap().owner);
         let e = self.entities.get_mut(unit).unwrap();
         e.inside = Some(container);
+        e.busy_until = 0;
         e.pos = cpos;
         e.order = Order::Idle;
         e.home = None;
@@ -3207,6 +3272,41 @@ impl World {
         let e = self.entities.get_mut(id).unwrap();
         if e.hp > 0 {
             e.hp = if share { (e.hp as i64 * max as i64 / old.max(1) as i64) as i32 } else { e.hp + max - old };
+        }
+    }
+
+    /// What waits for an enemy to come near (`Def::trip`) goes off as one does.
+    fn trip_mines(&mut self) {
+        for id in self.entities.ids() {
+            let m = self.entities.get(id).unwrap();
+            let (at, reach) = (m.pos, self.rules.def(m.def).trip);
+            let Some(owner) = m.owner.filter(|_| reach > Fx::ZERO && m.hp > 0 && m.is_complete() && !m.stunned())
+            else {
+                continue;
+            };
+            let near = |e: &Entity| {
+                let d = self.rules.def(e.def);
+                d.is_unit()
+                    && !d.flies()
+                    && e.hp > 0
+                    && e.inside.is_none()
+                    && self.hostile(owner, e.owner)
+                    && e.pos.distance(at) - d.radius <= reach
+            };
+            if self.entities.iter().any(near) {
+                self.go_off(id);
+            }
+        }
+    }
+
+    /// `id` sets itself off: its blast follows as it is swept away (`cleanup`).
+    pub(crate) fn go_off(&mut self, id: EntityId) {
+        let e = self.entities.get_mut(id).unwrap();
+        e.hp = 0;
+        if let Some(owner) = e.owner {
+            let unit = self.rules.def(e.def).is_unit();
+            let s = &mut self.stats[owner.0 as usize];
+            if unit { s.units_lost += 1 } else { s.buildings_lost += 1 }
         }
     }
 
@@ -3898,6 +3998,7 @@ impl World {
                 // A unit with a parting blast sets it off as it dies (not as its player leaves).
                 if let (Some(blast), Some(owner), false, None) = (d.blast, e.owner, owner_out, e.decoy_until)
                     && e.hp <= 0
+                    && e.is_complete()
                 {
                     let (at, def, lands) = (e.pos, e.def, self.tick + 1);
                     self.blasts.push(PendingBlast { shooter: id, owner, def, at, lands, blast, on: None });

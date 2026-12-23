@@ -2,8 +2,8 @@
 
 The target: the game plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
 Generals 2. **Status: steps 1 and 2 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`), with
-48 ground units, the whole roster on foot and on wheels, to try it on, but the game doesn't play by it yet: it still uses the 2013 alpha's
-rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
+48 ground units and every building of the three sides to try it on, but the game doesn't play by it
+yet: it still uses the 2013 alpha's rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
 
 Decided:
 
@@ -42,7 +42,8 @@ In the order they are to be built. The old game stays online until step 6 is don
    Left out so far: the drop zone's plane, which pays straight in, and the APA plant's overcharge.
 3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
    transports, stealth and detection, salvage crates, GLA holes that rebuild a building, demo traps.
-   Done so far: every ground unit, and models for them and for every building in the rules so far. With the vehicles came beams that stop a
+   Done so far: every ground unit and every building, each with a model of its own. With the
+   vehicles came beams that stop a
    vehicle or a building without harming it, point defences that shoot missiles down, a second
    weapon, marked targets that draw faster fire, fields that heal or kill around a unit, craters
    that burn on, units that hide while they stand, carriers that come manned, and a wreck that
@@ -58,6 +59,15 @@ In the order they are to be built. The old game stays online until step 6 is don
    crawling, hacked income rising with rank, the mob's rocks and bottles (its pistols do the damage
    of all ten) and its thinning out to look at, the terrorist's car bomb, and a saboteur setting
    back a superweapon. Charges and people at work aren't marked on the screen yet.
+   With the buildings came garrisons that take one kind of unit and earn by it (the APA's network
+   center), loudspeakers that mend and speed up fire, a tunnel with its own gun and crew, rocket
+   defences, a bunker to build, demo traps that hide until an enemy is near, and a blast from a
+   destroyed silo.
+   Left out so far, of the buildings: EU rocket turrets helping each other out and doing less harm
+   to aircraft, the men of a rocket site killed one by one, vehicles in tunnels, men in the GLA's
+   palace, the network center's satellite hacks, the EU tech lab's battle plans and its gun, and a
+   demo trap's blast reaching its own side. The superweapons stand but don't fire until step 5,
+   and the airfields have nothing to launch until step 4.
    Units that cost a general's point are free of it until step 5.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm.
 5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
