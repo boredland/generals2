@@ -2,7 +2,7 @@
 //! OpenRA's viewport is (`Viewport.cs`, `ViewportControllerWidget.cs`) under the player's
 //! settings (`settings.rs`). WASD/arrows or the screen edge pan; so does dragging with the pan
 //! button, per Pan Behaviour. The wheel zooms toward the cursor (with the zoom modifier held),
-//! `]` and `[` zoom in and out, `.` toggles between the furthest and the closest view; Q/E
+//! `]` and `[` zoom in and out, `.` toggles between the default and the closest view; Q/E
 //! rotate.
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
@@ -157,7 +157,7 @@ fn control(
     let Ok((mut cam, mut tf)) = q.single_mut() else { return };
     let dt = time.delta_secs();
     let default = settings.camera.distance();
-    let (near, far) = settings.zoom_range(sim.world.is_ai(sim.local));
+    let (near, far) = settings.zoom_range();
     // A new battlefield camera starts at its default view, as OpenRA's does.
     if preset.is_some_and(|p| p != settings.camera) {
         cam.distance = default;
@@ -263,7 +263,7 @@ fn control(
             cam.zoom_to(to, None);
         }
     }
-    // `.`: OpenRA's ToggleZoom. Zoomed in (or a spectator zoomed out): back to the default
+    // `.`: OpenRA's ToggleZoom. Zoomed in or out: back to the default
     // view; at the default view: the closest one.
     if keys.just_pressed(KeyCode::Period) {
         let at_default = (cam.distance - default).abs() < 0.01;
@@ -338,7 +338,7 @@ mod tests {
     }
 
     impl Rig {
-        fn new(settings: Settings, spectate: bool) -> Rig {
+        fn new(settings: Settings) -> Rig {
             use bevy::time::TimeUpdateStrategy;
             let mut app = App::new();
             app.add_plugins(MinimalPlugins)
@@ -347,7 +347,7 @@ mod tests {
                     g2_rules::crater_ridge(),
                     None,
                     1,
-                    Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], spectate),
+                    Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false),
                 ))
                 .insert_resource(settings)
                 .init_resource::<ButtonInput<KeyCode>>()
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn pan_behaviours_move_the_view_as_openra_does() {
         let moved = |pan: Pan, by: Vec2| {
-            let mut rig = Rig::new(Settings { pan, edge_pan: false, ..Settings::default() }, false);
+            let mut rig = Rig::new(Settings { pan, edge_pan: false, ..Settings::default() });
             let before = rig.cam().0;
             let ended = rig.drag(by, 10);
             (rig.cam().0 - before, ended)
@@ -433,16 +433,18 @@ mod tests {
         assert_eq!((click, ended), (Vec3::ZERO, false), "inside the deadzone a press is a click");
     }
 
-    /// The default view is the furthest a player can zoom out and the wheel zooms in to half of
-    /// it, at the zoom speed; `]`/`[` step by OpenRA's 0.25 and `.` toggles the default and the
-    /// closest view. A spectator may zoom out to twice the default. A held zoom modifier is
-    /// needed when one is set. Medium and Far start further out.
+    /// The wheel zooms in to half the default view and out to four times the Close one, at the
+    /// zoom speed; `]`/`[` step by OpenRA's 0.25 and `.` toggles the default and the closest
+    /// view. A held zoom modifier is needed when one is set. Medium and Far start further out and
+    /// end at the same view.
     #[test]
-    fn zoom_stays_in_openras_range() {
-        let mut rig = Rig::new(Settings::default(), false);
+    fn zoom_stays_in_range() {
+        let mut rig = Rig::new(Settings::default());
         let default = rig.cam().1;
-        rig.frame(&[], &[], &[], -5.0);
-        assert_eq!(rig.cam().1, default, "no zooming out past the default view");
+        rig.frame(&[], &[], &[], -100.0);
+        assert_eq!(rig.cam().1, default * 4.0, "furthest is four times the default");
+        rig.frame(&[], &[], &[KeyCode::Period], 0.0);
+        assert_eq!(rig.cam().1, default, "back to the default view");
         rig.frame(&[], &[], &[], 1.0);
         assert!((rig.cam().1 - default / 0.04f32.exp()).abs() < 1e-3, "one notch at 0.04: {}", rig.cam().1);
         rig.frame(&[], &[], &[], 100.0);
@@ -454,20 +456,17 @@ mod tests {
         rig.frame(&[], &[], &[KeyCode::BracketLeft], 0.0);
         assert!((rig.cam().1 - default / 2.0 * 0.25f32.exp()).abs() < 1e-3, "[ zooms out by 0.25");
 
-        let mut spectator = Rig::new(Settings::default(), true);
-        spectator.frame(&[], &[], &[], -100.0);
-        assert_eq!(spectator.cam().1, default * 2.0, "a spectator zooms out to twice the default");
-
-        let mut ctrl =
-            Rig::new(Settings { zoom_modifier: crate::settings::Modifier::Ctrl, ..Settings::default() }, false);
+        let mut ctrl = Rig::new(Settings { zoom_modifier: crate::settings::Modifier::Ctrl, ..Settings::default() });
         ctrl.frame(&[], &[], &[], 3.0);
         assert_eq!(ctrl.cam().1, default, "the wheel alone doesn't zoom with a modifier set");
         ctrl.frame(&[], &[], &[KeyCode::ControlLeft], 3.0);
         assert!(ctrl.cam().1 < default, "it does with the modifier held");
 
         for (camera, k) in [(crate::settings::Battlefield::Medium, 1.4), (crate::settings::Battlefield::Far, 2.0)] {
-            let mut rig = Rig::new(Settings { camera, ..Settings::default() }, false);
+            let mut rig = Rig::new(Settings { camera, ..Settings::default() });
             assert_eq!(rig.cam().1, default * k);
+            rig.frame(&[], &[], &[], -100.0);
+            assert_eq!(rig.cam().1, default * 4.0);
         }
     }
 }
