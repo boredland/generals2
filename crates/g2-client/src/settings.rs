@@ -184,7 +184,7 @@ impl Settings {
 
     /// Reads the settings at `path`; a missing file gives the defaults.
     pub fn load(path: Option<PathBuf>) -> Settings {
-        let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let text = path.as_ref().and_then(|p| crate::platform::read_to_string(p).ok()).unwrap_or_default();
         let mut s = Settings { path, ..Settings::default() };
         for line in text.lines() {
             let Some((key, value)) = line.split_once(' ') else { continue };
@@ -254,10 +254,7 @@ impl Settings {
             self.sound,
             self.music,
         );
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(path, out) {
+        if let Err(e) = crate::platform::write(path, out.as_bytes()) {
             eprintln!("settings: can't save {}: {e}", path.display());
         }
     }

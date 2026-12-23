@@ -455,7 +455,7 @@ impl Plugin for MenuPlugin {
         if self.blocking {
             let _ = tx.send(g2_maps::skirmish_maps(&g2_maps::vendored_root()));
         } else {
-            std::thread::spawn(move || {
+            crate::platform::background(move || {
                 let _ = tx.send(g2_maps::skirmish_maps(&g2_maps::vendored_root()));
             });
         }
@@ -591,6 +591,7 @@ fn interact(
                 (Screen::Match, false) => Act::Pause,
                 (Screen::Match, true) => Act::Resume,
                 (Screen::End, _) => Act::QuitToMenu,
+                (Screen::Main, _) if crate::platform::WEB => return,
                 (Screen::Main, _) => Act::QuitGame,
             });
         }
@@ -729,7 +730,7 @@ fn apply_one(world: &mut World, act: Act) {
                 files.deleting = true;
                 return;
             }
-            let gone = std::fs::remove_file(&entry.path).map_err(|e| format!("It can't be deleted: {e}"));
+            let gone = crate::platform::remove(&entry.path).map_err(|e| format!("It can't be deleted: {e}"));
             let kind = files.kind;
             open_files(world, kind);
             world.resource_mut::<Ui>().files.refused = gone.err();
@@ -1225,6 +1226,8 @@ struct Kit<'a> {
     fonts: Option<&'a MenuFonts>,
     server: Option<&'a AssetServer>,
     alpha: bool,
+    /// Fingers play (`touch.rs`): the help is theirs.
+    touch: bool,
 }
 
 impl Kit<'_> {
@@ -1260,6 +1263,7 @@ fn rebuild(
     mut preview: Local<Option<(String, Option<Handle<Image>>)>>,
     import: Res<crate::importer::Import>,
     net: Res<crate::lobby::Net>,
+    touch: Option<Res<crate::touch::Touch>>,
     old: Query<Entity, With<MenuUi>>,
 ) {
     if !ui.is_changed()
@@ -1292,7 +1296,12 @@ fn rebuild(
     }
     let map_image = preview.as_ref().and_then(|(_, h)| h.clone());
     let maps = maps.as_ref().map(|m| m.0.as_slice());
-    let kit = Kit { fonts: fonts.as_deref(), server: server.as_deref(), alpha: cache.is_some() };
+    let kit = Kit {
+        fonts: fonts.as_deref(),
+        server: server.as_deref(),
+        alpha: cache.is_some(),
+        touch: touch.is_some_and(|t| t.active),
+    };
     // The in-game menu sits on the match as Generals' does, and so do the options opened from
     // it; every other screen is framed by the ruler, the battlefield behind it standing in for
     // Generals' shell map.
@@ -1452,11 +1461,12 @@ fn combo(
     if !open {
         return;
     }
-    const ROW: f32 = 17.0;
+    // A fingertip needs taller rows, as far as the longest list still fits the canvas.
+    let (row, size) = if kit.touch { ((588.0 / choices.len() as f32).min(30.0), 15.0) } else { (17.0, 12.0) };
     // At least wide enough for the longest choice ("Global Liberation Army", a general with
     // its faction tag), kept on the canvas.
     const WIDE: f32 = 170.0;
-    let h = ROW * choices.len() as f32 + 2.0;
+    let h = row * choices.len() as f32 + 2.0;
     let top = if y1 + h <= 596.0 { y1 } else { (y0 - h).max(4.0) };
     let right = (x0 + (x1 - x0).max(WIDE)).min(796.0);
     let left = (right - (x1 - x0).max(WIDE)).max(4.0);
@@ -1474,7 +1484,7 @@ fn combo(
                 Look::Row { on },
                 RelativeCursorPosition::default(),
                 Node {
-                    height: percent(100.0 * ROW / h),
+                    height: percent(100.0 * row / h),
                     flex_shrink: 0.0,
                     padding: UiRect::horizontal(px(4)),
                     align_items: AlignItems::Center,
@@ -1484,7 +1494,7 @@ fn combo(
                 BackgroundColor(Look::Row { on }.fill(false)),
                 BorderColor::all(Color::NONE),
             ))
-            .with_child((kit.text(&label, 12.0, WHITE, false), TextLayout::default().with_no_wrap()));
+            .with_child((kit.text(&label, size, WHITE, false), TextLayout::default().with_no_wrap()));
         }
     });
 }
@@ -1562,10 +1572,14 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("CONTROLS", Act::ShowControls),
         ("EXIT GAME", Act::QuitGame),
     ];
-    frame(c, rect(532.0, 108.0, 756.0, 120.0 + 36.0 * items.len() as f32), BOX, GOLD);
+    // A page can't open sockets or read the alpha's folder, and is left by closing it.
+    let desktop_only = |a: &Act| matches!(a, Act::OpenLobby | Act::OpenAlpha | Act::QuitGame);
+    let items: Vec<_> = items.into_iter().filter(|(_, a)| !(crate::platform::WEB && desktop_only(a))).collect();
+    let pitch = (432.0 / items.len() as f32).min(48.0);
+    frame(c, rect(532.0, 108.0, 756.0, 120.0 + pitch * items.len() as f32), BOX, GOLD);
     for (k, (s, act)) in items.into_iter().enumerate() {
-        let y = 116.0 + 36.0 * k as f32;
-        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + 32.0), 16.0);
+        let y = 116.0 + pitch * k as f32;
+        button(c, kit, s, act, Look::Button, rect(540.0, y, 748.0, y + pitch - 4.0), 16.0);
     }
 }
 
@@ -1613,7 +1627,22 @@ fn alpha(c: &mut ChildSpawnerCommands, kit: &Kit, status: &crate::importer::Stat
 
 fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
     page(c, kit, "CONTROLS");
-    for (k, (keys, what)) in [
+    let touch = [
+        ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
+        ("Double tap", "Select every one of its kind on screen"),
+        ("Drag", "Look around"),
+        ("Hold still, then drag", "Draw a box: selects every unit in it"),
+        ("Pinch", "Zoom; two fingers also look around"),
+        ("Tap the grid", "Build, train, research; holding a cell cancels one (full refund)"),
+        ("Drag a building or a power", "Lifting the finger sets it down; CANCEL puts it away"),
+        ("Tap the minimap", "Go there"),
+        ("ARMY, BUILDER", "Select every unit that fights; the next idle constructor"),
+        ("ATTACK, then tap", "Attack-move: fight whatever is on the way"),
+        ("STOP, DEPLOY, UNLOAD", "And the unit abilities: shown when the selection has them"),
+        ("DESELECT", "Select nothing, so the next tap selects instead of ordering"),
+        ("MENU, top left", "Save, options, leave; beside it pause and the match's speed"),
+    ];
+    let keyboard = [
         ("Left click, drag; double click", "Select; a double click adds every one of its kind on screen"),
         (
             "Right click",
@@ -1630,10 +1659,8 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("G, F1-F6", "General's power, faction support powers, perk powers"),
         ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
         ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    for (k, (keys, what)) in if kit.touch { touch } else { keyboard }.into_iter().enumerate() {
         let y = 94.0 + 31.0 * k as f32;
         label(c, kit, keys, rect(72.0, y, 290.0, y + 28.0), 14.0, GOLD, false);
         label(c, kit, what, rect(300.0, y, 745.0, y + 28.0), 14.0, WHITE, false);
@@ -1673,7 +1700,7 @@ fn pause(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
 /// newest first, and what can be done with the picked one along the bottom.
 fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
     let (name, open, none) = match f.kind {
-        saves::Kind::Save => ("LOAD GAME", "LOAD", "No saved games yet: SAVE GAME is in the in-game menu (Esc)."),
+        saves::Kind::Save => ("LOAD GAME", "LOAD", "No saved games yet: SAVE GAME is in the in-game menu."),
         saves::Kind::Replay => ("REPLAYS", "WATCH", "No replays yet: every finished match is kept here."),
     };
     page(c, kit, name);
@@ -1857,6 +1884,16 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings, in_ma
     } else if s.edge_pan {
         lines.push("- Pan the battlefield using the screen edge".to_owned());
     }
+    if kit.touch {
+        lines = [
+            "- Tap to select, and again to give the selected units an order",
+            "- Drag to look around, pinch to zoom",
+            "- Hold a finger still, then drag, to select many",
+            "- The settings for scheme, panning and zoom are a mouse's",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+    }
     frame(c, rect(151.0, 384.0, 635.0, 516.0), BOX, RUST);
     for (k, line) in lines.iter().enumerate() {
         let y = 390.0 + 24.0 * k as f32;
@@ -2023,34 +2060,44 @@ fn map_select(
     current: &str,
     pick: fn(usize) -> Act,
 ) {
-    heading(c, kit, "Select a map", rect(221.0, 89.0, 726.0, 112.0));
-    frame(c, rect(223.0, 111.0, 726.0, 303.0), DIALOG, GOLD);
+    // Generals' dialog is small; under a finger it fills the page instead. Both are laid out in
+    // the layout's coordinates, and `k` is how much larger its text is.
+    let k = if kit.touch { 1.5 } else { 1.0 };
+    let at = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        let x = |x: f32| if kit.touch { 40.0 + (x - 221.0) * 1.42 } else { x };
+        let y = |y: f32| if kit.touch { 42.0 + (y - 89.0) * 2.4 } else { y };
+        rect(x(x0), y(y0), x(x1), y(y1))
+    };
+    heading(c, kit, "Select a map", at(221.0, 89.0, 726.0, 112.0));
+    frame(c, at(223.0, 111.0, 726.0, 303.0), DIALOG, GOLD);
     let Some(maps) = maps else {
-        label(c, kit, "loading maps...", rect(230.0, 144.0, 574.0, 297.0), 12.0, WHITE, true);
+        label(c, kit, "loading maps...", at(230.0, 144.0, 574.0, 297.0), 12.0 * k, WHITE, true);
         return;
     };
     let pages = maps.len().div_ceil(MAPS_PER_PAGE).max(1);
     let page = ui.map_page.min(pages - 1);
-    fixed(c, kit, &format!("Official Maps ({})", maps.len()), rect(230.0, 118.0, 400.0, 139.0), WHITE);
-    label(c, kit, &format!("page {} of {pages}", page + 1), rect(406.0, 118.0, 574.0, 139.0), 11.0, INK_OFF, true);
-    frame(c, rect(230.0, 144.0, 574.0, 297.0), BOX, RUST);
-    for (k, (i, m)) in maps.iter().enumerate().skip(page * MAPS_PER_PAGE).take(MAPS_PER_PAGE).enumerate() {
-        let y = 146.0 + 12.4 * k as f32;
+    fixed(c, kit, &format!("Official Maps ({})", maps.len()), at(230.0, 118.0, 400.0, 139.0), WHITE);
+    label(c, kit, &format!("page {} of {pages}", page + 1), at(406.0, 118.0, 574.0, 139.0), 11.0 * k, INK_OFF, true);
+    frame(c, at(230.0, 144.0, 574.0, 297.0), BOX, RUST);
+    for (line, (i, m)) in maps.iter().enumerate().skip(page * MAPS_PER_PAGE).take(MAPS_PER_PAGE).enumerate() {
+        let y = 146.0 + 12.4 * line as f32;
         let row = format!("{} ({})", map_title(&m.name), m.starts);
-        button(c, kit, &row, pick(i), Look::Row { on: m.name == current }, rect(232.0, y, 572.0, y + 12.4), 11.0);
+        button(c, kit, &row, pick(i), Look::Row { on: m.name == current }, at(232.0, y, 572.0, y + 12.4), 11.0 * k);
     }
     // The scroll bar pages: Generals' red track between two arrows, the thumb where the page is.
-    c.spawn((rect(576.0, 156.0, 588.0, 285.0), BackgroundColor(Color::srgb_u8(170, 20, 10))));
+    c.spawn((at(576.0, 156.0, 588.0, 285.0), BackgroundColor(Color::srgb_u8(170, 20, 10))));
     let thumb = 156.0 + 117.0 * page as f32 / (pages - 1).max(1) as f32;
-    c.spawn((rect(576.0, thumb, 588.0, thumb + 12.0), BackgroundColor(GOLD)));
-    button(c, kit, "\u{25b2}", Act::MapPage(-1), Look::Button, rect(576.0, 144.0, 588.0, 156.0), 8.0);
-    button(c, kit, "\u{25bc}", Act::MapPage(1), Look::Button, rect(576.0, 285.0, 588.0, 297.0), 8.0);
-    frame(c, rect(591.0, 120.0, 716.0, 235.0), Color::BLACK, RUST);
+    c.spawn((at(576.0, thumb, 588.0, thumb + 12.0), BackgroundColor(GOLD)));
+    button(c, kit, "\u{25b2}", Act::MapPage(-1), Look::Button, at(576.0, 144.0, 588.0, 156.0), 8.0 * k);
+    button(c, kit, "\u{25bc}", Act::MapPage(1), Look::Button, at(576.0, 285.0, 588.0, 297.0), 8.0 * k);
+    frame(c, at(591.0, 120.0, 716.0, 235.0), Color::BLACK, RUST);
     if let Some(img) = preview {
-        c.spawn((ImageNode::new(img), rect(597.0, 121.0, 710.0, 234.0)));
+        // Square on the canvas either way.
+        let picture = if kit.touch { rect(574.0, 142.0, 734.0, 302.0) } else { at(597.0, 121.0, 710.0, 234.0) };
+        c.spawn((ImageNode::new(img), picture));
     }
-    button(c, kit, "ACCEPT", Act::ToggleMapList, Look::Button, rect(590.0, 240.0, 718.0, 267.0), 14.0);
-    button(c, kit, "BACK", Act::CancelMapList, Look::Button, rect(590.0, 272.0, 718.0, 298.0), 14.0);
+    button(c, kit, "ACCEPT", Act::ToggleMapList, Look::Button, at(590.0, 240.0, 718.0, 267.0), 14.0 * k);
+    button(c, kit, "BACK", Act::CancelMapList, Look::Button, at(590.0, 272.0, 718.0, 298.0), 14.0 * k);
 }
 
 /// A text field, as the layouts' entry fields: its text, a caret while typing, and a click

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Open RTS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<meta name="theme-color" content="#0c0e10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+  html, body { margin: 0; height: 100%; background: #0c0e10; color: #e2e8e8; overflow: hidden;
+    font: 16px/1.5 system-ui, sans-serif; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #stage { position: fixed; inset: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #frame { width: 100%; height: 100%; }
+  #game { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #cover, #turn { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; text-align: center; padding: 20px; background: #0c0e10; }
+  #turn { display: none; }
+  h1 { margin: 0; color: #ffbf00; letter-spacing: .04em; font-size: clamp(30px, 9vh, 56px); }
+  p { margin: 0; max-width: 34em; color: #949c9e; }
+  button { font: 600 18px system-ui, sans-serif; padding: 12px 44px; color: #0c0e10; background: #ffbf00;
+    border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  progress { width: min(320px, 70vw); accent-color: #ffbf00; }
+  @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
+</style>
+</head>
+<body>
+<div id="stage"><div id="frame"><canvas id="game" tabindex="0"></canvas></div></div>
+<div id="cover">
+  <h1>OPEN RTS</h1>
+  <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
+  <progress id="bar" max="1" value="0"></progress>
+  <button id="play" disabled>PLAY</button>
+  <p id="said">Loading the game…</p>
+</div>
+<div id="turn"><h1>OPEN RTS</h1><p>Turn your device sideways to play.</p></div>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (!touch) $('how').textContent = 'Left click selects, right click orders, WASD or the screen edge moves the view. CONTROLS in the menu lists the rest.';
+
+  // Phones have more pixels than their graphics can light: twice the layout size is sharp enough.
+  // `?density=1` in the address draws fewer still. winit takes the size from these two.
+  const density = Math.min(devicePixelRatio, Number(new URLSearchParams(location.search).get('density')) || (touch ? 2 : Infinity));
+  if (density < devicePixelRatio) {
+    Object.defineProperty(window, 'devicePixelRatio', { get: () => density });
+    delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
+  }
+
+  // A browser starts sound only on a click or key; whatever audio the game opens is woken by the next one.
+  const sounds = [];
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (Audio) {
+    window.AudioContext = class extends Audio { constructor(...a) { super(...a); sounds.push(this); } };
+    const wake = () => sounds.forEach((s) => s.state !== 'running' && document.visibilityState === 'visible' && s.resume());
+    for (const e of ['pointerup', 'touchend', 'keydown']) addEventListener(e, wake, true);
+    document.addEventListener('visibilitychange', () => document.hidden ? sounds.forEach((s) => s.suspend()) : wake());
+  }
+  addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const fail = (why) => {
+    $('cover').style.display = 'flex'; $('bar').hidden = true; $('play').hidden = true;
+    $('said').textContent = why;
+  };
+  // A panic ends in one of these; the console has its message.
+  let started = false;
+  const crashed = (e) => {
+    const what = String(e.message ?? e.reason?.message ?? e.reason ?? '');
+    if (started && /unreachable|RuntimeError/.test(what)) fail('The game crashed. Reload the page; LOAD GAME has the last autosave.');
+  };
+  addEventListener('error', crashed); addEventListener('unhandledrejection', crashed);
+
+  try {
+    if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');
+    const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm')]);
+    $('bar').hidden = true; $('said').textContent = ''; $('play').disabled = false;
+    $('play').onclick = async () => {
+      $('play').disabled = true; $('said').textContent = 'Starting…';
+      if (touch) {
+        try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* as the browser likes */ }
+      }
+      $('turn').classList.add('ready');
+      // Let the page draw that before the game takes the thread.
+      await new Promise((r) => setTimeout(r, 60));
+      started = true;
+      // winit leaves its start by throwing; that isn't an error.
+      await init({ module_or_path: module }).catch((e) => { if (!String(e).includes('control flow')) throw e; });
+      $('cover').style.display = 'none'; $('game').focus();
+    };
+  } catch (e) { fail(e.message || String(e)); }
+
+  async function download(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`The game could not be downloaded (${r.status}).`);
+    // Content-Length is the compressed size, if any; the build writes the real one here.
+    const total = Number(document.documentElement.dataset.size) || Number(r.headers.get('Content-Length')) || 3e7;
+    let got = 0;
+    const counted = r.body.pipeThrough(new TransformStream({
+      transform(chunk, out) { got += chunk.length; $('bar').value = Math.min(1, got / total); out.enqueue(chunk); },
+    }));
+    return WebAssembly.compileStreaming(new Response(counted, { headers: { 'Content-Type': 'application/wasm' } }));
+  }
+</script>
+</body>
+</html>

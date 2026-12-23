@@ -26,6 +26,8 @@ pub fn config() -> SkirmishConfig {
 struct Step {
     title: &'static str,
     how: &'static str,
+    /// The same for fingers (`touch.rs`).
+    touch: &'static str,
     done: fn(&Sim, &Selection, &crate::select::Groups) -> bool,
 }
 
@@ -49,6 +51,8 @@ const STEPS: [Step; 9] = [
         title: "Select your bulldozer",
         how: "Left-click the yellow bulldozer beside your Command Center. WASD or the screen edge moves the view, \
               the mouse wheel zooms. Your harvesters already bring in money on their own.",
+        touch: "Tap the yellow bulldozer below your Command Center, or BUILDER on the right. Drag to move \
+                the view, pinch to zoom. Your harvesters already bring in money on their own.",
         done: |sim, sel, _| {
             sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).is_constructor()))
         },
@@ -57,23 +61,32 @@ const STEPS: [Step; 9] = [
         title: "Build a Power Plant",
         how: "With the bulldozer selected, click POWER PLANT in the build grid, bottom right, then click open ground \
               near the Command Center. Buildings without power work at half speed.",
+        touch: "With the bulldozer selected, tap POWER PLANT in the build grid, bottom right, then drag the \
+                building onto open ground near the Command Center and let go. Buildings without power work \
+                at half speed.",
         done: |sim, _, _| have(sim, 1, |d| d.role() == Some(BuildingRole::PowerPlant)),
     },
     Step {
         title: "Build a Barracks",
         how: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. Hold Shift while placing to line \
               up several buildings. H stops a unit, N finds the next idle bulldozer.",
+        touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A red spot can't be \
+                built on: try another. CANCEL puts the building away.",
         done: |sim, _, _| trains(sim, "EU Recon Squad"),
     },
     Step {
         title: "Train two Recon Squads",
         how: "Click the Barracks, then RECON SQUAD twice in its grid. A right click on a cell cancels one for a full \
               refund. A right click on the ground sets where new squads gather.",
+        touch: "Tap DESELECT, then the Barracks, then RECON SQUAD twice in its grid. Holding a cell cancels \
+                one for a full refund. A tap on open ground sets where new squads gather.",
         done: |sim, _, _| have(sim, 2, |d| d.name == "EU Recon Squad"),
     },
     Step {
         title: "Build a War Factory",
         how: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
+              supply pile brings in more.",
+        touch: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
               supply pile brings in more.",
         done: |sim, _, _| trains(sim, "EU Aegis Tank"),
     },
@@ -81,18 +94,28 @@ const STEPS: [Step; 9] = [
         title: "Train three Aegis Tanks",
         how: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
               right-click it. A bulldozer repairs a damaged building the same way.",
+        touch: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
+                tap it. A bulldozer repairs a damaged building the same way.",
         done: |sim, _, _| have(sim, 3, |d| d.name == "EU Aegis Tank"),
     },
     Step {
         title: "Make your army a group",
         how: "Drag a box around your tanks and squads, then press Ctrl + 1. From now on 1 selects them, and 1 twice \
               jumps to them.",
-        done: |_, _, groups| groups.groups.iter().any(|g| g.len() >= 3),
+        touch: "Tap ARMY for every fighting unit you have. Or hold a finger still, then drag a box around \
+                some of them. A double tap picks all of one kind.",
+        // Fingers have no number keys: having them selected is as good.
+        done: |sim, sel, groups| {
+            let fights = |id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).weapon().is_some());
+            groups.groups.iter().any(|g| g.len() >= 3) || sel.0.iter().filter(|&&id| fights(id)).count() >= 3
+        },
     },
     Step {
         title: "Attack-move across the crater",
         how: "Select the group, hold Ctrl and right-click far out, toward the opposite corner of the minimap. Your \
               units fight whatever they meet on the way; a plain right click only moves them.",
+        touch: "With your army selected, tap the far corner of the minimap to look there, then ATTACK, then \
+                the ground. Your units fight whatever they meet on the way; without ATTACK they only move.",
         done: |sim, _, _| {
             let home = mine(sim).find(|e| sim.world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter));
             home.is_some_and(|home| {
@@ -106,6 +129,8 @@ const STEPS: [Step; 9] = [
         title: "Destroy the enemy base",
         how: "It is in the far corner. Right-click a building to attack it. Keep training while you fight, and win \
               by destroying every one of their buildings. F3 sends a spy drone to look first.",
+        touch: "It is in the far corner. Tap a building to attack it. Keep training while you fight, and win \
+                by destroying every one of their buildings. The spy drone beside the minimap looks first.",
         done: |sim, _, _| sim.world.winner().is_some(),
     },
 ];
@@ -182,13 +207,14 @@ fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups
     }
 }
 
-fn show(training: Res<Training>, mut lines: Query<(&Line, &mut Text)>) {
+fn show(training: Res<Training>, touch: Option<Res<crate::touch::Touch>>, mut lines: Query<(&Line, &mut Text)>) {
     let Some(i) = training.step else { return };
+    let touching = touch.is_some_and(|t| t.active);
     let mark = if training.done_at.is_some() { "[x]" } else { "[ ]" };
     for (line, mut t) in &mut lines {
         let want = match line {
             Line::Title => format!("{mark} {} / {}  {}", i + 1, STEPS.len(), STEPS[i].title.to_uppercase()),
-            Line::How => STEPS[i].how.to_owned(),
+            Line::How => if touching { STEPS[i].touch } else { STEPS[i].how }.to_owned(),
         };
         if t.0 != want {
             t.0 = want;

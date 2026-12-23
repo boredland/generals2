@@ -566,6 +566,10 @@ pub fn default_cache() -> Option<PathBuf> {
 /// `~/.local/share/generals2`.
 pub fn data_dir() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);
+    // A browser build keeps its files under these names in the page's storage.
+    if cfg!(target_arch = "wasm32") {
+        return Some(PathBuf::from("generals2"));
+    }
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {

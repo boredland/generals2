@@ -36,12 +36,14 @@ pub fn camera_bundle() -> impl Bundle {
         // models: what makes the footage's bases look heavy and grounded. Needs MSAA off; FXAA
         // takes over the edges (SMAA would need the `smaa_luts` feature's lookup tables, which
         // our feature list leaves out, and runs on 1×1 placeholders without them).
-        bevy::pbr::ScreenSpaceAmbientOcclusion { radius: 2.0, constant_object_thickness: 1.0, ..default() },
         Msaa::Off,
         bevy::anti_alias::fxaa::Fxaa::default(),
         // Effect flares are point lights; headless renders go to an image, not a window, so
         // Bevy can't pick this camera for their shadow LOD by itself.
         ShadowLodOrigin,
+        // It needs compute shaders, which WebGL lacks.
+        #[cfg(not(target_arch = "wasm32"))]
+        bevy::pbr::ScreenSpaceAmbientOcclusion { radius: 2.0, constant_object_thickness: 1.0, ..default() },
     )
 }
 
@@ -78,7 +80,9 @@ pub fn spawn_lights(commands: &mut Commands) {
     ));
     // Twice the default texel density per cascade: the sun is the only shadow caster, so the
     // extra memory buys clean shadows across the whole map.
-    commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 4096 });
+    commands.insert_resource(bevy::light::DirectionalLightShadowMap {
+        size: if crate::platform::WEB { 2048 } else { 4096 },
+    });
     commands.insert_resource(GlobalAmbientLight {
         color: Color::srgb(0.95, 0.85, 0.70),
         brightness: 9_000.0,
@@ -99,15 +103,19 @@ fn fog_falloff(k: f32) -> FogFalloff {
     FogFalloff::Linear { start: 330.0 * k, end: 900.0 * k }
 }
 
+/// How far shadows reach at the default view. WebGL has only one cascade to spend: it covers
+/// what matters, so its texels stay fine enough.
+const SHADOWS: f32 = if crate::platform::WEB { 220.0 } else { 300.0 };
+
 fn cascades(k: f32) -> CascadeShadowConfigBuilder {
     CascadeShadowConfigBuilder {
         // Fine splits near the camera, where coarse shadow texels band the ground into
         // contour rings, over a short range: at the default view everything the camera can
         // see is inside 300 units, and tighter cascades buy texel density over map_size. A
         // view further out stretches the range with it.
-        num_cascades: 4,
+        num_cascades: if crate::platform::WEB { 1 } else { 4 },
         minimum_distance: 1.0,
-        maximum_distance: 300.0 * k,
+        maximum_distance: SHADOWS * k,
         first_cascade_far_bound: 60.0 * k,
         overlap_proportion: 0.15,
     }
@@ -122,7 +130,7 @@ pub fn fit_fog(distance: f32, fog: &mut DistanceFog) {
 
 pub fn fit_cascades(distance: f32, config: &mut CascadeShadowConfig) {
     let k = reach(distance);
-    if config.bounds.last() != Some(&(300.0 * k)) {
+    if config.bounds.last() != Some(&(SHADOWS * k)) {
         *config = cascades(k).build();
     }
 }

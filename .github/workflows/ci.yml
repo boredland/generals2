@@ -48,6 +48,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy, browser build
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy -p g2-client --target wasm32-unknown-unknown -- -D warnings
+
       # Match-heavy tests (18 recorded matches per AI pairing) take far too long at the
       # dev profile opt-level; the suite is measured in seconds when built optimised.
       - name: Test

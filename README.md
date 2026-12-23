@@ -300,6 +300,26 @@ Requirements: x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, 
 
 Verified on the build host: the AppImage renders headless (`--screenshot`) on the built-in map and on `zh:Tournament Desert` and `gen:Alpine Assault`, with the source tree's own Zero Hour maps moved out of the way so only the bundled copy could be read. It has not been run on another machine or in a window.
 
+### In a browser
+
+Play it at <https://boredland.github.io/generals2/play/>. The site's workflow
+(`.github/workflows/pages.yml`) builds it from `main`.
+
+`scripts/build-web.sh` builds the game for WebGL 2 browsers, desktop and touch, into `dist/web`: a
+folder of plain files any web server can host. It needs `rustup target add wasm32-unknown-unknown`
+and the `wasm-bindgen` CLI in the version it names; `wasm-opt` (binaryen), if installed, shrinks the
+result. The optimised build takes a long time; `G2_WEB_PROFILE=release` makes a quicker, larger one.
+To play it here:
+
+```sh
+python3 -m http.server -d dist/web 8000   # then open http://localhost:8000
+```
+
+Maps are fetched one by one as they are picked. Saves, replays, settings and the profile stay in the
+browser's storage for that address; autosaves come every 30 seconds, since a phone may drop the page.
+It has no internet play and no alpha import, and draws without ambient occlusion. On a slow phone,
+`?density=1` at the end of the address draws fewer pixels. Fingers: see Controls.
+
 ## Controls
 
 | Input | Action |
@@ -347,6 +367,14 @@ The main menu and the pause menu open **Options**, OpenRA's camera and input set
 | Zoom Modifier | None, Alt, Ctrl, Meta, Shift: a key to hold for the wheel to zoom |
 | Fullscreen | Off, On (borderless) |
 | Sound Volume / Music Volume | 100% / 60%, down to off |
+
+### Touch
+
+Tap to select, and with units selected to order them; a double tap selects every one of the kind on
+screen. Drag to look around, pinch to zoom, hold still and then drag to draw a selection box. Tap the
+build grid, then drag the building into place and let go; holding a grid cell cancels one. Buttons on
+the right stand in for the keys: ARMY (every unit that fights), BUILDER, and whatever the selection
+can do, such as ATTACK (then tap: attack-move), STOP, DEPLOY and DESELECT.
 
 ## Determinism rules for `g2-sim`
 

@@ -35,6 +35,15 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# The browser build (scripts/build-web.sh): small first, it is downloaded.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
 [profile.dev]
 opt-level = 1
 

@@ -20,12 +20,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bevy::prelude::*;
 use g2_sim::{PlayerId, Replay, TICKS_PER_SECOND};
 
+use crate::platform;
 use crate::sim::{Playback, Sim};
 
 const MAGIC: &[u8; 4] = b"G2SV";
 const AUTOSAVE: &str = "autosave.g2sv";
-/// Match time between autosaves: two minutes.
-pub const AUTOSAVE_TICKS: u32 = 2 * 60 * TICKS_PER_SECOND;
+/// Match time between autosaves: two minutes, or half of one in a browser, where a closed tab
+/// ends the game without a word.
+pub const AUTOSAVE_TICKS: u32 = if platform::WEB { 30 } else { 2 * 60 } * TICKS_PER_SECOND;
 /// Finished matches kept as replays; the oldest beyond them go.
 const KEEP_REPLAYS: usize = 30;
 
@@ -104,9 +106,9 @@ impl Library {
             .into_iter()
             .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("match-")))
             .collect();
-        own.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH));
+        own.sort_by_key(|p| platform::modified(p).unwrap_or(UNIX_EPOCH));
         for old in &own[..own.len().saturating_sub(KEEP_REPLAYS)] {
-            let _ = std::fs::remove_file(old);
+            let _ = platform::remove(old);
         }
         Ok(())
     }
@@ -118,7 +120,7 @@ impl Library {
             .into_iter()
             .filter_map(|path| {
                 let (r, _) = read(&path).ok()?;
-                let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+                let modified = platform::modified(&path).ok()?;
                 let auto = path.file_name().is_some_and(|n| n == AUTOSAVE);
                 let sides = r.players.iter().map(|p| p.faction).collect();
                 let replay_of = Summary { map: r.map, mission: r.mission, sides, ticks: r.length_ticks };
@@ -131,35 +133,28 @@ impl Library {
 }
 
 fn files(folder: &Path, kind: Kind) -> Vec<PathBuf> {
-    let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
-    dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == kind.extension())).collect()
+    platform::list(folder).into_iter().filter(|p| p.extension().is_some_and(|x| x == kind.extension())).collect()
 }
 
 /// A name not taken yet: the second it is saved, then a count.
 fn fresh(folder: &Path, stem: &str, kind: Kind) -> PathBuf {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = platform::unix_seconds();
     (0..)
         .map(|n| {
             let count = if n == 0 { String::new() } else { format!("-{n}") };
             folder.join(format!("{stem}-{secs}{count}.{}", kind.extension()))
         })
-        .find(|p| !p.exists())
+        .find(|p| !platform::exists(p))
         .expect("some name is free")
 }
 
-/// Writes beside the target and renames over it, so a crash or a full disk mid-write never
-/// leaves a broken save where a good one was.
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("can't write {}: {e}", path.display());
-    std::fs::create_dir_all(path.parent().expect("a folder")).map_err(fail)?;
-    let part = path.with_extension("part");
-    std::fs::write(&part, bytes).map_err(fail)?;
-    std::fs::rename(&part, path).map_err(fail)
+    platform::write(path, bytes).map_err(|e| format!("can't write {}: {e}", path.display()))
 }
 
 /// Reads a saved game or a replay: the replay and the fog setting (on, for a replay).
 fn read(path: &Path) -> Result<(Replay, bool), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    let bytes = platform::read(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
     let (fog, replay) = match bytes.strip_prefix(MAGIC) {
         Some([fog, rest @ ..]) => (*fog != 0, rest),
         _ => (true, &bytes[..]),
@@ -227,7 +222,7 @@ impl Loading {
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = mpsc::channel();
         let p = progress.clone();
-        std::thread::spawn(move || {
+        platform::background(move || {
             let _ = tx.send(load(&path, &p));
         });
         Loading { progress, done: Mutex::new(rx) }
@@ -300,7 +295,7 @@ pub fn leave(sim: &Sim, library: &Library) {
 
 /// "just now", "12 min ago", "3 h ago", "5 days ago".
 pub fn ago(t: SystemTime) -> String {
-    let s = t.elapsed().map_or(0, |d| d.as_secs());
+    let s = platform::now().duration_since(t).map_or(0, |d| d.as_secs());
     match s {
         ..60 => "just now".to_owned(),
         60..3_600 => format!("{} min ago", s / 60),

@@ -6,6 +6,9 @@
 //! The cache is read when the game starts (`alpha::register` makes it an asset source before
 //! the app is built), so a fresh import shows from the next start on.
 
+// A browser has no folder to import from: only the type is left there, for the menu.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -50,6 +53,17 @@ impl Import {
             self.set(Status::Failed("no data folder for the import: set G2_ALPHA_CACHE".to_owned()));
             return;
         };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = out;
+            self.set(Status::Failed("the alpha's files can't be read from a browser".to_owned()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.choose(out);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn choose(&self, out: PathBuf) {
         self.set(Status::Choosing);
         let me = self.clone();
         std::thread::spawn(move || {

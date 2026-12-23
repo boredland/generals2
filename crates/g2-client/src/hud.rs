@@ -132,7 +132,7 @@ fn hud_buttons(commands: &mut Commands, k: f32, bold: Option<Handle<Font>>, onli
     let mut row = abs(px(10.0 * k), auto(), px(6.0 * k), auto());
     row.column_gap = px(4.0 * k);
     commands.spawn((root(), row, HudPanel)).with_children(|r| {
-        let mut buttons = vec![(HudButton::Menu, "MENU  (Esc)".to_owned())];
+        let mut buttons = vec![(HudButton::Menu, if crate::platform::WEB { "MENU" } else { "MENU  (Esc)" }.to_owned())];
         if !online {
             buttons.extend(SPEEDS.map(|s| (HudButton::Speed(s), if s == 0 { "II".into() } else { format!("x{s}") })));
         }
@@ -370,8 +370,9 @@ impl Pen {
     fn new(screen: Vec2, fonts: Option<&crate::menu::MenuFonts>) -> Self {
         Pen {
             // The bottom plates span about 1130 of 1280 columns, so a narrower window scales
-            // by its width; below 0.85 the 11 px labels would drop under 10 px.
-            k: (screen.y / 720.0).min(screen.x / 1280.0).clamp(0.85, 3.0),
+            // by its width; below 0.85 the 11 px labels would drop under 10 px, so it stops
+            // there while the plates still fit (a phone on its side is narrower than that).
+            k: (screen.y / 720.0).min(screen.x / 1280.0).clamp(0.85, 3.0).min(screen.x / 1140.0),
             regular: fonts.map(|f| f.regular.clone()),
             bold: fonts.map(|f| f.bold.clone()),
         }
@@ -1369,6 +1370,7 @@ fn update_fields(
     sel: Res<Selection>,
     placing: Res<Placement>,
     aim: Option<Res<PowerAim>>,
+    touch: Option<Res<crate::touch::Touch>>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
     mut queue_row: Query<&mut Node, With<QueueRow>>,
 ) {
@@ -1439,6 +1441,8 @@ fn update_fields(
                 t.0 = match (link, world.winner(), sim.speed, placing.0) {
                     (Some(s), _, _, _) => s,
                     (_, Some(_), _, _) => String::new(),
+                    // The tray says CANCEL, and a phone has no room for more.
+                    (_, _, _, Some(_)) if touch.as_ref().is_some_and(|t| t.active) => String::new(),
                     (_, _, _, Some(def)) => format!("Place {}  -  Esc cancels", rules.def(def).name),
                     // Screenshot mode freezes the frame; a "PAUSED" label there would be a lie.
                     (_, _, 0, _) if !menu_open && frozen.is_none() => "PAUSED".into(),

@@ -64,6 +64,7 @@ mod models;
 mod movie;
 mod music;
 mod net;
+mod platform;
 mod portmap;
 mod procanim;
 mod profile;
@@ -76,6 +77,7 @@ mod surface;
 mod terrain;
 mod thumbs;
 mod tooltip;
+mod touch;
 mod training;
 mod utfwin;
 mod view;
@@ -345,6 +347,7 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> AppExit {
+    platform::install();
     // A bad file in `G2_RULES_DIR` is reported here, before any window opens.
     if let Err(e) = g2_rules::try_rules() {
         eprintln!("bad rules file: {e}");
@@ -560,10 +563,16 @@ fn windowed(
     }
     let mut app = App::new();
     alpha::register(&mut app);
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin { primary_window: Some(Window { title: "Open RTS".into(), ..default() }), ..default() }),
-    )
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Open RTS".into(),
+            // In a browser the game fills the page's canvas.
+            canvas: Some("#game".into()),
+            fit_canvas_to_parent: true,
+            ..default()
+        }),
+        ..default()
+    }))
     .insert_resource(sim)
     .insert_resource(ui)
     .insert_resource(saves::Library::at_home())
@@ -579,6 +588,7 @@ fn windowed(
         audio::SoundPlugin,
         movie::MoviePlugin,
         rig::RigPlugin,
+        touch::TouchPlugin,
     ))
     .add_systems(Startup, spawn_camera)
     .add_systems(Last, saves::autosave_on_exit)

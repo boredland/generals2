@@ -72,6 +72,9 @@ struct Drag {
 /// the first is a double click.
 const DOUBLE_CLICK: (f64, f32) = (0.25, 4.0);
 
+/// The same for two taps of a finger, slower and less exact.
+const DOUBLE_TAP: (f64, f32) = (0.4, 24.0);
+
 /// How far (in logical pixels) the cursor may move between press and release for a left
 /// press to still be a click rather than a drag.
 const CLICK_SLOP: f32 = 6.0;
@@ -103,6 +106,17 @@ impl Plugin for InputPlugin {
                     .run_if(crate::menu::playing),
             );
     }
+}
+
+/// The plugin's mouse and keys without its gizmos, which need a renderer, for tests.
+#[cfg(test)]
+pub(crate) fn without_overlays(app: &mut App) {
+    app.init_resource::<Selection>()
+        .init_resource::<Placement>()
+        .init_resource::<PowerAim>()
+        .init_resource::<Drag>()
+        .init_resource::<crate::feedback::Marks>()
+        .add_systems(Update, (prune_selection, keyboard, mouse).chain().in_set(InputSet));
 }
 
 /// Tab: select the next own collector (in entity order, wrapping) and centre the camera on it.
@@ -501,6 +515,7 @@ fn mouse(
     pan: Res<crate::camera::PanDrag>,
     time: Res<Time>,
     mut marks: ResMut<crate::feedback::Marks>,
+    mut touch: Option<ResMut<crate::touch::Touch>>,
 ) {
     let (Ok(window), Ok((camera, cam_tf, mut rts))) = (window.single(), cam.single_mut()) else { return };
     let Some(cursor) = window.cursor_position() else { return };
@@ -522,8 +537,11 @@ fn mouse(
         drag.right = true;
     }
     let right_click = buttons.just_released(MouseButton::Right) && core::mem::take(&mut drag.right) && !pan.ended;
-    let classic = settings.scheme == crate::settings::Scheme::Classic;
-    let attack_move = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    // Fingers have one button: it orders as Classic's does.
+    let touching = touch.as_ref().is_some_and(|t| t.active);
+    let classic = touching || settings.scheme == crate::settings::Scheme::Classic;
+    let attack_move =
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) || touch.as_ref().is_some_and(|t| t.attack);
 
     if let Some(slot) = aim.0 {
         if buttons.just_pressed(MouseButton::Left) {
@@ -552,6 +570,10 @@ fn mouse(
         if buttons.just_pressed(MouseButton::Left)
             && let Some(builder) = selected_constructor(&sim, &sel)
         {
+            // A finger hides the spot it picks: one that can't be built on is tried again.
+            if touching && sim.world.check_placement(def, here).is_err() {
+                return;
+            }
             sim.order(CommandKind::Build { builder, def, pos: here });
             if !keys.pressed(KeyCode::ShiftLeft) {
                 placing.0 = None;
@@ -571,13 +593,16 @@ fn mouse(
     {
         let click = start.distance(end) < CLICK_SLOP;
         let now = time.elapsed_secs_f64();
-        let double = click
-            && drag.last_click.is_some_and(|(at, t)| now - t < DOUBLE_CLICK.0 && at.distance(end) < DOUBLE_CLICK.1);
+        let apart = if touching { DOUBLE_TAP } else { DOUBLE_CLICK };
+        let double = click && drag.last_click.is_some_and(|(at, t)| now - t < apart.0 && at.distance(end) < apart.1);
         drag.last_click = click.then_some((end, now));
         // Classic: a click that would order the selection orders it instead of selecting,
         // unless it is the second of a double click (OpenRA's `!multiClick`).
         if classic && click && !double && overrides_selection(&sim, &sel, here) {
             give_orders(&mut sim, &sel, here, attack_move, &mut marks);
+            if let Some(t) = &mut touch {
+                t.attack = false;
+            }
             return;
         }
         // Support jets fly their pass on their own: they can't be selected.

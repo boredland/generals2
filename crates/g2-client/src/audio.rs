@@ -436,7 +436,7 @@ struct Composing(std::sync::Mutex<std::sync::mpsc::Receiver<(Track, Sound)>>);
 
 fn compose(mut commands: Commands) {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    crate::platform::background(move || {
         for track in [Track::Menu, Track::Match] {
             let _ = tx.send((track, crate::music::render(track)));
         }

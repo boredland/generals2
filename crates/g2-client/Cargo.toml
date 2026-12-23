@@ -14,7 +14,15 @@ bevy.workspace = true
 roxmltree = "0.21"
 # The system's file dialog for picking the alpha's CnC.exe. On Linux it asks the desktop
 # portal over D-Bus (libdbus loaded at run time), falling back to zenity: no GTK to link.
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+
+# The browser build: WebGL 2, the page's storage and the server's map files (`platform.rs`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { workspace = true, features = ["webgl2", "web"] }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Storage", "Window", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
 
 [lints]
 workspace = true

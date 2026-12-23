@@ -8,6 +8,7 @@
 //!   g2-tools movement [scenes | play [--map NAME]...] how units get along on the move: staged scenes, Normal-vs-Normal play
 //!   g2-tools summary <file.g2rp>                      print the final economy of a replay
 //!   g2-tools maps                                     list importable Generals / Zero Hour maps
+//!   g2-tools map-index                                the skirmish maps' names and starts, for the browser build (scripts/build-web.sh)
 //!   g2-tools alpha DIR [import [OUT] | dump SUBSTR]   index a 2013 alpha install you own; import decodes it into the client cache, dump prints matching ebx assets' fields
 //!
 //! `--map` takes "Crater Ridge" (built in, the default) or `<gen|zh>:<name>` from `maps`.
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
         Some("artillery") => artillery(&args[1..]),
         Some("movement") => movement(&args[1..]),
         Some("maps") => maps(),
+        Some("map-index") => map_index(),
         Some("alpha") => alpha(&args[1..]),
         _ => Err(USAGE.to_owned()),
     };
@@ -52,7 +54,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | alpha DIR [import [OUT] | dump SUBSTRING]>";
+const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] | dump SUBSTRING]>";
 
 fn level(s: &str) -> Result<AiLevel, String> {
     match s.to_ascii_lowercase().as_str() {
@@ -1003,4 +1005,11 @@ fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
         }
     }
     out
+}
+
+/// The index a browser build lists its maps from (`g2_maps::INDEX`); Crater Ridge is built in.
+fn map_index() -> Result<(), String> {
+    let maps = g2_maps::skirmish_maps(&g2_maps::vendored_root());
+    print!("{}", g2_maps::index_text(&maps[1..]));
+    Ok(())
 }

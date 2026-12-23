@@ -41,6 +41,18 @@ impl RtsCamera {
         2.0 * self.distance * (crate::look::FOV_DEGREES.to_radians() / 2.0).tan() / height
     }
 
+    /// Moves the view so the ground under window point `from` comes under `to`.
+    pub fn drag_ground(&mut self, from: Vec2, to: Vec2, size: Vec2) {
+        if let (Some(a), Some(b)) = (self.on_pivot_plane(from, size), self.on_pivot_plane(to, size)) {
+            self.pivot += Vec3::new(a.x - b.x, 0.0, a.z - b.z);
+        }
+    }
+
+    /// Zooms by `ratio` about window point `at`, as far as `control` lets it.
+    pub fn pinch(&mut self, ratio: f32, at: Vec2, size: Vec2) {
+        self.zoom_to(self.distance * ratio, Some((at, size)));
+    }
+
     /// Moves the camera to `distance`, keeping the ground under `cursor` (if given) in place,
     /// as OpenRA's `AdjustZoom(dz, center)` does.
     fn zoom_to(&mut self, distance: f32, cursor: Option<(Vec2, Vec2)>) {
@@ -105,12 +117,27 @@ pub fn spawn(commands: &mut Commands, pivot: Vec3, distance: f32) {
 
 /// Moves the camera over the local base when a match starts, at the battlefield camera's
 /// default view; the camera itself outlives matches.
-pub fn rehome(sim: Res<Sim>, settings: Option<Res<Settings>>, mut cam: Query<&mut RtsCamera>) {
+pub fn rehome(
+    sim: Res<Sim>,
+    settings: Option<Res<Settings>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut cam: Query<&mut RtsCamera>,
+) {
     let Ok(mut cam) = cam.single_mut() else { return };
     let home = sim.world.entities().find(|e| e.owner == Some(sim.local)).map_or(Vec3::ZERO, |e| sim.to_world(e.pos));
     cam.pivot = home;
     cam.distance = settings.map_or(DEFAULT_DISTANCE, |s| s.camera.distance());
+    // On a phone the HUD covers the lower third: the base goes in the middle of what is left,
+    // or the first builder starts behind the build grid.
+    if let Ok(size) = window.single().map(Window::size)
+        && size.y < PHONE
+    {
+        cam.drag_ground(size / 2.0, Vec2::new(size.x * 0.5, size.y * 0.33), size);
+    }
 }
+
+/// A window lower than this (logical pixels) is a phone's.
+const PHONE: f32 = 500.0;
 
 #[allow(clippy::too_many_arguments)]
 fn control(
@@ -125,6 +152,7 @@ fn control(
     mut drag: ResMut<PanDrag>,
     mut q: Query<(&mut RtsCamera, &mut Transform)>,
     mut preset: Local<Option<crate::settings::Battlefield>>,
+    touch: Option<Res<crate::touch::Touch>>,
 ) {
     let Ok((mut cam, mut tf)) = q.single_mut() else { return };
     let dt = time.delta_secs();
@@ -153,7 +181,9 @@ fn control(
         dir.x += 1.0;
     }
     // The screen edge pans only while the window has focus and no drag is panning.
+    let touching = touch.is_some_and(|t| t.active);
     if settings.edge_pan
+        && !touching
         && drag.start.is_none()
         && let Some(w) = window.filter(|w| w.focused)
         && let Some(c) = cursor
@@ -172,7 +202,8 @@ fn control(
     if keys.pressed(KeyCode::KeyQ) {
         cam.yaw += 1.5 * dt;
     }
-    if keys.pressed(KeyCode::KeyE) {
+    // The touch tray's UNLOAD is the E key too.
+    if keys.pressed(KeyCode::KeyE) && !touching {
         cam.yaw -= 1.5 * dt;
     }
     let pace = settings.pan_speed / 30.0;
