@@ -163,7 +163,12 @@ pub struct TrainingPlugin;
 impl Plugin for TrainingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Training>()
-            .add_systems(Update, spawn.run_if(crate::menu::scene_start).after(crate::menu::MenuSet))
+            .add_systems(
+                Update,
+                spawn
+                    .run_if(crate::menu::scene_start.or_eager(crate::hud::rescaled::<Panel>))
+                    .after(crate::menu::MenuSet),
+            )
             // Headless screenshots have no control groups, and no one to train.
             .add_systems(
                 Update,
@@ -175,22 +180,35 @@ impl Plugin for TrainingPlugin {
     }
 }
 
+/// Drawn again when the HUD's scale changes.
+#[derive(Component)]
+struct Panel;
+
 /// The panel, where a mission shows its objectives: top left, under the menu and speed buttons.
-fn spawn(mut commands: Commands, training: Res<Training>) {
+fn spawn(
+    mut commands: Commands,
+    training: Res<Training>,
+    scale: Option<Res<crate::hud::HudScale>>,
+    old: Query<Entity, With<Panel>>,
+) {
+    for e in &old {
+        commands.entity(e).try_despawn();
+    }
+    let k = scale.map_or(1.0, |s| s.over());
     if training.step.is_none() {
         return;
     }
-    let mut panel = abs(px(14), auto(), px(36), auto());
+    let mut panel = abs(px(14.0 * k), auto(), px(36.0 * k), auto());
     panel.flex_direction = FlexDirection::Column;
-    panel.row_gap = px(4);
-    panel.width = px(360);
-    panel.padding = UiRect::all(px(8));
-    commands.spawn((crate::menu::MatchEntity, panel, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)))).with_children(
-        |p| {
-            p.spawn((text("", 14.0, TEAL), Line::Title));
-            p.spawn((text("", 12.0, TEXT), Line::How));
-        },
-    );
+    panel.row_gap = px(4.0 * k);
+    panel.width = px(360.0 * k);
+    panel.padding = UiRect::all(px(8.0 * k));
+    commands
+        .spawn((crate::menu::MatchEntity, Panel, panel, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6))))
+        .with_children(|p| {
+            p.spawn((text("", 14.0 * k, TEAL), Line::Title));
+            p.spawn((text("", 12.0 * k, TEXT), Line::How));
+        });
 }
 
 /// Ticks the step off once it is done, and moves on after a moment. A later step already done

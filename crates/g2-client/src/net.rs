@@ -1,343 +1,150 @@
-//! Matches over the network: a TCP link carrying `g2_sim::net::Message`s, the handshake, and
-//! this client's side of the lockstep. The host picks the match and plays player 0; the joiner
-//! plays player 1, against the host (versus) or beside them against the Onslaught's waves
-//! (co-op, the waves an AI player 2 that runs in both sims). The lobby (`lobby.rs`) sets the
-//! match up; `--host`/`--join` skip it.
+//! Matches between two players: a link carrying `g2_sim::net::Message`s through a room on the
+//! multiplayer server (`wire.rs`), and this client's side of the lockstep. The host picks the
+//! match and plays player 0; the joiner plays player 1, against the host (versus) or beside
+//! them against the Onslaught's waves (co-op, the waves an AI player 2 that runs in both sims).
+//! The lobby (`lobby.rs`) sets the match up.
 //!
-//! Frames are a little-endian `u32` length, then the message. One thread reads and one writes,
-//! so neither a slow peer nor a full socket buffer ever blocks a frame. The writer also sends a
-//! `Ping` twice a second, which the other side's frame loop answers: the round trip it times
-//! sets the delay orders run after (`Online::wish`), and a link silent for `DEAD_AFTER` (the
-//! other machine gone without closing it: a pulled cable, a crash, a router dropping the
-//! connection) ends the match with a message instead of a hang.
-//!
-//! Two machines on the internet need nothing between them but the host's port reachable: the
-//! host's router forwards it (`portmap.rs` asks it to) or the host has a public IPv6 address.
-//! No server of anyone's is involved.
+//! Everything happens on the frame loop, so nothing here waits. Each side sends a `Ping` a
+//! second, which the other's frame loop answers: the round trip it times sets the delay orders
+//! run after (`Online::wish`), and a peer silent for `DEAD_AFTER` (a crash, a phone out of
+//! reach) ends the match with a message instead of a hang.
 
 use std::collections::VecDeque;
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use bevy::platform::time::Instant;
 use g2_sim::net::{DELAY_TURNS, Lockstep, MAX_DELAY_TURNS, Message, NetError, PROTOCOL, TURN_TICKS, build_id};
 use g2_sim::{CommandKind, Faction, PlayerId, PlayerSetup, Replay, World};
 
-use crate::portmap::{Addresses, PortMap, Router};
+use crate::wire::{Event, Socket};
 
-/// Larger than any message this protocol sends (a `Hello` is well under a kilobyte).
-const MAX_FRAME: usize = 1 << 20;
-/// How long the joiner waits for the host's `Hello`, and the host for the joiner's `Join`.
-const HANDSHAKE: Duration = Duration::from_secs(30);
-/// How long a connect may take: a round trip across the world is under half a second, so a
-/// host that hasn't answered by then isn't there (or its port isn't forwarded).
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fixed steps without the peer's orders before the HUD says so: half a second.
 const WAIT_SHOWN: u32 = 15;
-/// How long one write may block on a peer that stopped reading before the link gives up.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often each side's writer pings.
-const PING_EVERY: Duration = Duration::from_millis(500);
-/// A link with nothing heard for this long is dead. Pings come from the writer thread, so a
-/// machine busy loading the battlefield still sends them; twenty pings missed is no hiccup.
-pub const DEAD_AFTER: Duration = Duration::from_secs(10);
+/// How often each side pings.
+const PING_EVERY: Duration = Duration::from_secs(1);
+/// A peer with nothing heard for this long is gone. Their page says it is there every five
+/// seconds even while its game draws nothing, but a phone setting up the battlefield may be
+/// busy for a good while.
+pub const DEAD_AFTER: Duration = Duration::from_secs(30);
+/// The most one look at the link counts towards that: a machine that was itself busy or asleep
+/// finds its messages only after this frame, and they must not come too late.
+const LOOK: Duration = Duration::from_secs(1);
 /// The round trips the delay is chosen from: the slowest of these, so one quick ping after a
 /// slow spell doesn't lower it.
 const RTT_WINDOW: Duration = Duration::from_secs(10);
 
+/// What came over a link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// The host's room is open under this code.
+    Code(String),
+    /// The other player came.
+    Peer,
+    /// The other player is gone, and why; a host may get another.
+    Gone(String),
+    Message(Message),
+}
+
 pub struct Link {
-    out: Option<Sender<Vec<u8>>>,
-    inbox: Mutex<Receiver<Vec<u8>>>,
-    writer: Option<JoinHandle<()>>,
-    /// Kept to shut the socket down on drop, so the reader thread's blocking read returns.
-    socket: TcpStream,
+    socket: Socket,
+    /// The other player is there.
+    peer: bool,
     /// What a `Ping`'s stamp counts from: microseconds since this.
     started: Instant,
-    /// When the reader thread last got a frame.
-    heard: Arc<Mutex<Instant>>,
+    pinged: Option<Instant>,
+    looked: Instant,
+    /// How long nothing has been heard, as far as looks at the link can tell.
+    silent: Duration,
     /// Round trips timed, newest last, as long as `RTT_WINDOW` keeps them.
-    rtts: Mutex<VecDeque<(Instant, Duration)>>,
+    rtts: VecDeque<(Instant, Duration)>,
     pub(crate) dead_after: Duration,
 }
 
 impl Link {
-    pub(crate) fn new(stream: TcpStream) -> std::io::Result<Link> {
-        stream.set_nodelay(true)?;
-        // A peer that stops reading fills the socket buffer; a write then gives up instead of
-        // blocking forever, so closing the link (and quitting the match) can't hang.
-        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-        let socket = stream.try_clone()?;
-        let (mut reader, mut writer) = (stream.try_clone()?, stream);
-        let (in_tx, in_rx) = channel::<Vec<u8>>();
-        let (out_tx, out_rx) = channel::<Vec<u8>>();
-        let started = Instant::now();
-        let heard = Arc::new(Mutex::new(started));
-        let heard_by_reader = heard.clone();
-        std::thread::spawn(move || {
-            let mut len = [0u8; 4];
-            while reader.read_exact(&mut len).is_ok() {
-                let n = u32::from_le_bytes(len) as usize;
-                let mut buf = vec![0; n.min(MAX_FRAME)];
-                if n > MAX_FRAME || reader.read_exact(&mut buf).is_err() || in_tx.send(buf).is_err() {
-                    break;
-                }
-                *heard_by_reader.lock().unwrap() = Instant::now();
-            }
-        });
-        let writer = std::thread::spawn(move || {
-            let mut pinged: Option<Instant> = None;
-            loop {
-                // Due pings go first, so a steady stream of turns can't hold them back.
-                let due = pinged.map_or(Duration::ZERO, |p| PING_EVERY.saturating_sub(p.elapsed()));
-                let buf = if due.is_zero() {
-                    pinged = Some(Instant::now());
-                    Message::Ping { stamp: started.elapsed().as_micros() as u64 }.encode()
-                } else {
-                    match out_rx.recv_timeout(due) {
-                        Ok(buf) => buf,
-                        Err(RecvTimeoutError::Timeout) => continue,
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    }
-                };
-                let frame = [&(buf.len() as u32).to_le_bytes()[..], &buf].concat();
-                if writer.write_all(&frame).is_err() {
-                    break;
-                }
-            }
-            let _ = writer.shutdown(Shutdown::Both);
-        });
-        Ok(Link {
-            out: Some(out_tx),
-            inbox: Mutex::new(in_rx),
-            writer: Some(writer),
+    pub fn new(socket: Socket) -> Link {
+        let now = Instant::now();
+        Link {
             socket,
-            started,
-            heard,
-            rtts: Mutex::new(VecDeque::new()),
+            peer: false,
+            started: now,
+            pinged: None,
+            looked: now,
+            silent: Duration::ZERO,
+            rtts: VecDeque::new(),
             dead_after: DEAD_AFTER,
-        })
+        }
+    }
+
+    /// A link to nobody, to leave behind where one is taken.
+    pub fn closed() -> Link {
+        Link::new(Socket::closed())
     }
 
     pub fn send(&self, m: &Message) {
-        if let Some(out) = &self.out {
-            // A closed link shows up on the receiving side.
-            let _ = out.send(m.encode());
-        }
+        self.socket.bytes(&m.encode());
     }
 
-    /// The next message, if one has arrived. Pings are answered and pongs timed here, on the
-    /// frame loop, so a round trip includes the frames each side takes to look at a message,
-    /// as every `Turn` does.
-    pub fn try_recv(&self) -> Result<Option<Message>, String> {
-        loop {
-            let next = self.inbox.lock().unwrap().try_recv();
-            match next {
-                Ok(b) => match self.take(&b)? {
-                    Some(m) => return Ok(Some(m)),
-                    None => continue,
+    /// Tells the server something about the game: the lines at the top of `server/protocol.js`.
+    pub fn tell(&self, line: &str) {
+        self.socket.text(line);
+    }
+
+    /// The next thing that arrived, if any; an error once the link itself is over. Pings are
+    /// answered and pongs timed here, on the frame loop, so a round trip includes the frames
+    /// each side takes to look at a message, as every `Turn` does.
+    pub fn poll(&mut self) -> Result<Option<Heard>, String> {
+        let now = Instant::now();
+        self.silent += (now - self.looked).min(LOOK);
+        self.looked = now;
+        if self.peer && self.pinged.is_none_or(|p| now - p >= PING_EVERY) {
+            self.pinged = Some(now);
+            self.send(&Message::Ping { stamp: (now - self.started).as_micros() as u64 });
+        }
+        while let Some(event) = self.socket.poll() {
+            self.silent = Duration::ZERO;
+            match event {
+                Event::Code(c) => return Ok(Some(Heard::Code(c))),
+                Event::Peer => {
+                    self.peer = true;
+                    self.rtts.clear();
+                    return Ok(Some(Heard::Peer));
+                }
+                Event::Gone => return Ok(Some(self.gone("the other player left".into()))),
+                Event::Closed(why) => {
+                    self.peer = false;
+                    return Err(why);
+                }
+                Event::Alive => {}
+                Event::Bytes(b) => match Message::decode(&b) {
+                    Ok(Message::Ping { stamp }) => self.send(&Message::Pong { stamp }),
+                    Ok(Message::Pong { stamp }) => {
+                        // A stamp from the future is no stamp of ours.
+                        let sent = Duration::from_micros(stamp).min(now - self.started);
+                        self.rtts.push_back((now, now - self.started - sent));
+                        while self.rtts.front().is_some_and(|&(at, _)| now - at > RTT_WINDOW) {
+                            self.rtts.pop_front();
+                        }
+                    }
+                    Ok(m) => return Ok(Some(Heard::Message(m))),
+                    Err(e) => return Ok(Some(self.gone(format!("bad message from the other player: {e:?}")))),
                 },
-                Err(TryRecvError::Empty) => {
-                    let silent = self.heard.lock().unwrap().elapsed();
-                    return if silent > self.dead_after {
-                        Err(format!("no word from the other player for {} seconds", silent.as_secs()))
-                    } else {
-                        Ok(None)
-                    };
-                }
-                Err(TryRecvError::Disconnected) => return Err("the other player left".into()),
             }
         }
-    }
-
-    /// A frame as a message for the caller, or `None` for a ping or pong, dealt with here.
-    fn take(&self, b: &[u8]) -> Result<Option<Message>, String> {
-        match Message::decode(b).map_err(|e| format!("bad message from the other player: {e:?}"))? {
-            Message::Ping { stamp } => self.send(&Message::Pong { stamp }),
-            Message::Pong { stamp } => {
-                let now = Instant::now();
-                let rtt = now.duration_since(self.started + Duration::from_micros(stamp));
-                let mut rtts = self.rtts.lock().unwrap();
-                rtts.push_back((now, rtt));
-                while rtts.front().is_some_and(|&(at, _)| now - at > RTT_WINDOW) {
-                    rtts.pop_front();
-                }
-            }
-            m => return Ok(Some(m)),
+        if self.peer && self.silent > self.dead_after {
+            let seconds = self.silent.as_secs();
+            return Ok(Some(self.gone(format!("no word from the other player for {seconds} seconds"))));
         }
         Ok(None)
     }
 
+    fn gone(&mut self, why: String) -> Heard {
+        self.peer = false;
+        Heard::Gone(why)
+    }
+
     /// The slowest round trip of the last `RTT_WINDOW`, once one has been timed.
     pub fn rtt(&self) -> Option<Duration> {
-        self.rtts.lock().unwrap().iter().map(|&(_, d)| d).max()
-    }
-
-    fn recv_timeout(&self, d: Duration) -> Result<Message, String> {
-        let until = Instant::now() + d;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            let next = self.inbox.lock().unwrap().recv_timeout(left);
-            match next {
-                Ok(b) => {
-                    if let Some(m) = self.take(&b)? {
-                        return Ok(m);
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => return Err("no answer from the other player".into()),
-                Err(RecvTimeoutError::Disconnected) => return Err("the other player left".into()),
-            }
-        }
-    }
-}
-
-impl Drop for Link {
-    /// Sends what is queued before closing (bounded by the write timeout), so the peer gets
-    /// every turn this side played, then closes the socket.
-    fn drop(&mut self) {
-        self.out = None;
-        if let Some(w) = self.writer.take() {
-            let _ = w.join();
-        }
-        let _ = self.socket.shutdown(Shutdown::Both);
-    }
-}
-
-/// Where a typed address points: `host`, `host:port`, `[v6]`, `[v6]:port` or a bare IPv6
-/// address, the port Generals' 8088 when left out. `host` may be a name, looked up in DNS.
-pub fn with_port(addr: &str) -> String {
-    let addr = addr.trim();
-    let bare_v6 = addr.matches(':').count() > 1 && !addr.starts_with('[');
-    match addr.rsplit_once(':') {
-        _ if bare_v6 => format!("[{addr}]:{}", g2_sim::net::GAME_PORT),
-        Some((_, port)) if !port.contains(']') => addr.to_owned(),
-        _ => format!("{addr}:{}", g2_sim::net::GAME_PORT),
-    }
-}
-
-/// Connects to `addr` (see `with_port`), trying each address its name has in turn, within
-/// `CONNECT_TIMEOUT` each; the error says what went wrong in words a player can act on.
-pub fn connect(addr: &str) -> Result<TcpStream, String> {
-    let target = with_port(addr);
-    let mut found: Vec<SocketAddr> =
-        target.to_socket_addrs().map_err(|e| format!("can't find {target}: {e}"))?.collect();
-    // IPv4 first: a home host behind a router is reachable on its forwarded IPv4 port, while
-    // its name's IPv6 address may sit behind a firewall that drops the connect.
-    found.sort_by_key(|a| a.is_ipv6());
-    let mut last = format!("{target} has no address");
-    for a in found {
-        match TcpStream::connect_timeout(&a, CONNECT_TIMEOUT) {
-            Ok(s) => return Ok(s),
-            Err(e) => {
-                last = match e.kind() {
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => format!(
-                        "no answer from {a} within {} seconds: no game is hosted there, or the host's \
-                         router doesn't forward the port",
-                        CONNECT_TIMEOUT.as_secs()
-                    ),
-                    std::io::ErrorKind::ConnectionRefused => format!("nothing is hosted at {a}"),
-                    _ => format!("can't reach {a}: {e}"),
-                }
-            }
-        }
-    }
-    Err(last)
-}
-
-/// Listens on `port` for both IPv4 and IPv6: one socket on systems whose IPv6 socket takes
-/// IPv4 too (Linux, macOS), two on those whose doesn't (Windows). Port 0: any free one, the
-/// same for both.
-pub fn listen(port: u16) -> Result<(Vec<TcpListener>, u16), String> {
-    let v6 = TcpListener::bind(("::", port)).ok();
-    let port = match &v6 {
-        Some(l) => l.local_addr().map_err(|e| e.to_string())?.port(),
-        None => port,
-    };
-    let v4 = TcpListener::bind(("0.0.0.0", port));
-    let listeners: Vec<TcpListener> = match (v6, v4) {
-        (Some(a), Ok(b)) => vec![a, b],
-        (None, Ok(b)) => vec![b],
-        // Taken by the IPv6 socket itself, which takes IPv4 as well.
-        (Some(a), Err(e)) if e.kind() == std::io::ErrorKind::AddrInUse => vec![a],
-        (_, Err(e)) => return Err(format!("can't listen on port {port}: {e}")),
-    };
-    let port = listeners[0].local_addr().map_err(|e| e.to_string())?.port();
-    Ok((listeners, port))
-}
-
-/// An address as a player reads it: an IPv4 peer on a dual-stack socket as plain IPv4.
-pub fn shown(addr: SocketAddr) -> String {
-    match addr {
-        SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
-            Some(v4) => SocketAddr::new(v4.into(), v6.port()).to_string(),
-            None => addr.to_string(),
-        },
-        SocketAddr::V4(_) => addr.to_string(),
-    }
-}
-
-/// Host: waits for one player on `port`, then offers it `setup` (a replay with no commands)
-/// for player 1. Anyone who can reach the port can join: for a LAN or trusted players.
-/// With a `router`, asks it to forward the port first; the forward comes back with the link,
-/// to be kept for the match (`Online::with_forward`).
-pub fn host(port: u16, setup: Replay, router: Option<Router>) -> Result<(Link, Option<PortMap>), String> {
-    let (listeners, port) = listen(port)?;
-    let forward = router.map(|r| {
-        let mut f = PortMap::request(port, r);
-        f.wait(Duration::from_secs(3));
-        f
-    });
-    eprintln!("waiting for a player to join on port {port}");
-    for (line, _) in
-        crate::lobby::address_lines(port, forward.as_ref().map(PortMap::state), &Addresses::of_this_machine())
-    {
-        eprintln!("{line}");
-    }
-    for l in &listeners {
-        l.set_nonblocking(true).map_err(|e| e.to_string())?;
-    }
-    let (stream, peer) = loop {
-        if let Some(got) = listeners.iter().find_map(|l| l.accept().ok()) {
-            break got;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    stream.set_nonblocking(false).map_err(|e| e.to_string())?;
-    let peer = shown(peer);
-    let link = Link::new(stream).map_err(|e| e.to_string())?;
-    let build = build_id(g2_rules::rules());
-    link.send(&Message::Hello { protocol: PROTOCOL, build, setup });
-    match link.recv_timeout(HANDSHAKE) {
-        Ok(Message::Join { protocol, build: theirs }) if protocol == PROTOCOL && theirs == build => {
-            eprintln!("{peer} joined");
-            Ok((link, forward))
-        }
-        Ok(Message::Join { protocol, .. }) if protocol != PROTOCOL => {
-            Err(format!("{peer} speaks protocol {protocol}, this build {PROTOCOL}: a different game version"))
-        }
-        Ok(Message::Join { .. }) => Err(format!("{peer} runs a different game version")),
-        Ok(m) => Err(format!("{peer} sent {m:?} instead of joining")),
-        // The joiner closes the link when it can't play the match (version, map or rules).
-        Err(e) => Err(format!("{peer} did not join: {e}")),
-    }
-}
-
-/// Joiner: connects to `addr` and receives the match, refusing a host that runs a different
-/// game version. The caller checks the match against its own maps, then calls `accept`.
-pub fn join(addr: &str) -> Result<(Link, Replay), String> {
-    let stream = connect(addr)?;
-    let link = Link::new(stream).map_err(|e| e.to_string())?;
-    match link.recv_timeout(HANDSHAKE)? {
-        Message::Hello { protocol, build, setup } if protocol == PROTOCOL && build == build_id(g2_rules::rules()) => {
-            Ok((link, setup))
-        }
-        Message::Hello { protocol, .. } if protocol != PROTOCOL => {
-            Err(format!("the host speaks protocol {protocol}, this build {PROTOCOL}: a different game version"))
-        }
-        Message::Hello { .. } => Err("the host runs a different game version".into()),
-        m => Err(format!("the host sent {m:?} instead of a match")),
+        self.rtts.iter().map(|&(_, d)| d).max()
     }
 }
 
@@ -444,8 +251,6 @@ pub struct Online {
     recent: VecDeque<bool>,
     /// The delay asked for after stalls, and when.
     raised: Option<(Instant, u32)>,
-    /// The router's forward of the host's port, removed with the match.
-    forward: Option<PortMap>,
     /// Off in tests that measure the fixed delay the protocol had before.
     pub(crate) adaptive: bool,
 }
@@ -459,15 +264,8 @@ impl Online {
             stalls: 0,
             recent: VecDeque::with_capacity(STALL_WINDOW),
             raised: None,
-            forward: None,
             adaptive: true,
         }
-    }
-
-    /// Keeps the router's forward open for as long as the match lasts.
-    pub fn with_forward(mut self, forward: Option<PortMap>) -> Online {
-        self.forward = forward;
-        self
     }
 
     pub fn order(&mut self, kind: CommandKind) {
@@ -493,30 +291,16 @@ impl Online {
             }
             Err(e) => {
                 self.failed = Some(e);
-                self.end_forward();
                 false
             }
         }
     }
 
-    /// The match is over (a winner, or the link lost): the router's forward goes, on a thread,
-    /// so the frame doesn't wait for the router.
-    pub fn end_forward(&mut self) {
-        if let Some(f) = self.forward.take() {
-            f.release();
-        }
-    }
-
-    /// The app is quitting: the forward goes now, waiting for the router (a second or two at
-    /// most), since a thread left behind would die with the process.
-    pub fn drop_forward(&mut self) {
-        self.forward = None;
-    }
-
     fn exchange(&mut self, world: &mut World, first: bool) -> Result<bool, String> {
-        while let Some(m) = self.link.try_recv()? {
-            match m {
-                Message::Turn(t) => self.lockstep.receive(world, t).map_err(describe)?,
+        while let Some(heard) = self.link.poll()? {
+            match heard {
+                Heard::Message(Message::Turn(t)) => self.lockstep.receive(world, t).map_err(describe)?,
+                Heard::Gone(why) => return Err(why),
                 m => return Err(format!("unexpected message from the other player: {m:?}")),
             }
         }
@@ -579,11 +363,37 @@ mod tests {
     use crate::sim::Sim;
     use g2_sim::{Faction, PlayerSetup};
 
-    /// Host and joiner over a real loopback socket, each with its own `Sim`, the joiner set up
+    /// Host and joiner linked through a room, both past the greeting: the host's link first.
+    /// The room delays every message by `one_way` and up to `jitter` more.
+    fn linked(one_way: Duration, jitter: Duration) -> [Link; 2] {
+        let mut host = Link::new(Socket::host());
+        let Ok(Some(Heard::Code(code))) = host.poll() else { panic!("no code") };
+        Socket::slow(&code, one_way, jitter);
+        let mut joiner = Link::new(Socket::join(&code));
+        for l in [&mut host, &mut joiner] {
+            let started = Instant::now();
+            while l.poll() != Ok(Some(Heard::Peer)) {
+                assert!(started.elapsed() < Duration::from_secs(10), "nobody came");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        [host, joiner]
+    }
+
+    /// `sim`, played by its host, and the same match as the joiner has it from the setup alone.
+    fn pair(mut host: Sim, one_way: Duration, jitter: Duration) -> [Sim; 2] {
+        let mut joiner = match_sim(&host.world.replay(&host.setup), PlayerId(1)).expect("a match two can play");
+        let [a, b] = linked(one_way, jitter);
+        host.online = Some(Online::new(a, PlayerId(0), PlayerId(1)));
+        joiner.online = Some(Online::new(b, PlayerId(1), PlayerId(0)));
+        [host, joiner]
+    }
+
+    /// Host and joiner through a room, each with its own `Sim`, the joiner set up
     /// from the host's `Hello`: both players' orders run on both machines, which end in the
     /// same state.
     #[test]
-    fn host_and_joiner_play_the_same_match_over_tcp() {
+    fn host_and_joiner_play_the_same_match_through_a_room() {
         let players: Vec<PlayerSetup> = [Faction::Apa, Faction::Eu]
             .map(|faction| PlayerSetup {
                 faction,
@@ -595,30 +405,14 @@ mod tests {
                 team: 0,
             })
             .to_vec();
-        let mut host_sim = Sim::new(g2_rules::crater_ridge(), None, 5, players);
-        let setup = host_sim.world.replay(&host_sim.setup);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let host_link = std::thread::spawn(move || host(port, setup, None));
-        let (link, hello) = loop {
-            match join(&format!("127.0.0.1:{port}")) {
-                Ok(j) => break j,
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
-        accept(&link);
-        let mut joiner = Sim::new(g2_rules::crater_ridge(), None, hello.seed, hello.players.clone());
-        joiner.local = PlayerId(1);
-        joiner.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-        host_sim.online = Some(Online::new(host_link.join().unwrap().unwrap().0, PlayerId(0), PlayerId(1)));
+        let host_sim = Sim::new(g2_rules::crater_ridge(), None, 5, players);
+        let mut sims = pair(host_sim, Duration::ZERO, Duration::ZERO);
 
         let first_unit = |s: &Sim| {
             s.world.entities().find(|e| e.owner == Some(s.local) && s.world.rules.def(e.def).is_unit()).unwrap().id
         };
-        let mut sims = [host_sim, joiner];
         let target = g2_sim::Vec2::from_int(150, 150);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         while sims.iter().any(|s| s.world.tick() < 600) {
             assert!(
                 started.elapsed() < Duration::from_secs(30),
@@ -636,8 +430,6 @@ mod tests {
                 }
                 assert_eq!(s.online.as_ref().unwrap().failed, None);
             }
-            // Spinning without a pause starved the socket threads on the macOS CI runner.
-            std::thread::sleep(Duration::from_micros(200));
         }
         assert_eq!(sims[0].world.state_hash(), sims[1].world.state_hash());
         let log = sims[0].world.replay(&sims[0].setup).commands;
@@ -645,12 +437,12 @@ mod tests {
         assert!(log.iter().any(|c| c.player == PlayerId(0)) && log.iter().any(|c| c.player == PlayerId(1)));
     }
 
-    /// Co-op Onslaught over a real loopback socket, to the end: host and joiner on one team, the
+    /// Co-op Onslaught through a room, to the end: host and joiner on one team, the
     /// waves a third, AI player that runs in both sims. Each side only sends a dozer out, so the
     /// waves overrun both bases: the match ends with the same winner on both machines on the
     /// same tick, and both agree on every hash check and on the final state.
     #[test]
-    fn coop_onslaught_runs_to_the_end_in_sync_over_tcp() {
+    fn coop_onslaught_runs_to_the_end_in_sync_through_a_room() {
         let mut players: Vec<PlayerSetup> = [Faction::Eu, Faction::Gla]
             .map(|faction| PlayerSetup {
                 faction,
@@ -663,26 +455,10 @@ mod tests {
             })
             .to_vec();
         players.push(waves(wave_faction([Faction::Eu, Faction::Gla])));
-        let mut host_sim = Sim::new(g2_rules::crater_ridge(), None, 7, players);
-        let setup = host_sim.world.replay(&host_sim.setup);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let host_link = std::thread::spawn(move || host(port, setup, None));
-        let (link, hello) = loop {
-            match join(&format!("127.0.0.1:{port}")) {
-                Ok(j) => break j,
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
-        let mut joiner = match_sim(&hello, PlayerId(1)).expect("a co-op match the joiner can play");
-        accept(&link);
-        joiner.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-        host_sim.online = Some(Online::new(host_link.join().unwrap().unwrap().0, PlayerId(0), PlayerId(1)));
-
-        let mut sims = [host_sim, joiner];
+        let host_sim = Sim::new(g2_rules::crater_ridge(), None, 7, players);
+        let mut sims = pair(host_sim, Duration::ZERO, Duration::ZERO);
         let end = g2_sim::onslaught::wave_tick(g2_sim::onslaught::WAVES) + 30 * 300;
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let over = |s: &Sim| s.world.winner().is_some() || s.world.tick() >= end;
         while !sims.iter().all(over) {
             assert!(
@@ -713,8 +489,6 @@ mod tests {
                 }
                 assert_eq!(s.online.as_ref().unwrap().failed, None);
             }
-            // Spinning without a pause starved the socket threads on the macOS CI runner.
-            std::thread::sleep(Duration::from_micros(200));
         }
         let [a, b] = &sims;
         assert_eq!(a.world.tick(), b.world.tick(), "the match ended on the same tick on both");
@@ -735,7 +509,7 @@ mod tests {
     /// game time at 30 ticks a second: both apps keep pace, neither stalls for long, and they
     /// agree on every hash check (a desync would stop them with a message).
     #[test]
-    fn two_client_apps_keep_pace_over_tcp() {
+    fn two_client_apps_keep_pace_through_a_room() {
         use bevy::prelude::*;
         use bevy::time::TimeUpdateStrategy;
         let players: Vec<PlayerSetup> = [Faction::Gla, Faction::Apa]
@@ -749,23 +523,8 @@ mod tests {
                 team: 0,
             })
             .to_vec();
-        let mut host_sim = Sim::new(g2_rules::crater_ridge(), None, 2, players.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let setup = host_sim.world.replay(&host_sim.setup);
-        let hosting = std::thread::spawn(move || host(port, setup, None));
-        let (link, hello) = loop {
-            if let Ok(j) = join(&format!("127.0.0.1:{port}")) {
-                break j;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        accept(&link);
-        let mut joiner = Sim::new(g2_rules::crater_ridge(), None, hello.seed, hello.players);
-        joiner.local = PlayerId(1);
-        joiner.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-        host_sim.online = Some(Online::new(hosting.join().unwrap().unwrap().0, PlayerId(0), PlayerId(1)));
+        let host_sim = Sim::new(g2_rules::crater_ridge(), None, 2, players.clone());
+        let [host_sim, joiner] = pair(host_sim, Duration::ZERO, Duration::ZERO);
         let app = |sim: Sim| {
             let mut app = App::new();
             app.add_plugins(MinimalPlugins)
@@ -775,7 +534,7 @@ mod tests {
             app
         };
         let mut apps = [app(host_sim), app(joiner)];
-        // 16 ms frames, both apps in turn; the reader threads deliver between frames.
+        // 16 ms frames, both apps in turn.
         for frame in 0..625 {
             for (i, a) in apps.iter_mut().enumerate() {
                 if frame == 100 {
@@ -790,7 +549,6 @@ mod tests {
                 }
                 a.update();
             }
-            std::thread::sleep(Duration::from_micros(200));
         }
         let ticks: Vec<u32> = apps.iter().map(|a| a.world().resource::<Sim>().world.tick()).collect();
         for a in &apps {
@@ -835,24 +593,9 @@ mod tests {
                 team: 0,
             })
             .to_vec();
-        let mut host_sim = Sim::new(g2_rules::crater_ridge(), None, 3, players);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let setup = host_sim.world.replay(&host_sim.setup);
-        let hosting = std::thread::spawn(move || host(port, setup, None));
-        let (link, hello) = loop {
-            if let Ok(j) = join(&format!("127.0.0.1:{port}")) {
-                break j;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        accept(&link);
-        let mut joiner = Sim::new(g2_rules::crater_ridge(), None, hello.seed, hello.players);
-        joiner.local = PlayerId(1);
-        joiner.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-        host_sim.online = Some(Online::new(hosting.join().unwrap().unwrap().0, PlayerId(0), PlayerId(1)));
-        let dir = std::env::temp_dir().join(format!("g2-quit-{}-{port}", std::process::id()));
+        let host_sim = Sim::new(g2_rules::crater_ridge(), None, 3, players);
+        let [host_sim, joiner] = pair(host_sim, Duration::ZERO, Duration::ZERO);
+        let dir = std::env::temp_dir().join(format!("g2-quit-{}-{stagger}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let paths = [dir.join("host.g2rp"), dir.join("join.g2rp")];
         let app = |sim: Sim, path: &std::path::Path| {
@@ -903,7 +646,6 @@ mod tests {
                     quit[i] = Some(exit);
                 }
             }
-            std::thread::sleep(Duration::from_micros(200));
         }
         assert!(quit.iter().all(Option::is_some), "stagger {stagger}: both apps quit: {quit:?}");
         let replays: Vec<g2_sim::Replay> =
@@ -924,11 +666,7 @@ mod tests {
     /// When the other side goes away, the match stops with a message instead of hanging.
     #[test]
     fn a_vanished_peer_stops_the_match_with_a_message() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let near = std::thread::spawn(move || Link::new(listener.accept().unwrap().0).unwrap());
-        let far = Link::new(TcpStream::connect(addr).unwrap()).unwrap();
-        let near = near.join().unwrap();
+        let [near, far] = linked(Duration::ZERO, Duration::ZERO);
         let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
         let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
         sim.online = Some(Online::new(near, PlayerId(0), PlayerId(1)));
@@ -949,18 +687,14 @@ mod tests {
     /// gone without a word), ends the match once `dead_after` passes, with a message saying so.
     #[test]
     fn a_silent_peer_ends_the_match() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let started = std::time::Instant::now();
-        let near = std::thread::spawn(move || Link::new(listener.accept().unwrap().0).unwrap());
-        // A peer that connects and never sends a byte, nor reads one.
-        let _silent = TcpStream::connect(addr).unwrap();
-        let mut near = near.join().unwrap();
+        // The peer connected and never looks at its link again.
+        let [mut near, _silent] = linked(Duration::ZERO, Duration::ZERO);
+        let started = Instant::now();
         near.dead_after = Duration::from_millis(700);
         let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
         let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
         sim.online = Some(Online::new(near, PlayerId(0), PlayerId(1)));
-        let watching = std::time::Instant::now();
+        let watching = Instant::now();
         while sim.online.as_ref().unwrap().failed.is_none() {
             assert!(watching.elapsed() < Duration::from_secs(5), "never noticed");
             if sim.may_step(true) {
@@ -980,113 +714,15 @@ mod tests {
     /// macOS), so the bound is the ping interval, not a loopback figure.
     #[test]
     fn pings_keep_a_quiet_link_alive_and_time_it() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let near = std::thread::spawn(move || Link::new(listener.accept().unwrap().0).unwrap());
-        let far = Link::new(TcpStream::connect(addr).unwrap()).unwrap();
-        let mut near = near.join().unwrap();
+        let [mut near, mut far] = linked(Duration::ZERO, Duration::ZERO);
         near.dead_after = Duration::from_millis(1200);
         for _ in 0..250 {
-            assert_eq!(near.try_recv(), Ok(None));
-            assert_eq!(far.try_recv(), Ok(None));
+            assert_eq!(near.poll(), Ok(None));
+            assert_eq!(far.poll(), Ok(None));
             std::thread::sleep(Duration::from_millis(10));
         }
         let rtt = near.rtt().expect("a round trip timed");
-        assert!(rtt < PING_EVERY, "{rtt:?} on loopback");
-    }
-
-    /// Addresses as players type them: a name, IPv4 or IPv6, with or without a port.
-    #[test]
-    fn typed_addresses_get_a_port() {
-        for (typed, full) in [
-            ("192.168.1.20", "192.168.1.20:8088"),
-            ("192.168.1.20:47000", "192.168.1.20:47000"),
-            ("example.org", "example.org:8088"),
-            ("example.org:9", "example.org:9"),
-            ("[::1]:47000", "[::1]:47000"),
-            ("[2001:db8::7]", "[2001:db8::7]:8088"),
-            ("2001:db8::7", "[2001:db8::7]:8088"),
-            (" ::1 ", "[::1]:8088"),
-        ] {
-            assert_eq!(with_port(typed), full, "{typed}");
-        }
-        // Nothing listens on a port just freed: a refusal, said as such, at once.
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let e = connect(&format!("127.0.0.1:{port}")).unwrap_err();
-        assert!(e.starts_with("nothing is hosted at"), "{e}");
-        // A name looked up in DNS (the hosts file's, so no network is asked).
-        let named = TcpListener::bind("127.0.0.1:0").unwrap();
-        let s = connect(&format!("localhost:{}", named.local_addr().unwrap().port()));
-        assert!(s.is_ok(), "{s:?}");
-    }
-
-    /// A joiner reaches a host by its IPv6 address, the host listening on both families; and an
-    /// IPv4 joiner reaches the same host.
-    #[test]
-    fn joining_over_ipv6_loopback() {
-        if TcpListener::bind("[::1]:0").is_err() {
-            eprintln!("no IPv6 on this machine: skipped");
-            return;
-        }
-        for addr in ["[::1]", "127.0.0.1"] {
-            let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
-            let sim = Sim::new(g2_rules::crater_ridge(), None, 3, players);
-            let setup = sim.world.replay(&sim.setup);
-            let port = TcpListener::bind("[::]:0").unwrap().local_addr().unwrap().port();
-            let hosting = std::thread::spawn(move || host(port, setup, None));
-            let started = std::time::Instant::now();
-            let (link, hello) = loop {
-                match join(&format!("{addr}:{port}")) {
-                    Ok(j) => break j,
-                    Err(e) => assert!(started.elapsed() < Duration::from_secs(10), "{addr}: {e}"),
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            };
-            accept(&link);
-            assert!(hosting.join().unwrap().is_ok(), "{addr}");
-            assert_eq!(hello.seed, 3);
-        }
-    }
-
-    /// A link that delays every byte by `one_way` plus up to `jitter`, in order, as a long
-    /// internet path does; bytes go through in chunks as they come.
-    fn latency_proxy(target: SocketAddr, one_way: Duration, jitter: Duration, seed: u64) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            let (a, _) = listener.accept().unwrap();
-            let b = TcpStream::connect(target).unwrap();
-            for (from, to, seed) in [(a.try_clone().unwrap(), b.try_clone().unwrap(), seed), (b, a, seed ^ 0x9e37)] {
-                let (tx, rx) = channel::<(Instant, Vec<u8>)>();
-                let mut from = from;
-                std::thread::spawn(move || {
-                    let (mut last, mut rng) = (Instant::now(), seed | 1);
-                    let mut buf = [0u8; 4096];
-                    while let Ok(n @ 1..) = from.read(&mut buf) {
-                        rng ^= rng << 13;
-                        rng ^= rng >> 7;
-                        rng ^= rng << 17;
-                        let extra = jitter.mul_f64((rng % 1000) as f64 / 1000.0);
-                        // Never before the bytes ahead of it: TCP keeps order.
-                        last = last.max(Instant::now() + one_way + extra);
-                        if tx.send((last, buf[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                });
-                let mut to = to;
-                std::thread::spawn(move || {
-                    for (at, bytes) in rx {
-                        std::thread::sleep(at.saturating_duration_since(Instant::now()));
-                        if to.write_all(&bytes).is_err() {
-                            break;
-                        }
-                    }
-                    let _ = to.shutdown(Shutdown::Both);
-                });
-            }
-        });
-        addr
+        assert!(rtt < PING_EVERY, "{rtt:?} in one process");
     }
 
     /// What a match over a long link came to: the first steps that had to wait, of all
@@ -1097,7 +733,7 @@ mod tests {
         delays: Vec<u32>,
     }
 
-    /// Two machines over a latency proxy of `rtt` with `jitter` each way, each on its own
+    /// Two machines over a room of `rtt` with `jitter` each way, each on its own
     /// thread and clock at 30 fixed steps a second as `SimPlugin` steps them (a second step
     /// only to catch up), for `secs` seconds of wall time, each moving a unit now and then.
     /// Then the one behind catches up to the other, and both must hold the same state.
@@ -1114,18 +750,7 @@ mod tests {
             })
             .to_vec();
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 11, players);
-        let setup = host_sim.world.replay(&host_sim.setup);
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let hosting = std::thread::spawn(move || host(port, setup, None));
-        std::thread::sleep(Duration::from_millis(50));
-        let target = SocketAddr::from(([127, 0, 0, 1], port));
-        let proxy = latency_proxy(target, rtt / 2, jitter, rtt.as_millis() as u64 + adaptive as u64);
-        let (link, hello) = join(&proxy.to_string()).unwrap();
-        accept(&link);
-        let mut joiner = match_sim(&hello, PlayerId(1)).unwrap();
-        joiner.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-        let mut host_sim = host_sim;
-        host_sim.online = Some(Online::new(hosting.join().unwrap().unwrap().0, PlayerId(0), PlayerId(1)));
+        let [host_sim, joiner] = pair(host_sim, rtt / 2, jitter);
         let frame = Duration::from_secs(1) / g2_sim::TICKS_PER_SECOND;
         let run = move |mut sim: Sim, phase: Duration| {
             sim.online.as_mut().unwrap().adaptive = adaptive;
@@ -1161,7 +786,7 @@ mod tests {
         let a = std::thread::spawn(move || run(host_sim, Duration::ZERO));
         let b = std::thread::spawn(move || run(joiner, Duration::from_millis(13)));
         let ((mut a, wa, sa, delays), (mut b, wb, sb, _)) = (a.join().unwrap(), b.join().unwrap());
-        // The one behind has every turn it needs from the one ahead, or will once the proxy
+        // The one behind has every turn it needs from the one ahead, or will once the room
         // delivers them.
         let started = Instant::now();
         while a.world.tick() != b.world.tick() {
@@ -1181,8 +806,7 @@ mod tests {
         Played { stalled: (wa + wb) as f64 / (sa + sb) as f64, schedules: [schedule(&a), schedule(&b)], delays }
     }
 
-    /// Over a 150 ms and a 300 ms round trip with jitter, through a proxy delaying the real
-    /// sockets, two machines stay in step with the delay adapting (the same state at the end,
+    /// Over a 150 ms and a 300 ms round trip with jitter, through a room that delays messages, two machines stay in step with the delay adapting (the same state at the end,
     /// every hash check passed, every delay change on the same turn on both), and stall no more
     /// than with the fixed two turns orders waited before. A turn waits for half the round trip,
     /// not all of it, so the fixed delay held up to about 400 ms; at 600 ms it stalls often and

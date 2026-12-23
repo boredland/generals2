@@ -25,6 +25,18 @@
     border: 0; border-radius: 4px; cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
   progress { width: min(320px, 70vw); accent-color: #ffbf00; }
+  #detail { font-size: 12px; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+  #note { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); padding: 10px 18px;
+    color: #0c0e10; background: #ffbf00; border-radius: 4px; }
+  #alpha { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0c0e10; }
+  #alpha > div { max-width: 40em; margin: auto; display: flex; flex-direction: column; gap: 12px; }
+  #alpha h2 { margin: 0; color: #ffbf00; }
+  #alpha nav { display: flex; flex-wrap: wrap; gap: 10px; }
+  #alpha button { padding: 10px 18px; font-size: 15px; }
+  #alpha button.plain, #more { color: #ffbf00; background: none; border: 1px solid #ffbf0080; }
+  #more { padding: 8px 18px; font-size: 14px; }
+  #alpha #state { color: #e2e8e8; white-space: pre-line; }
+  [hidden] { display: none !important; }
   @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
 </style>
 </head>
@@ -35,9 +47,35 @@
   <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
   <progress id="bar" max="1" value="0"></progress>
   <button id="play" disabled>PLAY</button>
+  <button id="more" onclick="importAlpha()">2013 ALPHA</button>
   <p id="said">Loading the game…</p>
+  <p id="detail"></p>
 </div>
-<div id="turn"><h1>OPEN RTS</h1><p>Turn your device sideways to play.</p></div>
+<div id="alpha" hidden><div>
+  <h2>2013 ALPHA</h2>
+  <p>If you have the 2013 closed alpha of Generals 2 (“Generals2 F2P”), the game can use its models,
+    sounds, unit voices, menu music, portraits and HUD. Pick the folder that CnC.exe is in: what the
+    game needs is decoded here, in your browser, and kept in its storage (about 200 MB, a minute or
+    so). Nothing is uploaded, and the game plays the same either way.</p>
+  <p>It is the client of October 2013, about 4 GB: a folder with CnC.exe, Data (cas.cat and cas_01.cas
+    onwards) and UTFWinAssets in it. It is EA’s, so the game doesn’t come with it.</p>
+  <p id="elsewhere">A phone may not let a page read a folder, and the alpha is 4 GB. Import it on a
+    computer, SAVE AS A FILE, copy that file to the phone and open it here.</p>
+  <p id="state"></p>
+  <progress id="step" hidden></progress>
+  <nav>
+    <button id="folder">PICK THE FOLDER</button>
+    <button id="open" class="plain">OPEN A SAVED FILE</button>
+    <button id="save" class="plain">SAVE AS A FILE</button>
+    <button id="remove" class="plain">REMOVE</button>
+    <button id="close" class="plain">CLOSE</button>
+  </nav>
+  <input id="files" type="file" webkitdirectory multiple hidden>
+  <input id="file" type="file" hidden>
+</div></div>
+<p id="note" hidden></p>
+<div id="turn"><h1>OPEN RTS</h1><p>Turn your device sideways to play.</p>
+  <button onclick="this.parentNode.remove()">PLAY LIKE THIS</button></div>
 <script type="module">
   const $ = (id) => document.getElementById(id);
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -62,46 +100,175 @@
   }
   addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const fail = (why) => {
-    $('cover').style.display = 'flex'; $('bar').hidden = true; $('play').hidden = true;
-    $('said').textContent = why;
+  // The game's INVITE button: the link that opens this page in the hosted game, handed to the
+  // device's share sheet, the clipboard, or a dialog to copy it from.
+  window.invite = async (code) => {
+    const url = `${location.origin}${location.pathname}?join=${code}`;
+    try {
+      if (touch && navigator.share) return await navigator.share({ title: 'Open RTS', text: `Join my game (${code})`, url });
+      await navigator.clipboard.writeText(url);
+      note('The link is copied. Send it to the other player.');
+    } catch (e) { if (e.name !== 'AbortError') prompt('Send this link to the other player:', url); }
   };
-  // A panic ends in one of these; the console has its message.
-  let started = false;
+  const note = (text) => {
+    $('note').textContent = text; $('note').hidden = false;
+    clearTimeout(note.timer); note.timer = setTimeout(() => { $('note').hidden = true; }, 4000);
+  };
+
+  // The player's import of the 2013 alpha: one file in the browser's private storage, laid out as
+  // import.js says. The game reads it through `window.alphaPack`.
+  const PACK = 'alpha.pack', MAGIC = 'G2PACK01';
+  const storage = async () => (await navigator.storage.getDirectory());
+  const held = new Map(), index = new Map();
+  async function openPack(file) {
+    index.clear(); held.clear();
+    const end = await file.slice(-12 - MAGIC.length).text();
+    if (!end.endsWith(MAGIC)) return false;
+    const size = Number(end.slice(0, 12)), tail = file.size - end.length;
+    const list = JSON.parse(await file.slice(tail - size, tail).text());
+    for (const [name, at, n] of list) index.set(name, [at, n]);
+    // What the game wants the moment it asks: lists, the layout and sounds. They lie together, so
+    // neighbours are read as one.
+    const runs = [];
+    for (const [name, at, n] of list.filter(([name]) => /\.(txt|layout|wav)$/.test(name))) {
+      const last = runs.at(-1);
+      if (last && last.end === at) { last.names.push([name, at, n]); last.end += n; }
+      else runs.push({ names: [[name, at, n]], start: at, end: at + n });
+    }
+    await Promise.all(runs.map(async (r) => {
+      const bytes = new Uint8Array(await file.slice(r.start, r.end).arrayBuffer());
+      for (const [name, at, n] of r.names) held.set(name, bytes.slice(at - r.start, at - r.start + n));
+    }));
+    window.alphaPack = {
+      has: (name) => index.has(name),
+      names: (folder) => [...index.keys()].filter((n) => n.startsWith(folder)).sort().join('\n'),
+      // A sound is asked for once, and is big.
+      held: (name) => { const b = held.get(name); if (name.endsWith('.wav')) held.delete(name); return b; },
+      load: async (name) => {
+        const [at, n] = index.get(name);
+        return new Uint8Array(await file.slice(at, at + n).arrayBuffer());
+      },
+    };
+    return true;
+  }
+  const stored = async () => {
+    try { return await (await (await storage()).getFileHandle(PACK)).getFile(); } catch { return null; }
+  };
+
+  const size = (n) => `${Math.round(n / 1e6)} MB`;
+  let busy = false, fresh = false;
+  const panel = async (state) => {
+    const has = window.alphaPack && !busy;
+    $('state').textContent = state ?? (has ? `Imported (${size((await stored())?.size ?? 0)}).` : 'Not imported.');
+    $('step').hidden = !busy;
+    for (const id of ['folder', 'open']) $(id).disabled = busy;
+    $('save').hidden = $('remove').hidden = !has;
+    $('elsewhere').hidden = !touch;
+    // The game takes the import in as it starts.
+    $('close').textContent = fresh && started ? 'RESTART THE GAME' : 'CLOSE';
+  };
+  window.importAlpha = () => { $('alpha').hidden = false; panel(); };
+  $('close').onclick = () => {
+    if (fresh && started) return location.reload();
+    $('alpha').hidden = true; if (started) $('game').focus();
+  };
+  $('folder').onclick = () => $('files').click();
+  $('open').onclick = () => $('file').click();
+  const failed = (e) => {
+    busy = false;
+    const why = /security|not allowed|denied/i.test(e) ? `${e}\nA private window can’t keep files: use a normal one.` : e;
+    panel(`That didn’t work: ${why}`);
+  };
+  // Both ways in are a worker's: only there does every browser write to its storage.
+  const work = (what, doing) => {
+    busy = true; panel(doing);
+    const t = performance.now(), worker = new Worker('./import.js', { type: 'module' });
+    worker.onerror = (e) => { worker.terminate(); failed(e.message || 'the importer could not be loaded'); };
+    worker.onmessage = async ({ data }) => {
+      if (data.part) return panel(`${doing} ${data.part}`);
+      worker.terminate();
+      if (data.failed) { delete window.alphaPack; return failed(data.failed); }
+      busy = false; fresh = true;
+      await openPack(await stored());
+      navigator.storage.persist?.();
+      const counts = data.done.split('\n').filter((l) => l && l !== 'failed: 0').join(', ');
+      panel(`Imported in ${Math.round((performance.now() - t) / 1000)} s (${size(data.size)}). ${counts}`);
+    };
+    worker.postMessage({ ...what, name: PACK, magic: MAGIC });
+  };
+  $('files').onchange = () => {
+    const files = [...$('files').files]; $('files').value = '';
+    if (files.length && !busy) work({ files }, 'Importing…');
+  };
+  $('file').onchange = () => {
+    const copy = $('file').files[0]; $('file').value = '';
+    if (copy && !busy) work({ copy }, 'Copying…');
+  };
+  $('save').onclick = async () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await stored()); a.download = 'open-rts-2013-alpha.pack'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  $('remove').onclick = async () => {
+    await (await storage()).removeEntry(PACK).catch(() => {});
+    delete window.alphaPack; fresh = true; panel();
+  };
+
+  // What stopped the game goes on the page: a phone has no console to look in.
+  const fail = (why, detail = '') => {
+    $('cover').style.display = 'flex'; $('turn').classList.remove('ready');
+    $('bar').hidden = true; $('play').hidden = true; $('more').hidden = true;
+    $('said').textContent = why; $('detail').textContent = detail && `${detail.slice(0, 400)} (${navigator.userAgent})`;
+  };
+  // A panic's message goes to the console, and then the game stops with a bare "unreachable".
+  let started = false, panic = '';
+  const error = console.error;
+  console.error = (...a) => {
+    const text = a.map(String).join(' ');
+    if (/panicked/.test(text)) panic = text.split('Stack:')[0];
+    error.apply(console, a);
+  };
   const crashed = (e) => {
     const what = String(e.message ?? e.reason?.message ?? e.reason ?? '');
-    if (started && /unreachable|RuntimeError/.test(what)) fail('The game crashed. Reload the page; LOAD GAME has the last autosave.');
+    if (started && /unreachable|RuntimeError|out of memory/i.test(what)) fail('The game crashed. Reload the page; LOAD GAME has the last autosave.', panic || what);
   };
   addEventListener('error', crashed); addEventListener('unhandledrejection', crashed);
+  $('game').addEventListener('webglcontextlost', () => fail('The browser took the graphics away from the game. Reload the page; LOAD GAME has the last autosave.'));
 
   try {
     if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');
-    const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm')]);
+    const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm.gz'),
+      stored().then((f) => f && openPack(f)).catch((e) => console.warn('the import could not be opened', e))]);
     $('bar').hidden = true; $('said').textContent = ''; $('play').disabled = false;
     $('play').onclick = async () => {
-      $('play').disabled = true; $('said').textContent = 'Starting…';
-      if (touch) {
-        try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* as the browser likes */ }
-      }
+      $('play').disabled = true; $('more').hidden = true; $('said').textContent = 'Starting…';
+      // As the browser likes: the game starts either way, and never waits for the answer, which
+      // some browsers don't give.
+      if (touch) (async () => {
+        await document.documentElement.requestFullscreen?.();
+        await screen.orientation?.lock?.('landscape');
+      })().catch(() => {});
       $('turn').classList.add('ready');
       // Let the page draw that before the game takes the thread.
       await new Promise((r) => setTimeout(r, 60));
       started = true;
       // winit leaves its start by throwing; that isn't an error.
-      await init({ module_or_path: module }).catch((e) => { if (!String(e).includes('control flow')) throw e; });
+      try { await init({ module_or_path: module }); } catch (e) {
+        if (!String(e).includes('control flow')) return fail('The game could not start in this browser.', panic || String(e));
+      }
       $('cover').style.display = 'none'; $('game').focus();
     };
-  } catch (e) { fail(e.message || String(e)); }
+  } catch (e) { fail('The game could not be loaded.', e.message || String(e)); }
 
   async function download(url) {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`The game could not be downloaded (${r.status}).`);
-    // Content-Length is the compressed size, if any; the build writes the real one here.
-    const total = Number(document.documentElement.dataset.size) || Number(r.headers.get('Content-Length')) || 3e7;
+    // The build writes the download's size here.
+    const total = Number(document.documentElement.dataset.size) || 1e7;
     let got = 0;
     const counted = r.body.pipeThrough(new TransformStream({
       transform(chunk, out) { got += chunk.length; $('bar').value = Math.min(1, got / total); out.enqueue(chunk); },
-    }));
+    })).pipeThrough(new DecompressionStream('gzip'));
     return WebAssembly.compileStreaming(new Response(counted, { headers: { 'Content-Type': 'application/wasm' } }));
   }
 </script>

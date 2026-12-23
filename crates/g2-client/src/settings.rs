@@ -47,6 +47,35 @@ impl Battlefield {
     }
 }
 
+/// How big the HUD is drawn, on top of what the screen's size asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HudSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl HudSize {
+    pub const ALL: [HudSize; 3] = [HudSize::Small, HudSize::Normal, HudSize::Large];
+
+    pub fn factor(self) -> f32 {
+        match self {
+            HudSize::Small => 0.8,
+            HudSize::Normal => 1.0,
+            HudSize::Large => 1.25,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HudSize::Small => "small",
+            HudSize::Normal => "normal",
+            HudSize::Large => "large",
+        }
+    }
+}
+
 /// OpenRA's Control Scheme. Its third, Other RTS, differs from Modern only in how order modes
 /// (attack-move or guard picked from a button, then aimed) are confirmed, and this game has
 /// none: attack-move is Ctrl + click.
@@ -146,6 +175,7 @@ pub struct Settings {
     pub zoom_modifier: Modifier,
     /// Fill the screen (a borderless window) instead of running in a window.
     pub fullscreen: bool,
+    pub hud: HudSize,
     /// How loud the effects and voices, and the music, play, in percent.
     pub sound: u8,
     pub music: u8,
@@ -166,6 +196,7 @@ impl Default for Settings {
             zoom_speed: 0.04,
             zoom_modifier: Modifier::None,
             fullscreen: false,
+            hud: HudSize::default(),
             sound: 100,
             music: 60,
             path: None,
@@ -224,6 +255,11 @@ impl Settings {
                     }
                 }
                 "fullscreen" => s.fullscreen = on.unwrap_or(s.fullscreen),
+                "hud" => {
+                    if let Some(i) = pick(&HudSize::ALL.map(HudSize::name)) {
+                        s.hud = HudSize::ALL[i];
+                    }
+                }
                 "sound" => s.sound = volume.unwrap_or(s.sound),
                 "music" => s.music = volume.unwrap_or(s.music),
                 _ => {}
@@ -241,7 +277,7 @@ impl Settings {
             Scheme::Modern => "modern",
         };
         let out = format!(
-            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nsound {}\nmusic {}\n",
+            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nsound {}\nmusic {}\n",
             self.camera.name(),
             self.pan.name(),
             on(self.alternate_pan),
@@ -251,6 +287,7 @@ impl Settings {
             self.zoom_speed,
             self.zoom_modifier.name(),
             on(self.fullscreen),
+            self.hud.name(),
             self.sound,
             self.music,
         );
@@ -318,6 +355,7 @@ mod tests {
             zoom_speed: ZOOM_SPEEDS[6],
             zoom_modifier: Modifier::Ctrl,
             fullscreen: true,
+            hud: HudSize::Large,
             sound: 40,
             music: 0,
             path: Some(path.clone()),

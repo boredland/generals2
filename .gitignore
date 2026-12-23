@@ -5,3 +5,6 @@ vendor/**/build/
 /target/
 /scripts/igpu-only/build/
 /dist/
+/node_modules/
+/.cloudflare/
+/.wrangler/

@@ -31,6 +31,19 @@ mod imp {
 
     pub fn install() {}
 
+    /// Only a page asks (`touch.rs`, screens without a keyboard).
+    pub fn ask(_question: &str, _now: &str) -> Option<String> {
+        None
+    }
+
+    pub fn invite(_code: &str) {}
+
+    pub fn import_alpha() {}
+
+    pub fn invitation() -> Option<String> {
+        None
+    }
+
     pub fn now() -> SystemTime {
         SystemTime::now()
     }
@@ -72,6 +85,7 @@ mod imp {
 mod imp {
     use super::*;
     use std::time::Duration;
+    use wasm_bindgen::JsCast;
 
     /// Every key of ours in `localStorage`, which the page's whole origin shares.
     const PREFIX: &str = "open-rts:";
@@ -79,6 +93,45 @@ mod imp {
     /// Has `g2_maps` read its files from the server, beside the page.
     pub fn install() {
         g2_maps::files::read_with(fetch);
+    }
+
+    /// Asks for a line of text with the browser's own dialog, which brings up a phone's
+    /// keyboard; `None` if the player cancels.
+    pub fn ask(question: &str, now: &str) -> Option<String> {
+        web_sys::window()?.prompt_with_message_and_default(question, now).ok()?
+    }
+
+    /// Hands the link of the hosted game `code` to the page (`web/index.html`), which shares it
+    /// the way the device does.
+    pub fn invite(code: &str) {
+        page("invite", code);
+    }
+
+    /// The page's panel for importing the 2013 alpha: only it can ask for files.
+    pub fn import_alpha() {
+        page("importAlpha", "");
+    }
+
+    /// `window[f](arg)`.
+    fn page(f: &str, arg: &str) {
+        let Some(w) = web_sys::window() else { return };
+        if let Ok(f) = js_sys::Reflect::get(&w, &f.into()).and_then(|f| f.dyn_into::<js_sys::Function>()) {
+            let _ = f.call1(&w, &arg.into());
+        }
+    }
+
+    /// The code in the page's address, if a host's link opened it. Only once: the address
+    /// loses it, so a reload doesn't join again.
+    pub fn invitation() -> Option<String> {
+        let w = web_sys::window()?;
+        let query = web_sys::UrlSearchParams::new_with_str(&w.location().search().ok()?).ok()?;
+        let code = query.get("join")?;
+        query.delete("join");
+        let rest = String::from(query.to_string());
+        let path = w.location().pathname().ok()?;
+        let url = if rest.is_empty() { path } else { format!("{path}?{rest}") };
+        let _ = w.history().ok()?.replace_state_with_url(&js_sys::Object::new(), "", Some(&url));
+        Some(code)
     }
 
     pub fn now() -> SystemTime {

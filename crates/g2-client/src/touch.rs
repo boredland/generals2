@@ -355,6 +355,7 @@ fn tray(
     fonts: Option<Res<crate::menu::MenuFonts>>,
     carried: (Option<Res<Placement>>, Option<Res<PowerAim>>),
     old: Query<Entity, With<Tray>>,
+    scale: Option<Res<crate::hud::HudScale>>,
     mut shown: Local<Vec<(Tool, String, bool)>>,
 ) {
     let carrying = carried.0.is_some_and(|p| p.0.is_some()) || carried.1.is_some_and(|a| a.0.is_some());
@@ -365,7 +366,8 @@ fn tray(
         _ => Vec::new(),
     };
     // A new match takes the tray with it.
-    if *shown == want && (want.is_empty() || !old.is_empty()) {
+    let rescaled = scale.as_ref().is_some_and(|s| s.is_changed());
+    if *shown == want && !rescaled && (want.is_empty() || !old.is_empty()) {
         return;
     }
     for e in &old {
@@ -376,40 +378,58 @@ fn tray(
         return;
     }
     let bold = fonts.map(|f| f.bold.clone());
+    let scale = scale.map_or_else(Default::default, |s| *s);
+    let k = scale.over();
+    // Four to a column on a phone, the first ones at the edge, so they end above the build tray.
+    let column = if scale.compact { 4 } else { 9 };
     let tray = Node {
         position_type: PositionType::Absolute,
-        right: px(6),
-        top: px(34),
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Stretch,
-        row_gap: px(5),
+        right: px(6.0 * k),
+        top: px((if scale.compact { 6.0 } else { 34.0 }) * k),
+        flex_direction: FlexDirection::RowReverse,
+        align_items: AlignItems::FlexStart,
+        column_gap: px(5.0 * k),
         ..default()
     };
-    commands.spawn((crate::menu::MatchEntity, Tray, tray, HudPanel)).with_children(|t| {
-        for (tool, label, on) in want {
-            let mut font = TextFont { font_size: FontSize::Px(12.0), ..default() };
-            if let Some(f) = &bold {
-                font.font = f.clone().into();
-            }
-            t.spawn((
-                tool,
-                Node {
-                    min_width: px(74),
-                    height: px(30),
-                    padding: UiRect::horizontal(px(6)),
-                    border: UiRect::all(px(1)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
+    commands.spawn((crate::menu::MatchEntity, Tray, tray, HudPanel)).with_children(|row| {
+        for tools in want.chunks(column) {
+            row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5.0 * k), ..default() }).with_children(
+                |t| {
+                    for (tool, label, on) in tools {
+                        let mut font = TextFont { font_size: FontSize::Px(12.0 * k), ..default() };
+                        if let Some(f) = &bold {
+                            font.font = f.clone().into();
+                        }
+                        t.spawn((
+                            *tool,
+                            Node {
+                                min_width: px(78.0 * k),
+                                height: px(36.0 * k),
+                                padding: UiRect::horizontal(px(6.0 * k)),
+                                border: UiRect::all(px(1)),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                            BackgroundColor(if *on {
+                                Color::srgba(0.45, 0.1, 0.05, 0.9)
+                            } else {
+                                Color::srgba(0.05, 0.07, 0.09, 0.8)
+                            }),
+                            BorderColor::all(if *on {
+                                Color::srgb(1.0, 0.6, 0.2)
+                            } else {
+                                Color::srgba(0.35, 0.6, 0.7, 0.8)
+                            }),
+                        ))
+                        .with_child((
+                            Text::new(label.clone()),
+                            font,
+                            TextColor(Color::srgb(0.88, 0.93, 0.95)),
+                        ));
+                    }
                 },
-                BackgroundColor(if on {
-                    Color::srgba(0.45, 0.1, 0.05, 0.9)
-                } else {
-                    Color::srgba(0.05, 0.07, 0.09, 0.8)
-                }),
-                BorderColor::all(if on { Color::srgb(1.0, 0.6, 0.2) } else { Color::srgba(0.35, 0.6, 0.7, 0.8) }),
-            ))
-            .with_child((Text::new(label), font, TextColor(Color::srgb(0.88, 0.93, 0.95))));
+            );
         }
     });
 }

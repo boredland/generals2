@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies the official Generals / Zero Hour maps a release package carries into DST, in the
+# Copies the official Generals / Zero Hour maps the browser game serves into DST, in the
 # layout g2_maps::catalogue expects (<Game>/Maps/official/<Name>/<Name>.map plus the .tga
 # preview the skirmish page shows), with EA's licence for them.
 #

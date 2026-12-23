@@ -9,7 +9,9 @@
 //! 1 centre, 2 end); every window inside it keeps its place relative to that anchor.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use g2_frostbite::import::fnv1;
 
 /// The canvas the layouts are authored on.
 pub const CANVAS: (f32, f32) = (1600.0, 1200.0);
@@ -44,29 +46,11 @@ impl Window {
     }
 }
 
-/// FNV-1 (multiply then xor), 32-bit: the image key of a lowercased file stem.
-pub fn fnv1(s: &str) -> u32 {
-    s.bytes().fold(0x811c_9dc5, |h, b| h.wrapping_mul(0x0100_0193) ^ u32::from(b))
-}
-
-/// Image key → path under `images/`, for every PNG there.
-pub fn image_index(images: &Path) -> HashMap<u32, PathBuf> {
-    let mut out = HashMap::new();
-    let mut stack = vec![images.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let path = e.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-            {
-                out.insert(fnv1(&stem.to_ascii_lowercase()), path.strip_prefix(images).unwrap().to_path_buf());
-            }
-        }
-    }
-    out
+/// Image key → path under `images/`, for every PNG among the paths given (relative to it).
+pub fn image_index(images: impl IntoIterator<Item = PathBuf>) -> HashMap<u32, PathBuf> {
+    let png = |p: &PathBuf| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"));
+    let key = |p: &PathBuf| Some(fnv1(&p.file_stem()?.to_str()?.to_ascii_lowercase()));
+    images.into_iter().filter(png).filter_map(|p| Some((key(&p)?, p))).collect()
 }
 
 pub fn parse(xml: &str, images: &HashMap<u32, PathBuf>) -> Result<Window, String> {
@@ -219,7 +203,7 @@ mod tests {
         assert_eq!(corner.anchor, Some((0, 2)));
         let map = root.find("Minimap").unwrap();
         assert_eq!(map.area, [0.0, 87.0, 310.0, 412.0]);
-        assert_eq!(map.image.as_deref(), Some(Path::new("BottomBarSkins/Divider1.png")));
+        assert_eq!(map.image.as_deref(), Some(std::path::Path::new("BottomBarSkins/Divider1.png")));
         assert!(map.tiled);
         assert_eq!(map.fill, None, "a zero-alpha fill is no fill");
         let text = &corner.children[1];

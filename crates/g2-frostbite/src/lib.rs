@@ -12,6 +12,7 @@
 pub mod ant;
 pub mod audio;
 pub mod dbo;
+pub mod disk;
 pub mod ebx;
 pub mod import;
 pub mod material;
@@ -23,11 +24,10 @@ pub mod texture;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use dbo::Value;
+use disk::{read, read_at};
 
 #[derive(Debug)]
 pub enum Error {
@@ -55,10 +55,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+const OBFUSCATED: [u8; 4] = [0x00, 0xd1, 0xce, 0x00];
+
 /// Superbundle (`.toc`) and loose `.sb` files may be obfuscated: a `00 D1 CE 00` magic, a
 /// 257-byte key at 0x128, and the payload from 0x22C XORed with `key[i % 257] ^ 0x7B`.
 pub fn deobfuscate(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
-    if !bytes.starts_with(&[0x00, 0xd1, 0xce, 0x00]) {
+    if !bytes.starts_with(&OBFUSCATED) {
         return Ok(bytes);
     }
     if bytes.len() < 0x22c {
@@ -152,7 +154,7 @@ impl Alpha {
     pub fn open(path: &Path) -> Result<Alpha, Error> {
         let data = [path.join("Data"), path.to_path_buf()]
             .into_iter()
-            .find(|d| d.join("cas.cat").is_file())
+            .find(|d| disk::is_file(&d.join("cas.cat")))
             .ok_or_else(|| Error::NotAnInstall(path.to_path_buf()))?;
         let mut a = Alpha {
             cas: read_cat(&read(&data.join("cas.cat"))?)?,
@@ -164,11 +166,9 @@ impl Alpha {
             superbundles: 0,
             bundles: 0,
         };
-        let mut tocs = Vec::new();
-        find_tocs(&a.data.join("Win32"), &mut tocs)?;
-        tocs.sort();
-        for toc in tocs {
-            a.add_superbundle(&toc)?;
+        let files = disk::files(&a.data.join("Win32"))?;
+        for toc in files.iter().filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("toc"))) {
+            a.add_superbundle(toc)?;
         }
         Ok(a)
     }
@@ -194,11 +194,14 @@ impl Alpha {
         if toc.get("cas").and_then(Value::bool) != Some(true) {
             return Err(Error::Unsupported(format!("{}: bundles stored outside the CAS", toc_path.display())));
         }
-        let sb = deobfuscate(read(&sb_path)?)?;
+        // The biggest is nearly half a gigabyte: a plain one is read a bundle at a time.
+        let whole = if read_at(&sb_path, 0, 4)? == OBFUSCATED { Some(deobfuscate(read(&sb_path)?)?) } else { None };
         for b in bundles {
-            let (off, size) = (uint(b, "offset")? as usize, uint(b, "size")? as usize);
-            let bytes = sb.get(off..off + size).ok_or(Error::Truncated)?;
-            let bundle = dbo::parse(bytes)?;
+            let (off, size) = (uint(b, "offset")?, uint(b, "size")?);
+            let bundle = match &whole {
+                Some(sb) => dbo::parse(sb.get(off as usize..(off + size) as usize).ok_or(Error::Truncated)?)?,
+                None => dbo::parse(&read_at(&sb_path, off, size)?)?,
+            };
             self.bundles += 1;
             for e in bundle.get("ebx").map(Value::items).unwrap_or_default() {
                 let (name, entry) = entry(e, None)?;
@@ -311,31 +314,6 @@ fn read_cat(bytes: &[u8]) -> Result<HashMap<[u8; 20], CasRef>, Error> {
             (r[..20].try_into().unwrap(), CasRef { offset: u(20).into(), size: u(24).into(), cas: u(28) })
         })
         .collect())
-}
-
-fn find_tocs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
-    for e in std::fs::read_dir(dir).map_err(|e| Error::Io(dir.to_path_buf(), e))? {
-        let path = e.map_err(|e| Error::Io(dir.to_path_buf(), e))?.path();
-        if path.is_dir() {
-            find_tocs(&path, out)?;
-        } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("toc")) {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn read(path: &Path) -> Result<Vec<u8>, Error> {
-    std::fs::read(path).map_err(|e| Error::Io(path.to_path_buf(), e))
-}
-
-fn read_at(path: &Path, offset: u64, size: u64) -> Result<Vec<u8>, Error> {
-    let io = |e| Error::Io(path.to_path_buf(), e);
-    let mut f = File::open(path).map_err(io)?;
-    f.seek(SeekFrom::Start(offset)).map_err(io)?;
-    let mut buf = vec![0; size as usize];
-    f.read_exact(&mut buf).map_err(io)?;
-    Ok(buf)
 }
 
 pub fn hex(bytes: &[u8]) -> String {

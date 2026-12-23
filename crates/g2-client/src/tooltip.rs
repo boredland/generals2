@@ -287,6 +287,7 @@ fn show(
     buttons: Query<(&crate::hud::GridButton, &ComputedNode, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>,
     panels: crate::hud::Panels,
     old: Query<Entity, With<Tip>>,
+    scale: Option<Res<crate::hud::HudScale>>,
 ) {
     for e in &old {
         commands.entity(e).despawn();
@@ -326,9 +327,10 @@ fn show(
         .fold(lo.y, f32::min);
     let mut tip = crate::hud::abs(auto(), px((screen.x - hi.x).max(4.0)), auto(), px(screen.y - top + 6.0));
     tip.flex_direction = FlexDirection::Column;
-    tip.row_gap = px(2);
-    tip.min_width = px(300);
-    tip.max_width = px(360);
+    let k = scale.map_or(1.0, |s| s.over());
+    tip.row_gap = px(2.0 * k);
+    tip.min_width = px(300.0 * k);
+    tip.max_width = px(360.0 * k);
     commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip), GlobalZIndex(20), Tip)).with_children(|p| {
         for line in lines(&sim, &sel, slot) {
             let (s, size, color) = match line {
@@ -336,7 +338,7 @@ fn show(
                 Line::Info(s) => (s, 12.0, TEXT),
                 Line::Warn(s) => (s, 12.0, WARN),
             };
-            p.spawn(crate::hud::text(&s, size, color));
+            p.spawn(crate::hud::text(&s, size * k, color));
         }
     });
 }

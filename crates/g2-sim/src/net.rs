@@ -1,4 +1,4 @@
-//! Deterministic lockstep for a two-player match over any ordered, reliable byte link (TCP).
+//! Deterministic lockstep for a two-player match over any ordered, reliable link.
 //! No IO here: the driver moves `Message` bytes; this module decides when the sim may step.
 //!
 //! Time is cut into turns of `TURN_TICKS` ticks. The orders a player gives during turn `k` run
@@ -22,8 +22,7 @@
 //!
 //! Before the match, the lobby: the host offers the match as it stands (`Lobby`), the joiner
 //! answers with the seat it picked (`Seat`), and once the joiner is ready the host starts it
-//! with `Hello`, which the joiner accepts with `Join`. On a local network hosts are found by a
-//! `Beacon` query, as Generals' LAN lobby finds games. Throughout, `Ping` and `Pong` measure the
+//! with `Hello`, which the joiner accepts with `Join`. Throughout, `Ping` and `Pong` measure the
 //! round trip and show the link is alive.
 
 use std::collections::BTreeMap;
@@ -34,8 +33,8 @@ use crate::entity::PlayerId;
 use crate::replay::{DecodeError, HASH_INTERVAL, Reader, Replay, Writer};
 use crate::world::World;
 
-/// Bumped on any change to `Message`, `Beacon` or to how turns are scheduled.
-pub const PROTOCOL: u16 = 4;
+/// Bumped on any change to `Message` or to how turns are scheduled.
+pub const PROTOCOL: u16 = 5;
 /// Bumped on any change to simulation logic that the rules tables don't show (AI, combat,
 /// movement): two machines must run the same sim, or they drift apart within a second.
 pub const SIM_VERSION: u32 = 30;
@@ -67,74 +66,6 @@ const _: () = assert!(HASH_INTERVAL.is_multiple_of(TURN_TICKS));
 // waits until this one is in force, so two never come in a row: a hash check taken on a silent
 // boundary goes out with the next `Turn`, well before the next check is taken.
 const _: () = assert!(2 * TURN_TICKS <= HASH_INTERVAL);
-
-/// The UDP port of LAN discovery, Generals' own `lobbyPort` (`LANAPI.cpp`); the game itself
-/// listens on Generals' `NETWORK_BASE_PORT_NUMBER`, 8088, unless the host picks another.
-pub const BEACON_PORT: u16 = 8086;
-pub const GAME_PORT: u16 = 8088;
-
-/// LAN discovery, one datagram each: a lobby broadcasts `Query`, and every host with a game
-/// open answers `Game` to the asker. Generals' LAN lobby announces games every 10 seconds and
-/// drops one unheard for 20 (`s_resendDelta`); asking, a list fills at once instead.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Beacon {
-    Query {
-        protocol: u16,
-    },
-    /// A hosted game: its TCP port, name (the host's), map, mode, and whether its joiner seat
-    /// is free. `build` lets the list mark games this build can't join.
-    Game {
-        protocol: u16,
-        build: u64,
-        port: u16,
-        name: String,
-        map: String,
-        coop: bool,
-        open: bool,
-    },
-}
-
-const BEACON_MAGIC: &[u8; 4] = b"G2LN";
-
-impl Beacon {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut w = Writer(BEACON_MAGIC.to_vec());
-        match self {
-            Beacon::Query { protocol } => {
-                w.u8(0);
-                w.u16(*protocol);
-            }
-            Beacon::Game { protocol, build, port, name, map, coop, open } => {
-                w.u8(1);
-                w.u16(*protocol);
-                w.u64(*build);
-                w.u16(*port);
-                w.bytes(name.as_bytes());
-                w.bytes(map.as_bytes());
-                w.u8(*coop as u8 | (*open as u8) << 1);
-            }
-        }
-        w.0
-    }
-
-    /// Any datagram may arrive on the port, so anything else is `None`, not an error.
-    pub fn decode(bytes: &[u8]) -> Option<Beacon> {
-        let rest = bytes.strip_prefix(BEACON_MAGIC)?;
-        let mut r = Reader { b: rest, at: 0 };
-        let text = |r: &mut Reader| r.bytes().ok().and_then(|b| String::from_utf8(b.to_vec()).ok());
-        let b = match r.u8().ok()? {
-            0 => Beacon::Query { protocol: r.u16().ok()? },
-            1 => {
-                let (protocol, build, port) = (r.u16().ok()?, r.u64().ok()?, r.u16().ok()?);
-                let (name, map) = (text(&mut r)?, text(&mut r)?);
-                let flags = r.u8().ok()?;
-                Beacon::Game { protocol, build, port, name, map, coop: flags & 1 != 0, open: flags & 2 != 0 }
-            }
-            _ => return None,
-        };
-        (r.at == rest.len()).then_some(b)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {

@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::disk::{self, write};
 use crate::ebx::Value;
 use crate::skeleton::Skeleton;
 use crate::{Alpha, Error, material, media, mesh, movie, res_type, texture};
@@ -86,6 +87,17 @@ fn each<T: Sync, R: Send>(
     f: impl Fn(&T, &mut Report) -> Result<R, Error> + Sync,
 ) -> Result<Vec<R>, Error> {
     let next = AtomicUsize::new(0);
+    // A browser runs everything on the one thread it has.
+    if cfg!(target_arch = "wasm32") {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let mut r = Report::default();
+            let v = f(item, &mut r);
+            report.merge(r);
+            out.push(v?);
+        }
+        return Ok(out);
+    }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len());
     let mut done: Vec<Option<(Report, Result<R, Error>)>> = std::iter::repeat_with(|| None).take(items.len()).collect();
     std::thread::scope(|s| {
@@ -118,6 +130,89 @@ fn each<T: Sync, R: Send>(
     Ok(out)
 }
 
+/// The names of everything the game shows or plays, for an import of nothing else (a browser
+/// keeps 200 MB, not 4 GB): a line each of `model`, `clip`, `sound` or `image` and its name.
+/// The client's tests write the list from its own tables and check that it is up to date.
+#[derive(Clone, Debug, Default)]
+pub struct Wanted {
+    pub models: BTreeSet<String>,
+    pub clips: BTreeSet<String>,
+    pub sounds: BTreeSet<String>,
+    pub images: BTreeSet<String>,
+}
+
+impl Wanted {
+    pub fn read(text: &str) -> Wanted {
+        let mut w = Wanted::default();
+        for (kind, name) in text.lines().filter_map(|l| l.split_once(' ')) {
+            let set = match kind {
+                "model" => &mut w.models,
+                "clip" => &mut w.clips,
+                "sound" => &mut w.sounds,
+                "image" => &mut w.images,
+                _ => continue,
+            };
+            set.insert(name.to_owned());
+        }
+        w
+    }
+
+    /// What this game wants.
+    pub fn game() -> Wanted {
+        Wanted::read(include_str!("wanted.txt"))
+    }
+}
+
+/// The layout of the HUD, and its font, which the game uses with the images it names.
+const LAYOUT: &str = "layouts/bottomBarUI.layout";
+const FONT: &str = "fonts/EurostileLTStdBold.otf";
+/// A browser's textures: a building is seen big, everything else small.
+const TEXTURE_SIDE: (u32, u32) = (1024, 512);
+/// Its sounds: speech and effects lose nothing worth their size at this rate.
+const SOUND_RATE: u32 = 24_000;
+/// How many variations of a line or an effect it gets.
+const VARIATIONS: usize = 2;
+
+/// The side a texture is brought down to for `wanted`: the alpha names its structures `es_`,
+/// `as_`, `gs_` and civilian ones `cb_`.
+fn texture_side(name: &str) -> u32 {
+    let building = ["/es_", "/as_", "/gs_", "_cb_"].iter().any(|s| name.contains(s));
+    if building { TEXTURE_SIDE.0 } else { TEXTURE_SIDE.1 }
+}
+
+/// Imports only `wanted`, made small, in the same layout as `import`. No movies: they need
+/// ffmpeg.
+pub fn import_wanted(
+    alpha: &Alpha,
+    out: &Path,
+    wanted: &Wanted,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Report, Error> {
+    let mut report = Report::default();
+    progress("sounds");
+    sounds(alpha, out, Some(wanted), &mut report)?;
+    progress("pictures");
+    ui(alpha, out, Some(wanted), &mut report)?;
+    progress("models");
+    models(alpha, out, Some(wanted), &mut report, progress)?;
+    write(&out.join("manifest.txt"), report.summary().as_bytes())?;
+    Ok(report)
+}
+
+/// FNV-1 (multiply then xor), 32-bit, of a lowercased file stem: how the alpha's layouts name
+/// their images.
+pub fn fnv1(s: &str) -> u32 {
+    s.bytes().fold(0x811c_9dc5, |h, b| h.wrapping_mul(0x0100_0193) ^ u32::from(b))
+}
+
+/// The keys of every image a layout names (`key="...:0x1234abcd"`-like attributes).
+fn image_keys(layout: &str) -> BTreeSet<u32> {
+    let keys = layout.split("key=\"").skip(1).filter_map(|s| s.split('"').next());
+    keys.filter_map(|k| u64::from_str_radix(k.rsplit(':').next()?.trim_start_matches("0x"), 16).ok())
+        .map(|k| k as u32)
+        .collect()
+}
+
 /// Which parts to import; all by default.
 #[derive(Clone, Copy)]
 pub struct Parts {
@@ -138,7 +233,7 @@ pub fn import(alpha: &Alpha, out: &Path, parts: Parts, progress: &mut dyn FnMut(
     let mut report = Report::default();
     if parts.sounds {
         progress("sounds");
-        sounds(alpha, out, &mut report)?;
+        sounds(alpha, out, None, &mut report)?;
     }
     if parts.movies {
         progress("movies");
@@ -159,19 +254,22 @@ pub fn import(alpha: &Alpha, out: &Path, parts: Parts, progress: &mut dyn FnMut(
     }
     if parts.models {
         progress("models");
-        models(alpha, out, &mut report)?;
+        models(alpha, out, None, &mut report, progress)?;
     }
     if parts.ui {
         progress("ui");
-        ui(alpha, out, &mut report)?;
+        ui(alpha, out, None, &mut report)?;
     }
     write(&out.join("manifest.txt"), report.summary().as_bytes())?;
     Ok(report)
 }
 
-fn sounds(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
+fn sounds(alpha: &Alpha, out: &Path, wanted: Option<&Wanted>, report: &mut Report) -> Result<(), Error> {
     let languages = media::languages(alpha)?;
-    let waves: Vec<&String> = alpha.ebx.keys().filter(|n| n.starts_with("sound/") && n.contains("/waves/")).collect();
+    let waves: Vec<&String> = (alpha.ebx.keys())
+        .filter(|n| n.starts_with("sound/") && n.contains("/waves/"))
+        .filter(|n| wanted.is_none_or(|w| w.sounds.contains(*n)))
+        .collect();
     each(report, &waves, |&name, report| {
         let Some(p) = report.asset(alpha, name) else { return Ok(()) };
         if p.primary().and_then(Value::ty) != Some("SoundWaveAsset") {
@@ -185,11 +283,17 @@ fn sounds(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
             }
         };
         let many = wave.variations.len() > 1;
-        for (i, v) in wave.variations.iter().enumerate() {
+        let most = if wanted.is_some() { VARIATIONS } else { usize::MAX };
+        for (i, v) in wave.variations.iter().enumerate().take(most) {
             let file = if many { format!("{name} {i}.wav") } else { format!("{name}.wav") };
-            match media::decode_variation(alpha, v)
-                .and_then(|(pcm, looped)| write(&out.join(file), &pcm.to_wav(looped)))
-            {
+            match media::decode_variation(alpha, v).and_then(|(pcm, looped)| {
+                if wanted.is_none() {
+                    return write(&out.join(file), &pcm.to_wav(looped));
+                }
+                let small = pcm.reduced(SOUND_RATE, if looped.is_some() { 2 } else { 1 });
+                let at = |f| pcm.at_rate(f, small.sample_rate);
+                write(&out.join(file), &small.to_wav(looped.map(|l| at(l.start)..at(l.end))))
+            }) {
                 Ok(()) => report.ok("sounds"),
                 Err(e) => report.fail(&format!("{name} {i}"), e),
             }
@@ -201,30 +305,39 @@ fn sounds(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
 
 /// The HUD's art and layouts: `UTFWinAssets/` (images, layouts, fonts, text styles) is
 /// loose next to `Data/`, and is copied as it is to `<out>/ui/`.
-fn ui(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
+fn ui(alpha: &Alpha, out: &Path, wanted: Option<&Wanted>, report: &mut Report) -> Result<(), Error> {
     let src = alpha.root().join("UTFWinAssets");
-    if !src.is_dir() {
+    let Ok(files) = disk::files(&src) else {
         report.fail("UTFWinAssets", "not found next to Data/");
         return Ok(());
-    }
+    };
+    let keys = match wanted {
+        Some(_) => image_keys(&String::from_utf8_lossy(&disk::read(&src.join(LAYOUT))?)),
+        None => BTreeSet::new(),
+    };
     let dst = out.join("ui");
-    let mut stack = vec![src.clone()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).map_err(|e| Error::Io(dir.clone(), e))? {
-            let path = e.map_err(|e| Error::Io(dir.clone(), e))?.path();
-            let ext = path.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
-            if path.is_dir() {
-                stack.push(path);
-            } else if matches!(ext.as_deref(), Some("png" | "layout" | "ttf" | "otf" | "css")) {
-                let rel = path.strip_prefix(&src).unwrap();
-                match std::fs::read(&path)
-                    .map_err(|e| Error::Io(path.clone(), e))
-                    .and_then(|b| write(&dst.join(rel), &b))
-                {
-                    Ok(()) => report.ok("ui files"),
-                    Err(err) => report.fail(&rel.to_string_lossy(), err),
-                }
+    for path in files {
+        let rel = path.strip_prefix(&src).unwrap();
+        let (name, stem) = (rel.to_string_lossy().replace('\\', "/"), path.file_stem().unwrap_or_default());
+        let ext = path.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
+        let kept = match wanted {
+            _ if !matches!(ext.as_deref(), Some("png" | "layout" | "ttf" | "otf" | "css")) => false,
+            None => true,
+            Some(w) => {
+                let image = name.strip_prefix("images/").and_then(|n| n.strip_suffix(".png"));
+                name == LAYOUT
+                    || name == FONT
+                    || image.is_some_and(|n| {
+                        w.images.contains(n) || keys.contains(&fnv1(&stem.to_string_lossy().to_ascii_lowercase()))
+                    })
             }
+        };
+        if !kept {
+            continue;
+        }
+        match disk::read(&path).and_then(|b| write(&dst.join(rel), &b)) {
+            Ok(()) => report.ok("ui files"),
+            Err(err) => report.fail(&name, err),
         }
     }
     Ok(())
@@ -310,18 +423,31 @@ fn movie_frames(vp6: &Path, dir: &Path) -> Result<(), Error> {
     write(&dir.join("fps.txt"), format!("{fps}\n").as_bytes())
 }
 
-fn models(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
+fn models(
+    alpha: &Alpha,
+    out: &Path,
+    wanted: Option<&Wanted>,
+    report: &mut Report,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(), Error> {
     // Both scan every ebx asset, and neither needs the other.
-    let (maps, links) = std::thread::scope(|s| {
-        let links = s.spawn(|| Skeleton::links(alpha));
-        let maps = material::diffuse_maps(alpha, &mut |name, e| report.fail(name, e));
-        (maps, links.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-    });
+    let maps = |report: &mut Report| material::diffuse_maps(alpha, &mut |name, e| report.fail(name, e));
+    let (maps, links) = if cfg!(target_arch = "wasm32") {
+        (maps(report), Skeleton::links(alpha))
+    } else {
+        std::thread::scope(|s| {
+            let links = s.spawn(|| Skeleton::links(alpha));
+            (maps(report), links.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+        })
+    };
     // Mesh assets name their MeshSet res `<asset path>`. A texture is written once, to
     // `textures/<name>.png` (the flat texture export writes the same file), and every model
     // that uses it points there. One that can't be written leaves its materials untextured
     // and is a manifest line naming the model, so nothing goes missing silently.
-    let meshes: Vec<_> = alpha.res_of(res_type::MESH_SET).collect();
+    let meshes: Vec<_> = (alpha.res_of(res_type::MESH_SET))
+        .filter(|(name, _)| wanted.is_none_or(|w| w.models.contains(*name)))
+        .collect();
+    progress("textures");
     let used: Vec<&String> = meshes
         .iter()
         .filter_map(|(name, _)| maps.get(*name))
@@ -332,13 +458,18 @@ fn models(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
         .collect();
     let states = each(report, &used, |&t, _| {
         let path = out.join("textures").join(format!("{t}.png"));
-        if path.is_file() {
+        if wanted.is_none() && disk::is_file(&path) {
             return Ok(Ok(()));
         }
         let Some(e) = alpha.res.get(t) else { return Ok(Err("no such texture res".to_owned())) };
-        Ok(texture::decode(alpha, e).and_then(|img| write(&path, &png(&img))).map_err(|e| e.to_string()))
+        let image = texture::decode(alpha, e).map(|img| match wanted {
+            Some(_) => img.within(texture_side(t)),
+            None => img,
+        });
+        Ok(image.and_then(|img| write(&path, &png(&img))).map_err(|e| e.to_string()))
     })?;
     let written: BTreeMap<&String, Result<(), String>> = used.into_iter().zip(states).collect();
+    progress("models");
     // Per model: its `name min.x min.y min.z max.x max.y max.z` line, so the client sizes a
     // model to its footprint without parsing it, and its skeleton if it is skinned.
     let done = each(report, &meshes, |&(name, e), report| {
@@ -389,7 +520,8 @@ fn models(alpha: &Alpha, out: &Path, report: &mut Report) -> Result<(), Error> {
     // Skinned model -> its skeleton, for the animations written after the models.
     let skinned: BTreeMap<String, String> = done.into_iter().filter_map(|(_, s)| s).collect();
     write(&out.join("models/bounds.txt"), bounds.as_bytes())?;
-    animations(alpha, out, &skinned, report)
+    progress("animations");
+    animations(alpha, out, &skinned, wanted, report)
 }
 
 /// The skeleton a skinned mesh's bone palettes index (see [`Skeleton::for_mesh`]), and only
@@ -423,7 +555,13 @@ fn skeleton_for(
 ///
 /// A skeleton's rig is the ANT rig whose joints match it best by name (most shared over
 /// all), if they share at least 60% and every shared joint has the same parent.
-fn animations(alpha: &Alpha, out: &Path, skinned: &BTreeMap<String, String>, report: &mut Report) -> Result<(), Error> {
+fn animations(
+    alpha: &Alpha,
+    out: &Path,
+    skinned: &BTreeMap<String, String>,
+    wanted: Option<&Wanted>,
+    report: &mut Report,
+) -> Result<(), Error> {
     let package = match crate::ant::Package::read(alpha) {
         Ok(p) => p,
         Err(e) => {
@@ -438,6 +576,9 @@ fn animations(alpha: &Alpha, out: &Path, skinned: &BTreeMap<String, String>, rep
         let Some(rig) = best_rig(&sk, &rigs) else { continue };
         let mut clips = Vec::new();
         for &c in &rig.clips {
+            if wanted.is_some_and(|w| !w.clips.contains(&package.objects[&c].name)) {
+                continue;
+            }
             match package.clip(c) {
                 Ok(clip) => clips.push(clip),
                 Err(e) => report.fail(&format!("{skl} clip {}", package.objects[&c].name), e),
@@ -510,12 +651,6 @@ fn texture_uri(model: &str, texture: &str) -> String {
     };
     let down: Vec<String> = texture.split('/').map(encode).collect();
     format!("{up}textures/{}.png", down.join("/"))
-}
-
-fn write(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let io = |e| Error::Io(path.to_path_buf(), e);
-    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(io)?;
-    std::fs::write(path, bytes).map_err(io)
 }
 
 /// An uncompressed-deflate RGBA PNG: stored zlib blocks keep this dependency-free and

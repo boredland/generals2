@@ -149,10 +149,9 @@
         the Onslaught's waves alone or with a friend, or a short campaign, on the original Generals and Zero Hour maps.</p>
       <div class="cta">
         <a class="btn" href="play/">Play in your browser</a>
-        <a class="btn ghost" href="https://github.com/boredland/generals2/releases/latest">Download</a>
         <a class="btn ghost" href="https://github.com/boredland/generals2">Browse the source</a>
       </div>
-      <div class="fine">Linux AppImage · Windows zip · macOS app · browsers with WebGL 2, touch too · no game files needed · GPL-3.0</div>
+      <div class="fine">Desktop and phone · multiplayer · nothing to install · no game files needed · GPL-3.0</div>
     </div>
   </section>
 
@@ -181,9 +180,8 @@
     </div>
     <div class="card">
       <h3>Together or against each other</h3>
-      <p>A <b>LAN lobby</b> finds games on your network, and hosting asks your router to forward the
-        port so a friend can join over the <b>internet</b>, with no server in between. Play head to
-        head, or side by side in <b>co-op Onslaught</b>. Allies share vision and win together.</p>
+      <p>Host a game and send a friend the <b>link</b>: it opens in their browser, in your lobby, on a
+        phone as well. Or join one from the list of open games. Play head to head, or side by side in <b>co-op Onslaught</b>. Allies share vision and win together.</p>
     </div>
     <div class="card">
       <h3>Three AI levels</h3>
@@ -251,8 +249,8 @@
       <figcaption>The campaign: eight missions at Easy, Normal or Hard, each unlocked by winning the one before, with briefing, map and objectives.</figcaption>
     </figure>
     <figure>
-      <img src="img/lobby.png" alt="The LAN lobby: player name, the players and games lists, host port, side, and Host, Join and Direct Connect">
-      <figcaption>The LAN lobby, as Generals&#39;: games on your network show up in the list; host one (the router is asked to forward the port), join one or connect to an address.</figcaption>
+      <img src="img/lobby.png" alt="The network lobby: player name, the players and games lists, side, and Host, Join and Join by Code">
+      <figcaption>The network lobby, as Generals&#39; LAN lobby: open games show up in the list; host one and send the link, join one, or join by its code.</figcaption>
     </figure>
     <figure>
       <img src="img/setup.png" alt="The skirmish page: eight player rows with colour, faction or general, team, the map preview, starting cash, fog and seed">
@@ -305,19 +303,16 @@
     into place. Buttons on the right stand in for the keys.</p>
 
   <h2 id="build">Build and run</h2>
-  <p class="lede">Rust 1.99+, nothing else. The engine needs no game files.</p>
-  <pre><span class="c"># run the game (Linux; X11)</span>
-cargo run -p g2-client --release
-
-<span class="c"># play a specific match from the command line</span>
-cargo run -p g2-client --release -- --faction gla --enemy apa --map <span class="p">"zh:Tournament Desert"</span>
+  <p class="lede">Rust 1.99+ and Node.js. The engine needs no game files.</p>
+  <pre><span class="c"># the website, the game and the multiplayer server, on this machine</span>
+scripts/build-web.sh
+npm install
+npm run dev
 
 <span class="c"># tests: unit, economy, determinism, golden replay</span>
 cargo test --workspace</pre>
-  <p>Or grab a build from the <a href="https://github.com/boredland/generals2/releases/latest">releases page</a>:
-    a Linux AppImage, a Windows zip or a macOS disk image, each with the original maps. The <a href="play/">browser version</a>
-    downloads about 10 MB, and each map as you pick it. It keeps saves in the browser, and has no
-    internet play.</p>
+  <p>The game downloads about 11 MB, and each map as you pick it. Saves stay in your browser. The server is a
+    Cloudflare Worker; <code>npm run deploy</code> puts your own online.</p>
 
   <h2 id="legal">Status and licensing</h2>
   <p class="lede">Active development. The engine is original work under GPL-3.0. Not affiliated
@@ -325,7 +320,7 @@ cargo test --workspace</pre>
   <div class="grid">
     <div class="card">
       <h3>What is in</h3>
-      <p>Skirmish vs AI or other players in teams, over a LAN or the internet, co-op and solo
+      <p>Skirmish vs AI or other players in teams, two players over the internet, co-op and solo
         Onslaught modes of scheduled waves, an eight-mission campaign with three difficulties, on 86
         maps (85 original, one built in) with destructible bridges and hills that block fire, three
         factions with a hero each, fog, stealth, tunnels, artillery, helicopters, garrisons,
@@ -335,25 +330,26 @@ cargo test --workspace</pre>
     </div>
     <div class="card">
       <h3>What is not</h3>
-      <p>A relay for players whose routers can't forward a port, the heroes' passive abilities,
+      <p>More than two players online, rejoining a match, the heroes' passive abilities,
         art of its own beyond procedural shapes and textures; the alpha's music and voices only
         play from an imported copy. The balance is measured, not designed: placeholders are tuned
-        until the AIs' matches come out even. It has been
-        played in a window only on a virtual display, not yet on a real screen with sound.</p>
+        until the AIs' matches come out even. It has seen
+        little play on real phones so far.</p>
     </div>
     <div class="card">
       <h3>The 2013 alpha</h3>
       <p>EA's <a href="https://en.wikipedia.org/wiki/Command_%26_Conquer_(cancelled_video_game)">cancelled
         Command &amp; Conquer</a> had a closed alpha test in 2013. It is optional here: the game is
-        complete without it. If you already have that client, the main menu's <b>2013 Alpha</b> page
-        (pick its <code>CnC.exe</code>) decodes it into a cache on your machine, and the game then uses
-        its models, animations, sounds, voices, music and HUD. Neither the alpha nor the cache is in
-        this repository or the downloads; the screenshots above show it.</p>
+        complete without it. If you already have that client, <b>2013 ALPHA</b> in the menu
+        (pick the folder of its <code>CnC.exe</code>) decodes what the game needs in your browser and keeps
+        it there, and the game then uses its models, animations, sounds, voices, music and HUD. Nothing is
+        uploaded, and neither the alpha nor anything decoded from it is in this repository or on the
+        server; the screenshots above show it.</p>
     </div>
     <div class="card">
       <h3>The maps</h3>
       <p>Original Generals and Zero Hour map data is read at runtime from EA's GPL release
-        (submodule), never copied into this repository or the AppImage beyond the maps themselves.</p>
+        (submodule), served with the game under EA's licence and never copied into this repository.</p>
     </div>
   </div>
 </main>

@@ -32,6 +32,33 @@ impl Pcm {
         self.samples.len() / usize::from(self.channels)
     }
 
+    /// The same sound at `rate` or its own, whichever is lower, in at most `channels` channels:
+    /// a smaller file for a browser to keep and a phone to hold. Each new sample is the mean of
+    /// those it stands for, which also takes out what the lower rate can't carry.
+    pub fn reduced(&self, rate: u32, channels: u16) -> Pcm {
+        let (rate, ch) = (rate.min(self.sample_rate), usize::from(self.channels));
+        let out_ch = usize::from(channels.min(self.channels));
+        let frames = self.at_rate(self.frames(), rate);
+        let mut samples = Vec::with_capacity(frames * out_ch);
+        for f in 0..frames {
+            let from = (f as u64 * u64::from(self.sample_rate) / u64::from(rate)) as usize;
+            let to = ((f as u64 + 1) * u64::from(self.sample_rate) / u64::from(rate)) as usize;
+            let span = &self.samples[from * ch..to.min(self.frames()).max(from + 1) * ch];
+            for c in 0..out_ch {
+                // Even channels to the left, odd to the right; all of them into one.
+                let picked = span.iter().enumerate().filter(|(i, _)| i % ch % out_ch == c);
+                let (sum, n) = picked.fold((0i64, 0i64), |(s, n), (_, &v)| (s + i64::from(v), n + 1));
+                samples.push((sum / n.max(1)) as i16);
+            }
+        }
+        Pcm { sample_rate: rate, channels: out_ch as u16, samples }
+    }
+
+    /// Where `frame` lies at another rate.
+    pub fn at_rate(&self, frame: usize, rate: u32) -> usize {
+        (frame as u64 * u64::from(rate) / u64::from(self.sample_rate)) as usize
+    }
+
     /// A 16-bit PCM WAV file. A loop (frames `start..end`) is written as a `smpl` chunk with
     /// one forward loop, which players and editors read as the part to repeat.
     pub fn to_wav(&self, looped: Option<std::ops::Range<usize>>) -> Vec<u8> {
@@ -169,6 +196,17 @@ fn xas_frame(frame: &[u8; FRAME]) -> [i16; FRAME_SAMPLES] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reduced_sound_averages_what_each_sample_stands_for() {
+        let stereo = Pcm { sample_rate: 48_000, channels: 2, samples: vec![100, 0, 300, 0, 500, 40, 700, 60] };
+        let half = stereo.reduced(24_000, 2);
+        assert_eq!(half, Pcm { sample_rate: 24_000, channels: 2, samples: vec![200, 0, 600, 50] });
+        assert_eq!(stereo.reduced(24_000, 1).samples, [100, 325]);
+        assert_eq!(stereo.at_rate(3, 24_000), 1);
+        // Never up: the same sound.
+        assert_eq!(stereo.reduced(96_000, 2), stereo);
+    }
 
     fn frame_with(group0: u32, nibble_byte: u8) -> [u8; FRAME] {
         let mut f = [0u8; FRAME];
