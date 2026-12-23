@@ -12,9 +12,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Armour, Blast, BuildingRole, Class, CollectorSpec, Cost, Def, DefId, Deploy, Effect, Faction,
-    Field, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Perk, PerkId, Power, PowerKind, PowerTuning, Rules,
-    Shell, Special, StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    Ability, AbilityKind, Armour, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def, DefId,
+    Deploy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, MAX_ABILITIES, Modifier, Outer, Perk,
+    PerkId, Power, PowerKind, PowerTuning, Resists, Rules, Shell, Special, StatusEffect, StatusKind, Targets, Upgrade,
+    UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -31,6 +32,25 @@ pub const FILES: [(&str, &str); 8] = [
     ("perks.toml", include_str!("../data/perks.toml")),
     ("generals.toml", include_str!("../data/generals.toml")),
 ];
+
+/// The files of Zero Hour's rules (`docs/ZERO_HOUR.md`), being written beside the older ones
+/// until they are complete: in `FILES`'s order, then the armour tables. There are no perks and
+/// no generals to pick.
+const ZERO_HOUR: [(&str, &str); 9] = [
+    ("zh/weapons.toml", include_str!("../data/zh/weapons.toml")),
+    ("zh/abilities.toml", ""),
+    ("zh/buildings.toml", include_str!("../data/zh/buildings.toml")),
+    ("zh/units.toml", include_str!("../data/zh/units.toml")),
+    ("zh/powers.toml", ""),
+    ("zh/upgrades.toml", ""),
+    ("zh/perks.toml", ""),
+    ("zh/generals.toml", ""),
+    ("zh/armour.toml", include_str!("../data/zh/armour.toml")),
+];
+
+/// How many of the sim's points make one of a file's hit points and damage under Zero Hour's
+/// rules: its shots go down to 1.25 points (`Rules::hp_scale`).
+const FINE: i32 = 100;
 
 /// What is wrong with a rules file, and where: `units.toml:212: eu_recon.hp: expected a whole
 /// number`. `line` is 0 for a problem with no one place (an id missing from every file).
@@ -85,7 +105,22 @@ pub fn load(dir: Option<&Path>) -> Res<Rules> {
 
 /// The rules from `files`, named and ordered as `FILES`.
 pub fn parse(files: [(&'static str, &'static str); 8]) -> Res<Rules> {
-    let files = files.map(|(name, text)| File { name, text });
+    read(files.map(|(name, text)| File { name, text, zero_hour: false }), None)
+}
+
+/// Zero Hour's rules, as far as they are written.
+pub fn zero_hour() -> Res<Rules> {
+    let [files @ .., armour] = ZERO_HOUR.map(|(name, text)| File { name, text, zero_hour: true });
+    read(files, Some(armour))
+}
+
+fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
+    let tables = match armour {
+        Some(f) => armour_tables(f)?,
+        None => HashMap::new(),
+    };
+    // The names code refers to entries by are the older rules'.
+    let old = armour.is_none();
     let mut docs = Vec::with_capacity(files.len());
     for f in files {
         docs.push(f.parse()?);
@@ -99,18 +134,27 @@ pub fn parse(files: [(&'static str, &'static str); 8]) -> Res<Rules> {
     let mut def_list = keyed(list(buildings, d_buildings, "building", &[])?)?;
     let first_unit = def_list.len();
     def_list.extend(keyed(list(units, d_units, "unit", &["ranks"])?)?);
-    let def_list = ordered(def_list, crate::ids::KEYS, "buildings.toml, units.toml")?;
-    let upgrade_list =
-        ordered(keyed(list(upgrades, d_upgrades, "upgrade", &[])?)?, crate::upgrades::KEYS, upgrades.name)?;
-    let perk_list = ordered(keyed(list(perks, d_perks, "perk", &[])?)?, crate::perks::KEYS, perks.name)?;
-    let general_list =
-        ordered(keyed(list(generals, d_generals, "general", &[])?)?, crate::generals::KEYS, generals.name)?;
+    let def_list = ordered(def_list, if old { crate::ids::KEYS } else { &[] }, "buildings.toml, units.toml")?;
+    let upgrade_list = ordered(
+        keyed(list(upgrades, d_upgrades, "upgrade", &[])?)?,
+        if old { crate::upgrades::KEYS } else { &[] },
+        upgrades.name,
+    )?;
+    let perk_list =
+        ordered(keyed(list(perks, d_perks, "perk", &[])?)?, if old { crate::perks::KEYS } else { &[] }, perks.name)?;
+    let general_list = ordered(
+        keyed(list(generals, d_generals, "general", &[])?)?,
+        if old { crate::generals::KEYS } else { &[] },
+        generals.name,
+    )?;
     let mut ids = Ids {
         defs: index(&def_list, DefId),
         upgrades: index(&upgrade_list, UpgradeId),
         perks: index(&perk_list, PerkId),
         weapons: HashMap::new(),
         abilities: HashMap::new(),
+        resists: tables,
+        gains: None,
     };
     for (key, v) in named(weapons, d_weapons) {
         ids.weapons.insert(key, weapon_table(v.table()?)?);
@@ -122,9 +166,21 @@ pub fn parse(files: [(&'static str, &'static str); 8]) -> Res<Rules> {
     let ranks = match d_units.get("ranks") {
         Some(v) => {
             let mut t = Val { file: units, path: "ranks".to_owned(), v }.table()?;
-            let defaults = (t.need("at", |v| v.ints::<u32, 3>())?, t.need("idle_regen", Val::int)?);
-            t.done()?;
-            Some(defaults)
+            if let Some(health) = t.get("health", |v| v.ints())? {
+                let gains = Gains {
+                    health,
+                    damage: t.need("damage", |v| v.ints())?,
+                    rate: t.need("rate", |v| v.ints())?,
+                    heal: t.need("heal", Val::points)?,
+                };
+                t.done()?;
+                ids.gains = Some(gains);
+                None
+            } else {
+                let defaults = (t.need("at", |v| v.ints::<u32, 3>())?, t.need("idle_regen", Val::int)?);
+                t.done()?;
+                Some(defaults)
+            }
         }
         None => None,
     };
@@ -138,12 +194,13 @@ pub fn parse(files: [(&'static str, &'static str); 8]) -> Res<Rules> {
         .collect::<Res<Vec<_>>>()?;
 
     Ok(Rules {
+        hp_scale: if old { 1 } else { FINE },
         defs: leak(defs),
         generals: leak(generals),
         upgrades: leak(upgrades),
         perks: leak(perks),
         support: leak(support),
-        missions: &crate::missions::MISSIONS,
+        missions: if old { &crate::missions::MISSIONS } else { &[] },
     })
 }
 
@@ -155,9 +212,18 @@ fn leak<T>(v: Vec<T>) -> &'static [T] {
 struct File {
     name: &'static str,
     text: &'static str,
+    /// Distances are Zero Hour's, hit points and damage are read in hundredths, and times are
+    /// rounded up to a whole tick, as it does.
+    zero_hour: bool,
 }
 
 impl File {
+    /// How many of the file's units of distance make one of the sim's: a Zero Hour rifle reaches
+    /// 100 and its tanks are 30 long, where this game's units are drawn for 25 and 7.
+    fn per_unit(self) -> i64 {
+        if self.zero_hour { 4 } else { 1 }
+    }
+
     fn err(&self, span: &Range<usize>, field: &str, message: impl Into<String>) -> LoadError {
         let line = self.text.get(..span.start).map_or(0, |s| s.matches('\n').count() + 1);
         LoadError { file: self.name.to_owned(), line, field: field.to_owned(), message: message.into() }
@@ -233,13 +299,26 @@ impl<'a> Val<'a> {
         }
     }
 
+    /// Hit points or damage, in the sim's points (`Rules::hp_scale`).
+    fn points(&self) -> Res<i32> {
+        if !self.file.zero_hour {
+            return self.int();
+        }
+        let (n, d) = self.ratio()?;
+        let n = n.checked_mul(FINE as i64).ok_or_else(|| self.err("too large"))?;
+        if n % d != 0 {
+            return Err(self.err("finer than a hundredth"));
+        }
+        i32::try_from(n / d).map_err(|_| self.err("too large"))
+    }
+
     /// World units.
     fn dist(&self) -> Res<Fx> {
         let (n, d) = self.ratio()?;
         if n.unsigned_abs() >= 1 << 40 {
             return Err(self.err("too large"));
         }
-        Ok(Fx::from_ratio(n, d))
+        Ok(Fx::from_ratio(n, d * self.file.per_unit()))
     }
 
     /// World units per second, stored per tick.
@@ -248,7 +327,7 @@ impl<'a> Val<'a> {
         if n.unsigned_abs() >= 1 << 40 {
             return Err(self.err("too large"));
         }
-        Ok(Fx::from_ratio(n, d * TICKS_PER_SECOND as i64))
+        Ok(Fx::from_ratio(n, d * self.file.per_unit() * TICKS_PER_SECOND as i64))
     }
 
     /// Seconds (`2`, `6.27`, rounded down to a whole tick), or ticks as `"1 tick"`, `"4 ticks"`.
@@ -262,7 +341,7 @@ impl<'a> Val<'a> {
         }
         let (n, d) = self.ratio()?;
         n.checked_mul(TICKS_PER_SECOND as i64)
-            .and_then(|t| u32::try_from(t / d).ok())
+            .and_then(|t| u32::try_from(if self.file.zero_hour { (t + d - 1) / d } else { t / d }).ok())
             .ok_or_else(|| self.err("out of range"))
     }
 
@@ -303,6 +382,10 @@ impl<'a> Val<'a> {
             ("heavy", Armour::Heavy),
             ("structure", Armour::Structure),
         ])
+    }
+
+    fn kind(&self) -> Res<DamageKind> {
+        self.pick(&KINDS)
     }
 
     fn status(&self) -> Res<StatusKind> {
@@ -474,12 +557,64 @@ fn index<T>(list: &[Ordered], make: impl Fn(u16) -> T) -> HashMap<&'static str, 
     list.iter().enumerate().map(|(i, o)| (o.id, make(i as u16))).collect()
 }
 
+/// The damage kinds by the names the files use, in `DamageKind::ALL`'s order.
+const KINDS: [(&str, DamageKind); DamageKind::ALL.len()] = [
+    ("small_arms", DamageKind::SmallArms),
+    ("gatling", DamageKind::Gatling),
+    ("vulcan", DamageKind::Vulcan),
+    ("armour_piercing", DamageKind::ArmourPiercing),
+    ("infantry_missile", DamageKind::InfantryMissile),
+    ("jet_missile", DamageKind::JetMissile),
+    ("stealth_jet_missile", DamageKind::StealthJetMissile),
+    ("explosion", DamageKind::Explosion),
+    ("bomb", DamageKind::Bomb),
+    ("flame", DamageKind::Flame),
+    ("poison", DamageKind::Poison),
+    ("radiation", DamageKind::Radiation),
+    ("microwave", DamageKind::Microwave),
+    ("sniper", DamageKind::Sniper),
+    ("laser", DamageKind::Laser),
+    ("particle_beam", DamageKind::ParticleBeam),
+    ("melee", DamageKind::Melee),
+    ("crush", DamageKind::Crush),
+    ("mine", DamageKind::Mine),
+    ("stun", DamageKind::Stun),
+];
+
+/// The armour tables: by name, the percentage of each damage kind taken. `default` stands for
+/// every kind not listed (100 without it).
+fn armour_tables(file: File) -> Res<HashMap<&'static str, &'static Resists>> {
+    let doc: &'static DeTable = Box::leak(Box::new(file.parse()?));
+    let mut out = HashMap::new();
+    for (key, v) in named(file, doc) {
+        let mut t = v.table()?;
+        let mut table = [t.or("default", 100, percent)?; DamageKind::ALL.len()];
+        for (name, kind) in KINDS {
+            if let Some(p) = t.get(name, percent)? {
+                table[kind as usize] = p;
+            }
+        }
+        t.done()?;
+        out.insert(key, &*Box::leak(Box::new(table)));
+    }
+    Ok(out)
+}
+
+/// 0 or more, in percent.
+fn percent(v: &Val) -> Res<i32> {
+    let p = v.int()?;
+    if (0..=1000).contains(&p) { Ok(p) } else { Err(v.err("expected 0-1000")) }
+}
+
 struct Ids {
     defs: HashMap<&'static str, DefId>,
     upgrades: HashMap<&'static str, UpgradeId>,
     perks: HashMap<&'static str, PerkId>,
     weapons: HashMap<&'static str, Weapon>,
     abilities: HashMap<&'static str, Ability>,
+    resists: HashMap<&'static str, &'static Resists>,
+    /// Zero Hour's rank gains, the same for every unit.
+    gains: Option<Gains>,
 }
 
 fn bonus(v: &Val) -> Res<[i32; 4]> {
@@ -504,7 +639,7 @@ fn weapon(v: &Val, ids: &Ids) -> Res<Weapon> {
 
 fn weapon_table(mut t: Entry) -> Res<Weapon> {
     let w = Weapon {
-        damage: t.need("damage", Val::int)?,
+        damage: t.need("damage", Val::points)?,
         bonus: t.or("bonus", [0; 4], bonus)?,
         range: t.need("range", Val::dist)?,
         cooldown_ticks: t.need("cooldown", Val::time)?,
@@ -513,7 +648,7 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
             let shell = Shell {
                 radius: s.need("radius", Val::dist)?,
                 speed: s.need("speed", Val::speed)?,
-                min_range: s.need("min_range", Val::dist)?,
+                min_range: s.or("min_range", Fx::ZERO, Val::dist)?,
             };
             s.done()?;
             Ok(shell)
@@ -532,6 +667,15 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
             }
             Ok(p)
         })?,
+        kind: t.get("kind", Val::kind)?,
+        outer: t.get("outer", outer)?,
+        clip: t.get("clip", |v| {
+            let mut c = v.table()?;
+            let clip = Clip { shots: c.need("shots", Val::int)?, reload_ticks: c.need("reload", Val::time)? };
+            c.done()?;
+            Ok(clip)
+        })?,
+        min_range: t.or("min_range", Fx::ZERO, Val::dist)?,
     };
     // A landing shell carries its damage and bonus, not this share (`World::land_shells`).
     if w.shell.is_some() && w.structure_percent != 100 {
@@ -541,27 +685,43 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
     Ok(w)
 }
 
+/// The weaker outer part of a blast.
+fn outer(v: &Val) -> Res<Outer> {
+    let mut t = v.table()?;
+    let o = Outer { damage: t.need("damage", Val::points)?, radius: t.need("radius", Val::dist)? };
+    t.done()?;
+    Ok(o)
+}
+
 fn blast(v: &Val) -> Res<Blast> {
     let mut t = v.table()?;
     let mut b = Blast {
-        damage: t.need("damage", Val::int)?,
+        damage: t.need("damage", Val::points)?,
         bonus: t.or("bonus", [0; 4], bonus)?,
         radius: t.need("radius", Val::dist)?,
+        kind: t.get("kind", Val::kind)?,
+        outer: t.get("outer", outer)?,
         cloud_radius: Fx::ZERO,
         cloud_damage: 0,
         cloud_ticks: 0,
+        cloud_kind: None,
     };
-    if let Some((radius, damage, ticks)) = t.get("cloud", cloud)? {
-        (b.cloud_radius, b.cloud_damage, b.cloud_ticks) = (radius, damage, ticks);
+    if let Some((radius, damage, ticks, kind)) = t.get("cloud", cloud)? {
+        (b.cloud_radius, b.cloud_damage, b.cloud_ticks, b.cloud_kind) = (radius, damage, ticks, kind);
     }
     t.done()?;
     Ok(b)
 }
 
-/// A lingering cloud: its radius, damage a second and how long it lasts.
-fn cloud(v: &Val) -> Res<(Fx, i32, u32)> {
+/// A lingering cloud: its radius, damage a second, how long it lasts and what it harms with.
+fn cloud(v: &Val) -> Res<(Fx, i32, u32, Option<DamageKind>)> {
     let mut t = v.table()?;
-    let c = (t.need("radius", Val::dist)?, t.need("damage", Val::int)?, t.need("duration", Val::time)?);
+    let c = (
+        t.need("radius", Val::dist)?,
+        t.need("damage", Val::points)?,
+        t.need("duration", Val::time)?,
+        t.get("kind", Val::kind)?,
+    );
     t.done()?;
     Ok(c)
 }
@@ -714,7 +874,7 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
             let spread = t.need("spread", Val::dist)?;
             let damage = t.need("damage", Val::int)?;
             let radius = t.need("radius", Val::dist)?;
-            let (cloud_radius, cloud_damage, cloud_ticks) = t.or("cloud", (Fx::ZERO, 0, 0), cloud)?;
+            let (cloud_radius, cloud_damage, cloud_ticks, _) = t.or("cloud", (Fx::ZERO, 0, 0, None), cloud)?;
             PowerKind::Missiles {
                 missiles,
                 delay_ticks,
@@ -812,6 +972,17 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
     };
     let veterancy = t.get("ranks", |v| {
         let mut r = v.table()?;
+        if let Some(gains) = ids.gains {
+            let at = r.need("at", |v| v.ints())?;
+            r.done()?;
+            return Ok(Veterancy {
+                experience: at,
+                health: 0,
+                idle_regen: 0,
+                cooldown_percent: 100,
+                gains: Some(gains),
+            });
+        }
         let (at, idle_regen) = match ranks {
             Some((at, regen)) => (r.or("at", at, |v| v.ints())?, r.or("idle_regen", regen, Val::int)?),
             None => (r.need("at", |v| v.ints())?, r.need("idle_regen", Val::int)?),
@@ -821,6 +992,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
             health: r.need("health", Val::int)?,
             idle_regen,
             cooldown_percent: r.need("cooldown_percent", Val::int)?,
+            gains: None,
         };
         r.done()?;
         Ok(vet)
@@ -832,11 +1004,17 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         }
         Ok(leak(list.iter().map(|a| a.lookup(&ids.abilities, "ability")).collect::<Res<_>>()?))
     })?;
+    let resists = match t.take("resists") {
+        Some(v) => Some(v.lookup(&ids.resists, "armour table")?),
+        None if ids.resists.is_empty() => None,
+        None => return Err(t.err("needs resists, one of armour.toml's tables")),
+    };
     let d = Def {
         name,
         faction,
         class,
-        hp: t.need("hp", Val::int)?,
+        resists,
+        hp: t.need("hp", Val::points)?,
         armour: if unit { t.need("armour", Val::armour)? } else { t.or("armour", Armour::Structure, Val::armour)? },
         cost: Cost { credits: t.or("cost", 0, Val::int)? },
         build_ticks: t.or("build_time", 0, Val::time)?,
@@ -852,7 +1030,10 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         researches: t.or("researches", &[][..], |v| {
             Ok(leak(v.array()?.iter().map(|u| u.lookup(&ids.upgrades, "upgrade")).collect::<Res<_>>()?))
         })?,
-        experience: t.or("experience", u32::from(unit), Val::int)?,
+        experience: t.or("experience", [u32::from(unit); 4], |v| match v.v.get_ref() {
+            DeValue::Array(_) => v.ints(),
+            _ => Ok([v.int()?; 4]),
+        })?,
         veterancy,
         garrison: t.get("garrison", garrison)?,
         stealth: t.or("stealth", false, Val::bool)?,
@@ -892,6 +1073,8 @@ fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
                 ("health", 4),
                 ("repair", 5),
                 ("experience", 6),
+                ("rate", 7),
+                ("range", 8),
             ])
         })?;
         let effect = match kind {
@@ -899,9 +1082,11 @@ fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
             1 => Effect::ShellDamage { percent: t.need("percent", Val::int)? },
             2 => Effect::Cooldown { percent: t.need("percent", Val::int)? },
             3 => Effect::Toughness { percent: t.need("percent", Val::int)? },
-            4 => Effect::Health { add: t.need("add", Val::int)? },
-            5 => Effect::Repair { hp: t.need("hp", Val::int)?, calm_ticks: t.need("calm", Val::time)? },
-            _ => Effect::Experience { percent: t.need("percent", Val::int)? },
+            4 => Effect::Health { add: t.need("add", Val::points)? },
+            5 => Effect::Repair { hp: t.need("hp", Val::points)?, calm_ticks: t.need("calm", Val::time)? },
+            6 => Effect::Experience { percent: t.need("percent", Val::int)? },
+            7 => Effect::Rate { percent: t.need("percent", Val::int)? },
+            _ => Effect::Range { percent: t.need("percent", Val::int)? },
         };
         t.done()?;
         out.push((def, effect));

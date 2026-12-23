@@ -137,6 +137,8 @@ pub struct Entity {
     pub income_ticks: u32,
     /// Armed units: ticks until the weapon can fire again.
     pub cooldown: u32,
+    /// Shots fired from the current clip (`Weapon::clip`).
+    pub clip_spent: u32,
     /// Deployable units (`Def::deploy`): set up for the main gun, or between modes.
     pub deploy: DeployState,
     /// Tick this entity last took damage; repair upgrades wait for a quiet spell after it.
@@ -221,6 +223,17 @@ pub struct Route {
 }
 
 impl Entity {
+    /// Counts a shot of `w` against its clip; the ticks until the next.
+    pub fn shot(&mut self, w: crate::defs::Weapon) -> u32 {
+        let Some(clip) = w.clip else { return w.cooldown_ticks };
+        self.clip_spent += 1;
+        if self.clip_spent < clip.shots {
+            return w.cooldown_ticks;
+        }
+        self.clip_spent = 0;
+        clip.reload_ticks
+    }
+
     pub fn is_complete(&self) -> bool {
         self.construction.is_none()
     }
@@ -374,6 +387,7 @@ mod tests {
             powered: false,
             income_ticks: 0,
             cooldown: 0,
+            clip_spent: 0,
             deploy: DeployState::Packed,
             last_hit: None,
             experience: 0,

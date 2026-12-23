@@ -16,6 +16,7 @@ const S: u32 = g2_sim::TICKS_PER_SECOND;
 fn with(missions: Vec<Mission>) -> &'static Rules {
     let base = rules();
     Box::leak(Box::new(Rules {
+        hp_scale: 1,
         defs: base.defs,
         generals: base.generals,
         upgrades: base.upgrades,

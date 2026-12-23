@@ -140,6 +140,10 @@ impl World {
             h.u64(e.income_ticks as u64);
             h.u64(e.cooldown as u64);
             h.u64(e.experience as u64);
+            // Only part way through a clip, so matches without clips hash as before.
+            if e.clip_spent != 0 {
+                h.u64(0x636c_6970_0000_0000 | e.clip_spent as u64);
+            }
             // Only once a stealth unit has fired, so matches without stealth hash as before.
             if let Some(t) = e.revealed_until {
                 h.u64(0x7276_0000_0000 | t as u64);
@@ -229,6 +233,13 @@ impl World {
             if s.garrison_bonus != 0 {
                 h.i64(0x6762_0000 + s.garrison_bonus as i64);
             }
+            if let Some(k) = s.kind {
+                h.u64(0x6b69_6e64_0000 | k as u64);
+            }
+            if let Some(o) = s.outer {
+                h.i64(o.damage as i64);
+                h.i64(o.radius.0);
+            }
         }
         // Only once there are clouds, so matches without them hash as before.
         for c in &self.clouds {
@@ -238,6 +249,9 @@ impl World {
             h.i64(c.radius.0);
             h.i64(c.damage as i64);
             h.u64(((c.from as u64) << 32) | c.until as u64);
+            if let Some(k) = c.kind {
+                h.u64(0x6b69_6e64_0000 | k as u64);
+            }
         }
         // Only while an area power is on its way, so matches without them hash as before.
         for f in &self.fields {
@@ -274,6 +288,13 @@ impl World {
             h.i64(x.cloud_radius.0);
             h.i64(x.cloud_damage as i64);
             h.u64(x.cloud_ticks as u64);
+            for k in [x.kind, x.cloud_kind].into_iter().flatten() {
+                h.u64(0x6b69_6e64_0000 | k as u64);
+            }
+            if let Some(o) = x.outer {
+                h.i64(o.damage as i64);
+                h.i64(o.radius.0);
+            }
         }
         // Only while a trap lies, so matches without them hash as before.
         for t in &self.traps {

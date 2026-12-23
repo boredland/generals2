@@ -302,6 +302,12 @@ pub fn try_rules() -> Result<&'static Rules, &'static data::LoadError> {
     RULES.get_or_init(|| data::load(std::env::var_os("G2_RULES_DIR").as_deref().map(std::path::Path::new))).as_ref()
 }
 
+/// Zero Hour's rules (`docs/ZERO_HOUR.md`): being built, and not played by the game yet.
+pub fn zero_hour() -> &'static Rules {
+    static ZERO_HOUR: OnceLock<Rules> = OnceLock::new();
+    ZERO_HOUR.get_or_init(|| data::zero_hour().unwrap_or_else(|e| panic!("bad rules file: {e}")))
+}
+
 /// Original two-player test map: mirrored bases, four supply piles, four oil wells.
 pub fn crater_ridge() -> MapDef {
     let v = Vec2::from_int;

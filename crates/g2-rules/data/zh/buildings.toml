@@ -1,0 +1,251 @@
+# Buildings and map features. Distances, times and figures: see weapons.toml.
+#
+# So far those a match needs to raise an army. What each needs before it can be built, power as
+# one grid, the supply docks and one queue a building come with the economy (docs/ZERO_HOUR.md);
+# until then a power plant reaches the whole map and `collector_cap` is a placeholder. Radii are
+# circles about the size of Zero Hour's boxes.
+
+[[building]]
+id = "supply_pile"
+name = "Supply Pile"
+role = "supply_pile"
+hp = 1
+resists = "structure"
+radius = 16
+experience = 0
+
+[[building]]
+id = "oil_well"
+name = "Oil Well"
+role = "oil_well"
+hp = 1
+resists = "structure"
+radius = 20
+experience = 0
+
+# ---- EU ---------------------------------------------------------------------------------
+
+[[building]]
+id = "eu_cc"
+name = "EU Command Center"
+faction = "eu"
+role = "command_center"
+power = 0
+produces = ["eu_dozer"]
+hp = 5000
+resists = "structure_tough"
+cost = 2000
+build_time = 45
+radius = 60
+experience = 200
+
+[[building]]
+id = "eu_power"
+name = "EU Power Plant"
+faction = "eu"
+role = "power_plant"
+power = 5
+power_radius = 100000
+hp = 800
+resists = "structure"
+cost = 800
+build_time = 10
+radius = 26
+experience = 100
+
+[[building]]
+id = "eu_supply"
+name = "EU Supply Center"
+faction = "eu"
+role = "supply_center"
+power = -1
+collector_cap = 8
+produces = ["eu_harvester"]
+hp = 2000
+resists = "structure"
+cost = 2000
+build_time = 10
+radius = 44
+experience = 200
+
+[[building]]
+id = "eu_barracks"
+name = "EU Barracks"
+faction = "eu"
+role = "factory"
+produces = ["eu_ranger", "eu_rockets", "eu_sniper"]
+hp = 1000
+resists = "structure"
+cost = 600
+build_time = 10
+radius = 48
+experience = 100
+
+[[building]]
+id = "eu_factory"
+name = "EU War Factory"
+faction = "eu"
+role = "factory"
+power = -1
+produces = ["eu_fox", "eu_aegis", "eu_howitzer"]
+hp = 2000
+resists = "structure"
+cost = 2000
+build_time = 15
+radius = 56
+experience = 200
+
+[[building]]
+id = "eu_cannon_turret"
+name = "EU Cannon Turret"
+faction = "eu"
+role = "defense"
+weapon = { damage = 75, kind = "explosion", splash = 10, range = 275, min_range = 50, cooldown = 2 }
+hp = 1000
+resists = "fire_base"
+cost = 1000
+build_time = 25
+radius = 26
+experience = 200
+
+# ---- APA --------------------------------------------------------------------------------
+
+[[building]]
+id = "apa_cc"
+name = "APA Command Center"
+faction = "apa"
+role = "command_center"
+power = 0
+produces = ["apa_crane"]
+hp = 5000
+resists = "structure_tough"
+cost = 2000
+build_time = 45
+radius = 60
+experience = 200
+
+[[building]]
+id = "apa_power"
+name = "APA Power Plant"
+faction = "apa"
+role = "power_plant"
+power = 10
+power_radius = 100000
+hp = 1500
+resists = "structure"
+cost = 1000
+build_time = 10
+radius = 30
+experience = 100
+
+[[building]]
+id = "apa_supply"
+name = "APA Supply Center"
+faction = "apa"
+role = "supply_center"
+power = -1
+collector_cap = 8
+produces = ["apa_harvester"]
+hp = 2000
+resists = "structure"
+cost = 1500
+build_time = 10
+radius = 48
+experience = 200
+
+[[building]]
+id = "apa_barracks"
+name = "APA Barracks"
+faction = "apa"
+role = "factory"
+produces = ["apa_red_guard", "apa_tank_hunter"]
+hp = 1000
+resists = "structure"
+cost = 500
+build_time = 10
+radius = 40
+experience = 100
+
+[[building]]
+id = "apa_factory"
+name = "APA War Factory"
+faction = "apa"
+role = "factory"
+power = -1
+produces = ["apa_warlord", "apa_dragon", "apa_thunderfist", "apa_heavy_tank"]
+hp = 2000
+resists = "structure"
+cost = 2000
+build_time = 15
+radius = 58
+experience = 200
+
+[[building]]
+id = "apa_gatling_turret"
+name = "APA Gatling Turret"
+faction = "apa"
+role = "defense"
+power = -3
+weapon = { damage = 10, kind = "gatling", range = 225, cooldown = 0.25 }
+hp = 1000
+resists = "base_defence"
+cost = 1200
+build_time = 25
+radius = 16
+experience = 200
+
+# ---- GLA --------------------------------------------------------------------------------
+
+[[building]]
+id = "gla_cc"
+name = "GLA Command Center"
+faction = "gla"
+role = "command_center"
+power = 0
+produces = ["gla_worker"]
+hp = 5000
+resists = "structure_tough"
+cost = 2000
+build_time = 45
+radius = 60
+experience = 200
+
+[[building]]
+id = "gla_stash"
+name = "GLA Supply Stash"
+faction = "gla"
+role = "supply_center"
+collector_cap = 8
+produces = ["gla_worker"]
+hp = 2000
+resists = "structure"
+cost = 1500
+build_time = 10
+radius = 36
+experience = 200
+
+[[building]]
+id = "gla_barracks"
+name = "GLA Barracks"
+faction = "gla"
+role = "factory"
+produces = ["gla_rebel", "gla_rpg"]
+hp = 1000
+resists = "structure"
+cost = 500
+build_time = 10
+radius = 44
+experience = 100
+
+[[building]]
+id = "gla_factory"
+name = "GLA War Factory"
+faction = "gla"
+role = "factory"
+produces = ["gla_technical", "gla_scorpion", "gla_rocket_buggy", "gla_mobile_chemist", "gla_shrapnel_tank"]
+hp = 2000
+resists = "structure"
+cost = 2500
+build_time = 15
+radius = 50
+experience = 200

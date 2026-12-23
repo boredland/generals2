@@ -36,6 +36,7 @@ fn scene(ai: Faction, level: AiLevel, enemy: Faction, forces: Vec<Force>, trigge
         triggers: Box::leak(triggers.into_boxed_slice()),
     };
     let r: &'static Rules = Box::leak(Box::new(Rules {
+        hp_scale: 1,
         defs: base.defs,
         generals: base.generals,
         upgrades: base.upgrades,

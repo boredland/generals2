@@ -77,6 +77,87 @@ pub enum Armour {
     Structure,
 }
 
+/// What a weapon does its harm with, after Zero Hour's `DamageType`s: each target's `Resists`
+/// says what share of each kind it takes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum DamageKind {
+    SmallArms,
+    Gatling,
+    Vulcan,
+    ArmourPiercing,
+    InfantryMissile,
+    JetMissile,
+    StealthJetMissile,
+    Explosion,
+    Bomb,
+    Flame,
+    Poison,
+    Radiation,
+    Microwave,
+    Sniper,
+    Laser,
+    ParticleBeam,
+    Melee,
+    Crush,
+    Mine,
+    /// Flash bangs: clears infantry, harmless to everything else.
+    Stun,
+}
+
+impl DamageKind {
+    pub const ALL: [DamageKind; 20] = [
+        DamageKind::SmallArms,
+        DamageKind::Gatling,
+        DamageKind::Vulcan,
+        DamageKind::ArmourPiercing,
+        DamageKind::InfantryMissile,
+        DamageKind::JetMissile,
+        DamageKind::StealthJetMissile,
+        DamageKind::Explosion,
+        DamageKind::Bomb,
+        DamageKind::Flame,
+        DamageKind::Poison,
+        DamageKind::Radiation,
+        DamageKind::Microwave,
+        DamageKind::Sniper,
+        DamageKind::Laser,
+        DamageKind::ParticleBeam,
+        DamageKind::Melee,
+        DamageKind::Crush,
+        DamageKind::Mine,
+        DamageKind::Stun,
+    ];
+}
+
+/// The percentage of each `DamageKind` a thing takes, by `DamageKind as usize` (Zero Hour's
+/// `Armor` tables). At 0 it can't be hurt by that kind, and nothing armed with it alone picks
+/// it as a target.
+pub type Resists = [i32; DamageKind::ALL.len()];
+
+/// `damage` of `kind` against `resists`: none at 0%, else at least 1.
+pub fn resisted(damage: i32, kind: DamageKind, resists: &Resists) -> i32 {
+    match resists[kind as usize] {
+        0 => 0,
+        percent => (damage as i64 * percent as i64 / 100).clamp(1, i32::MAX as i64) as i32,
+    }
+}
+
+/// A weapon that fires `shots` shots its `cooldown_ticks` apart, then reloads for
+/// `reload_ticks` before the next (Zero Hour's `ClipSize` and `ClipReloadTime`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Clip {
+    pub shots: u32,
+    pub reload_ticks: u32,
+}
+
+/// The weaker damage a blast does beyond its full-damage radius, out to `radius` (Zero Hour's
+/// `SecondaryDamage`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Outer {
+    pub damage: i32,
+    pub radius: Fx,
+}
+
 /// What a weapon can fire at: the alpha's `TargetType` (0 both, 1 ground, 2 air).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Targets {
@@ -110,6 +191,10 @@ impl Targets {
 /// to the whole of it. `structure_percent` is the share of its damage (bonus included) a
 /// structure takes: Zero Hour's `StructureArmor` takes its infantry's `SMALL_ARMS` and
 /// `INFANTRY_MISSILE` at 50%, everything else here at 100%. Direct fire only.
+///
+/// A weapon with a `kind` follows Zero Hour's rules instead: its damage against a target is the
+/// share the target's `Def::resists` lets through, `bonus` and `structure_percent` don't count,
+/// and its `splash` (or its shell's radius) deals full damage throughout, with `outer` beyond.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Weapon {
     pub damage: i32,
@@ -124,6 +209,11 @@ pub struct Weapon {
     pub suicidal: bool,
     pub splash: Fx,
     pub structure_percent: i32,
+    pub kind: Option<DamageKind>,
+    pub outer: Option<Outer>,
+    pub clip: Option<Clip>,
+    /// No firing at targets whose edge is closer than this.
+    pub min_range: Fx,
 }
 
 impl Weapon {
@@ -131,6 +221,25 @@ impl Weapon {
     pub fn damage_vs(&self, armour: Armour) -> i32 {
         let d = (self.damage + self.bonus[armour as usize]).max(1);
         if armour == Armour::Structure { (d * self.structure_percent / 100).max(1) } else { d }
+    }
+
+    /// Its damage to a `def`: 0 if the def is proof against its kind.
+    pub fn damage_to(&self, def: &Def) -> i32 {
+        match (self.kind, def.resists) {
+            (Some(kind), Some(r)) => resisted(self.damage, kind, r),
+            _ => self.damage_vs(def.armour),
+        }
+    }
+
+    /// Whether it can hurt a `def` at all: it reaches its domain (ground or air), and the def
+    /// isn't proof against it.
+    pub fn harms(&self, def: &Def) -> bool {
+        self.targets.hits(def.flies()) && (self.suicidal || self.damage_to(def) > 0)
+    }
+
+    /// The closest a target's edge may be: its own minimum range or its shell's.
+    pub fn near(&self) -> Fx {
+        self.shell.map_or(self.min_range, |s| s.min_range.max(self.min_range))
     }
 
     /// Its reach against a target that flies or not; `None` if it can't fire at one.
@@ -281,9 +390,41 @@ pub struct Blast {
     pub damage: i32,
     pub bonus: [i32; 4],
     pub radius: Fx,
+    /// As a weapon's (`Weapon::kind`, `Weapon::outer`).
+    pub kind: Option<DamageKind>,
+    pub outer: Option<Outer>,
     pub cloud_radius: Fx,
     pub cloud_damage: i32,
     pub cloud_ticks: u32,
+    pub cloud_kind: Option<DamageKind>,
+}
+
+/// What a shell, a blast or a weapon's splash does around the point it bursts at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Burst {
+    pub damage: i32,
+    pub bonus: [i32; 4],
+    pub radius: Fx,
+    pub kind: Option<DamageKind>,
+    pub outer: Option<Outer>,
+}
+
+impl Burst {
+    /// Its damage to a `def` whose edge is `gap` from the burst; `None` out of its reach or
+    /// for a def proof against it.
+    pub fn damage_at(&self, def: &Def, gap: Fx) -> Option<i32> {
+        let damage = if gap <= self.radius { self.damage } else { self.outer.filter(|o| gap <= o.radius)?.damage };
+        match (self.kind, def.resists) {
+            (Some(kind), Some(r)) => Some(resisted(damage, kind, r)).filter(|&d| d > 0),
+            _ => Some((damage + self.bonus[def.armour as usize]).max(1)),
+        }
+    }
+}
+
+impl Blast {
+    pub fn burst(&self) -> Burst {
+        Burst { damage: self.damage, bonus: self.bonus, radius: self.radius, kind: self.kind, outer: self.outer }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -325,6 +466,9 @@ pub struct Def {
     pub class: Class,
     pub hp: i32,
     pub armour: Armour,
+    /// What share of each kind of damage it takes; `None` under the older rules, where
+    /// `armour` alone says.
+    pub resists: Option<&'static Resists>,
     pub cost: Cost,
     pub build_ticks: u32,
     /// Collision/placement radius in world units.
@@ -336,8 +480,8 @@ pub struct Def {
     pub deploy: Option<Deploy>,
     /// Upgrades this building researches, after the units it trains in its build grid.
     pub researches: &'static [UpgradeId],
-    /// Experience its killer gains when it is destroyed.
-    pub experience: u32,
+    /// Experience its killer gains when it is destroyed, by its own rank (0 to 3).
+    pub experience: [u32; 4],
     /// Units that earn ranks; `None` for units that never do (and every building).
     pub veterancy: Option<Veterancy>,
     /// Units may enter it (`Garrison`); `None` for everything else.
@@ -372,6 +516,18 @@ pub struct Veterancy {
     pub health: i32,
     pub idle_regen: i32,
     pub cooldown_percent: u32,
+    /// Zero Hour's gains instead of the three above.
+    pub gains: Option<Gains>,
+}
+
+/// What Zero Hour's ranks (veteran, elite, heroic) bring, in percent of a recruit's figures;
+/// each rank's replaces the one's below. `heal` is what a heroic unit regains a second.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Gains {
+    pub health: [i32; 3],
+    pub damage: [i32; 3],
+    pub rate: [i32; 3],
+    pub heal: i32,
 }
 
 impl Def {
@@ -654,6 +810,11 @@ pub enum Effect {
     ShellDamage { percent: i32 },
     /// Time between shots, in percent of normal.
     Cooldown { percent: u32 },
+    /// Rate of fire, in percent of normal (Zero Hour's `RATE_OF_FIRE`): the time between shots
+    /// and a clip's reload are divided by it. Weapons with a `kind` only.
+    Rate { percent: i32 },
+    /// Weapon range, in percent of normal. Weapons with a `kind` only.
+    Range { percent: i32 },
     /// Damage taken, in percent of normal.
     Toughness { percent: i32 },
     /// More maximum hit points; existing entities gain the same amount of current ones.
@@ -665,6 +826,9 @@ pub enum Effect {
 }
 
 pub struct Rules {
+    /// How many points of `hp` and damage make one shown to a player: 1, or 100 under Zero
+    /// Hour's rules, whose small shots (5 at 25%) need the finer grain.
+    pub hp_scale: i32,
     pub defs: &'static [Def],
     pub generals: &'static [General],
     pub upgrades: &'static [Upgrade],

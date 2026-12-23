@@ -42,11 +42,11 @@ pub struct Bridges {
 }
 
 impl Bridges {
-    pub fn new(defs: &[BridgeDef]) -> Bridges {
+    pub fn new(defs: &[BridgeDef], hp_scale: i32) -> Bridges {
         let state = defs
             .iter()
             .map(|d| {
-                let max = d.hp.unwrap_or(0);
+                let max = d.hp.unwrap_or(0).saturating_mul(hp_scale);
                 Bridge { hp: max, max, down: false }
             })
             .collect();
@@ -151,13 +151,13 @@ impl World {
             return (p, order);
         }
         self.entities.get_mut(id).unwrap().route = Route::default();
-        if !ready || w.shell.is_some_and(|s| gap < s.min_range) {
+        if !ready || gap < w.near() {
             return (pos, order);
         }
         let tick = self.tick;
         let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
         let e = self.entities.get_mut(id).unwrap();
-        e.cooldown = w.cooldown_ticks;
+        e.cooldown = e.shot(w);
         if stealthy {
             e.revealed_until = Some(tick + crate::world::STEALTH_REVEAL_TICKS);
         }
@@ -185,6 +185,8 @@ impl World {
                     bonus: w.bonus,
                     radius: s.radius,
                     garrison_bonus: w.garrison_bonus,
+                    kind: w.kind,
+                    outer: w.outer,
                     source,
                 });
                 self.events.push(Event::Fired { shooter: id, from: pos, at: aim, lands, source });

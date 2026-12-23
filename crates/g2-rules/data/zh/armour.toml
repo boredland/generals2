@@ -1,0 +1,196 @@
+# Armour: the percentage of each kind of damage a thing takes; `default` stands for every kind
+# not listed (100 without it). At 0 it can't be hurt by that kind and isn't picked as a target
+# for it.
+#
+# src: Zero Hour 1.04's armour figures, read one by one with scripts/zh-figures.py (its files
+# are EA's and aren't copied here, docs/ZERO_HOUR.md). The table names are ours. Its kinds this
+# game has no weapon for (hijacking, subdual, falling, clean-up) are left out.
+
+[infantry]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+[tank]
+small_arms = 25
+gatling = 10
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+# A tank's, and safe from mines.
+[dozer]
+small_arms = 25
+gatling = 10
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+mine = 0
+
+# Proof against fire.
+[dragon_tank]
+small_arms = 25
+gatling = 25
+vulcan = 25
+infantry_missile = 20
+flame = 0
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+[truck]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+# Trucks and light tanks that hunt aircraft: hard for a jet's missiles.
+[anti_air]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+# The same, with some protection from fire: jeeps and gun trucks.
+[jeep]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+flame = 50
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+# Sealed: proof against poison and radiation.
+[sealed_truck]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 20
+poison = 0
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+[structure]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+
+# Command centers and superweapons.
+[structure_tough]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+explosion = 80
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 25
+melee = 0
+mine = 0
+stun = 0
+
+[base_defence]
+small_arms = 50
+gatling = 25
+vulcan = 50
+infantry_missile = 25
+jet_missile = 25
+stealth_jet_missile = 250
+bomb = 200
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+
+[fire_base]
+small_arms = 50
+gatling = 30
+vulcan = 50
+infantry_missile = 25
+jet_missile = 40
+stealth_jet_missile = 250
+bomb = 200
+flame = 50
+poison = 0
+radiation = 0
+microwave = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0

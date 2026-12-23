@@ -1,8 +1,9 @@
 # Zero Hour's gameplay, Generals 2's look
 
 The target: the game plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
-Generals 2. **Status: planned.** The rules in `crates/g2-rules/data` are still the 2013 alpha's
-(`docs/RULES.md`); this page is what replaces them.
+Generals 2. **Status: step 1 is written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`), with
+24 ground units to try it on, but the game doesn't play by it yet: it still uses the 2013 alpha's
+rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
 
 Decided:
 
@@ -26,9 +27,11 @@ game's own models, which need a new one for each unit it doesn't have yet.
 
 In the order they are to be built. The old game stays online until step 6 is done.
 
-1. **Damage and weapons.** Damage types against armour tables (percent per type) in place of four
+1. **Damage and weapons (done).** Damage types against armour tables (percent per type) in place of four
    armour classes with a bonus; inner and outer blast radius; clips and reloads; minimum ranges;
    veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%).
+   Left out so far: shells that scatter against infantry, the wait before a first shot, and blasts
+   that hurt their own side.
 2. **Economy and tech tree.** What a building or unit needs before it can be built; power as a grid
    total that slows production (to 50-80%) and turns off defences; supply docks in 75-credit boxes; one
    queue per building; $10,000 to start; base buildings that mend themselves (0.3% a second); selling at 50%.

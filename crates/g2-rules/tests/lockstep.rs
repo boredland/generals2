@@ -316,6 +316,7 @@ fn the_build_id_follows_the_rules() {
     assert_eq!(build_id(base), build_id(base));
     let leak = |defs: Vec<g2_sim::Def>, upgrades: Vec<g2_sim::defs::Upgrade>| -> &'static g2_sim::Rules {
         Box::leak(Box::new(g2_sim::Rules {
+            hp_scale: 1,
             defs: Box::leak(defs.into_boxed_slice()),
             generals: base.generals,
             upgrades: Box::leak(upgrades.into_boxed_slice()),

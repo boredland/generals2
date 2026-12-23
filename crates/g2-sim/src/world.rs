@@ -273,7 +273,22 @@ pub struct ShellInFlight {
     pub radius: Fx,
     /// Extra damage against a building with units inside when the shell lands.
     pub garrison_bonus: i32,
+    /// As its weapon's (`Weapon::kind`, `Weapon::outer`).
+    pub kind: Option<crate::defs::DamageKind>,
+    pub outer: Option<crate::defs::Outer>,
     pub source: ShellSource,
+}
+
+impl ShellInFlight {
+    pub fn burst(&self) -> crate::defs::Burst {
+        crate::defs::Burst {
+            damage: self.damage,
+            bonus: self.bonus,
+            radius: self.radius,
+            kind: self.kind,
+            outer: self.outer,
+        }
+    }
 }
 
 /// A lingering toxin cloud from a missile power. Part of the state hash.
@@ -284,6 +299,7 @@ pub struct Cloud {
     pub radius: Fx,
     /// Damage each second to every enemy ground unit and building within `radius`.
     pub damage: i32,
+    pub kind: Option<crate::defs::DamageKind>,
     /// The cloud is active from `from` and gone at `until`.
     pub from: u32,
     pub until: u32,
@@ -428,7 +444,7 @@ impl World {
             tick: 0,
             rng: Pcg32::new(setup.seed, 0),
             players: Vec::new(),
-            bridges: crate::bridge::Bridges::new(&setup.map.bridges),
+            bridges: crate::bridge::Bridges::new(&setup.map.bridges, rules.hp_scale),
             entities: Entities::default(),
             pending: Vec::new(),
             events: Vec::new(),
@@ -548,6 +564,7 @@ impl World {
             powered: false,
             income_ticks: 0,
             cooldown: 0,
+            clip_spent: 0,
             deploy: DeployState::Packed,
             last_hit: None,
             experience: 0,
@@ -806,8 +823,14 @@ impl World {
     /// Maximum hit points: the def's, plus any health upgrades its owner researched and its
     /// rank's extra health.
     pub fn max_hp(&self, e: &Entity) -> i32 {
-        let rank = self.rules.def(e.def).veterancy.filter(|_| self.rank(e) >= 1).map_or(0, |v| v.health);
-        self.max_hp_of(e.owner, e.def) + rank
+        let base = self.max_hp_of(e.owner, e.def);
+        match (self.rank(e) as usize, self.rules.def(e.def).veterancy) {
+            (0, _) | (_, None) => base,
+            (n, Some(v)) => match v.gains {
+                Some(g) => (base as i64 * g.health[n - 1] as i64 / 100) as i32,
+                None => base + v.health,
+            },
+        }
     }
 
     /// A fresh entity's maximum hit points: the def's plus its owner's health upgrades.
@@ -859,6 +882,9 @@ impl World {
     /// skirmish Easy AI's slower fire (80% of the rate, so 125% of the cooldown), then its
     /// damage status (a Supply Drop's buff, Faulty Construction's debuff).
     pub(crate) fn unit_weapon(&self, e: &Entity, w: crate::defs::Weapon) -> crate::defs::Weapon {
+        if w.kind.is_some() {
+            return self.tuned_weapon(e, w);
+        }
         let mut w = match e.owner {
             Some(owner) => self.upgraded_weapon(owner, e.def, w),
             None => w,
@@ -877,6 +903,42 @@ impl World {
             }
             w.damage = damage;
         }
+        w
+    }
+
+    /// `unit_weapon` for one with a `kind`, as Zero Hour's `WeaponBonus` works: every bonus of
+    /// one sort (its owner's upgrades, its rank, a damage status, an Easy AI's 80% rate of
+    /// fire) adds up, then damage and range are multiplied by theirs and the times between
+    /// shots divided by the rate.
+    fn tuned_weapon(&self, e: &Entity, mut w: crate::defs::Weapon) -> crate::defs::Weapon {
+        let (mut damage, mut rate, mut range) = (100, 100, 100);
+        if let Some(owner) = e.owner {
+            for x in self.effects(owner, e.def) {
+                match x {
+                    Effect::Damage { percent, against: None } => damage += percent - 100,
+                    Effect::Rate { percent } => rate += percent - 100,
+                    Effect::Range { percent } => range += percent - 100,
+                    _ => {}
+                }
+            }
+            if self.handicapped(owner) {
+                rate -= 20;
+            }
+        }
+        if let (rank @ 1.., Some(g)) = (self.rank(e) as usize, self.rules.def(e.def).veterancy.and_then(|v| v.gains)) {
+            damage += g.damage[rank - 1] - 100;
+            rate += g.rate[rank - 1] - 100;
+        }
+        damage += e.status_percent(StatusKind::Damage) - 100;
+        let (damage, rate, range) = (damage.max(0) as i64, rate.max(1) as u32, range.max(0) as i64);
+        let scaled = |v: i32| (v as i64 * damage / 100) as i32;
+        let faster = |t: u32| (t * 100 / rate).max(1);
+        w.damage = scaled(w.damage);
+        w.outer = w.outer.map(|o| crate::defs::Outer { damage: scaled(o.damage), ..o });
+        w.cooldown_ticks = faster(w.cooldown_ticks);
+        w.clip = w.clip.map(|c| crate::defs::Clip { reload_ticks: faster(c.reload_ticks), ..c });
+        w.range = Fx(w.range.0 * range / 100);
+        w.air_range = w.air_range.map(|r| Fx(r.0 * range / 100));
         w
     }
 
@@ -1418,11 +1480,13 @@ impl World {
                 if !self.attackable(player, *target) {
                     return Err(Reject::CannotAttack);
                 }
-                let flying = self.entities.get(*target).is_some_and(|t| self.rules.def(t.def).flies());
-                // Units whose weapons can't reach the target's domain keep their orders.
+                let Some(t) = self.entities.get(*target) else { return Err(Reject::CannotAttack) };
+                let tdef = self.rules.def(t.def);
+                // Units whose weapons can't reach the target's domain, or can't hurt it, keep
+                // their orders.
                 let units = self
                     .own_units(player, units, |d| {
-                        d.weapon().or(d.deploy.map(|dep| dep.weapon)).is_some_and(|w| w.targets.hits(flying))
+                        d.weapon().or(d.deploy.map(|dep| dep.weapon)).is_some_and(|w| w.harms(tdef))
                     })
                     .map_err(|_| Reject::CannotAttack)?;
                 for u in units {
@@ -1872,7 +1936,8 @@ impl World {
             let mend = healer
                 .filter(|g| g.heal_ticks > 0)
                 .map_or(0, |g| (max.max(0) as u64 * TICKS_PER_SECOND as u64).div_ceil(g.heal_ticks as u64) as i32);
-            let heal = repair + idle.map_or(0, |v| v.idle_regen) + mend;
+            let heroic = self.rules.def(e.def).veterancy.and_then(|v| v.gains).filter(|_| self.rank(e) >= 3);
+            let heal = repair + idle.map_or(0, |v| v.idle_regen) + heroic.map_or(0, |g| g.heal) + mend;
             if heal > 0 && e.hp < max {
                 let e = self.entities.get_mut(id).unwrap();
                 e.hp = (e.hp + heal).min(max);
@@ -2283,7 +2348,7 @@ impl World {
             ) {
                 // A weapon that can't reach the target's domain (a tank at a helicopter) drops
                 // the order, as an attack order on it is refused in the first place.
-                (Some(w), Some((tpos, tdef))) if w.targets.hits(self.rules.def(tdef).flies()) => {
+                (Some(w), Some((tpos, tdef))) if w.harms(self.rules.def(tdef)) => {
                     let flying = self.rules.def(tdef).flies();
                     let gap = tpos.distance(pos) - self.rules.def(tdef).radius;
                     let reach = w.range_vs(flying).unwrap_or(Fx::ZERO);
@@ -2480,7 +2545,7 @@ impl World {
     /// come before buildings, so a squad fights the army before the walls; ties go to the lower
     /// entity id.
     fn enemy_in_band(&self, owner: PlayerId, pos: Vec2, w: crate::defs::Weapon, extra: Fx) -> Option<EntityId> {
-        let near = w.shell.map_or(Fx::ZERO, |s| s.min_range);
+        let near = w.near();
         let mut best: Option<(bool, Fx, EntityId)> = None;
         for e in self.entities.iter() {
             if !self.hostile(owner, e.owner) || e.hp <= 0 || e.inside.is_some() {
@@ -2495,7 +2560,7 @@ impl World {
                 continue;
             }
             let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
-            if gap > reach || gap < near || !self.sees(owner, e) {
+            if gap > reach || gap < near || !w.harms(d) || !self.sees(owner, e) {
                 continue;
             }
             let key = (!d.is_unit(), gap, e.id);
@@ -2513,7 +2578,7 @@ impl World {
     /// ends a cloaking power's cover. The unit's main gun keeps its own cooldown.
     fn fire_special(&mut self, id: EntityId, target: EntityId, s: crate::defs::Special) {
         let t = self.entities.get(target).unwrap();
-        let (tpos, armour) = (t.pos, self.rules.def(t.def).armour);
+        let (tpos, tdef) = (t.pos, self.rules.def(t.def));
         let tick = self.tick;
         let e = self.entities.get(id).unwrap();
         let (pos, owner, stealthy) = (e.pos, e.owner.unwrap(), self.rules.def(e.def).stealth);
@@ -2524,7 +2589,7 @@ impl World {
         }
         e.cloaked_until = None;
         match s.blast {
-            None => self.shots.push((id, owner, target, s.weapon.damage_vs(armour), false)),
+            None => self.shots.push((id, owner, target, s.weapon.damage_to(tdef), false)),
             // A rod in flight: about a tenth of the way a tick (the alpha's projectile is far
             // faster than a shell), landing at least a tick later.
             Some(blast) => {
@@ -2542,7 +2607,7 @@ impl World {
     fn engage(&mut self, id: EntityId, target: EntityId, w: crate::defs::Weapon, speed: Fx) -> Vec2 {
         let t = self.entities.get(target).unwrap();
         let (tpos, tdef) = (t.pos, self.rules.def(t.def));
-        let (tr, armour, flying) = (tdef.radius, tdef.armour, tdef.flies());
+        let (tr, flying) = (tdef.radius, tdef.flies());
         let e = self.entities.get(id).unwrap();
         let (pos, ready, owner, deployed) =
             (e.pos, e.cooldown == 0, e.owner.unwrap(), e.deploy == DeployState::Deployed);
@@ -2569,7 +2634,7 @@ impl World {
         let tick = self.tick;
         let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
         let e = self.entities.get_mut(id).unwrap();
-        e.cooldown = w.cooldown_ticks;
+        e.cooldown = e.shot(w);
         // Firing gives a stealth unit away for a while, and ends a cloaking power's cover.
         if stealthy {
             e.revealed_until = Some(tick + STEALTH_REVEAL_TICKS);
@@ -2587,9 +2652,9 @@ impl World {
         }
         match w.shell {
             None => {
-                let damage = w.damage_vs(armour) + self.garrison_bonus_vs(w.garrison_bonus, target);
+                let damage = w.damage_to(tdef) + self.garrison_bonus_vs(w.garrison_bonus, target);
                 self.shots.push((id, owner, target, if real { damage } else { 0 }, false));
-                if real && w.splash > Fx::ZERO {
+                if real && (w.splash > Fx::ZERO || w.outer.is_some()) {
                     self.splash(id, owner, target, tpos, w);
                 }
             }
@@ -2608,6 +2673,8 @@ impl World {
                     bonus: if real { w.bonus } else { [0; 4] },
                     radius: s.radius,
                     garrison_bonus: if real { w.garrison_bonus } else { 0 },
+                    kind: w.kind,
+                    outer: w.outer.filter(|_| real),
                     source,
                 });
                 self.events.push(Event::Fired { shooter: id, from: pos, at: tpos, lands, source });
@@ -2643,16 +2710,10 @@ impl World {
                 if d.flies() {
                     continue;
                 }
-                if e.pos.distance(s.at) - d.radius > s.radius {
-                    continue;
-                }
+                let Some(damage) = s.burst().damage_at(d, e.pos.distance(s.at) - d.radius) else { continue };
                 // A hologram's shell (no damage at all) bursts for show only.
-                let harmless = s.damage == 0 && s.bonus == [0; 4];
-                let damage = if harmless {
-                    0
-                } else {
-                    (s.damage + s.bonus[d.armour as usize]).max(1) + self.garrison_bonus_vs(s.garrison_bonus, e.id)
-                };
+                let harmless = s.damage == 0 && s.bonus == [0; 4] && s.outer.is_none();
+                let damage = if harmless { 0 } else { damage + self.garrison_bonus_vs(s.garrison_bonus, e.id) };
                 self.shots.push((s.shooter, s.owner, e.id, damage, true));
             }
         }
@@ -2676,7 +2737,13 @@ impl World {
                 if d.flies() || e.pos.distance(c.at) - d.radius > c.radius {
                     continue;
                 }
-                self.shots.push((POWER_SOURCE, c.owner, e.id, c.damage, true));
+                let damage = match (c.kind, d.resists) {
+                    (Some(kind), Some(r)) => crate::defs::resisted(c.damage, kind, r),
+                    _ => c.damage,
+                };
+                if damage > 0 {
+                    self.shots.push((POWER_SOURCE, c.owner, e.id, damage, true));
+                }
             }
         }
     }
@@ -2745,13 +2812,25 @@ impl World {
             return;
         }
         let (owner, at) = (e.owner, e.pos);
+        let old = self.max_hp(e);
         let e = self.entities.get_mut(id).unwrap();
         e.experience = e.experience.max(v.experience[after as usize - 1]);
-        if before == 0 {
-            e.hp += v.health;
-        }
+        self.raise_hp(id, old);
         if let Some(player) = owner {
             self.events.push(Event::Promoted { player, unit: id, rank: after, at });
+        }
+    }
+
+    /// A promotion raised unit `id`'s maximum hit points from `old`: its current ones rise with
+    /// it, by as much (the alpha's), or, where ranks are percentages, in proportion (Zero
+    /// Hour's `PRESERVE_RATIO`).
+    fn raise_hp(&mut self, id: EntityId, old: i32) {
+        let e = self.entities.get(id).unwrap();
+        let max = self.max_hp(e);
+        let share = self.rules.def(e.def).veterancy.is_some_and(|v| v.gains.is_some());
+        let e = self.entities.get_mut(id).unwrap();
+        if e.hp > 0 {
+            e.hp = if share { (e.hp as i64 * max as i64 / old.max(1) as i64) as i32 } else { e.hp + max - old };
         }
     }
 
@@ -2771,10 +2850,11 @@ impl World {
                     continue;
                 }
                 let d = self.rules.def(e.def);
-                if d.flies() || e.pos.distance(p.at) - d.radius > b.radius {
+                if d.flies() {
                     continue;
                 }
-                self.shots.push((p.shooter, p.owner, e.id, (b.damage + b.bonus[d.armour as usize]).max(1), true));
+                let Some(damage) = b.burst().damage_at(d, e.pos.distance(p.at) - d.radius) else { continue };
+                self.shots.push((p.shooter, p.owner, e.id, damage, true));
             }
             if b.cloud_ticks > 0 {
                 let (radius, damage) = (b.cloud_radius, b.cloud_damage);
@@ -2783,6 +2863,7 @@ impl World {
                     at: p.at,
                     radius,
                     damage,
+                    kind: b.cloud_kind,
                     from: tick,
                     until: tick + b.cloud_ticks,
                 });
@@ -2827,6 +2908,8 @@ impl World {
                         bonus,
                         radius,
                         garrison_bonus: 0,
+                        kind: None,
+                        outer: None,
                         source: ShellSource::Power { player, slot },
                     });
                 }
@@ -2903,6 +2986,8 @@ impl World {
                         bonus: [0; 4],
                         radius,
                         garrison_bonus: 0,
+                        kind: None,
+                        outer: None,
                         source: ShellSource::Power { player, slot },
                     });
                 }
@@ -2912,6 +2997,7 @@ impl World {
                         at,
                         radius: cloud_radius,
                         damage: cloud_damage,
+                        kind: None,
                         from: last,
                         until: last + cloud_ticks,
                     });
@@ -3044,6 +3130,8 @@ impl World {
                             bonus,
                             radius,
                             garrison_bonus: 0,
+                            kind: None,
+                            outer: None,
                             source: ShellSource::Power { player: owner, slot },
                         });
                     }
@@ -3114,6 +3202,7 @@ impl World {
             }
             let killed = was_alive && t.hp <= 0;
             let at = t.pos;
+            let rank = rank_for(self.rules.def(t.def).veterancy, t.experience);
             let (victim, def) = (t.owner, t.def);
             if let Some(v) = victim
                 && damage > 0
@@ -3128,7 +3217,7 @@ impl World {
                     let s = &mut self.stats[v.0 as usize];
                     if self.rules.def(def).is_unit() { s.units_lost += 1 } else { s.buildings_lost += 1 }
                 }
-                self.gain_experience(shooter, self.rules.def(def).experience);
+                self.gain_experience(shooter, self.rules.def(def).experience[rank as usize]);
             }
         }
     }
@@ -3150,15 +3239,14 @@ impl World {
                 .sum()
         });
         let xp = xp + xp * extra / 100;
+        let old = self.max_hp(e);
         let e = self.entities.get_mut(shooter).unwrap();
         e.experience += xp;
         let after = rank_for(Some(v), e.experience);
         if after == before {
             return;
         }
-        if before == 0 && e.hp > 0 {
-            e.hp += v.health;
-        }
+        self.raise_hp(shooter, old);
         if let Some(player) = owner {
             self.events.push(Event::Promoted { player, unit: shooter, rank: after, at });
         }
@@ -3505,7 +3593,7 @@ fn rank_for(v: Option<crate::defs::Veterancy>, experience: u32) -> u8 {
 /// Whether a target whose edge is `gap` away is in weapon `w`'s firing band: of a domain it
 /// targets, within its range against that domain, and for a shell not inside its minimum range.
 fn in_band(w: crate::defs::Weapon, gap: Fx, flying: bool) -> bool {
-    w.range_vs(flying).is_some_and(|r| gap <= r) && w.shell.is_none_or(|s| gap >= s.min_range)
+    w.range_vs(flying).is_some_and(|r| gap <= r) && gap >= w.near()
 }
 
 /// The `k`-th point of a fixed ring pattern around a centre, `r` away along one of eight

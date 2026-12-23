@@ -71,7 +71,7 @@ Requirements: every element shows live sim data, the frames are the only decorat
 
 ## Menus (`menu.rs`, `front.rs`)
 
-The menus are laid out as Command & Conquer: Generals' shell, from its window layouts in EA's GPL release (`vendor/superhackers/GeneralsGamePatch2/Generals/Window/Menus/*.wnd`): positions in their 800×600 coordinates, colours from their draw data. Only the layout and colours are taken; Generals' art (its logo, button textures, the "Generals" font) is EA's and isn't used.
+The menus are laid out as Command & Conquer: Generals' shell, from its window layouts (`vendor/superhackers/GeneralsGamePatch2/Generals/Window/Menus/*.wnd`, EA's under its modding guidelines, not the GPL): positions in their 800×600 coordinates, colours from their draw data. Only the layout and colours are taken; Generals' art (its logo, button textures, the "Generals" font) is EA's and isn't used.
 
 - Every screen is the layouts' 800×600 canvas, centred and scaled to the window's height. The battlefield behind it stands in for Generals' animated shell map; the ruled gold frame and the darker margin outside it are its `MainMenuRuler`.
 - Colours from the layouts: gold edges and headings (255 190 1), rust list and cell borders (122 48 1), orange-red button labels (226 76 23) that turn amber under the cursor (255 191 0), and the panels' blacks (2 2 2 at 193 and 126 of 255). Text is set in DejaVu Sans Condensed (bundled, Bitstream Vera licence) in place of Generals' condensed faces.

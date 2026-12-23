@@ -10,7 +10,7 @@
 //! (`spring_traps`) and production (`has_or_trains`).
 
 use crate::command::{Aim, CommandKind, Reject};
-use crate::defs::{AbilityAim, AbilityKind, Armour, DefId, Weapon};
+use crate::defs::{AbilityAim, AbilityKind, Armour, Burst, DefId, Weapon};
 use crate::entity::{EntityId, Order, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::world::{
@@ -57,8 +57,8 @@ impl World {
     }
 
     /// A splash weapon's hit on `target` at `at` reaches the other enemy ground units and
-    /// buildings around it (`Weapon::splash`): full damage within three quarters of the
-    /// splash, 40% beyond, by their edge.
+    /// buildings around it (`Weapon::splash`), by their edge: full damage within three quarters
+    /// of the splash and 40% beyond, or, from a weapon with a `kind`, what its burst does.
     pub(crate) fn splash(&mut self, shooter: EntityId, owner: PlayerId, target: EntityId, at: Vec2, w: Weapon) {
         let inner = w.splash * Fx::from_ratio(3, 4);
         let hit: Vec<(EntityId, i32)> = self
@@ -68,7 +68,15 @@ impl World {
             .filter_map(|e| {
                 let d = self.rules.def(e.def);
                 let gap = e.pos.distance(at) - d.radius;
-                if d.flies() || gap > w.splash {
+                if d.flies() {
+                    return None;
+                }
+                if w.kind.is_some() {
+                    let burst =
+                        Burst { damage: w.damage, bonus: w.bonus, radius: w.splash, kind: w.kind, outer: w.outer };
+                    return burst.damage_at(d, gap).map(|damage| (e.id, damage));
+                }
+                if gap > w.splash {
                     return None;
                 }
                 let full = w.damage_vs(d.armour);
@@ -112,7 +120,7 @@ impl World {
                     w.map.contains(p) && w.visions[player.0 as usize].is_explored(p)
                 }
                 (AbilityAim::Unit(weapon), Aim::Unit(t)) => {
-                    w.attackable(player, t) && weapon.targets.hits(w.rules.def(w.entities.get(t).unwrap().def).flies())
+                    w.attackable(player, t) && weapon.harms(w.rules.def(w.entities.get(t).unwrap().def))
                 }
                 _ => false,
             }
@@ -173,7 +181,7 @@ impl World {
         let a = self.rules.def(e.def).abilities[slot as usize];
         let (owner, def, pos) = (e.owner.unwrap(), e.def, e.pos);
         let target = match aim {
-            Aim::Unit(t) => self.entities.get(t).map(|t| (t.id, t.pos, self.rules.def(t.def).armour)),
+            Aim::Unit(t) => self.entities.get(t).map(|t| (t.id, t.pos, self.rules.def(t.def))),
             _ => None,
         };
         let at = match aim {
@@ -236,12 +244,15 @@ impl World {
                         bonus: blast.bonus,
                         radius: blast.radius,
                         garrison_bonus: 0,
+                        kind: blast.kind,
+                        outer: blast.outer,
                         source: ShellSource::Ability { def, slot },
                     });
                 }
                 if blast.cloud_ticks > 0 {
                     let (radius, damage) = (blast.cloud_radius, blast.cloud_damage);
-                    self.clouds.push(Cloud { owner, at, radius, damage, from: last, until: last + blast.cloud_ticks });
+                    let until = last + blast.cloud_ticks;
+                    self.clouds.push(Cloud { owner, at, radius, damage, kind: blast.cloud_kind, from: last, until });
                 }
             }
             AbilityKind::Area { field, .. } => {
@@ -249,8 +260,8 @@ impl World {
                 self.fields.push(PendingField { owner, slot: ABILITY_FIELD | slot, at, lands, field });
             }
             AbilityKind::Shot { weapon } => {
-                if let Some((t, tpos, armour)) = target {
-                    self.shots.push((id, owner, t, weapon.damage_vs(armour), false));
+                if let Some((t, tpos, tdef)) = target {
+                    self.shots.push((id, owner, t, weapon.damage_to(tdef), false));
                     // As any shot: a stealth unit is given away, a cloak's cover ends.
                     let stealthy = self.rules.def(def).stealth;
                     let e = self.entities.get_mut(id).unwrap();
