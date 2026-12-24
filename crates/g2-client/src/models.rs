@@ -112,6 +112,11 @@ pub enum Motion {
         pivot: Vec3,
         rate: f32,
     },
+    /// Turns about an axis along the model through `pivot`: propellers and ducted fans.
+    Prop {
+        pivot: Vec3,
+        rate: f32,
+    },
     /// Swings to and fro by up to `swing` about a vertical axis through `pivot`: cranes.
     Slew {
         pivot: Vec3,
@@ -167,6 +172,7 @@ impl Motion {
     pub fn scaled(self, s: f32) -> Motion {
         match self {
             Motion::Spin { pivot, rate } => Motion::Spin { pivot: pivot * s, rate },
+            Motion::Prop { pivot, rate } => Motion::Prop { pivot: pivot * s, rate },
             Motion::Slew { pivot, swing, rate } => Motion::Slew { pivot: pivot * s, swing, rate },
             Motion::Nod { pivot, swing, rate } => Motion::Nod { pivot: pivot * s, swing, rate },
             Motion::Ride { pivot, swing, rate } => Motion::Ride { pivot: pivot * s, swing, rate },

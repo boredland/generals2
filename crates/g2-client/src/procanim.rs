@@ -279,6 +279,7 @@ pub fn place(motion: Motion, rest: &Transform, p: &Pose) -> Transform {
             turn(rest, pivot, Quat::from_rotation_y((p.t * rate).rem_euclid(TAU)))
         }
         Motion::Spin { .. } => *rest,
+        Motion::Prop { pivot, rate } => turn(rest, pivot, Quat::from_rotation_z((p.t * rate).rem_euclid(TAU))),
         Motion::Slew { pivot, swing, rate } => turn(rest, pivot, Quat::from_rotation_y(swing * (p.t * rate).sin())),
         Motion::Nod { pivot, swing, rate } if p.working => {
             turn(rest, pivot, Quat::from_rotation_z(swing * (p.t * rate).sin()))
@@ -479,7 +480,7 @@ mod tests {
             let at = place(p.motion, &rest, &still);
             match p.motion {
                 Motion::Spin { .. } => assert_eq!(place(p.motion, &rest, &idle), rest, "{p:?} turns idle"),
-                Motion::Slew { .. } | Motion::Flag { .. } => {}
+                Motion::Prop { .. } | Motion::Slew { .. } | Motion::Flag { .. } => {}
                 Motion::Soldier { limb: Limb::Body | Limb::Launcher, .. } => {
                     // The shift is a small lean about the feet, so a taller figure (a hero)
                     // moves its head further: the limit is a soldier's, scaled by height.

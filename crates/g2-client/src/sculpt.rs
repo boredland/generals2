@@ -532,6 +532,16 @@ impl Clay {
         self.moving(Motion::Spin { pivot, rate });
     }
 
+    /// `f`'s shapes turn as a propeller about the model's length through `hub`, a point of the
+    /// current frame; on the mirrored side they turn the other way.
+    fn prop(&mut self, hub: Vec3, rate: f32, f: impl FnOnce(&mut Clay)) {
+        let was = self.group;
+        let side = self.frame.matrix3.determinant().signum();
+        self.moving(Motion::Prop { pivot: self.frame.transform_point3(hub), rate: rate * side });
+        f(self);
+        self.group = was;
+    }
+
     /// Wheels of radius `r` on one axle, rolling together; `f` shapes them, centred on it.
     fn axle(&mut self, r: f32, f: impl FnOnce(&mut Clay)) {
         let was = self.group;
@@ -1451,8 +1461,14 @@ mod tests {
     fn what_turns_turns_on_the_spot() {
         let mut astray = Vec::new();
         for p in all_parts() {
-            let (Motion::Spin { pivot, .. } | Motion::Flag { pole: pivot, .. }) = p.motion else { continue };
             let Prim::Sculpt { model, .. } = p.prim else { continue };
+            if let Motion::Prop { pivot, .. } = p.motion {
+                let off = Vec2::new(p.at.x - pivot.x, p.at.y - pivot.y).length();
+                if off > p.size.x.max(p.size.y) * 0.25 {
+                    astray.push(format!("{}: {off:.2} beside {pivot}", MODELS[model as usize].name));
+                }
+            }
+            let (Motion::Spin { pivot, .. } | Motion::Flag { pole: pivot, .. }) = p.motion else { continue };
             let off = Vec2::new(p.at.x - pivot.x, p.at.z - pivot.z).length();
             if off > p.size.x.max(p.size.z) * if matches!(p.motion, Motion::Flag { .. }) { 5.0 } else { 0.5 } {
                 astray.push(format!("{}: {:.2} beside {pivot}", MODELS[model as usize].name, off));

@@ -633,11 +633,13 @@ pub(super) fn spy_drone(c: &mut Clay) -> Finish {
     c.paint(slate()).lump(v(0.0, 0.68, 1.0), FLAT, v(0.42, 0.42, 0.42), 14);
     glass(c).turned(v(0.0, 0.66, 1.12), v(0.0, -0.25, 1.0), &[(0.0, 0.12), (0.1, 0.11), (0.12, 0.0)], 10);
     gunmetal(c).turned(v(0.0, 1.08, -1.15), Vec3::NEG_Z, &[(0.0, 0.12), (0.2, 0.09), (0.3, 0.0)], 10);
-    for k in 0..3 {
-        c.set(v(0.0, 1.08, -1.28), Quat::from_rotation_z(k as f32 * TAU / 3.0 + 0.3), |c| {
-            c.metal(rgb(0.12, 0.12, 0.13)).cuboid(v(0.0, 0.34, 0.0), v(0.09, 0.6, 0.025));
-        });
-    }
+    c.prop(v(0.0, 1.08, -1.28), super::support::SPIN, |c| {
+        for k in 0..3 {
+            c.set(v(0.0, 1.08, -1.28), Quat::from_rotation_z(k as f32 * TAU / 3.0 + 0.3), |c| {
+                c.metal(rgb(0.12, 0.12, 0.13)).cuboid(v(0.0, 0.34, 0.0), v(0.09, 0.6, 0.025));
+            });
+        }
+    });
     Finish { dusty: 0.08, grain: 0.8, ..finish() }
 }
 

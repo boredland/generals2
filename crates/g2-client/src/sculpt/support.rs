@@ -8,6 +8,9 @@ use super::tanks::{grille, headlight, turn, v};
 use super::yard::*;
 use super::*;
 
+/// Radians a second a propeller turns.
+pub(super) const SPIN: f32 = 21.0;
+
 /// A jet engine of radius `r` hung with its mouth at `at`, `l` long, its lip painted `lip`.
 fn pod(c: &mut Clay, at: Vec3, r: f32, l: f32, shell: Vec3, lip: Vec3) {
     c.paint(shell).turned(at, Vec3::NEG_Z, &[(0.0, r * 0.86), (0.08, r), (l * 0.45, r * 1.04), (l, r * 0.7)], 18);
@@ -142,12 +145,14 @@ pub(super) fn eu_gunship(c: &mut Clay) -> Finish {
         c.paint(orange());
         hoop(c, hub + Vec3::Z * 0.42, Vec3::Z, 1.29, 0.09);
         gunmetal(c).turned(hub + Vec3::Z * 0.5, Vec3::NEG_Z, &[(0.0, 0.04), (0.3, 0.24), (0.5, 0.28)], 12);
-        for k in 0..6 {
-            let (s, u) = (k as f32 * TAU / 6.0).sin_cos();
-            let (out, side) = (v(s, u, 0.0), v(u, -s, 0.0));
-            let at = |r: f32, w: f32| hub + out * r + side * w + Vec3::Z * (0.22 + w * 0.7);
-            c.wire(&[at(0.2, 0.0), at(0.7, 0.08), at(1.15, 0.05)], 0.07, 5);
-        }
+        c.prop(hub, SPIN, |c| {
+            for k in 0..6 {
+                let (s, u) = (k as f32 * TAU / 6.0).sin_cos();
+                let (out, side) = (v(s, u, 0.0), v(u, -s, 0.0));
+                let at = |r: f32, w: f32| hub + out * r + side * w + Vec3::Z * (0.22 + w * 0.7);
+                c.wire(&[at(0.2, 0.0), at(0.7, 0.08), at(1.15, 0.05)], 0.07, 5);
+            }
+        });
         // Twin booms' worth of tail on one body.
         c.paint(slate());
         wing(c, (0.2, 2.8, -4.9, -6.3), (2.6, 2.95, -5.5, -6.5), 0.18);
@@ -409,17 +414,19 @@ pub(super) fn gla_cargo(c: &mut Clay) -> Finish {
             c.rod(hub + v(s * 0.12, u * 0.12, 0.05), hub + v(s * 0.42, u * 0.42, 0.05), 0.07, 5);
         }
         c.turned(hub + Vec3::Z * 0.42, Vec3::NEG_Z, &[(0.0, 0.03), (0.15, 0.13), (0.45, 0.14)], 10);
-        for k in 0..3 {
-            let a = 0.4 + k as f32 * TAU / 3.0;
-            c.set(hub + Vec3::Z * 0.22, Quat::from_rotation_z(a), |c| {
-                gunmetal(c).set(v(0.0, 0.72, 0.0), Quat::from_rotation_y(0.45), |c| {
-                    c.cuboid(Vec3::ZERO, v(0.2, 1.25, 0.04));
+        c.prop(hub, SPIN, |c| {
+            for k in 0..3 {
+                let a = 0.4 + k as f32 * TAU / 3.0;
+                c.set(hub + Vec3::Z * 0.22, Quat::from_rotation_z(a), |c| {
+                    gunmetal(c).set(v(0.0, 0.72, 0.0), Quat::from_rotation_y(0.45), |c| {
+                        c.cuboid(Vec3::ZERO, v(0.2, 1.25, 0.04));
+                    });
+                    c.paint(rust()).set(v(0.0, 1.38, 0.0), Quat::from_rotation_y(0.45), |c| {
+                        c.cuboid(Vec3::ZERO, v(0.19, 0.16, 0.05));
+                    });
                 });
-                c.paint(rust()).set(v(0.0, 1.38, 0.0), Quat::from_rotation_y(0.45), |c| {
-                    c.cuboid(Vec3::ZERO, v(0.19, 0.16, 0.05));
-                });
-            });
-        }
+            }
+        });
         iron(c, [v(3.05, 1.02, 2.9), v(3.05, 0.98, 1.4), v(2.75, 0.98, 1.4), v(2.75, 1.02, 2.9)], rust());
         leg(c, v(2.9, 1.2, 2.2), 0.45, rust());
         c.paint(tan());
