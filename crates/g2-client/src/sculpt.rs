@@ -19,6 +19,9 @@ mod gla_buildings;
 mod gla_vehicles;
 mod infantry;
 mod kit;
+mod neutral;
+pub mod site;
+mod spare;
 mod tanks;
 mod yard;
 
@@ -48,7 +51,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 88] = [
+static MODELS: [Model; 112] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -137,6 +140,45 @@ static MODELS: [Model; 88] = [
     model("EU Bomber", 2.5, aircraft::eu_bomber),
     model("APA Fighter", 2.5, aircraft::apa_fighter),
     model("APA Air Transport", 6.0, aircraft::apa_transport),
+    model("EU Oil Derrick", 4.6, neutral::eu_derrick),
+    model("APA Oil Derrick", 4.6, neutral::apa_derrick),
+    model("GLA Oil Derrick", 4.6, neutral::gla_derrick),
+    model("Supply Pile", 4.0, neutral::supply_pile),
+    model("Oil Well", 5.0, neutral::oil_well),
+    model("Shanty", 2.0, neutral::shanty),
+    model("Town House", 3.0, neutral::town_house),
+    model("Urban Block", 5.0, neutral::urban_block),
+    model("EU Advanced Tech Lab", 9.29, spare::advanced_lab),
+    model("GLA Salvage Bay", 7.2, spare::salvage_bay),
+    model("EU Railgun Turret", 2.4, spare::railgun_turret),
+    model("APA Flame Turret", 2.4, spare::flame_turret),
+    model("GLA Battle Bunker", 3.9, spare::bunker),
+    model("APA Mantis", 3.5, spare::mantis),
+    model("GLA Toxin Chopper", 3.5, spare::toxin_chopper),
+    model("APA Bomber", 2.5, spare::apa_bomber),
+    model("EU Spy Drone", 2.5, spare::spy_drone),
+    model("APA Rocket Tank", 3.5, spare::rocket_tank),
+    model("GLA Toxin Tank", 3.5, spare::toxin_tank),
+    model("GLA Toxin Artillery", 3.0, spare::toxin_artillery),
+    model("EU Shock Troopers", 1.75, infantry::shock_trooper),
+    model("APA Inferno Squad", 1.75, infantry::inferno),
+    model("APA Napalm Mortar Squad", 1.75, infantry::mortar),
+    model("APA Urban Assault Squad", 1.75, infantry::assault),
+];
+
+/// Defs drawn with another's model: the squads of the rules played by with the man of Zero
+/// Hour's, and what goes with those rules (docs/ZERO_HOUR.md, step 6) with what comes closest.
+const STAND_INS: [(&str, &str); 10] = [
+    ("EU Recon Squad", "EU Recon Trooper"),
+    ("EU Rocket Squad", "EU Rocket Trooper"),
+    ("EU Sniper Team", "EU Sniper"),
+    ("APA Saboteurs", "APA Saboteur"),
+    ("GLA Rabble Squad", "GLA Rebel"),
+    ("GLA RPG Squad", "GLA RPG Trooper"),
+    ("EU Gun Turret", "EU Cannon Turret"),
+    ("EU Valkyrie", "EU Stealth Helicopter"),
+    ("APA Sortie Fighter", "APA Fighter"),
+    ("GLA Black Market Artillery", "GLA Rocket Artillery"),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -212,30 +254,32 @@ pub fn all_parts() -> Vec<Part> {
 
 /// Which sculpted model the def called `name` has, if any.
 pub fn model_of(name: &str) -> Option<u8> {
+    let name = STAND_INS.iter().find(|s| s.0 == name).map_or(name, |s| s.1);
     MODELS.iter().position(|m| m.name == name).map(|k| k as u8)
 }
 
-/// The parts of the sculpted model of the def called `name` with radius `r`, if it has one.
-pub fn parts_for(name: &str, r: f32) -> Option<Vec<Part>> {
-    let model = model_of(name)? as usize;
-    let s = r / MODELS[model].radius;
+/// The parts of `model` at radius `r`.
+pub fn parts_for(model: u8, r: f32) -> Vec<Part> {
+    let s = r / radius(model);
     let part = |p: &Part| Part { at: p.at * s, size: p.size * s, motion: p.motion.scaled(s), ..*p };
-    Some(parts(model, None).iter().map(part).collect())
+    parts(model as usize, None).iter().map(part).collect()
 }
 
 /// The mouths of the chimneys on the sculpted model of the def called `name` with radius `r`,
 /// where it steams.
-pub fn stacks(name: &str, r: f32) -> Option<Vec<Vec3>> {
-    let model = MODELS.iter().find(|m| m.name == name)?;
+pub fn stacks(name: &str, r: f32) -> Vec<Vec3> {
+    let Some(model) = model_of(name) else { return Vec::new() };
     let at: &[[f32; 3]] = match name {
         "EU Power Plant" => &[[-1.95, 5.7, -1.95], [1.95, 5.7, -1.95]],
         "EU War Factory" => &[[-8.35, 9.7, -7.0], [-8.35, 9.0, -5.55], [-8.35, 8.3, -4.1]],
         "APA Power Plant" => &[[-1.9, 6.9, -1.9], [4.1, 5.9, 0.4]],
         "APA War Factory" => &[[-7.4, 9.7, -7.2], [-5.4, 9.1, -7.2]],
         "GLA War Factory" => &[[4.9, 8.5, -6.0], [3.4, 7.7, -6.0]],
+        "EU Oil Derrick" | "APA Oil Derrick" => &[[-3.5, 6.8, -3.3]],
+        "GLA Oil Derrick" => &[[-3.4, 6.8, -3.2]],
         _ => &[],
     };
-    Some(at.iter().map(|&p| Vec3::from(p) * r / model.radius).collect())
+    at.iter().map(|&p| Vec3::from(p) * r / radius(model)).collect()
 }
 
 /// Whose materials sculpted model `model` is drawn in, whoever holds it.
@@ -258,9 +302,15 @@ pub enum PieceMeshes {
     Belt(Vec<[Mesh; 2]>),
 }
 
-/// The meshes of every piece of `model`, in order.
-pub fn meshes(model: u8) -> Vec<(Part, PieceMeshes)> {
+/// The radius `model` was shaped for.
+pub fn radius(model: u8) -> f32 {
+    MODELS[model as usize].radius
+}
+
+/// The meshes of every piece of `model`, in order, and its outline at its own size.
+pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
     let built = built(model as usize);
+    let relief = site::Relief::of(&built.near);
     let parts = parts(model as usize, Some(&built.near));
     let of = |((part, p), far): ((&Part, &Piece), &Shape)| {
         let mesh = match &p.belt {
@@ -271,7 +321,7 @@ pub fn meshes(model: u8) -> Vec<(Part, PieceMeshes)> {
         };
         (*part, mesh)
     };
-    parts.iter().zip(&built.near).zip(&built.far).map(of).collect()
+    (parts.iter().zip(&built.near).zip(&built.far).map(of).collect(), relief)
 }
 
 /// Everything of one material that moves as one.
@@ -1304,7 +1354,6 @@ mod tests {
         let mut heavy = Vec::new();
         for (k, &Model { name, radius, .. }) in MODELS.iter().enumerate() {
             assert!(def(name).is_some(), "no def is called {name}");
-            assert!(faction(k as u8).is_some(), "{name} is nobody's");
             let built = built(k);
             let pieces = &built.near;
             let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();

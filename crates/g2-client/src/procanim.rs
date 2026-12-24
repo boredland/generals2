@@ -33,7 +33,7 @@ pub struct Moving {
     pub motion: Motion,
 }
 
-/// A track band's meshes, one per step of its run (`surface::tread_mesh`).
+/// A track band's meshes, one per step of its run.
 #[derive(Component)]
 pub struct Tread {
     pub near: [Handle<Mesh>; TREAD_PHASES],
@@ -369,7 +369,6 @@ fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) 
     }
     if p.aiming {
         let gun = match limb {
-            Limb::Rifle => Some(Vec3::new(-0.1, 0.42, 0.15)),
             Limb::Launcher => Some(Vec3::ZERO),
             _ => None,
         };
@@ -457,13 +456,11 @@ mod tests {
     use super::*;
     use crate::models::Part;
 
-    /// Every part of every model, in every faction, at rest transform.
+    /// Every part of every model, at rest transform.
     fn all_parts() -> Vec<Part> {
         let mut out = Vec::new();
         for def in g2_rules::rules().defs.iter().chain(g2_rules::zero_hour().defs.iter()) {
-            for f in [g2_sim::Faction::Eu, g2_sim::Faction::Apa, g2_sim::Faction::Gla] {
-                out.extend(crate::models::parts_for(def, Some(f)));
-            }
+            out.extend(crate::models::parts_for(def));
             out.extend(crate::models::scaffold(def.radius.to_f32() * 1.75, 7.0));
         }
         out
@@ -483,7 +480,7 @@ mod tests {
             match p.motion {
                 Motion::Spin { .. } => assert_eq!(place(p.motion, &rest, &idle), rest, "{p:?} turns idle"),
                 Motion::Slew { .. } | Motion::Flag { .. } => {}
-                Motion::Soldier { limb: Limb::Body | Limb::Rifle | Limb::Launcher, .. } => {
+                Motion::Soldier { limb: Limb::Body | Limb::Launcher, .. } => {
                     // The shift is a small lean about the feet, so a taller figure (a hero)
                     // moves its head further: the limit is a soldier's, scaled by height.
                     let tall = (rest.translation.y / 1.4).max(1.0);
@@ -524,13 +521,11 @@ mod tests {
         assert_eq!(tread_phase(step * 3.5), 3, "three times the distance, three times the run");
         assert_eq!(tread_phase(-step * 0.5), TREAD_PHASES - 1, "backing up runs it back");
         assert_eq!(tread_phase(TREAD_PITCH + step * 0.5), 0, "one link on, the same look");
-        let wheel = crate::models::parts_for(
-            g2_rules::rules().defs.iter().find(|d| d.name == "GLA Technical").unwrap(),
-            Some(g2_sim::Faction::Gla),
-        )
-        .into_iter()
-        .find(|p| matches!(p.motion, Motion::Wheel(_)))
-        .unwrap();
+        let wheel =
+            crate::models::parts_for(g2_rules::rules().defs.iter().find(|d| d.name == "GLA Technical").unwrap())
+                .into_iter()
+                .find(|p| matches!(p.motion, Motion::Wheel(_)))
+                .unwrap();
         let Motion::Wheel(radius) = wheel.motion else { unreachable!() };
         let rest = wheel.transform();
         let pose = |travel: f32| Pose { travel, ..Pose::default() };
@@ -582,19 +577,16 @@ mod tests {
     /// bore. The breech stays where it was.
     #[test]
     fn a_laid_barrel_pitches_about_its_breech() {
-        let def = g2_rules::rules().defs.iter().find(|d| d.name == "GLA Toxin Artillery").unwrap();
-        let parts = crate::models::parts_for(def, Some(g2_sim::Faction::Apa));
-        let barrel = parts.iter().find(|p| matches!(p.motion, Motion::Barrel { .. })).unwrap();
-        let Motion::Barrel { trunnion, .. } = barrel.motion else { unreachable!() };
-        let rest = barrel.transform();
-        let len = barrel.size.z;
+        let (pivot, trunnion, len) = (Vec3::new(0.0, 1.5, -1.0), Vec3::new(0.0, 2.0, -0.5), 3.0);
+        let motion = Motion::Barrel { pivot, trunnion };
+        let rest = Transform::from_translation(trunnion + Vec3::Z * len / 2.0);
         let laid = Pose { elevation: 0.8, fired: 1e3, ..Pose::default() };
-        let at = place(barrel.motion, &rest, &laid);
+        let at = place(motion, &rest, &laid);
         let muzzle = |tf: Transform| tf.translation + tf.rotation * Vec3::Z * len / 2.0;
         let breech = |tf: Transform| tf.translation - tf.rotation * Vec3::Z * len / 2.0;
         assert!((muzzle(at).y - muzzle(rest).y - len * 0.8f32.sin()).abs() < 1e-3);
         assert!(breech(at).distance(trunnion) < 1e-3, "{} vs {trunnion}", breech(at));
-        let fired = place(barrel.motion, &rest, &Pose { fired: 0.0, ..laid });
+        let fired = place(motion, &rest, &Pose { fired: 0.0, ..laid });
         let back = at.translation - fired.translation;
         assert!((back.length() - KICK).abs() < 1e-3 && back.y > 0.0, "kicked back along the bore: {back}");
     }
@@ -625,7 +617,7 @@ mod tests {
     #[test]
     fn flags_fly_downwind_in_one_piece() {
         let def = g2_rules::rules().defs.iter().find(|d| d.name == "EU Barracks").unwrap();
-        let parts = crate::models::parts_for(def, Some(g2_sim::Faction::Eu));
+        let parts = crate::models::parts_for(def);
         let cloth: Vec<&Part> = parts.iter().filter(|p| matches!(p.motion, Motion::Flag { .. })).collect();
         assert!(cloth.len() >= 4, "the yard flag and the masts' are cloth strips");
         for wind in [0.0, 1.0, -2.5] {
@@ -656,7 +648,7 @@ mod tests {
     #[test]
     fn a_derrick_nods_only_while_it_pumps() {
         let def = g2_rules::rules().defs.iter().find(|d| d.name == "EU Oil Derrick").unwrap();
-        let parts = crate::models::parts_for(def, Some(g2_sim::Faction::Eu));
+        let parts = crate::models::parts_for(def);
         let moving: Vec<&Part> =
             parts.iter().filter(|p| matches!(p.motion, Motion::Nod { .. } | Motion::Ride { .. })).collect();
         assert!(moving.len() >= 3, "beam, head and rod");
@@ -668,8 +660,10 @@ mod tests {
         }
         let working = Pose { t: 0.6, working: true, ..Pose::default() };
         let lift = |p: &Part| place(p.motion, &p.transform(), &working).translation.y - p.at.y;
-        let head = moving.iter().find(|p| p.slot == crate::models::Slot::Hazard).unwrap();
-        let rod = moving.iter().find(|p| matches!(p.motion, Motion::Ride { .. })).unwrap();
+        let nods = moving.iter().filter(|p| matches!(p.motion, Motion::Nod { .. }));
+        let head = nods.max_by(|a, b| a.at.x.total_cmp(&b.at.x)).unwrap();
+        let rides = moving.iter().filter(|p| matches!(p.motion, Motion::Ride { .. }));
+        let rod = rides.max_by(|a, b| a.at.x.total_cmp(&b.at.x)).unwrap();
         assert!(lift(head).abs() > 0.2, "the head nods: {}", lift(head));
         assert!((lift(rod) - lift(head)).abs() < 0.05, "the rod rides with it: {} {}", lift(rod), lift(head));
     }

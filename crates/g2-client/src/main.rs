@@ -61,6 +61,7 @@ mod sculpt;
 mod select;
 mod settings;
 mod sim;
+mod site;
 mod sky;
 mod studio;
 mod surface;
@@ -109,6 +110,8 @@ struct Args {
     no_hud: bool,
     /// Def names for a model sheet (`studio.rs`) instead of a match.
     models: Vec<String>,
+    /// The stages of construction to show them at, 0 to 1.
+    built: Vec<f32>,
     pitch: f32,
     zoom: f32,
     far: bool,
@@ -154,6 +157,7 @@ fn parse_args() -> Result<Args, String> {
         frames: None,
         no_hud: false,
         models: Vec::new(),
+        built: Vec::new(),
         pitch: 40.0,
         zoom: 1.0,
         far: false,
@@ -265,6 +269,12 @@ fn parse_args() -> Result<Args, String> {
                 let names = it.next().ok_or("--models needs def names, separated by commas")?;
                 a.models = names.split(',').map(|n| n.trim().to_string()).collect();
             }
+            "--built" => {
+                let v = it.next().ok_or("--built needs shares of the work, separated by commas")?;
+                let share =
+                    |s: &str| s.trim().parse().map_err(|_| format!("--built needs numbers from 0 to 1, got {v:?}"));
+                a.built = v.split(',').map(share).collect::<Result<_, _>>()?;
+            }
             "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
             "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
             "--far" => a.far = true,
@@ -355,7 +365,14 @@ fn main() -> AppExit {
     };
     match args.screenshot {
         Some(path) if !args.models.is_empty() => studio::run(
-            studio::Sheet { models: args.models, size: args.size, pitch: args.pitch, zoom: args.zoom, far: args.far },
+            studio::Sheet {
+                models: args.models,
+                size: args.size,
+                pitch: args.pitch,
+                zoom: args.zoom,
+                far: args.far,
+                built: args.built,
+            },
             path,
         ),
         Some(path) => {

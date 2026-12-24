@@ -453,7 +453,7 @@ pub(super) fn heavy_tank(c: &mut Clay) -> Finish {
 }
 
 /// The common tank chassis under the APA's lighter turrets.
-fn chassis(c: &mut Clay) {
+pub(super) fn chassis(c: &mut Clay) {
     tracks(
         c,
         &Tracks {

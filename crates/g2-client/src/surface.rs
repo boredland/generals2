@@ -14,7 +14,6 @@ use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use g2_sim::Faction;
@@ -58,8 +57,8 @@ pub fn style(faction: Option<Faction>, slot: Slot, vehicle: bool) -> Option<Styl
     let f = faction.unwrap_or(Faction::Gla);
     Some(match slot {
         Slot::Hull | Slot::Panel | Slot::Dark if vehicle => Style::Armour(f),
-        // EU panels are wall pieces (tiers, ribs, stacks) whose roofs `Slot::Deck` covers
-        // (`models::roof`); the APA's and GLA's are their roof tiers, plated or tin.
+        // EU panels are wall pieces (tiers, ribs, stacks) whose roofs `Slot::Deck` covers;
+        // the APA's and GLA's are their roof tiers, plated or tin.
         Slot::Hull => Style::Siding(f),
         Slot::Panel if f == Faction::Eu => Style::Siding(f),
         Slot::Panel | Slot::Deck => Style::Roof(f),
@@ -236,7 +235,7 @@ fn texel(style: Style, x: f32, y: f32) -> Texel {
         }
         // Deck plates 2 × 1 m; about two in five a dark grille of slats, picked per plate so the
         // roof isn't a chessboard. The footage's EU roofs are runs of dark grating between
-        // lighter plates, framed in orange trim (`models::roof`).
+        // lighter plates, framed in orange trim.
         Style::Roof(Faction::Eu) => {
             let seam = groove(x, 2.0, 0.04, 0.04).min(groove(y, 1.0, 0.04, 0.04));
             let (px, py) = ((x / 2.0) as i32, y as i32);
@@ -311,7 +310,7 @@ fn texel(style: Style, x: f32, y: f32) -> Texel {
             Texel::grey(tone, seam * 0.01, 1.0 + (fbm(u, v, 5, 3, 73) - 0.5) * 0.4, 1.0)
         }
         // Track links `TREAD_PITCH` long, each with a raised cleat across its middle, so the
-        // run shows as the band scrolls (`tread_mesh`).
+        // run shows as the band scrolls.
         Style::Tread => {
             let joint = groove(y, TREAD_PITCH, 0.03, 0.03);
             let cleat = 1.0 - smoothstep(0.12, 0.18, (y.rem_euclid(TREAD_PITCH) - TREAD_PITCH / 2.0).abs());
@@ -493,10 +492,9 @@ fn fbm(u: f32, v: f32, cells: i32, octaves: u32, seed: u32) -> f32 {
 /// only on trim thinner than that, where no joint is visible anyway).
 const QUANTUM: f32 = 0.25;
 
-/// `key`'s first number for boxes, cylinders and sculpted pieces.
+/// `key`'s first number for boxes and sculpted pieces.
 const BOX: u8 = 0;
-const CYLINDER: u8 = 1;
-const SCULPT: u8 = 3;
+const SCULPT: u8 = 1;
 
 /// The mesh a part is drawn with: its primitive and its size in `QUANTUM` steps, or which
 /// piece of which sculpted model it is.
@@ -504,8 +502,6 @@ pub fn key(p: &Part) -> (u8, [i32; 3]) {
     let q = |s: f32| ((s / QUANTUM).round() as i32).max(1);
     match p.prim {
         Prim::Box => (BOX, [q(p.size.x), q(p.size.y), q(p.size.z)]),
-        Prim::Cylinder => (CYLINDER, [q(p.size.x), q(p.size.y), q(p.size.z)]),
-        Prim::Sphere => (2, [q(p.size.x), q(p.size.y), q(p.size.z)]),
         Prim::Sculpt { model, piece } => (SCULPT, [model as i32, piece as i32, 0]),
     }
 }
@@ -516,103 +512,15 @@ pub fn key(p: &Part) -> (u8, [i32; 3]) {
 /// between frames seems to run backwards.
 pub const TREAD_PITCH: f32 = 1.0;
 /// Steps a track band's run is drawn in, each a mesh with its map moved on by a share of a
-/// link (`tread_mesh`): moving the UVs, not the material, keeps every tread on one material.
+/// link (`sculpt::Belt`): moving the UVs, not the material, keeps every tread on one material.
 pub const TREAD_PHASES: usize = 8;
 
-/// A track band's mesh at `phase` of its run: a unit box like `box_mesh`, its map laid along
-/// the band's length (local Z) on every face, moved on by `phase` steps of `TREAD_PITCH /
-/// TREAD_PHASES`. Driving forward, the top run moves forward over the hull and the rest (the
-/// run on the ground, seen on the sides and underneath) backward, as a track's links do.
-pub fn tread_mesh(key: (u8, [i32; 3]), phase: usize) -> Mesh {
-    let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
-    let shift = phase as f32 * TREAD_PITCH / TREAD_PHASES as f32;
-    let (mut positions, mut normals, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
-    let mut indices = Vec::<u32>::new();
-    // Each face: its normal and the axis across the band in it (`across × n` runs along +Z on
-    // the top), its width along that axis, and which way its links run.
-    for (n, across, width, run) in [
-        (Vec3::Y, Vec3::NEG_X, size.x, -1.0),
-        (Vec3::NEG_Y, Vec3::X, size.x, 1.0),
-        (Vec3::X, Vec3::Y, size.y, 1.0),
-        (Vec3::NEG_X, Vec3::NEG_Y, size.y, 1.0),
-    ] {
-        let along = n.cross(across);
-        let i = positions.len() as u32;
-        for (s, a) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-            positions.push((n * 0.5 + across * s + along * a).to_array());
-            normals.push(n.to_array());
-            uvs.push([(s + 0.5) * width / TILE, ((a + 0.5) * size.z + run * shift) / TILE]);
-        }
-        indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
-    }
-    // The ends: plain, the links seen edge on.
-    for n in [Vec3::Z, Vec3::NEG_Z] {
-        let (across, up) = (Vec3::Y.cross(n), Vec3::Y);
-        let i = positions.len() as u32;
-        for (s, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-            positions.push((n * 0.5 + across * s + up * y).to_array());
-            normals.push(n.to_array());
-            uvs.push([(s + 0.5) * size.x / TILE, (0.5 - y) * size.y / TILE]);
-        }
-        indices.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
-    }
-    let colors = vec![[1.0f32; 4]; positions.len()];
-    let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
-    mesh.generate_tangents().expect("a triangle list with normals and UVs");
-    mesh
-}
-
-/// The unit mesh of `key`'s primitive, with UVs in `TILE`s for its size and tangents for the
-/// normal maps. Wall faces run `v` downward from their top edge, so streaks hang from the roof
-/// line. Vertex colours darken the foot of every wall, fading out over its lowest metre: the
-/// dirt line along the ground the footage's buildings and vehicles show.
+/// The unit box of `key`, with UVs in `TILE`s for its size and tangents for the normal maps.
+/// Wall faces run `v` downward from their top edge, so streaks hang from the roof line. Vertex
+/// colours darken the foot of every wall, fading out over its lowest metre: the dirt line along
+/// the ground the footage's buildings and vehicles show.
 pub fn part_mesh(key: (u8, [i32; 3])) -> Mesh {
-    let size = Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM;
-    if key.0 == BOX {
-        return box_mesh(size);
-    }
-    let mut mesh = if key.0 == CYLINDER {
-        // Rings every half metre or so (8 at most), so the dirt line has vertices to fade over.
-        let rings = (size.y / 0.5).ceil().clamp(1.0, 8.0) as u32;
-        Cylinder::new(0.5, 1.0).mesh().segments(rings).build()
-    } else {
-        Sphere::new(0.5).mesh().ico(2).expect("ico 2 is in range")
-    };
-    let positions =
-        mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(VertexAttributeValues::as_float3).unwrap().to_vec();
-    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).cloned() else {
-        unreachable!("primitive meshes have normals")
-    };
-    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).cloned() else {
-        unreachable!("primitive meshes have UVs")
-    };
-    // Whole tiles around anything wider than one, so the wrap seam lines up; a thin pole keeps
-    // the true scale, where a seam can't be seen.
-    let around = std::f32::consts::PI * size.x / TILE;
-    let around = if around > 1.0 { around.round() } else { around };
-    let mut out_uv = Vec::with_capacity(positions.len());
-    let mut colors = Vec::with_capacity(positions.len());
-    for ((p, n), uv) in positions.iter().zip(&normals).zip(&uvs) {
-        let (p, n) = (Vec3::from(*p), Vec3::from(*n));
-        let cap = key.0 == CYLINDER && n.y.abs() > 0.5;
-        out_uv.push(if cap {
-            [p.x * size.x / TILE, p.z * size.z / TILE]
-        } else if key.0 == CYLINDER {
-            [uv[0] * around, (0.5 - p.y) * size.y / TILE]
-        } else {
-            [uv[0] * around, uv[1] * around / 2.0]
-        });
-        colors.push(if cap { [1.0; 4] } else { dirt((p.y + 0.5) * size.y) });
-    }
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, out_uv);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.generate_tangents().expect("primitive meshes are triangle lists with normals and UVs");
-    mesh
+    box_mesh(Vec3::new(key.1[0] as f32, key.1[1] as f32, key.1[2] as f32) * QUANTUM)
 }
 
 /// The vertex colour `above` metres over a part's base: darkest at the ground.

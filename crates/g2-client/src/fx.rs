@@ -342,7 +342,7 @@ fn puff_sprite() -> Image {
 }
 
 /// A tread-mark sprite, laid across a vehicle's width (u) and along its run (v): two belts
-/// near the edges, where the models' tracks run (`models::track`, at 0.44 of the hull width
+/// near the edges, where the models' tracks run (at 0.44 of the hull width
 /// from the centre), with a dark grouser bar every quarter, so marks laid end to end read as
 /// one track.
 fn tread_sprite() -> Image {
@@ -1401,12 +1401,11 @@ pub fn roof_points(id: g2_sim::EntityId, radius: f32, height: f32) -> Vec<Vec3> 
 /// Stacks that steam, by def name: offsets from the entity's centre to each stack's mouth.
 /// The alpha's models (when imported) and our procedural ones put their stacks in different
 /// places, so each look has its own list. Alpha points are measured from its meshes' height
-/// fields (the tallest narrow peaks, then checked in the meshes); procedural ones are where
-/// `models.rs` puts its stacks (`plant`'s cooling towers, `workshop`'s chimney pipes). The
-/// alpha's derricks have flare stacks; ours are pumpjacks without one.
+/// fields (the tallest narrow peaks, then checked in the meshes); ours are in `sculpt::stacks`.
 pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
-    use g2_sim::{BuildingRole, Faction};
-    let Some(role) = def.role() else { return Vec::new() };
+    if !def.is_building() {
+        return Vec::new();
+    }
     if alpha {
         // Alpha models are centred on their footprint (`view::alpha_models`): the points are in
         // that frame, from `_rts/art/*/<model>_mesh` with the bounding-box centre at the origin.
@@ -1426,27 +1425,7 @@ pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
             _ => Vec::new(),
         };
     }
-    if let Some(at) = crate::sculpt::stacks(def.name, def.radius.to_f32()) {
-        return at;
-    }
-    let w = def.radius.to_f32() * 1.75;
-    match (def.faction, role) {
-        // `plant`: twin cooling stacks 8.7 high at (±0.22 w, -0.36 w).
-        (_, BuildingRole::PowerPlant) => {
-            vec![Vec3::new(-0.22 * w, 9.0, -0.36 * w), Vec3::new(0.22 * w, 9.0, -0.36 * w)]
-        }
-        // `workshop`: chimney pipes 8.5 high at (0.18 w and 0.36 w, -0.32 w).
-        (Some(Faction::Gla), BuildingRole::Factory) if !trains_infantry(def) => {
-            vec![Vec3::new(0.18 * w, 8.6, -0.32 * w), Vec3::new(0.36 * w, 8.6, -0.32 * w)]
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// A factory drawn as a barracks or camp (as `models::parts_for` decides).
-fn trains_infantry(def: &g2_sim::Def) -> bool {
-    let rules = g2_rules::rules();
-    def.produces.iter().any(|&u| rules.def(u).armour == g2_sim::Armour::Infantry)
+    crate::sculpt::stacks(def.name, def.radius.to_f32())
 }
 
 /// How a ground unit moves over the ground, for dust and tread marks.
@@ -1545,6 +1524,10 @@ pub struct Living {
     /// despawning them again is a no-op.
     treads: std::collections::VecDeque<Entity>,
     craters: std::collections::VecDeque<Entity>,
+    /// Where somebody is welding right now, and buildings finished this moment with their radius
+    /// (`site.rs`).
+    pub welds: Vec<(g2_sim::EntityId, Vec3)>,
+    pub finished: Vec<(Vec3, f32)>,
     frame: u32,
     /// The match tick the scene was last primed for (see `prime`).
     primed: Option<u32>,
@@ -1991,6 +1974,7 @@ pub fn live(
     }
     living.trails.retain(|_, t| t.frame == frame);
     status_cues(&mut s, sim, roots, dt, false, &mut budget);
+    building_sites(&mut s, living, tick, frame, dt, &mut budget);
     // Wrecks smoulder for their life, thinning out.
     let mut rng = Rng(tick.wrapping_mul(0x2545_f491) ^ frame);
     for w in &mut living.wrecks {
@@ -2018,6 +2002,63 @@ pub fn live(
             }
         }
     }
+}
+
+/// How many times a second a welder's arc shows.
+const WELD_RATE: f32 = 7.0;
+
+/// Arcs and falling sparks where buildings go up, and the dust shaken off one that is finished.
+fn building_sites(s: &mut Spawner, living: &mut Living, tick: u32, frame: u32, dt: f32, budget: &mut usize) {
+    let mut rng = Rng(tick.wrapping_mul(0x1b87_3593) ^ frame.wrapping_mul(0x9e37_79b1));
+    for &(_, at) in &living.welds {
+        if rng.next() < WELD_RATE * dt && *budget >= 6 {
+            *budget -= weld(s, at, 0.0, &mut rng);
+        }
+    }
+    for (at, r) in living.finished.drain(..) {
+        for k in 0..12 {
+            if *budget == 0 {
+                break;
+            }
+            let a = (k as f32 + rng.next()) / 12.0 * std::f32::consts::TAU;
+            let out = Vec3::new(a.sin(), 0.0, a.cos());
+            let p = Particle {
+                age: 0.0,
+                life: 2.2,
+                vel: out * 3.2 + Vec3::Y * 0.7,
+                drag: 1.6,
+                gravity: -0.3,
+                size: (Vec3::splat(r * 0.22), Vec3::splat(r * 0.62)),
+                fade: Fade::Dust,
+                spin: 0.5,
+                ground: 0.0,
+            };
+            s.card(at + out * r * 0.8 + Vec3::Y * 0.5, p, 0.0).insert(Ambient);
+            *budget -= 1;
+        }
+    }
+}
+
+/// One flash of a welder's arc at `at`, `age` seconds ago, and the sparks that fall from it.
+fn weld(s: &mut Spawner, at: Vec3, age: f32, rng: &mut Rng) -> usize {
+    let p = |life: f32, vel: Vec3, gravity: f32, size: (f32, f32), fade: Fade| Particle {
+        age: 0.0,
+        life,
+        vel,
+        drag: 0.4,
+        gravity,
+        size: (Vec3::splat(size.0), Vec3::splat(size.1)),
+        fade,
+        spin: 0.0,
+        ground: 0.0,
+    };
+    s.card(at, p(0.14, Vec3::ZERO, 0.0, (1.1, 0.5), Fade::Plasma), age).insert(Ambient);
+    for _ in 0..5 {
+        let d = rng.dir(0.4);
+        s.card(at, p(rng.range(0.4, 0.8), d * rng.range(1.5, 4.0), 9.0, (0.17, 0.07), Fade::Spark), age)
+            .insert(Ambient);
+    }
+    6
 }
 
 /// Gusts of blowing sand a second over the ground in view, at full wind on open sand: our own
@@ -2136,6 +2177,11 @@ fn prime(
             budget -= sand_gust(s, at, strength, age, &mut rng);
         }
     }
+    for (id, at) in std::mem::take(&mut living.welds) {
+        if budget >= 6 {
+            budget -= weld(s, at, 0.06, &mut Rng(id.index.wrapping_mul(0x9e37_79b1) ^ tick));
+        }
+    }
     for src in sources(sim, alpha) {
         let (at, rot) = roots(src.id).unwrap_or((src.at, Quat::IDENTITY));
         let mut rng = Rng(src.id.index.wrapping_mul(0x9e37_79b1) ^ tick.wrapping_mul(0x85eb_ca6b));
@@ -2198,7 +2244,7 @@ fn prime(
 
 /// A tread mark under a tracked vehicle of radius `r` at `at`, facing `yaw`, `age` seconds old.
 fn lay_tread(s: &mut Spawner, living: &mut Living, sim: &Sim, at: Vec3, yaw: f32, r: f32, age: f32) {
-    // As wide as the procedural tank's track span (1.3 r, `models::combat_unit`, times the
+    // As wide as our tanks' track span (1.3 r, times the
     // vehicle scale 1.5), a little longer than a step so the marks overlap.
     let width = r * 1.3 * 1.5;
     let y = sim.ground_y(at.x, at.z) + 0.05;
@@ -2352,7 +2398,7 @@ mod tests {
         assert_eq!(stacks(def("APA Power Plant"), true).len(), 1);
         assert_eq!(stacks(def("GLA War Factory"), false).len(), 2);
         assert_eq!(stacks(def("GLA War Factory"), true).len(), 1);
-        assert!(stacks(def("EU Oil Derrick"), false).is_empty());
+        assert_eq!(stacks(def("EU Oil Derrick"), false).len(), 1);
         assert_eq!(stacks(def("EU Oil Derrick"), true).len(), 1);
         for name in ["EU Barracks", "EU Command Center", "GLA Barracks", "EU Aegis Tank"] {
             assert!(stacks(def(name), false).is_empty() && stacks(def(name), true).is_empty(), "{name}");

@@ -2,7 +2,7 @@
 //! copy of the 2013 alpha (`alpha.rs`), as the alpha's own models.
 //!
 //! Each sim entity gets one root (`SimRef` + `Transform` at its ground position) with the model's
-//! parts as children. Foundations show the scaffold with the building rising inside it.
+//! parts as children. Foundations are `site.rs`'s.
 //! Overlays (collector counts, health bars) are drawn by `hud.rs`; `overlay_anchor` and
 //! `depot_label` supply their position and data.
 
@@ -13,6 +13,7 @@ use g2_sim::{BuildingRole, Class, EntityId, Faction};
 
 use crate::models::{self, Part, Prim, Slot};
 use crate::sculpt::PieceMeshes;
+use crate::sculpt::site::{Layer, Relief};
 use crate::sim::{Previous, Sim, to_world};
 
 /// Links a render entity to its sim entity.
@@ -21,7 +22,7 @@ pub struct SimRef(pub EntityId);
 
 /// The finished model under a root; scaled vertically while under construction.
 #[derive(Component)]
-struct Body;
+pub(crate) struct Body;
 
 /// Scaffold shown while the building is a foundation.
 #[derive(Component)]
@@ -75,31 +76,14 @@ pub struct FreezeEffects;
 #[derive(Resource, Default)]
 pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 
-const FACTIONS: [Faction; 3] = [Faction::Eu, Faction::Apa, Faction::Gla];
-
-/// The procedural look's part meshes by `surface::key`, one for every part size a box-built
-/// model can have: UVs in metres for that size, so the surface maps keep their scale. Every
-/// def's model, scaffold and outriggers in every faction. Track bands get theirs per step of
-/// their run (`surface::tread_mesh`), under the same key.
+/// The meshes of the box-built parts there still are, by `surface::key`: the legs of units that
+/// deploy. UVs in metres for the part's size, so the surface maps keep their scale.
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
-    for def in g2_rules::rules().defs.iter() {
-        let r = def.radius.to_f32();
-        let mut parts = models::scaffold(r * 1.75, 7.0);
-        parts.extend(models::outriggers(r));
-        parts.extend(models::parts_for(def, None));
-        if !models::sculpted(def) {
-            parts.extend(FACTIONS.iter().flat_map(|&f| models::parts_for(def, Some(f))));
-        }
-        for p in parts {
+    for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
+        for p in models::outriggers(def.radius.to_f32()) {
             let key = crate::surface::key(&p);
-            if p.motion == models::Motion::Tread {
-                out.treads
-                    .entry(key)
-                    .or_insert_with(|| std::array::from_fn(|phase| meshes.add(crate::surface::tread_mesh(key, phase))));
-            } else {
-                out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
-            }
+            out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
         }
     }
     out
@@ -119,13 +103,23 @@ struct SculptMeshes {
     /// The far version of each mesh, by the near one's id.
     far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
     pieces: PartMeshes,
+    /// How high each model stands where, for its building site.
+    reliefs: BTreeMap<u8, Relief>,
+}
+
+/// What stands on a def's building site (`site.rs`), and the building's outline.
+struct SiteMeshes {
+    relief: Relief,
+    pieces: Vec<(Layer, Part, Handle<Mesh>)>,
 }
 
 impl SculptMeshes {
     /// Makes the meshes of the def called `name`, if it is sculpted and they aren't there yet.
     fn stock(&mut self, name: &str, meshes: &mut Assets<Mesh>) {
         let Some(model) = crate::sculpt::model_of(name).filter(|&m| self.made.insert(m)) else { return };
-        for (part, piece) in crate::sculpt::meshes(model) {
+        let (pieces, relief) = crate::sculpt::meshes(model);
+        self.reliefs.insert(model, relief);
+        for (part, piece) in pieces {
             let mut add = |pair: [Mesh; 2]| {
                 let [near, far] = pair.map(|m| meshes.add(m));
                 self.far.insert(near.id(), far);
@@ -148,13 +142,12 @@ impl SculptMeshes {
 pub(crate) struct Assets3d {
     cube: Handle<Mesh>,
     cylinder: Handle<Mesh>,
-    sphere: Handle<Mesh>,
     /// `part_meshes`; none with an imported alpha: a part it has no model for (scaffolds,
     /// mostly) is drawn on the plain primitives above.
     parts: PartMeshes,
     sculpts: SculptMeshes,
     /// The factions whose sculpted models are all made (`stock_match`).
-    stocked: Vec<Faction>,
+    stocked: Vec<Option<Faction>>,
     /// Every slot but `Team` per faction (`None` for neutral resources); `SlotKey::vehicle`
     /// keys hold the vehicles' variants of the metal slots.
     materials: BTreeMap<(Option<Faction>, SlotKey), Handle<StandardMaterial>>,
@@ -167,6 +160,8 @@ pub(crate) struct Assets3d {
     /// Imported alpha models by def name: scene and the offset that puts its footprint's
     /// centre on the entity.
     alpha: BTreeMap<&'static str, (Handle<WorldAsset>, Vec3)>,
+    /// Building sites by def name, each made when the first of its kind goes up.
+    sites: BTreeMap<&'static str, SiteMeshes>,
     /// A flat unit-radius ring, the team marker under alpha models.
     ring: Handle<Mesh>,
 }
@@ -177,9 +172,51 @@ impl Assets3d {
         Mesh3d(self.sculpts.far.get(&near.id()).unwrap_or(&near.0).clone())
     }
 
+    /// Whether the models are our own and not an imported alpha's.
+    pub(crate) fn sculpted_look(&self) -> bool {
+        !self.parts.parts.is_empty()
+    }
+
+    /// Makes what stands on `def`'s building site if it isn't there yet; how high its roof is, and its
+    /// slab.
+    pub(crate) fn site(
+        &mut self,
+        def: &g2_sim::Def,
+        faction: Option<Faction>,
+        meshes: &mut Assets<Mesh>,
+    ) -> (f32, f32) {
+        if !self.sites.contains_key(def.name) {
+            let r = def.radius.to_f32();
+            let relief = crate::sculpt::model_of(def.name)
+                .and_then(|m| Some(self.sculpts.reliefs.get(&m)?.scaled(r / crate::sculpt::radius(m))))
+                .unwrap_or_else(|| Relief::new(r * 0.95));
+            let pieces = crate::sculpt::site::site(def.faction.or(faction), &relief);
+            let pieces = pieces.into_iter().map(|p| (p.layer, p.part, meshes.add(p.mesh))).collect();
+            self.sites.insert(def.name, SiteMeshes { relief, pieces });
+        }
+        let relief = &self.sites[def.name].relief;
+        (relief.top(), relief.slab)
+    }
+
+    pub(crate) fn site_pieces(&self, name: &str) -> &[(Layer, Part, Handle<Mesh>)] {
+        self.sites.get(name).map_or(&[], |s| &s.pieces)
+    }
+
+    pub(crate) fn relief(&self, def: &g2_sim::Def) -> Option<&Relief> {
+        self.sites.get(def.name).map(|s| &s.relief)
+    }
+
+    /// What `slot` is made of on a building of `faction` in palette entry `team`.
+    pub(crate) fn material(&self, faction: Option<Faction>, team: usize, slot: Slot) -> Handle<StandardMaterial> {
+        match slot {
+            Slot::Team => self.team[team].clone(),
+            _ => self.materials[&(faction, SlotKey::from(slot))].clone(),
+        }
+    }
+
     /// Makes the meshes that `def`'s model needs and that aren't there yet.
     fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
-        if models::sculpted(def) && !self.alpha.contains_key(def.name) {
+        if !self.alpha.contains_key(def.name) {
             self.sculpts.stock(def.name, meshes);
         }
     }
@@ -188,10 +225,12 @@ impl Assets3d {
     fn stock_match(&mut self, sim: &Sim, meshes: &mut Assets<Mesh>) {
         let world = &sim.world;
         let there = world.entities().filter_map(|e| world.rules.def(e.def).faction);
-        for f in world.players().iter().map(|p| p.faction).chain(there) {
+        let sides = world.players().iter().map(|p| p.faction).chain(there).map(Some);
+        // And what is nobody's: supplies, oil, houses.
+        for f in sides.chain([None]) {
             if !self.stocked.contains(&f) {
                 self.stocked.push(f);
-                world.rules.defs.iter().filter(|d| d.faction == Some(f)).for_each(|d| self.stock(d, meshes));
+                world.rules.defs.iter().filter(|d| d.faction == f).for_each(|d| self.stock(d, meshes));
             }
         }
     }
@@ -206,12 +245,8 @@ impl Assets3d {
         match (table.parts.get(&key), table.treads.get(&key)) {
             (Some(mesh), _) if p.motion != models::Motion::Tread => mesh.clone(),
             (_, Some(run)) if p.motion == models::Motion::Tread => run[0].clone(),
-            _ => match p.prim {
-                // A sculpted piece is always in stock; were one not, a box is better than a crash.
-                Prim::Box | Prim::Sculpt { .. } => self.cube.clone(),
-                Prim::Cylinder => self.cylinder.clone(),
-                Prim::Sphere => self.sphere.clone(),
-            },
+            // A sculpted piece is always in stock; were one not, a box is better than a crash.
+            _ => self.cube.clone(),
         }
     }
 }
@@ -244,6 +279,7 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(crate::site::plugin);
         app.init_resource::<Mirror>().init_resource::<FarView>().add_systems(
             Update,
             (
@@ -253,6 +289,7 @@ impl Plugin for ViewPlugin {
                 crate::procanim::leave_bodies,
                 stock,
                 sync_entities,
+                crate::site::build,
                 interpolate,
                 choose_detail,
                 crate::procanim::drive,
@@ -364,10 +401,10 @@ pub(crate) fn setup_scene(
     let mut assets = Assets3d {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
-        sphere: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
         parts: if textured { part_meshes(&mut meshes) } else { PartMeshes::default() },
         sculpts: before.map(|mut b| std::mem::take(&mut b.sculpts)).unwrap_or_default(),
         stocked: Vec::new(),
+        sites: BTreeMap::new(),
         materials: table,
         team,
         rubble: materials.add(StandardMaterial {
@@ -519,7 +556,7 @@ pub(crate) fn still_model(
     team: usize,
 ) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
-    models::parts_for(def, faction).iter().map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
+    models::parts_for(def).iter().map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
 }
 
 fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_sim::Entity) -> Entity {
@@ -528,7 +565,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
     let team = e.owner.map_or(0, |o| sim.teams[o.0 as usize]);
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
-    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def, faction) };
+    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def) };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
         SimRef(e.id),
@@ -543,10 +580,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
         ),
         Visibility::default(),
     ));
-    // With an imported alpha its scaffolds stay as they were, still; a def it has no model
-    // for moves as in the procedural look.
     let owner = root.id();
-    let scaffold_owner = (!assets.parts.parts.is_empty()).then_some(owner);
     root.with_children(|c| {
         c.spawn((Body, Transform::default(), Visibility::default())).with_children(|b| match alpha {
             Some((scene, offset)) => {
@@ -574,11 +608,12 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
             }
             None => spawn_parts(b, assets, Some(owner), faction, team, vehicle, &parts),
         });
-        if def.is_building() {
+        // Our own models get a whole building site (`site.rs`); the alpha's keep a still scaffold.
+        if def.is_building() && !assets.sculpted_look() {
             let w = def.radius.to_f32() * 1.75;
             let scaffold: Vec<Part> = models::scaffold(w, 7.0);
             c.spawn((Scaffold, Transform::default(), Visibility::Hidden))
-                .with_children(|s| spawn_parts(s, assets, scaffold_owner, faction, team, false, &scaffold));
+                .with_children(|s| spawn_parts(s, assets, None, faction, team, false, &scaffold));
         }
         if def.deploy.is_some() && alpha.is_none() {
             let legs = models::outriggers(def.radius.to_f32());
@@ -692,9 +727,11 @@ fn sync_entities(
             continue;
         }
         let Ok(children) = roots.get(root) else { continue };
-        // Foundations: the finished model rises inside the scaffold; supply piles shrink as they deplete.
+        // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); supply piles shrink as they deplete.
         let rise = match (def.class, e.construction, e.owner) {
-            (_, Some(done), Some(owner)) => (done as f32 / world.build_ticks_for(owner, e.def) as f32).clamp(0.04, 1.0),
+            (_, Some(done), Some(owner)) if !assets.sculpted_look() => {
+                (done as f32 / world.build_ticks_for(owner, e.def) as f32).clamp(0.04, 1.0)
+            }
             (Class::SupplyPile, _, _) => (e.resource as f32 / 6000.0).clamp(0.3, 1.4),
             _ => 1.0,
         };
@@ -1019,8 +1056,8 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
     let def = sim.world.rules.def(e.def);
     let height = match def.class {
         Class::Building { role: BuildingRole::CommandCenter, .. } => 12.0,
-        // Civilian buildings are low: a shanty is 2.5 tall, a town house 6, a block 9.
-        Class::Building { role: BuildingRole::Civilian, .. } => 2.0 + def.radius.to_f32() * 1.5,
+        // Civilian buildings are low: a shanty is 3 tall, a town house 7, a block 10.
+        Class::Building { role: BuildingRole::Civilian, .. } => 2.6 + def.radius.to_f32() * 1.6,
         Class::Building { .. } => 8.0,
         Class::Unit { collector: Some(_), .. }
             if e.owner.is_some_and(|o| sim.world.player(o).faction == Faction::Eu) =>

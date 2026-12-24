@@ -22,6 +22,9 @@ pub struct Sheet {
     pub zoom: f32,
     /// Show the plainer models of a zoomed-out view.
     pub far: bool,
+    /// Show buildings going up, once at each of these shares of the work, instead of the finished
+    /// model from two sides.
+    pub built: Vec<f32>,
 }
 
 pub fn run(sheet: Sheet, path: String) -> AppExit {
@@ -43,6 +46,7 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
             .disable::<WinitPlugin>()
             .disable::<bevy::audio::AudioPlugin>(),
     )
+    .add_plugins(crate::site::plugin)
     .insert_resource(sheet.clone())
     .add_systems(Startup, (crate::view::setup_scene, crate::look::reflect, stand).chain());
     let frames = crate::thumbs::count(&mut app);
@@ -92,14 +96,15 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
     AppExit::error()
 }
 
-/// Half the width of the row, and where along it each copy of each model stands.
-fn row(sheet: &Sheet) -> (f32, Vec<(usize, bool, f32)>) {
+/// Half the width of the row, and where along it each copy of each model stands: front and
+/// back, or its stages.
+fn row(sheet: &Sheet) -> (f32, Vec<(usize, usize, f32)>) {
     let (mut x, mut out) = (0.0, Vec::new());
     for (k, name) in sheet.models.iter().enumerate() {
         let def = crate::sculpt::def(name).expect("checked by run");
         let r = def.radius.to_f32() * if def.is_building() { 1.45 } else { 1.75 } * sheet.zoom;
-        for back in [false, true] {
-            out.push((k, back, x + r));
+        for copy in 0..if sheet.built.is_empty() { 2 } else { sheet.built.len() } {
+            out.push((k, copy, x + r));
             x += 2.0 * r;
         }
     }
@@ -110,9 +115,10 @@ fn row(sheet: &Sheet) -> (f32, Vec<(usize, bool, f32)>) {
 fn stand(
     mut commands: Commands,
     sheet: Res<Sheet>,
-    assets: Res<crate::view::Assets3d>,
+    mut assets: ResMut<crate::view::Assets3d>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut rising: ResMut<Assets<crate::site::RisingMaterial>>,
 ) {
     // The sheet is small: a coarser shadow map does, and a software renderer has far less to fill.
     commands.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
@@ -125,18 +131,33 @@ fn stand(
         })),
     ));
     let (_, places) = row(&sheet);
-    for (k, back, x) in places {
+    for (k, copy, x) in places {
         let def = crate::sculpt::def(&sheet.models[k]).expect("checked by run");
         let faction = def.faction;
         let team = faction.map_or(0, |f| f as usize);
+        let done = sheet.built.get(copy).copied();
+        let back = done.is_none() && copy == 1;
         let yaw = if back { std::f32::consts::PI + 0.65 } else { 0.6 };
         let yaw = if def.is_building() { yaw * 0.6 + if back { 1.9 } else { 0.0 } } else { yaw };
         // What flies is brought down to where the camera looks.
-        let low = crate::models::parts_for(def, faction)
-            .iter()
-            .map(|p| p.at.y - p.size.y / 2.0)
-            .fold(f32::MAX, f32::min)
-            .max(0.0);
+        let low =
+            crate::models::parts_for(def).iter().map(|p| p.at.y - p.size.y / 2.0).fold(f32::MAX, f32::min).max(0.0);
+        if let Some(done) = done {
+            let (top, slab) = assets.site(def, faction, &mut meshes);
+            let mut wardrobe = crate::site::Wardrobe { worn: Vec::new(), done, top, slab, ground: 0.0 };
+            let mut wear = |layer, base: &_| MeshMaterial3d(wardrobe.wear(layer, base, &materials, &mut rising));
+            let turned = Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_y(yaw));
+            commands.spawn((turned, Visibility::Visible)).with_children(|s| {
+                for (mesh, material, tf) in crate::view::still_model(&assets, def, faction, team) {
+                    s.spawn((mesh, wear(crate::sculpt::site::Layer::Walls, &material.0), tf));
+                }
+                for (layer, part, mesh) in assets.site_pieces(def.name) {
+                    let material = wear(*layer, &assets.material(faction, team, part.slot));
+                    s.spawn((Mesh3d(mesh.clone()), material, part.transform()));
+                }
+            });
+            continue;
+        }
         commands
             .spawn((Transform::from_xyz(x, -low, 0.0).with_rotation(Quat::from_rotation_y(yaw)), Visibility::Visible))
             .with_children(|s| {

@@ -8,7 +8,7 @@ use super::tanks::{turn, v};
 use super::yard::*;
 use super::*;
 
-fn wood() -> Vec3 {
+pub(super) fn wood() -> Vec3 {
     rgb(0.36, 0.25, 0.15)
 }
 
@@ -18,7 +18,7 @@ fn scrap(k: u32) -> Vec3 {
 }
 
 /// Ground beaten flat, not a slab: a low mound with a ragged edge.
-fn ground(c: &mut Clay, h: f32) {
+pub(super) fn ground(c: &mut Clay, h: f32) {
     c.speck = 0.9;
     c.bevel = 0.06;
     let edge: Vec<_> = (0..16)
@@ -36,7 +36,7 @@ fn ground(c: &mut Clay, h: f32) {
 
 /// A mud-brick block, its walls leaning in, with a parapet and beam ends under it. Returns the
 /// height of its roof.
-fn mud(c: &mut Clay, r: [f32; 4], y0: f32, y1: f32, lean: f32) -> f32 {
+pub(super) fn mud(c: &mut Clay, r: [f32; 4], y0: f32, y1: f32, lean: f32) -> f32 {
     let top = grown(r, -lean);
     c.bevel = 0.12;
     clad(c).tapered(y0 - 0.02, r, y1, top);
@@ -61,7 +61,7 @@ fn mud(c: &mut Clay, r: [f32; 4], y0: f32, y1: f32, lean: f32) -> f32 {
 }
 
 /// A small deep window with a wooden lintel, sometimes lit.
-fn window(c: &mut Clay, x: f32, y: f32, seed: u32) {
+pub(super) fn window(c: &mut Clay, x: f32, y: f32, seed: u32) {
     c.matte(rgb(0.06, 0.05, 0.04)).cuboid(v(x, y, 0.02), v(0.6, 0.8, 0.14));
     if scatter(seed) > 0.5 {
         c.glow().cuboid(v(x, y, 0.06), v(0.42, 0.55, 0.12));
@@ -89,7 +89,7 @@ fn planks(c: &mut Clay, x: f32, w: f32, h: f32) {
 /// A cloth awning between two posts and a wall: `at` the middle of its back edge, `w` wide and
 /// `d` deep, falling by `drop`; stripes of the owner's colour if `team`.
 #[allow(clippy::too_many_arguments)]
-fn awning(c: &mut Clay, at: Vec3, yaw: f32, w: f32, d: f32, drop: f32, tint: Vec3, team: bool) {
+pub(super) fn awning(c: &mut Clay, at: Vec3, yaw: f32, w: f32, d: f32, drop: f32, tint: Vec3, team: bool) {
     c.set(at, turn(yaw, 0.0, 0.0), |c| {
         c.matte(wood());
         for s in [-1.0, 1.0] {
@@ -114,7 +114,7 @@ fn awning(c: &mut Clay, at: Vec3, yaw: f32, w: f32, d: f32, drop: f32, tint: Vec
 }
 
 /// A scaffold of poles, `w` by `d` and `h` high, with a plank floor on top.
-fn scaffold(c: &mut Clay, at: Vec3, w: f32, d: f32, h: f32) {
+pub(super) fn scaffold(c: &mut Clay, at: Vec3, w: f32, d: f32, h: f32) {
     c.matte(wood());
     let foot = [(-w, -d), (w, -d), (w, d), (-w, d)].map(|(x, z)| at + v(x / 2.0, 0.0, z / 2.0));
     for k in 0..4 {
@@ -259,7 +259,7 @@ fn pavilion(c: &mut Clay, at: Vec3, yaw: f32, w: f32, l: f32, h: f32) {
 }
 
 /// Rugs, sacks and boxes in a heap.
-fn goods(c: &mut Clay, at: Vec3, n: u32, seed: u32) {
+pub(super) fn goods(c: &mut Clay, at: Vec3, n: u32, seed: u32) {
     for k in 0..n {
         let a = k as f32 * 2.4;
         let r = 0.28 * (k as f32).sqrt();

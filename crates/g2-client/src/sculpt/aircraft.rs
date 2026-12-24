@@ -7,10 +7,10 @@ use super::yard::{hoop, missile};
 use super::*;
 
 /// A cross-section of a body: where along it, how wide to each side, and from what height to what.
-type Rib = (f32, f32, f32, f32);
+pub(super) type Rib = (f32, f32, f32, f32);
 
 /// A body through `ribs` from nose to tail, eight-sided, its widest part `waist` of the way up.
-fn hull(c: &mut Clay, ribs: &[Rib], waist: f32) {
+pub(super) fn hull(c: &mut Clay, ribs: &[Rib], waist: f32) {
     let ring = |&(z, w, y0, y1): &Rib| {
         let (mid, h) = (y0 + (y1 - y0) * waist, y1 - y0);
         let side = [(0.5, y0), (1.0, mid - h * 0.12), (1.0, mid + h * 0.1), (0.52, y1)];
@@ -33,7 +33,7 @@ fn hull(c: &mut Clay, ribs: &[Rib], waist: f32) {
 
 /// A flat surface from `root` to `tip`, each `(out, height, leading edge, trailing edge)`, `t`
 /// thick at the root: wings, tailplanes and, set on edge, fins.
-fn wing(c: &mut Clay, root: Rib, tip: Rib, t: f32) {
+pub(super) fn wing(c: &mut Clay, root: Rib, tip: Rib, t: f32) {
     let ring = |(x, y, lead, trail): Rib, t: f32| {
         let chord = lead - trail;
         [(lead, 0.0), (lead - chord * 0.3, 0.5), (trail + chord * 0.08, 0.3), (trail, 0.0), (lead - chord * 0.3, -0.5)]
@@ -45,14 +45,14 @@ fn wing(c: &mut Clay, root: Rib, tip: Rib, t: f32) {
 }
 
 /// A fin standing at `x`, `y`, leaning out by `lean`, `h` high.
-fn fin(c: &mut Clay, (x, y): (f32, f32), lean: f32, h: f32, root: (f32, f32), tip: (f32, f32), t: f32) {
+pub(super) fn fin(c: &mut Clay, (x, y): (f32, f32), lean: f32, h: f32, root: (f32, f32), tip: (f32, f32), t: f32) {
     c.set(v(x, y, 0.0), turn(0.0, 0.0, PI / 2.0 - lean), |c| {
         wing(c, (0.0, 0.0, root.0, root.1), (h, 0.0, tip.0, tip.1), t)
     });
 }
 
 /// A canopy over the body: glass through `ribs`, with a frame across it at each of `bars`.
-fn canopy(c: &mut Clay, ribs: &[Rib], bars: &[Rib], frame: Vec3) {
+pub(super) fn canopy(c: &mut Clay, ribs: &[Rib], bars: &[Rib], frame: Vec3) {
     glass(c);
     hull(c, ribs, 0.35);
     c.paint(frame);
@@ -62,7 +62,7 @@ fn canopy(c: &mut Clay, ribs: &[Rib], bars: &[Rib], frame: Vec3) {
 }
 
 /// A round exhaust at `at` pointing back: petals, a dark throat, a glow in it.
-fn exhaust(c: &mut Clay, at: Vec3, r: f32) {
+pub(super) fn exhaust(c: &mut Clay, at: Vec3, r: f32) {
     gunmetal(c);
     c.turned(
         at,
@@ -75,14 +75,14 @@ fn exhaust(c: &mut Clay, at: Vec3, r: f32) {
 }
 
 /// A wheel on a leg from `top` straight down to the ground.
-fn leg(c: &mut Clay, top: Vec3, r: f32, tint: Vec3) {
+pub(super) fn leg(c: &mut Clay, top: Vec3, r: f32, tint: Vec3) {
     c.paint(tint).rod(v(top.x, r, top.z), top, 0.055, 7);
     c.paint(rgb(0.07, 0.07, 0.07));
     c.turned(v(top.x - 0.07, r, top.z), Vec3::X, &[(0.0, r * 0.8), (0.03, r), (0.11, r), (0.14, r * 0.8)], 14);
 }
 
 /// `n` blades of length `l` and a hub, turning about `at`.
-fn rotor(c: &mut Clay, at: Vec3, l: f32, n: usize, chord: f32, tip: Vec3, dir: f32) {
+pub(super) fn rotor(c: &mut Clay, at: Vec3, l: f32, n: usize, chord: f32, tip: Vec3, dir: f32) {
     c.moving(Motion::Spin { pivot: at, rate: crate::models::ROTOR_SPEED * 0.55 * dir });
     for k in 0..n {
         c.set(at, Quat::from_rotation_y(k as f32 * TAU / n as f32), |c| {
@@ -113,7 +113,7 @@ fn rotor(c: &mut Clay, at: Vec3, l: f32, n: usize, chord: f32, tip: Vec3, dir: f
 }
 
 /// A missile lying along the body, nose forward.
-fn slung(c: &mut Clay, at: Vec3, l: f32, r: f32, nose: Vec3) {
+pub(super) fn slung(c: &mut Clay, at: Vec3, l: f32, r: f32, nose: Vec3) {
     c.bevel = 0.0;
     missile(c, at, Vec3::Z, l, r, rgb(0.72, 0.73, 0.72), nose);
 }

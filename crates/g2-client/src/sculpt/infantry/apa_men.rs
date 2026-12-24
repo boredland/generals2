@@ -557,3 +557,215 @@ fn limb_band(c: &mut Clay, s: f32, y: f32) {
         |_, _| 1.0,
     );
 }
+
+// The three from here on are only in the rules played by until step 6 of docs/ZERO_HOUR.md.
+
+/// A leather hood down to the shoulders with a snouted mask in it, under the helmet.
+fn masked(c: &mut Clay) {
+    helmet(c);
+    c.matte(leather() * 0.8);
+    let hood = [(2.06, -0.01, 0.2, 0.175), (2.16, 0.0, 0.17, 0.165), (2.3, 0.005, 0.17, 0.178), (2.4, 0.0, 0.18, 0.19)];
+    rounds(c, &hood, 14, 2.2, 0.02);
+    c.matte(black()).turned(v(0.0, 2.2, 0.17), v(0.0, -0.35, 1.0), &[(0.0, 0.07), (0.1, 0.07), (0.13, 0.05)], 10);
+    c.both(|c| {
+        c.matte(brass()).turned(v(0.075, 2.32, 0.155), v(0.15, 0.0, 1.0), &[(0.0, 0.055), (0.045, 0.055)], 10);
+        c.matte(rgb(0.10, 0.12, 0.12)).turned(v(0.082, 2.32, 0.2), v(0.15, 0.0, 1.0), &[(0.0, 0.042), (0.01, 0.03)], 9);
+    });
+}
+
+/// The inferno trooper: two bottles of fuel on his back, a hose round to a long lance.
+pub(in crate::sculpt) fn inferno(c: &mut Clay) -> Finish {
+    let brown = rgb(0.34, 0.24, 0.16);
+    stand(c, legs(brown));
+    c.moving(on(Limb::Body));
+    pelvis(c, brown * 0.72, 12);
+    coat(c, brown, 0.8, false);
+    pouches(c, leather() * 1.15, &[(0.8, 0.17), (-0.8, 0.17), (1.8, 0.2), (-1.8, 0.2)]);
+    c.set(Vec3::ZERO, chest(), |c| {
+        lames(c, false);
+        // An apron of hide in front, against the heat.
+        c.matte(leather() * 1.25);
+        strap(c, &[v(0.0, 1.45, 0.245), v(0.0, 1.75, 0.268), v(0.0, 1.98, 0.205)], Vec3::X, 0.34, 0.03);
+        c.both(|c| {
+            c.matte(apa::red());
+            let bottle =
+                [(0.0, 0.04), (0.03, 0.11), (0.1, 0.14), (0.62, 0.14), (0.7, 0.1), (0.74, 0.045), (0.82, 0.045)];
+            c.turned(v(0.155, 1.33, -0.4), Vec3::Y, &bottle, 13);
+            c.matte(leather());
+            for y in [1.5, 1.8] {
+                c.turned(v(0.155, y, -0.4), Vec3::Y, &[(0.0, 0.15), (0.05, 0.15)], 13);
+            }
+            c.matte(steel()).rod(v(0.155, 2.14, -0.4), v(0.0, 2.17, -0.4), 0.028, 6);
+        });
+        c.matte(brass()).turned(v(0.0, 2.17, -0.44), Vec3::NEG_Z, &[(0.0, 0.05), (0.04, 0.06), (0.05, 0.03)], 9);
+        c.matte(black());
+        c.wire(
+            &[v(0.0, 2.15, -0.4), v(-0.25, 2.02, -0.5), v(-0.42, 1.6, -0.38), v(-0.44, 1.5, 0.0), v(-0.34, 1.66, 0.3)],
+            0.032,
+            6,
+        );
+    });
+    masked(c);
+    gun(c, sleeve(brown, leather()), |c| {
+        c.matte(apa::steel());
+        c.turned(
+            v(0.0, -0.02, 0.1),
+            Vec3::Z,
+            &[(0.0, 0.05), (0.05, 0.075), (0.5, 0.075), (0.55, 0.045), (1.25, 0.04)],
+            10,
+        );
+        c.matte(steel());
+        c.slab(-0.03, 0.03, &[(0.38, -0.08), (0.48, -0.08), (0.46, -0.28), (0.38, -0.28)]);
+        c.slab(-0.03, 0.03, &[(0.78, -0.05), (0.87, -0.05), (0.86, -0.22), (0.79, -0.22)]);
+        c.turned(
+            v(0.0, -0.02, 1.3),
+            Vec3::Z,
+            &[(0.0, 0.05), (0.08, 0.085), (0.34, 0.095), (0.34, 0.07), (0.1, 0.05)],
+            11,
+        );
+        c.matte(apa::red()).turned(v(0.0, -0.02, 0.98), Vec3::Z, &[(0.0, 0.058), (0.12, 0.058)], 10);
+        // The pilot flame under the nozzle.
+        c.matte(brass()).rod(v(0.0, -0.13, 0.9), v(0.0, -0.13, 1.6), 0.018, 5);
+        c.matte(rgb(0.95, 0.55, 0.15)).turned(
+            v(0.0, -0.13, 1.6),
+            Vec3::Z,
+            &[(0.0, 0.025), (0.05, 0.03), (0.15, 0.0)],
+            6,
+        );
+    });
+    done(apa::finish())
+}
+
+/// The mortar man: the tube on his shoulder, its plate on his back, bombs across his chest.
+pub(in crate::sculpt) fn mortar(c: &mut Clay) -> Finish {
+    let ochre = rgb(0.42, 0.36, 0.22);
+    stand(c, legs(ochre));
+    c.moving(on(Limb::Body));
+    pelvis(c, ochre * 0.72, 12);
+    coat(c, ochre, 0.98, true);
+    pouches(c, leather() * 1.15, &[(1.5, 0.2), (-1.5, 0.2)]);
+    c.set(Vec3::ZERO, chest(), |c| {
+        lames(c, true);
+        // Bombs in loops of a cross belt.
+        c.matte(leather());
+        for y in [1.52, 1.78] {
+            rounds(c, &[(y, 0.0, 0.352, 0.262), (y + 0.06, 0.0, 0.358, 0.266)], 16, 2.4, 0.0);
+        }
+        for k in 0..4 {
+            let x = (k as f32 - 1.5) * 0.14;
+            c.matte(apa::brick());
+            let bomb = [(0.0, 0.03), (0.12, 0.03), (0.2, 0.062), (0.32, 0.062), (0.42, 0.0)];
+            c.turned(v(x, 1.45, 0.31 - x * x * 0.5), Vec3::Y, &bomb, 8);
+            c.matte(apa::red()).turned(v(x, 1.68, 0.31 - x * x * 0.5), Vec3::Y, &[(0.0, 0.066), (0.04, 0.066)], 8);
+        }
+        // The plate, ribbed, and the legs folded across it.
+        c.matte(apa::deep());
+        c.set(v(0.0, 1.68, -0.32), turn(0.0, PI / 2.0, 0.0), |c| {
+            c.turned(Vec3::ZERO, Vec3::NEG_Y, &[(0.0, 0.34), (0.05, 0.34), (0.08, 0.28)], 18);
+            c.matte(apa::steel());
+            for k in 0..3 {
+                c.set(v(0.0, -0.09, 0.0), turn(k as f32 * PI / 3.0, 0.0, 0.0), |c| {
+                    c.cuboid(Vec3::ZERO, v(0.05, 0.05, 0.58))
+                });
+            }
+        });
+        c.matte(steel()).rod(v(-0.3, 1.35, -0.46), v(0.24, 2.05, -0.46), 0.03, 7);
+        c.rod(v(-0.2, 1.33, -0.46), v(0.32, 1.98, -0.46), 0.03, 7);
+    });
+    helmet(c);
+    launcher(c, Sleeve { pad: Some(leather()), ..sleeve(ochre, leather()) }, |c| {
+        let tube = v(0.0, 0.05, 0.0);
+        c.matte(apa::steel());
+        let barrel = [
+            (0.0, 0.0),
+            (0.02, 0.07),
+            (0.08, 0.08),
+            (0.1, 0.15),
+            (1.85, 0.14),
+            (1.86, 0.175),
+            (1.98, 0.175),
+            (1.98, 0.12),
+            (1.8, 0.11),
+        ];
+        c.turned(tube - Vec3::Z * 0.85, Vec3::Z, &barrel, 16);
+        c.matte(apa::red());
+        c.turned(tube + Vec3::Z * 0.75, Vec3::Z, &[(0.0, 0.152), (0.09, 0.152)], 14);
+        c.matte(leather()).turned(tube - Vec3::Z * 0.2, Vec3::Z, &[(0.0, 0.158), (0.45, 0.158)], 14);
+        c.matte(apa::deep());
+        for z in [-0.5, 0.5] {
+            c.turned(tube + Vec3::Z * z, Vec3::Z, &[(0.0, 0.17), (0.07, 0.17)], 14);
+        }
+        c.slab(-0.03, 0.03, &[(0.36, -0.08), (0.46, -0.08), (0.44, -0.3), (0.36, -0.3)]);
+        c.slab(-0.03, 0.03, &[(0.7, -0.08), (0.79, -0.08), (0.78, -0.25), (0.71, -0.25)]);
+        c.cuboid(v(0.19, 0.16, 0.3), v(0.08, 0.14, 0.18));
+        c.matte(brass()).cuboid(v(0.19, 0.16, 0.4), v(0.05, 0.08, 0.02));
+    });
+    done(apa::finish())
+}
+
+/// The urban assault trooper: plates over his coat, a drum-fed gun, breaching charges behind.
+pub(in crate::sculpt) fn assault(c: &mut Clay) -> Finish {
+    let grey = rgb(0.29, 0.31, 0.31);
+    stand(c, legs(grey));
+    for (s, limb) in [(1.0, Limb::LeftLeg), (-1.0, Limb::RightLeg)] {
+        c.moving(on(limb));
+        c.matte(apa::deep());
+        against(c, v(s * 0.2, 0.93, 0.17), s * 0.15, 0.1, |c| {
+            c.bevel = 0.02;
+            c.plan(0.0, 0.05, 0.03, &[(-0.1, -0.15), (0.1, -0.15), (0.08, 0.15), (-0.08, 0.15)]);
+        });
+    }
+    c.moving(on(Limb::Body));
+    pelvis(c, grey * 0.72, 12);
+    coat(c, grey, 0.9, false);
+    pouches(c, leather() * 1.15, &[(0.6, 0.18), (-0.6, 0.18), (1.4, 0.18), (-1.4, 0.18)]);
+    c.set(Vec3::ZERO, chest(), |c| {
+        lames(c, false);
+        // A breastplate in three bands, bolted at the sides.
+        c.bevel = 0.02;
+        for (k, (y, w)) in [(1.5, 0.5), (1.68, 0.56), (1.86, 0.5)].into_iter().enumerate() {
+            c.matte(if k == 1 { apa::brick() } else { apa::steel() });
+            c.set(v(0.0, y, 0.215 + 0.025 * (k == 1) as u8 as f32), turn(0.0, -0.06, 0.0), |c| {
+                c.plan(
+                    -0.085,
+                    0.085,
+                    0.01,
+                    &[(-w / 2.0, -0.05), (w / 2.0, -0.05), (w * 0.38, 0.075), (-w * 0.38, 0.075)],
+                );
+            });
+            c.matte(brass());
+            c.both(|c| c.lump(v(w * 0.34, y, 0.29), FLAT, v(0.035, 0.035, 0.03), 6));
+        }
+        // Charges in a frame.
+        c.matte(wood()).cuboid(v(0.0, 1.66, -0.3), v(0.42, 0.6, 0.06));
+        for (k, y) in [1.44, 1.66, 1.88].into_iter().enumerate() {
+            c.matte([apa::brick(), apa::red(), apa::brick()][k]).cuboid(v(0.0, y, -0.42), v(0.4, 0.18, 0.17));
+            c.matte(black()).cuboid(v(0.0, y, -0.51), v(0.16, 0.1, 0.03));
+        }
+        c.matte(brass()).wire(&[v(0.1, 1.44, -0.52), v(0.2, 1.66, -0.54), v(0.1, 1.88, -0.52)], 0.012, 4);
+    });
+    helmet(c);
+    c.matte(apa::deep());
+    let guard = [(2.1, 0.06, 0.12, 0.15), (2.2, 0.06, 0.14, 0.17), (2.29, 0.05, 0.155, 0.172)];
+    rounds(c, &guard, 12, 2.2, 0.0);
+    gun(c, Sleeve { pad: Some(apa::steel()), ..sleeve(grey, leather()) }, |c| {
+        c.matte(wood());
+        c.slab(-0.04, 0.04, &[(-0.02, -0.15), (0.04, -0.16), (0.3, -0.07), (0.3, 0.03), (0.0, 0.03)]);
+        c.matte(steel());
+        c.cuboid(v(0.0, 0.0, 0.52), v(0.095, 0.13, 0.5));
+        c.slab(-0.028, 0.028, &[(0.34, -0.06), (0.43, -0.06), (0.4, -0.26), (0.32, -0.26)]);
+        c.turned(v(-0.08, -0.17, 0.6), Vec3::X, &[(0.0, 0.13), (0.02, 0.15), (0.14, 0.15), (0.16, 0.13)], 14);
+        c.turned(
+            v(0.0, 0.01, 0.76),
+            Vec3::Z,
+            &[(0.0, 0.05), (0.42, 0.05), (0.44, 0.032), (0.62, 0.032), (0.63, 0.055), (0.75, 0.055)],
+            10,
+        );
+        for k in 0..4 {
+            c.turned(v(0.0, 0.01, 0.8 + k as f32 * 0.09), Vec3::Z, &[(0.0, 0.062), (0.035, 0.062)], 10);
+        }
+        c.matte(wood()).cuboid(v(0.0, -0.075, 0.93), v(0.07, 0.07, 0.24));
+        c.matte(apa::red()).turned(v(0.085, -0.17, 0.6), Vec3::X, &[(0.0, 0.06), (0.008, 0.06)], 10);
+    });
+    done(apa::finish())
+}
