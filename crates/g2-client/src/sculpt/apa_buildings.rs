@@ -203,68 +203,273 @@ pub(super) fn power_plant(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The supply center: a drive-through under a heavy canopy, silos behind, an office tower.
+/// The supply center: a tall store under a swept steel roof, a curved porch over the loading dock
+/// before it, silos in pointed hats down its side, a weighbridge with a boom at the way in.
 pub(super) fn supply_center(c: &mut Clay) -> Finish {
     pad(c, 7.8, 0.9);
-    drive(c, [-7.0, 3.0, 0.2, 5.6], 0.6);
-    stripes(c, -6.8, 2.8, 5.9, 0.45, red());
-    let store = [-7.0, 3.2, -6.8, -0.8];
-    let top = bastion(c, store, 0.7, G, 3.9, 0.2);
-    wall(c, store, 0, |c, _| {
-        for x in [-3.2, 0.0, 3.2] {
-            c.set(v(x, 0.0, -0.05), FLAT, |c| gate(c, 0.0, 2.2, 2.3, deep(), if x == 0.0 { red() } else { brick() }));
+    drive(c, [-7.1, 3.4, 1.7, 7.0], 0.62);
+
+    // The store, piers between its windows.
+    let store = [-6.7, 2.9, -6.7, -1.7];
+    let mid = (store[0] + store[1]) / 2.0;
+    c.bevel = 0.07;
+    c.paint(deep()).plan(G - 0.02, G + 0.7, 0.06, &oct(grown(store, 0.2), 0.4));
+    clad(c).plan(G, 4.7, 0.22, &oct(store, 0.35));
+    c.paint(steel());
+    rim(c, &oct(grown(store, -0.05), 0.35), 3.25, 0.24, 0.22);
+    for (side, n) in [(0, 6), (1, 3), (2, 6), (3, 3)] {
+        wall(c, store, side, |c, len| {
+            let bay = (len - 0.4) / n as f32;
+            c.bevel = 0.0;
+            for k in 0..n {
+                let x = (k as f32 + 0.5 - n as f32 / 2.0) * bay;
+                c.set(v(x, 0.0, -0.16), FLAT, |c| {
+                    panes(c, -0.5, 0.5, 4.0, 0.5, 3, 210 + 9 * side as u32 + k as u32);
+                    c.paint(steel()).cuboid(v(0.0, 4.32, 0.12), v(1.15, 0.1, 0.34));
+                });
+                if side != 0 {
+                    c.set(v(x, 0.0, -0.04), FLAT, |c| louvre(c, 0.0, 1.9, 0.95, 0.9));
+                }
+            }
+            c.bevel = 0.07;
+            c.paint(deep());
+            for k in 0..=n {
+                let x = (k as f32 - n as f32 / 2.0) * bay;
+                c.tapered(G, [x - 0.2, x + 0.2, -0.3, 0.5], 4.6, [x - 0.16, x + 0.16, -0.4, 0.1]);
+            }
+        });
+    }
+    let eaves = grown(store, 0.62);
+    let (y, h) = (4.75, 2.35);
+    swept_roof(c, eaves, y, h, 3.0, 0.55);
+    roof_cloth(c, eaves, y, h, 1.5);
+    // A lantern astride the ridge lets the dust out.
+    c.set(v(mid, y + h, (store[2] + store[3]) / 2.0), FLAT, |c| {
+        c.paint(steel()).cuboid(v(0.0, -0.05, 0.0), v(2.1, 0.9, 1.0));
+        for s in [0.0, PI] {
+            c.set(Vec3::ZERO, turn(s, 0.0, 0.0), |c| {
+                c.set(v(0.0, 0.0, 0.48), FLAT, |c| louvre(c, 0.0, 0.1, 1.7, 0.46));
+            });
+        }
+        swept_roof(c, [-1.35, 1.35, -0.85, 0.85], 0.42, 0.55, 0.7, 0.4);
+    });
+
+    // The dock under its porch: three gates, goods waiting, bumpers along the edge.
+    let dock = [-6.5, 2.7, -1.75, 1.45];
+    c.stuff(Slot::Concrete, Vec3::splat(0.85), 0.4).tapered(G - 0.02, dock, G + 0.62, grown(dock, -0.03));
+    c.matte(rgb(0.05, 0.05, 0.05));
+    for k in 0..9 {
+        c.cuboid(v(-6.0 + k as f32 * 1.02, G + 0.34, 1.5), v(0.3, 0.42, 0.16));
+    }
+    c.paint(red()).cuboid(v(mid, G + 0.6, 1.4), v(9.2, 0.1, 0.12));
+    for (k, x) in [-3.05, 0.0, 3.05].into_iter().enumerate() {
+        c.set(v(mid + x, 0.6, -1.78), FLAT, |c| gate(c, 0.0, 1.9, 2.0, deep(), if k == 1 { red() } else { brick() }));
+    }
+    let fall = |t: f32| {
+        // Steep where it leaves the wall, flat at the eave, its lip turned up.
+        let (z, drop) = (-1.75 + 4.5 * t, 1.0 - (1.0 - t).powf(1.9));
+        (z, 4.05 - 0.98 * drop + 0.16 * t.powi(8))
+    };
+    let porch = |u: f32, t: f32, up: f32| {
+        let ((z, y), x) = (fall(t), (u - 0.5) * 2.0);
+        v(mid + x * (4.75 + 0.18 * t), y + up + 0.42 * x.abs().powi(9) * t.powi(3), z + 0.15 * x.abs().powi(9) * t)
+    };
+    c.stuff(Slot::Hull, Vec3::splat(1.3), 0.4);
+    c.sheet((20, 8), 0.14, |u, t| porch(u, t, 0.0));
+    c.bevel = 0.0;
+    c.paint(deep() * 1.35);
+    for k in 1..18 {
+        let u = k as f32 / 18.0;
+        if (u - 0.5).abs() > 0.16 {
+            let line: Vec<_> = (0..=4).map(|i| porch(u, i as f32 / 4.0, 0.1)).collect();
+            strap(c, &line, Vec3::X, 0.09, 0.09);
+        }
+    }
+    c.team().sheet((4, 8), 0.06, |u, t| porch(0.345 + 0.31 * u, 0.02 + 0.94 * t, 0.12));
+    c.paint(bone());
+    for u in [0.335, 0.665] {
+        let line: Vec<_> = (0..=5).map(|i| porch(u, i as f32 / 5.0 * 0.97, 0.13)).collect();
+        strap(c, &line, Vec3::X, 0.16, 0.1);
+    }
+    c.bevel = 0.05;
+    c.paint(steel());
+    for u in [0.0, 1.0] {
+        let line: Vec<_> = (0..=6).map(|i| porch(u, i as f32 / 6.0, 0.08)).collect();
+        strap(c, &line, Vec3::X, 0.24, 0.2);
+    }
+    let lip: Vec<_> = (0..=14).map(|k| porch(k as f32 / 14.0, 1.0, 0.04)).collect();
+    strap(c, &lip, Vec3::Z, 0.2, 0.2);
+    // Its posts, each with an arm to either side, and lamps between them.
+    for k in 0..4 {
+        let x = mid + (k as f32 - 1.5) * 2.75;
+        c.paint(red());
+        c.turned(v(x, G, 1.95), Vec3::Y, &[(0.0, 0.3), (0.3, 0.28), (0.32, 0.17), (2.62, 0.15)], 12);
+        c.paint(deep());
+        c.turned(v(x, G, 1.95), Vec3::Y, &[(0.0, 0.42), (0.42, 0.38), (0.45, 0.3)], 8);
+        c.cuboid(v(x, 2.92, 1.95), v(0.5, 0.18, 0.5));
+        for s in [-1.0, 1.0] {
+            strap(c, &[v(x, 2.3, 1.95), v(x + s * 0.55, 2.72, 1.95), v(x + s * 0.8, 3.02, 1.95)], Vec3::Z, 0.18, 0.14);
+        }
+        strap(c, &[v(x, 3.0, 2.6), v(x, 3.1, 1.2), v(x, 3.45, -0.6)], Vec3::X, 0.2, 0.18);
+    }
+    c.glow();
+    for k in 0..3 {
+        c.cuboid(v(mid + (k as f32 - 1.0) * 2.75, 3.0, 1.3), v(1.2, 0.07, 0.18));
+    }
+    let (olive, wood) = (rgb(0.29, 0.33, 0.22), rgb(0.42, 0.34, 0.22));
+    for (k, (x, z, y, s)) in [
+        (-6.0, 0.6, 0.0, 0.95),
+        (-5.0, 0.75, 0.0, 0.8),
+        (-5.6, 0.65, 0.86, 0.75),
+        (-3.3, 0.8, 0.0, 0.85),
+        (-0.6, 0.6, 0.0, 0.9),
+        (0.35, 0.75, 0.0, 0.75),
+        (2.05, 0.4, 0.0, 0.9),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        crate_(
+            c,
+            v(x, G + 0.62 + y, z),
+            0.2 * (scatter(90 + k as u32) - 0.5),
+            s,
+            if k % 3 == 0 { wood } else { olive },
+        );
+    }
+    bags(c, v(-2.6, G + 0.62, 0.9), 4, 71);
+    c.stuff(Slot::Concrete, Vec3::splat(0.75), 0.3);
+    for k in 0..3 {
+        c.cuboid(v(2.95 + k as f32 * 0.3, G + 0.27 - k as f32 * 0.1, 0.7), v(0.3, 0.6 - k as f32 * 0.2, 1.2));
+    }
+
+    // Silos down the right: ringed drums under pointed hats, a walk and an auger over them.
+    for (k, z) in [-5.6, -2.85, -0.1].into_iter().enumerate() {
+        let at = v(5.75, G, z);
+        c.paint(if k == 1 { brick() } else { steel() });
+        c.turned(at, Vec3::Y, &[(0.0, 1.32), (0.4, 1.3), (0.45, 1.18), (4.5, 1.18)], 20);
+        c.paint(deep());
+        for y in [0.95, 1.75, 3.45, 4.2] {
+            hoop(c, at + Vec3::Y * y, Vec3::Y, 1.25, 0.12);
+        }
+        c.paint(red()).turned(at + Vec3::Y * 2.35, Vec3::Y, &[(0.0, 1.21), (0.6, 1.21)], 20);
+        c.stuff(Slot::Hull, Vec3::splat(1.3), 0.4);
+        let hat = [(-0.1, 1.42), (0.0, 1.52), (0.12, 1.42), (0.45, 0.95), (0.95, 0.45), (1.3, 0.16), (1.35, 0.0)];
+        c.turned(at + Vec3::Y * 4.5, Vec3::Y, &hat, 20);
+        c.bevel = 0.0;
+        c.paint(deep() * 1.35);
+        for j in 0..10 {
+            let a = (j as f32 + 0.5) * TAU / 10.0;
+            let p = |r: f32, y: f32| at + v(a.sin() * r, 4.52 + y, a.cos() * r);
+            strap(c, &[p(1.5, 0.04), p(0.95, 0.47), p(0.45, 0.97)], v(a.cos(), 0.0, -a.sin()), 0.08, 0.08);
+        }
+        c.bevel = 0.05;
+        c.paint(red()).lump(at + Vec3::Y * 5.92, FLAT, v(0.36, 0.42, 0.36), 10);
+        c.metal(rgb(0.28, 0.28, 0.28));
+        for s in [-0.16, 0.16] {
+            c.rod(at + v(1.3, 0.3, s), at + v(1.3, 4.6, s), 0.035, 5);
+        }
+        if !c.far {
+            for j in 0..11 {
+                let y = 0.5 + j as f32 * 0.38;
+                c.rod(at + v(1.3, y, -0.16), at + v(1.3, y, 0.16), 0.025, 4);
+            }
+        }
+        // A spout low down toward the drive.
+        c.paint(deep());
+        c.turned(at + v(-1.05, 0.95, 0.0), v(-1.0, -0.5, 0.0), &[(0.0, 0.3), (0.5, 0.18), (0.75, 0.18)], 10);
+    }
+    c.paint(red());
+    c.turned(v(2.6, 3.9, -2.85), v(3.0, 2.0, 0.0), &[(0.0, 0.24), (3.5, 0.24)], 12);
+    c.paint(deep());
+    for t in [0.3, 1.7, 3.1] {
+        hoop(c, v(2.6, 3.9, -2.85) + v(3.0, 2.0, 0.0).normalize() * t, v(3.0, 2.0, 0.0), 0.31, 0.14);
+    }
+
+    // The weighbridge: a glazed hut under a small roof of the same kind, plates in the ground.
+    let hut = [4.35, 6.75, 3.3, 5.7];
+    c.bevel = 0.06;
+    c.paint(deep()).plan(G - 0.02, G + 0.45, 0.05, &oct(grown(hut, 0.14), 0.35));
+    clad(c).plan(G, 2.75, 0.1, &oct(hut, 0.3));
+    for side in 0..4 {
+        wall(c, hut, side, |c, _| {
+            c.set(v(0.0, 0.0, -0.05), FLAT, |c| {
+                if side == 0 {
+                    door(c, 0.55, red());
+                    panes(c, -0.95, -0.15, 1.9, 0.7, 1, 121);
+                } else {
+                    panes(c, -0.8, 0.8, 1.9, 0.7, 3, 121 + side as u32);
+                }
+                c.paint(steel()).cuboid(v(0.0, 2.45, 0.06), v(2.1, 0.14, 0.2));
+            });
+        });
+    }
+    swept_roof(c, grown(hut, 0.5), 2.85, 1.15, 0.35, 0.42);
+    horns(c, v(5.55, 4.4, 4.5), 0.3);
+    aerial(c, v(6.4, 3.1, 3.5), 2.2);
+    c.metal(rgb(0.24, 0.245, 0.24)).cuboid(v(2.3, G + 0.05, 4.5), v(2.4, 0.06, 3.0));
+    c.paint(bone());
+    for x in [1.05, 3.55] {
+        c.cuboid(v(x, G + 0.09, 4.5), v(0.14, 0.12, 3.1));
+    }
+    // The boom, up.
+    let post = v(3.95, G, 6.55);
+    c.paint(deep()).cuboid(post + Vec3::Y * 0.5, v(0.4, 1.0, 0.45));
+    let along = v(-1.0, 0.62, 0.0).normalize();
+    for k in 0..6 {
+        c.paint(if k % 2 == 0 { red() } else { bone() });
+        let at = post + Vec3::Y * 0.95 + along * (k as f32 * 0.58 - 0.4);
+        c.rod(at, at + along * 0.58, 0.075, 6);
+    }
+    c.paint(deep()).cuboid(post + v(0.4, 0.72, 0.0), v(0.35, 0.35, 0.35));
+
+    // The yard: a stack of boxes, drums, a hand cart, stripes where lorries stop.
+    stripes(c, -6.8, 0.8, 6.7, 0.4, red());
+    container(c, v(-6.3, G, 4.6), 0.0, 3.0, rgb(0.42, 0.17, 0.11));
+    container(c, v(-6.25, G + 1.52, 4.3), 0.06, 2.4, olive);
+    for (x, z, t) in [(-4.9, 5.7, red()), (-4.2, 5.85, steel()), (-4.6, 5.1, olive)] {
+        barrel(c, x, z, t);
+    }
+    crate_(c, v(5.2, G, 6.75), 0.2, 0.85, olive);
+    c.set(v(-2.2, G, 3.4), turn(0.5, 0.0, 0.0), |c| {
+        c.matte(wood).cuboid(v(0.0, 0.45, 0.0), v(1.0, 0.1, 1.6));
+        c.metal(rgb(0.2, 0.2, 0.2));
+        for x in [-0.42, 0.42] {
+            c.wire(&[v(x, 0.45, -0.8), v(x, 1.1, -1.15)], 0.04, 5);
+            c.turned(v(x - 0.05, 0.24, 0.3), Vec3::X, &[(0.0, 0.24), (0.1, 0.24)], 12);
+            c.rod(v(x, 0.0, -0.5), v(x, 0.42, -0.5), 0.04, 5);
+        }
+        c.rod(v(-0.42, 1.1, -1.15), v(0.42, 1.1, -1.15), 0.04, 5);
+        bags(c, v(-0.2, 0.5, 0.1), 2, 73);
+    });
+    lamp(c, v(-7.1, G, 1.9), 3.0);
+    flag(c, v(3.9, G, 2.75), 6.0);
+    done(finish())
+}
+
+/// A band of the owner's colour, `half` either way of the middle, down both long slopes of the
+/// `swept_roof` over `r`, a bone batten along its edges.
+fn roof_cloth(c: &mut Clay, r: [f32; 4], y: f32, h: f32, half: f32) {
+    let wz = (r[3] - r[2]) / 2.0;
+    let line = [(wz - 0.05, y + 0.02), (wz * 0.55, y + h * 0.33), (0.2, y + h - 0.04)];
+    c.set(v((r[0] + r[1]) / 2.0, 0.0, (r[2] + r[3]) / 2.0), FLAT, |c| {
+        for yaw in [0.0, PI] {
+            c.set(Vec3::ZERO, turn(yaw, 0.0, 0.0), |c| {
+                for s in line.windows(2) {
+                    let ((z0, y0), (z1, y1)) = (s[0], s[1]);
+                    let slope = |a: f32, b: f32, up: f32| {
+                        [v(b, y1 + up, z1), v(a, y1 + up, z1), v(a, y0 + up, z0), v(b, y0 + up, z0)]
+                    };
+                    c.team();
+                    sheet(c, slope(-half, half, 0.1), 0.09);
+                    c.paint(bone());
+                    for x in [-half - 0.12, half + 0.12] {
+                        sheet(c, slope(x - 0.08, x + 0.08, 0.12), 0.12);
+                    }
+                }
+            });
         }
     });
-    for side in [2, 3] {
-        wall(c, store, side, |c, len| piers(c, len - 1.6, G, 3.5, (len / 1.9) as usize));
-    }
-    // The canopy: four fat legs, a slab with a team stripe, lamps under it.
-    for (x, z) in [(-6.3, 5.0), (-2.0, 5.0), (2.3, 5.0)] {
-        c.paint(deep());
-        c.turned(v(x, G, z), Vec3::Y, &[(0.0, 0.55), (0.4, 0.5), (0.42, 0.34), (3.6, 0.3), (3.7, 0.5)], 12);
-        c.paint(red());
-        hoop(c, v(x, G + 1.0, z), Vec3::Y, 0.38, 0.3);
-    }
-    c.paint(brick());
-    c.slab(-7.2, 3.3, &[(-0.9, 3.75), (5.6, 3.9), (5.8, 4.15), (5.4, 4.45), (-0.9, 4.3)]);
-    c.paint(steel());
-    for k in 0..6 {
-        c.slab(-6.9 + k as f32 * 1.95, -6.65 + k as f32 * 1.95, &[(-0.9, 4.25), (5.45, 4.4), (5.3, 4.6), (-0.9, 4.45)]);
-    }
-    c.team();
-    c.set(v(-1.9, 4.42, 3.6), turn(0.0, -0.02, 0.0), |c| c.cuboid(Vec3::ZERO, v(9.4, 0.16, 1.5)));
-    c.glow();
-    for x in [-5.0, -2.0, 1.0] {
-        c.cuboid(v(x, 3.78, 3.4), v(1.4, 0.08, 0.3));
-    }
-    // Silos along the right, joined by a conveyor over the top.
-    for (k, z) in [-5.6, -2.9, -0.2].into_iter().enumerate() {
-        vessel(c, v(5.7, G, z), 1.3, 4.6, if k == 1 { brick() } else { steel() }, red());
-    }
-    c.paint(deep()).cuboid(v(5.7, 5.75, -2.9), v(0.8, 0.5, 7.2));
-    c.matte(rgb(0.1, 0.1, 0.1)).cuboid(v(5.7, 6.02, -2.9), v(0.5, 0.06, 7.2));
-    c.set(v(4.2, 4.95, -4.2), turn(0.0, 0.0, 0.42), |c| {
-        c.paint(red()).cuboid(Vec3::ZERO, v(3.2, 0.3, 0.7));
-        c.matte(rgb(0.1, 0.1, 0.1)).cuboid(v(0.0, 0.17, 0.0), v(3.2, 0.05, 0.5));
-    });
-    // The weighbridge office.
-    let office = [4.3, 7.1, 3.0, 6.0];
-    let up = block(c, office, 0.35, G, 3.6, 0.1, deep(), steel());
-    wall(c, office, 3, |c, _| panes(c, -1.0, 1.0, 2.7, 0.7, 3, 120));
-    wall(c, office, 0, |c, _| {
-        panes(c, -1.0, 1.0, 2.7, 0.7, 3, 121);
-        door(c, 0.0, red());
-    });
-    c.team().cuboid(v(5.7, up + 0.03, 4.5), v(1.9, 0.07, 2.0));
-    aerial(c, v(6.6, up, 3.5), 2.0);
-    c.bevel = 0.05;
-    ventilator(c, v(-5.2, top, -4.4), 0.8, steel());
-    ventilator(c, v(-2.9, top, -4.4), 0.8, steel());
-    chiller(c, v(0.6, top, -4.6), v(1.9, 0.9, 1.5), brick());
-    for (x, z, s, y) in [(-6.6, 1.0, 1.1, 0.0), (-6.6, 1.05, 0.9, 1.0), (-5.3, 0.7, 0.9, 0.0), (3.5, 6.9, 1.1, 0.0)] {
-        crate_(c, v(x, G + y, z), x * 0.07, s, if s > 1.0 { rgb(0.29, 0.33, 0.22) } else { rgb(0.42, 0.34, 0.22) });
-    }
-    done(finish())
 }
 
 /// A roof of two pitches over `r`, its eaves at `y` and far out, its ridge `2 * ridge` long and
@@ -285,6 +490,7 @@ fn swept_roof(c: &mut Clay, r: [f32; 4], y: f32, h: f32, ridge: f32, seam: f32) 
     for w in tiers.windows(2) {
         let ((lo, y0), (hi, y1)) = (w[0], w[1]);
         c.paint(deep() * 1.35);
+        c.bevel = 0.0;
         // Seams on the four slopes, each stopping where a hip does.
         for (long, across) in [(0, 1), (1, 0)] {
             let n = (lo[long] / seam) as i32;
@@ -305,6 +511,7 @@ fn swept_roof(c: &mut Clay, r: [f32; 4], y: f32, h: f32, ridge: f32, seam: f32) 
                 }
             }
         }
+        c.bevel = 0.05;
         c.paint(steel());
         for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let at = |p: [f32; 2], y: f32| v(mx + sx * p[0], y + 0.05, mz + sz * p[1]);
@@ -1034,43 +1241,157 @@ pub(super) fn network(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The bunker: a cast pillbox half sunk in the ground, slits all round, bags on its roof.
+/// The bunker: a cast pillbox under a roof of earth, guns in deep splayed slits all round, an
+/// armoured lookout on top, bags and wire before it.
 pub(super) fn bunker(c: &mut Clay) -> Finish {
     pad(c, 3.2, 0.9);
-    c.bevel = 0.1;
-    let ring = |w: f32| oct([-w, w, -w, w], w * 0.56);
-    c.paint(deep()).plan(G, 0.85, 0.12, &ring(2.85));
-    c.stuff(Slot::Concrete, Vec3::splat(0.82), 0.4).plan(0.8, 1.45, 0.12, &ring(2.7));
-    // The slit all round, posts across it.
-    c.matte(rgb(0.02, 0.02, 0.02)).plan(1.4, 2.05, 0.0, &ring(2.3));
-    c.stuff(Slot::Concrete, Vec3::splat(0.78), 0.4);
-    for (k, p) in ring(2.4).into_iter().enumerate() {
-        let q = ring(2.4)[(k + 1) % 8];
-        for t in [0.0, 0.5] {
-            let at = Vec2::from(p).lerp(Vec2::from(q), t);
-            c.set(v(at.x, 1.72, at.y), turn(at.x.atan2(at.y), 0.0, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.42, 0.7, 0.5)));
+    let ring = |w: f32| oct([-w, w, -w, w], w * 0.586);
+    let cast = |c: &mut Clay, shade: f32| {
+        c.stuff(Slot::Concrete, Vec3::splat(shade), 0.4);
+    };
+    c.bevel = 0.08;
+    c.paint(deep()).plan(G - 0.02, 0.62, 0.05, &ring(2.72));
+    cast(c, 0.82);
+    c.plan(0.55, 1.32, 0.18, &ring(2.62));
+    c.matte(rgb(0.02, 0.02, 0.02)).plan(1.25, 2.05, 0.0, &ring(2.02));
+    cast(c, 0.8);
+    c.plan(1.98, 2.36, 0.1, &ring(2.66));
+    c.plan(2.32, 2.62, 0.32, &ring(2.56));
+    // Side by side: a splayed slit between two cheeks, a gun in every other one, a rib at the
+    // corner that runs from the ground to the roof.
+    for k in 0..8 {
+        c.set(Vec3::ZERO, turn(k as f32 * PI / 4.0, 0.0, 0.0), |c| {
+            let door = k == 4;
+            cast(c, 0.76);
+            for s in [-1.0f32, 1.0] {
+                let (a, b) = (s * 0.52, s * 1.12);
+                let floor = |y: f32| [v(a, y, 1.86), v(b, y, 1.86), v(b * 0.92, y, 2.46), v(s * 0.86, y, 2.46)];
+                if s > 0.0 {
+                    c.loft(&floor(1.25), &floor(2.04));
+                } else {
+                    let mirrored = |y: f32| {
+                        let mut p = floor(y);
+                        p.reverse();
+                        p
+                    };
+                    c.loft(&mirrored(1.25), &mirrored(2.04));
+                }
+            }
+            if !door {
+                // The sill slopes out; a painted lip over the slit keeps the rain off.
+                c.loft(
+                    &[v(-0.9, 1.2, 1.9), v(0.9, 1.2, 1.9), v(0.9, 1.2, 2.5), v(-0.9, 1.2, 2.5)],
+                    &[v(-0.9, 1.56, 1.9), v(0.9, 1.56, 1.9), v(0.9, 1.34, 2.5), v(-0.9, 1.34, 2.5)],
+                );
+                c.paint(red()).cuboid(v(0.0, 2.06, 2.62), v(1.9, 0.12, 0.16));
+                c.paint(steel());
+                c.set(v(0.0, 1.93, 2.4), turn(0.0, 0.25, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.15, 0.07, 0.5)));
+            }
+            if k % 2 == 0 && !door {
+                gunmetal(c);
+                c.cuboid(v(0.0, 1.72, 2.0), v(0.2, 0.2, 0.7));
+                c.turned(
+                    v(0.0, 1.74, 2.3),
+                    v(0.0, -0.05, 1.0),
+                    &[(0.0, 0.085), (0.5, 0.085), (0.52, 0.045), (0.95, 0.045), (0.97, 0.07), (1.12, 0.07)],
+                    10,
+                );
+            }
+            // The rib.
+            c.set(Vec3::ZERO, turn(PI / 8.0, 0.0, 0.0), |c| {
+                cast(c, 0.7);
+                c.slab(
+                    -0.2,
+                    0.2,
+                    &[(2.1, G), (3.12, G), (2.98, 0.72), (2.78, 1.9), (2.8, 2.3), (2.55, 2.5), (2.1, 2.5)],
+                );
+                c.paint(deep()).cuboid(v(0.0, 0.5, 2.98), v(0.5, 0.36, 0.34));
+            });
+        });
+    }
+    // Earth thrown over the roof, held in by bags, tufts growing on it.
+    c.bevel = 0.04;
+    c.matte(rgb(0.25, 0.22, 0.13));
+    let mound = [(0.0, 2.05), (0.14, 1.96), (0.27, 1.7), (0.36, 1.3), (0.38, 0.0)];
+    c.turned(v(0.0, 2.5, 0.0), Vec3::Y, &mound, 18);
+    for k in 0..22u32 {
+        let a = k as f32 * TAU / 22.0;
+        c.matte(gla::sack() * (0.78 + 0.32 * scatter(600 + k)));
+        c.lump(v(a.sin() * 2.06, 2.68, a.cos() * 2.06), turn(a, 0.0, 0.0), v(0.56, 0.23, 0.36), 8);
+    }
+    for k in 0..16u32 {
+        let (a, r) = (k as f32 * 2.4, 1.25 + 0.5 * scatter(630 + k));
+        let at = v(a.sin() * r, 2.72 + 0.1 * (1.8 - r), a.cos() * r);
+        c.matte(rgb(0.20, 0.25, 0.10) * (0.8 + 0.5 * scatter(650 + k)));
+        for j in 0..3 {
+            let b = a + j as f32 * 2.1;
+            c.turned(
+                at,
+                v(b.sin() * 0.45, 1.0, b.cos() * 0.45),
+                &[(0.0, 0.07), (0.3 + 0.12 * scatter(k * 3 + j), 0.0)],
+                4,
+            );
         }
     }
-    c.plan(2.0, 2.45, 0.5, &ring(2.65));
-    c.paint(red());
-    rim(c, &ring(2.62), 2.02, 0.12, 0.1);
-    c.team().plan(2.43, 2.51, 0.03, &ring(1.95));
-    c.stuff(Slot::Concrete, Vec3::splat(0.7), 0.4).plan(2.43, 2.56, 0.05, &ring(1.5));
-    c.paint(deep()).turned(v(0.0, 2.5, -0.5), Vec3::Y, &[(0.0, 0.62), (0.18, 0.6), (0.24, 0.3), (0.25, 0.0)], 16);
-    c.metal(rgb(0.2, 0.2, 0.2)).cuboid(v(0.0, 2.76, -0.5), v(0.5, 0.05, 0.08));
-    c.set(v(-1.05, 2.45, 1.75), FLAT, |c| bags(c, Vec3::ZERO, 7, 61));
-    for (x, yaw) in [(-1.55, 1.2), (1.6, 1.9)] {
-        c.set(v(x, 2.45, 0.9), turn(yaw, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 4, 67));
+    // The lookout: a cast cupola with sights all round under a lid in the owner's colour.
+    let at = v(0.0, 2.7, -0.1);
+    c.paint(deep()).turned(at, Vec3::Y, &[(0.0, 1.16), (0.2, 1.1), (0.22, 0.98)], 20);
+    c.paint(steel()).turned(at + Vec3::Y * 0.2, Vec3::Y, &[(0.0, 1.0), (0.18, 0.96), (0.2, 0.8)], 20);
+    c.glow().turned(at + Vec3::Y * 0.38, Vec3::Y, &[(0.0, 0.8), (0.22, 0.8)], 16);
+    c.paint(deep());
+    for k in 0..8 {
+        let a = k as f32 * TAU / 8.0;
+        c.set(at + v(a.sin() * 0.84, 0.48, a.cos() * 0.84), turn(a, 0.0, 0.0), |c| {
+            c.cuboid(Vec3::ZERO, v(0.26, 0.26, 0.2))
+        });
     }
-    // The way in at the back, a periscope, an aerial.
-    c.bevel = 0.05;
-    c.set(v(0.0, 0.0, -2.75), turn(PI, 0.0, 0.0), |c| {
-        c.paint(deep()).cuboid(v(0.0, 0.95, 0.1), v(1.5, 1.4, 0.5));
-        c.paint(red()).cuboid(v(0.0, 0.9, 0.36), v(0.95, 1.15, 0.08));
+    c.paint(steel());
+    c.turned(at + Vec3::Y * 0.58, Vec3::Y, &[(0.0, 1.0), (0.05, 1.08), (0.14, 1.06), (0.3, 0.78), (0.31, 0.0)], 20);
+    c.team().turned(at + Vec3::Y * 0.74, Vec3::Y, &[(0.0, 1.02), (0.16, 0.76), (0.2, 0.6), (0.2, 0.0)], 20);
+    hatch(c, at + v(0.0, 0.92, 0.0), 0.36, steel());
+    c.paint(steel()).cuboid(at + v(0.62, 1.12, 0.3), v(0.2, 0.55, 0.24));
+    c.glow().cuboid(at + v(0.62, 1.28, 0.43), v(0.13, 0.13, 0.05));
+    aerial(c, v(-1.15, 2.7, -1.35), 2.0);
+    // Colours hung either side of the slit in front.
+    for a in [-1.0, 1.0] {
+        c.set(Vec3::ZERO, turn(a * PI / 4.0, 0.0, 0.0), |c| {
+            c.team().set(v(0.0, 0.94, 2.62), turn(0.0, -0.23, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.5, 0.52, 0.07)));
+            c.paint(bone());
+            for x in [-0.8, 0.8] {
+                c.set(v(x, 0.94, 2.63), turn(0.0, -0.23, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.08, 0.56, 0.09)));
+            }
+        });
+    }
+    // The way in at the back: steps down between two walls, a steel door.
+    c.set(Vec3::ZERO, turn(PI, 0.0, 0.0), |c| {
+        cast(c, 0.78);
+        c.both(|c| c.slab(0.62, 0.9, &[(1.9, G), (3.15, G), (3.15, 0.95), (2.75, 1.6), (2.6, 2.05), (1.9, 2.05)]));
+        c.paint(steel()).cuboid(v(0.0, 2.0, 2.62), v(2.0, 0.2, 0.5));
+        c.paint(deep()).cuboid(v(0.0, 1.15, 2.42), v(1.3, 1.65, 0.3));
+        c.paint(red()).cuboid(v(0.0, 1.1, 2.6), v(0.95, 1.5, 0.08));
+        c.metal(rgb(0.25, 0.25, 0.25));
+        for y in [0.65, 1.1, 1.55] {
+            c.cuboid(v(0.0, y, 2.66), v(0.95, 0.07, 0.05));
+        }
+        c.turned(v(0.28, 1.1, 2.66), Vec3::Z, &[(0.06, 0.13), (0.1, 0.13)], 10);
+        c.glow().cuboid(v(0.0, 2.0, 2.89), v(0.6, 0.08, 0.05));
     });
-    c.paint(steel()).cuboid(v(1.1, 2.75, -1.1), v(0.24, 0.6, 0.3));
-    c.glow().cuboid(v(1.1, 2.92, -0.94), v(0.16, 0.12, 0.06));
-    aerial(c, v(-1.1, 2.45, -1.3), 1.6);
+    // Bags at the front corners, a coil of wire between them, shells in boxes.
+    for (x, yaw) in [(-2.75, -0.75), (1.75, 0.75)] {
+        c.set(v(x, G, if x < 0.0 { 2.2 } else { 3.0 }), turn(yaw, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 4, 61));
+    }
+    if !c.far {
+        c.metal(rgb(0.30, 0.27, 0.24));
+        let coil: Vec<_> = (0..=66)
+            .map(|k| {
+                let (a, x) = (k as f32 * TAU / 11.0, -1.35 + k as f32 * 2.7 / 66.0);
+                v(x, G + 0.28 + 0.27 * a.sin(), 3.08 + 0.2 * a.cos())
+            })
+            .collect();
+        c.wire(&coil, 0.016, 4);
+    }
+    crate_(c, v(-2.75, G, -2.2), 0.5, 0.6, rgb(0.29, 0.33, 0.22));
+    crate_(c, v(2.8, G, -2.1), -0.4, 0.55, rgb(0.29, 0.33, 0.22));
     done(finish())
 }
 

@@ -16,25 +16,6 @@ fn plate(c: &mut Clay, at: Vec3, yaw: f32, roll: f32, w: f32, h: f32, tint: Vec3
     });
 }
 
-/// A load under a tarpaulin, `w` by `d`, tied down with rope.
-fn tarp(c: &mut Clay, at: Vec3, w: f32, d: f32) {
-    let (x, z) = (w / 2.0, d / 2.0);
-    c.loft(
-        &[at + v(-x, 0.0, -z), at + v(x, 0.0, -z), at + v(x, 0.0, z), at + v(-x, 0.0, z)],
-        &[
-            at + v(-x * 0.8, 0.34, -z * 0.7),
-            at + v(x * 0.7, 0.42, -z * 0.75),
-            at + v(x * 0.75, 0.36, z * 0.7),
-            at + v(-x * 0.75, 0.3, z * 0.75),
-        ],
-    );
-    c.matte(rgb(0.2, 0.16, 0.11));
-    for s in [-0.4, 0.35] {
-        let p = |a: f32, y: f32| at + v(s * w * (1.0 - y * 0.3), y, a * d);
-        c.wire(&[p(-0.52, 0.0), p(-0.37, 0.4), p(0.37, 0.4), p(0.52, 0.0)], 0.03, 5);
-    }
-}
-
 /// The technical: a battered pickup with a heavy machine gun in the bed.
 pub(super) fn technical(c: &mut Clay) -> Finish {
     for z in [1.75, -1.6] {
@@ -543,103 +524,288 @@ pub(super) fn radar_van(c: &mut Clay) -> Finish {
     finish()
 }
 
-/// A city bus's body, its windows still to be set in.
-pub(super) fn bus_body(c: &mut Clay) {
-    let (hide, roof) = (tan(), sand());
-    c.bevel = 0.06;
-    c.paint(rust() * 0.5);
-    c.cuboid(v(0.0, 0.7, 0.0), v(1.7, 0.24, 6.4));
-    c.paint(hide);
-    c.slab(-1.15, 1.15, &[(-3.4, 0.65), (3.35, 0.65), (3.45, 1.0), (3.4, 1.62), (-3.45, 1.62)]);
-    c.paint(roof);
-    c.slab(-1.13, 1.13, &[(-3.4, 2.3), (3.3, 2.3), (3.2, 2.52), (2.9, 2.6), (-3.2, 2.6), (-3.4, 2.5)]);
-    c.both(|c| {
-        c.paint(hide);
-        for k in 0..7 {
-            c.cuboid(v(1.08, 1.96, -3.3 + k as f32 * 1.09), v(0.12, 0.72, 0.16));
-        }
-        c.cuboid(v(0.98, 1.96, 3.26), v(0.2, 0.72, 0.14));
-    });
-    c.cuboid(v(0.0, 1.96, 3.3), v(0.1, 0.72, 0.1));
-    // Seats inside, seen through the holes.
-    c.matte(rgb(0.13, 0.11, 0.1));
-    c.cuboid(v(0.0, 1.66, 0.0), v(2.1, 0.1, 6.4));
-}
-
-/// The battle bus: a city bus under a coat of scrap, a barricade on its roof and a ram before it.
+/// The battle bus: an old round-shouldered city bus under a coat of scrap, guns out of its
+/// windows, bags and baggage on its roof and a plough before it.
 pub(super) fn battle_bus(c: &mut Clay) -> Finish {
-    for z in [2.2, -2.15] {
-        axle(c, 1.24, z, 0.52, 0.36, rust());
+    let (hide, dark) = (tan(), rgb(0.07, 0.065, 0.06));
+    let wheels = [2.2, -2.15];
+    for z in wheels {
+        axle(c, 1.2, z, 0.52, 0.34, rust());
     }
-    bus_body(c);
-    glass(c);
-    c.set(v(0.0, 1.98, 3.36), turn(0.0, -0.05, 0.0), |c| c.both(|c| c.cuboid(v(0.5, 0.0, 0.0), v(0.86, 0.58, 0.05))));
+    c.bevel = 0.03;
+    c.paint(rust() * 0.5).cuboid(v(0.0, 0.72, 0.0), v(1.6, 0.22, 6.5));
+    // The flanks, arched over the wheels, with a painted skirt and a rail along them.
     c.both(|c| {
-        c.stuff(Slot::Paint, rgb(0.08, 0.1, 0.11), 0.0);
-        c.cuboid(v(1.04, 1.96, 2.7), v(0.05, 0.6, 0.85));
-        headlight(c, v(0.88, 1.25, 3.44), 0.12, rust());
-        c.paint(rust());
-        for z in [2.2, -2.15] {
-            c.slab(
-                1.1,
-                1.27,
-                &[(z - 0.75, 0.75), (z - 0.5, 1.1), (z + 0.5, 1.1), (z + 0.75, 0.75), (z + 0.6, 1.2), (z - 0.6, 1.2)],
+        c.bevel = 0.03;
+        c.paint(hide);
+        let mut side = vec![(-3.3, 0.6)];
+        for z in [wheels[1], wheels[0]] {
+            side.extend(
+                [(-0.76, 0.6), (-0.66, 0.96), (-0.34, 1.2), (0.34, 1.2), (0.66, 0.96), (0.76, 0.6)]
+                    .map(|(a, y)| (z + a, y)),
             );
         }
+        side.extend([(3.2, 0.6), (3.24, 1.66), (-3.34, 1.66)]);
+        c.slab(1.04, 1.14, &side);
+        // From here on edges stay sharp: nobody sees them, and there are thousands.
+        c.bevel = 0.0;
+        c.paint(rust());
+        for z in wheels {
+            let arch = [(-0.8, 0.58), (-0.69, 0.98), (-0.36, 1.23), (0.36, 1.23), (0.69, 0.98), (0.8, 0.58)];
+            strap(c, &arch.map(|(a, y)| v(1.17, y, z + a)), Vec3::X, 0.2, 0.05);
+        }
+        c.paint(primer() * 0.9).cuboid(v(1.15, 1.42, -0.05), v(0.05, 0.12, 6.4));
+        c.metal(rgb(0.36, 0.3, 0.24)).cuboid(v(1.16, 1.62, -0.05), v(0.08, 0.07, 6.5));
+        // Panel joints.
+        c.paint(hide * 0.78);
+        for z in [-1.05, 0.02, 1.1] {
+            c.cuboid(v(1.145, 1.0, z), v(0.03, 0.78, 0.05));
+        }
     });
-    // Sheets over the windows with slits left between, no two alike.
-    for (k, (x, z, y, w, h, t)) in [
-        (1.2, 1.4, 1.5, 1.15, 0.95, primer()),
-        (1.2, 0.2, 1.62, 1.1, 0.8, blue()),
-        (1.2, -0.95, 1.45, 1.05, 1.0, rust()),
-        (1.2, -2.9, 1.65, 0.95, 0.85, green()),
-        (-1.2, 1.35, 1.62, 1.2, 0.85, green()),
-        (-1.2, 0.1, 1.48, 1.1, 1.0, sand()),
-        (-1.2, -1.05, 1.6, 1.05, 0.8, primer()),
-        (-1.2, -2.9, 1.5, 0.95, 0.95, blue()),
+    // The two ends are bent round, the front with a chin and a fuller brow.
+    let bow = |u: f32, r: f32| {
+        let a = (u - 0.5) * PI;
+        (1.14 * a.sin().signum() * a.sin().abs().powf(0.62) * r, a.cos().max(0.0).powf(0.55) * r)
+    };
+    let nose = |u: f32, y: f32, r: f32| {
+        let (x, z) = bow(u, r);
+        v(x, y, 3.12 + 0.42 * z - 0.16 * (y - 1.5).max(0.0))
+    };
+    let tail = |u: f32, y: f32, r: f32| {
+        let (x, z) = bow(u, r);
+        v(-x, y, -3.22 - 0.26 * z)
+    };
+    c.paint(hide);
+    c.sheet((16, 3), 0.07, |u, t| nose(u, 0.58 + 1.08 * t, 1.0));
+    c.sheet((14, 3), 0.07, |u, t| tail(u, 0.6 + 1.06 * t, 1.0));
+    // The seats and who sits in them, dark against the daylight.
+    c.matte(dark).cuboid(v(0.0, 1.1, 0.0), v(2.06, 0.1, 6.4));
+    for k in 0..6 {
+        let z = -2.75 + k as f32 * 0.98;
+        for x in [-0.6, 0.6] {
+            c.matte(rgb(0.24, 0.13, 0.09)).cuboid(v(x, 1.6, z), v(0.78, 0.72, 0.12));
+            if (k + (x > 0.0) as usize) % 3 != 2 && k < 5 {
+                let at = v(x * 1.05, 1.92, z + 0.36);
+                c.matte([rgb(0.30, 0.26, 0.2), green() * 0.8, blue() * 0.7][k % 3]);
+                c.lump(at - Vec3::Y * 0.3, FLAT, v(0.46, 0.62, 0.32), 7);
+                c.matte(if k % 2 == 0 { sack() } else { primer() }).lump(
+                    at + Vec3::Y * 0.12,
+                    FLAT,
+                    v(0.26, 0.3, 0.28),
+                    7,
+                );
+            }
+        }
+    }
+    // Pillars, then a roof rounded over at the shoulders, with gutters and ribs.
+    c.paint(hide);
+    c.both(|c| {
+        for k in 0..7 {
+            c.cuboid(v(1.07, 1.98, -3.2 + k as f32 * 1.05), v(0.09, 0.72, 0.13));
+        }
+    });
+    for u in [0.06, 0.5, 0.94] {
+        strap(c, &[nose(u, 1.62, 1.0), nose(u, 2.36, 0.98)], if u == 0.5 { Vec3::X } else { Vec3::Z }, 0.12, 0.09);
+    }
+    for u in [0.08, 0.36, 0.64, 0.92] {
+        strap(
+            c,
+            &[tail(u, 1.62, 1.0), tail(u, 2.36, 0.98)],
+            if (u - 0.5f32).abs() < 0.3 { Vec3::X } else { Vec3::Z },
+            0.14,
+            0.09,
+        );
+    }
+    c.paint(sand());
+    let hoop_ = |z: f32, w: f32, h: f32| (v(0.0, 2.3, z), Vec3::X * w, Vec3::Y * h);
+    c.skin(
+        &[
+            hoop_(-3.5, 0.72, 0.1),
+            hoop_(-3.42, 0.98, 0.2),
+            hoop_(-3.2, 1.14, 0.28),
+            hoop_(-2.6, 1.17, 0.31),
+            hoop_(0.0, 1.17, 0.31),
+            hoop_(2.5, 1.17, 0.31),
+            hoop_(3.05, 1.15, 0.28),
+            hoop_(3.36, 1.0, 0.2),
+            hoop_(3.5, 0.74, 0.1),
+        ],
+        24,
+        3.2,
+        |_, _| 1.0,
+    );
+    c.paint(hide * 0.8);
+    c.both(|c| c.cuboid(v(1.17, 2.3, -0.05), v(0.05, 0.06, 6.1)));
+    // Glass that is left: the screen behind bars, cracked panes along the sides.
+    c.stuff(Slot::Glass, rgb(0.07, 0.10, 0.11), 0.0);
+    c.sheet((6, 2), 0.03, |u, t| nose(0.09 + 0.38 * u, 1.68 + 0.62 * t, 0.96));
+    c.sheet((6, 2), 0.03, |u, t| nose(0.53 + 0.38 * u, 1.68 + 0.62 * t, 0.96));
+    c.sheet((8, 2), 0.03, |u, t| tail(0.1 + 0.8 * u, 1.68 + 0.62 * t, 0.95));
+    c.cuboid(v(1.05, 1.98, 2.57), v(0.03, 0.6, 0.92));
+    c.cuboid(v(-1.05, 1.98, -2.68), v(0.03, 0.6, 0.92));
+    c.metal(rgb(0.2, 0.16, 0.12));
+    for y in [1.8, 1.97, 2.14] {
+        c.wire(&(0..=8).map(|k| nose(0.05 + 0.9 * k as f32 / 8.0, y, 1.05)).collect::<Vec<_>>(), 0.024, 5);
+    }
+    for k in 0..5 {
+        let u = 0.18 + 0.16 * k as f32;
+        c.wire(&[nose(u, 1.66, 1.05), nose(u, 2.3, 1.04)], 0.022, 5);
+    }
+    // The face: lamps in rims, a grille, a visor of iron, mirrors on stalks.
+    c.both(|c| {
+        headlight(c, v(0.76, 1.3, 3.6), 0.14, rust());
+        c.metal(rgb(0.2, 0.16, 0.12));
+        c.wire(&[v(1.02, 2.2, 3.2), v(1.32, 2.28, 3.45), v(1.32, 1.98, 3.47)], 0.022, 5);
+        c.paint(dark).cuboid(v(1.32, 1.98, 3.47), v(0.2, 0.36, 0.05));
+    });
+    c.paint(dark).cuboid(v(0.0, 1.3, 3.56), v(0.92, 0.42, 0.06));
+    c.metal(rgb(0.42, 0.34, 0.26));
+    for k in 0..4 {
+        c.cuboid(v(0.0, 1.15 + k as f32 * 0.1, 3.6), v(0.92, 0.035, 0.05));
+    }
+    c.paint(primer());
+    c.sheet((8, 3), 0.04, |u, t| {
+        nose(0.1 + 0.8 * u, 2.4 - 0.12 * t + 0.02 * (u * 40.0).sin(), 1.0) + Vec3::Z * 0.36 * t
+    });
+
+    // Scrap over the windows: plates, corrugated sheets, a grid; slits and guns between them.
+    for (k, (s, z, y, w, h, t)) in [
+        (1.0, 1.55, 1.62, 1.05, 0.86, primer()),
+        (1.0, -0.72, 1.5, 1.0, 0.98, rust()),
+        (1.0, -2.75, 1.7, 0.98, 0.8, green()),
+        (-1.0, 1.45, 1.7, 1.1, 0.8, green()),
+        (-1.0, -1.15, 1.6, 1.05, 0.8, primer()),
     ]
     .into_iter()
     .enumerate()
     {
-        let tilt = 0.1 * (scatter(120 + k as u32) - 0.5);
-        plate(c, v(x, y, z), PI / 2.0 * f32::signum(x), tilt, w, h, t);
+        let tilt = 0.12 * (scatter(120 + k as u32) - 0.5);
+        plate(c, v(s * 1.23, y, z), PI / 2.0 * s, tilt, w, h, t);
     }
-    // The ram: a wedge of rails and a plate, teeth along its foot.
-    c.metal(rgb(0.46, 0.36, 0.27));
+    for (s, z, y, w, h, t) in [
+        (1.0, 0.42, 1.52, 1.1, 0.86, blue()),
+        (-1.0, 0.2, 1.45, 1.15, 0.95, sand() * 0.85),
+        (-1.0, 2.55, 1.35, 0.7, 0.7, rust()),
+    ] {
+        c.paint(t);
+        c.sheet((18, 1), 0.03, |u, d| {
+            v(s * (1.24 + 0.028 * (u * TAU * 6.0).sin()), y + h * (d - 0.5), z + w * (u - 0.5))
+        });
+    }
+    c.metal(rgb(0.22, 0.17, 0.13));
+    for k in 0..5 {
+        c.cuboid(v(-1.17, 1.98, -2.9 + k as f32 * 0.17), v(0.035, 0.72, 0.035));
+    }
+    for (s, z, yaw) in
+        [(1.0, 0.95, 0.35), (1.0, -1.62, -0.2), (-1.0, 0.92, 0.25), (-1.0, -0.42, -0.3), (-1.0, 2.1, 0.5)]
+    {
+        c.set(v(s * 1.1, 2.06, z), turn(s * PI / 2.0 - s * yaw, -0.04, 0.0), |c| {
+            gunmetal(c).cuboid(v(0.0, 0.0, 0.08), v(0.07, 0.11, 0.5));
+            c.rod(v(0.0, 0.02, 0.3), v(0.0, 0.02, 0.82), 0.026, 6);
+            c.cuboid(v(0.0, -0.12, 0.12), v(0.05, 0.2, 0.09));
+            c.matte(wood_()).cuboid(v(0.0, 0.0, 0.36), v(0.085, 0.08, 0.24));
+        });
+    }
+
+    // The plough: two curved blades on a frame, spikes along the foot.
     c.both(|c| {
-        c.set(v(0.55, 0.78, 3.7), turn(0.45, -0.25, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.3, 0.75, 0.1)));
-        c.rod(v(0.85, 0.75, 3.2), v(0.85, 0.75, 3.65), 0.07, 6);
-        for k in 0..3 {
-            let x = 0.25 + k as f32 * 0.36;
-            c.set(v(x, 0.42, 3.92 - x * 0.48), turn(0.45, 0.35, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.12, 0.12, 0.42)));
+        c.metal(rgb(0.46, 0.36, 0.27));
+        let blade = |u: f32, t: f32| {
+            let curl = 0.2 * (t * 2.0 - 1.0).powi(2);
+            v(0.02 + 1.32 * u, 0.26 + 0.86 * t + 0.1 * u * t, 4.02 - 0.52 * u + curl)
+        };
+        c.sheet((5, 6), 0.07, blade);
+        c.paint(primer());
+        for u in [0.3, 0.72] {
+            strap(
+                c,
+                &(0..=4).map(|k| blade(u, k as f32 / 4.0) + Vec3::Z * 0.05).collect::<Vec<_>>(),
+                Vec3::X,
+                0.12,
+                0.05,
+            );
+        }
+        c.metal(rgb(0.24, 0.18, 0.13));
+        for y in [0.55, 0.92] {
+            c.rod(v(0.7, 0.75, 3.2), v(0.75, y, 3.72), 0.055, 6);
+        }
+        for k in 0..4 {
+            let p = blade(0.12 + 0.26 * k as f32, 0.02);
+            c.turned(p - Vec3::Z * 0.1, v(0.25, -0.08, 1.0), &[(0.0, 0.07), (0.16, 0.06), (0.48, 0.0)], 6);
         }
     });
-    // On the roof: rails, a nest of bags, luggage, a spare wheel.
+
+    // The roof: a rack, a nest of bags behind an iron shield, baggage under a sheet, a tyre.
     c.metal(rgb(0.24, 0.18, 0.13));
     c.both(|c| {
-        c.wire(&[v(1.0, 2.6, 2.6), v(1.02, 3.0, 2.55), v(1.02, 3.0, -3.0), v(1.0, 2.6, -3.05)], 0.04, 5);
-        for z in [1.2, -0.2, -1.6] {
-            c.rod(v(1.02, 2.58, z), v(1.02, 3.0, z), 0.035, 5);
+        let y = 2.98;
+        c.wire(&[v(0.8, y, 2.85), v(1.06, y, 2.6), v(1.06, y, -3.0), v(0.8, y, -3.2)], 0.035, 6);
+        for z in [2.5, 1.2, -0.2, -1.6, -2.95] {
+            c.wire(&[v(1.12, 2.4, z), v(1.06, y, z)], 0.028, 5);
         }
     });
-    bags(c, v(-0.72, 2.6, 2.3), 5, 130);
-    bags(c, v(-0.72, 2.6, 0.2), 5, 150);
+    for z in [2.85, -3.2] {
+        c.rod(v(-0.8, 2.98, z), v(0.8, 2.98, z), 0.035, 6);
+    }
+    let roof = 2.59;
+    c.set(v(-0.72, roof, 2.55), FLAT, |c| bags(c, Vec3::ZERO, 5, 130));
+    for s in [-0.82, 0.82] {
+        c.set(v(s, roof, 2.2), turn(PI / 2.0, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 3, 140));
+    }
+    c.set(v(-0.72, roof, 0.7), FLAT, |c| bags(c, Vec3::ZERO, 5, 150));
+    plate(c, v(-0.32, 3.12, 2.72), 0.0, 0.06, 0.8, 0.5, rust());
+    plate(c, v(0.5, 3.08, 2.74), 0.0, -0.05, 0.72, 0.42, blue());
+    super::yard::crate_(c, v(0.35, roof, 1.6), 0.3, 0.42, green());
+    // The sheet, its corners tied to the rack.
+    let load = |x: f32, z: f32| {
+        let hump = 0.46 * (-(((x + 0.3) * 1.7).powi(4) + ((z + 0.55) * 2.0).powi(4))).exp()
+            + 0.36 * (-(((x - 0.42) * 2.3).powi(4) + ((z + 0.85) * 1.7).powi(4))).exp();
+        roof + 0.05 + hump - 0.32 * (x.abs() - 0.86).max(0.0) + 0.02 * (x * 9.0 + z * 7.0).sin()
+    };
     c.team();
-    tarp(c, v(0.0, 2.6, -1.0), 1.7, 0.95);
-    c.paint(green());
-    c.cuboid(v(-0.5, 2.78, -2.1), v(0.7, 0.4, 0.6));
-    c.paint(primer());
-    c.cuboid(v(0.4, 2.76, -2.0), v(0.6, 0.34, 0.8));
-    c.matte(rgb(0.11, 0.1, 0.1));
-    c.turned(
-        v(0.3, 2.62, -2.75),
-        Vec3::Y,
-        &[(0.0, 0.32), (0.04, 0.42), (0.26, 0.42), (0.3, 0.32), (0.3, 0.2), (0.2, 0.18)],
-        14,
-    );
-    plate(c, v(0.0, 2.85, 2.5), 0.0, 0.03, 1.5, 0.5, rust());
-    aerial(c, v(-0.9, 2.6, -2.9), 1.7);
+    c.sheet((12, 10), 0.03, |u, t| {
+        let (x, z) = ((u - 0.5) * 2.16, 0.25 - 1.85 * t);
+        v(x, load(x, z), z)
+    });
+    c.matte(rgb(0.24, 0.19, 0.13));
+    for z in [-0.2, -1.2] {
+        let line = (0..=10).map(|k| (k as f32 / 10.0 - 0.5) * 2.16).map(|x| v(x, load(x, z) + 0.03, z));
+        c.wire(&line.collect::<Vec<_>>(), 0.02, 5);
+    }
+    c.matte(rgb(0.10, 0.095, 0.09));
+    for (y, x) in [(0.0, 0.48), (0.26, 0.52)] {
+        let tyre = [(0.0, 0.3), (0.04, 0.42), (0.22, 0.42), (0.26, 0.3), (0.26, 0.2), (0.0, 0.2), (0.0, 0.3)];
+        c.turned(v(x, roof + y, -2.35), Vec3::Y, &tyre, 16);
+    }
+    for (k, t) in [primer(), blue(), sack()].into_iter().enumerate() {
+        c.matte(t).rod(v(-0.85 + 0.24 * k as f32, 2.72, -2.9), v(-0.8 + 0.24 * k as f32, 2.72, -1.8), 0.12, 9);
+    }
+    c.matte(primer() * 0.8).rod(v(-0.72, 2.92, -2.8), v(-0.68, 2.92, -1.9), 0.12, 9);
+
+    // Behind: the engine's louvres, a ladder, a pipe up the corner, cans.
+    c.paint(dark).cuboid(v(0.0, 1.12, -3.5), v(1.1, 0.6, 0.08));
+    c.paint(hide * 0.8);
+    for k in 0..5 {
+        c.set(v(0.0, 0.9 + 0.11 * k as f32, -3.55), turn(PI, 0.5, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.1, 0.03, 0.12)));
+    }
+    c.metal(rgb(0.24, 0.18, 0.13));
+    for x in [0.62, 0.98] {
+        c.wire(&[v(x, 0.7, -3.58), v(x, 2.75, -3.56), v(x, 2.98, -3.2)], 0.028, 5);
+    }
+    for k in 0..6 {
+        c.rod(v(0.62, 0.85 + 0.34 * k as f32, -3.57), v(0.98, 0.85 + 0.34 * k as f32, -3.57), 0.022, 4);
+    }
+    c.paint(rust() * 0.8);
+    c.wire(&[v(-0.8, 0.6, -3.4), v(-0.95, 0.75, -3.62), v(-0.95, 2.85, -3.6), v(-0.95, 3.05, -3.75)], 0.075, 8);
+    for (x, t) in [(-0.62, green()), (-0.36, primer())] {
+        c.paint(t).cuboid(v(x, 0.78, -3.64), v(0.22, 0.4, 0.16));
+    }
+    aerial(c, v(-0.9, 2.5, -3.1), 1.7);
     finish()
+}
+
+fn wood_() -> Vec3 {
+    rgb(0.30, 0.19, 0.11)
 }
 
 /// The bomb truck: a box van sat on its axles under a load of drums, wired together.

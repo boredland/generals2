@@ -131,46 +131,130 @@ fn scaffold(c: &mut Clay, at: Vec3, w: f32, d: f32, h: f32) {
     }
 }
 
-/// A ridge tent, `l` long and `w` wide, open in front, a stripe of the owner's colour over it.
+/// A ridge tent, `l` long and `w` wide, open in front, its cloth sagging between the poles and
+/// pulled out by its ropes, a stripe of the owner's colour over it.
 fn tent(c: &mut Clay, at: Vec3, yaw: f32, w: f32, l: f32, h: f32, tint: Vec3) {
     c.set(at, turn(yaw, 0.0, 0.0), |c| {
         let (x, z) = (w / 2.0, l / 2.0);
+        // `t` from the ridge to the ground, `u` along it.
+        let cloth = |s: f32, u: f32, t: f32| {
+            let along = (u - 0.5) * l;
+            let sag = 0.16 * h * (u * PI).sin().powi(2);
+            let out = x * (0.16 * t + 0.84 * t.powf(1.25));
+            let tug = 0.07 * (u * PI * 4.0).cos() * t * t;
+            v(
+                s * (out + tug),
+                (h - sag * (1.0 - t)) * (1.0 - t).powf(1.12) + 0.035 * (along * 6.0 + t * 5.0).sin() * t * (1.0 - t),
+                along * (1.0 + 0.04 * t),
+            )
+        };
         for s in [-1.0f32, 1.0] {
-            for (k, (a, b)) in [(-z, -z * 0.4), (-z * 0.4, z * 0.4), (z * 0.4, z)].into_iter().enumerate() {
-                if k == 1 {
+            for (a, b, team) in [(0.0, 0.3, false), (0.3, 0.7, true), (0.7, 1.0, false)] {
+                if team {
                     c.team();
                 } else {
                     c.matte(tint);
                 }
-                let (hi, lo, foot) = (h, h * 0.42, 0.0);
-                sheet(c, [v(0.0, hi, a), v(s * x * 0.8, lo, a), v(s * x * 0.8, lo, b), v(0.0, hi, b)], 0.06);
-                c.loft(
-                    &[v(s * x * 0.8, lo, a), v(s * x, foot, a), v(s * x, foot, b), v(s * x * 0.8, lo, b)],
-                    &[
-                        v(s * (x * 0.8 - 0.06), lo, a),
-                        v(s * (x - 0.06), foot, a),
-                        v(s * (x - 0.06), foot, b),
-                        v(s * (x * 0.8 - 0.06), lo, b),
-                    ],
-                );
+                c.sheet((4, 7), 0.05, |u, t| cloth(s, a + (b - a) * u, t));
+            }
+            // A flap thrown back at the mouth.
+            c.matte(tint * 0.88);
+            c.sheet((4, 6), 0.04, |u, t| {
+                let edge = cloth(s, 1.0, 0.12 + 0.88 * t);
+                let inward = (1.0 - u) * 0.62 * t;
+                edge - v(s * inward * x, 0.0, 0.04 + 0.12 * (u * 9.0).sin() * t)
+            });
+            c.matte(sack() * 0.8);
+            for k in 0..4 {
+                let u = 0.02 + k as f32 * 0.32;
+                let foot = cloth(s, u, 1.0) + v(s * 0.55, 0.0, 0.0);
+                c.rod(cloth(s, u, 0.55), foot, 0.02, 4);
+                c.matte(wood()).rod(foot - v(s * 0.05, 0.05, 0.0), foot + v(s * 0.06, 0.2, 0.0), 0.04, 5);
+                c.matte(sack() * 0.8);
             }
         }
-        c.matte(tint * 0.75);
-        bay(c, -z + 0.02, -z + 0.08, &[(-x, 0.0), (x, 0.0), (x * 0.8, h * 0.42), (0.0, h), (-x * 0.8, h * 0.42)]);
+        c.matte(tint * 0.7);
+        bay(c, -z + 0.02, -z + 0.08, &[(-x, 0.0), (x, 0.0), (x * 0.4, h * 0.5), (0.0, h * 0.98), (-x * 0.4, h * 0.5)]);
         c.matte(rgb(0.05, 0.04, 0.03));
-        bay(
-            c,
-            z - 0.5,
-            z - 0.45,
-            &[(-x * 0.9, 0.0), (x * 0.9, 0.0), (x * 0.74, h * 0.42), (0.0, h * 0.94), (-x * 0.74, h * 0.42)],
-        );
-        c.matte(wood()).rod(v(0.0, 0.0, z), v(0.0, h + 0.25, z), 0.06, 5);
-        c.matte(sack());
-        for s in [-1.0, 1.0] {
-            for z in [-0.8, 0.0, 0.8] {
-                c.rod(v(s * x * 0.8, h * 0.42, z * l / 2.0), v(s * (x + 0.5), 0.0, z * l / 2.0), 0.02, 3);
+        let hole = [(-x * 0.85, 0.0), (x * 0.85, 0.0), (x * 0.36, h * 0.48), (0.0, h * 0.86), (-x * 0.36, h * 0.48)];
+        bay(c, -z * 0.2, -z * 0.2 + 0.05, &hole);
+        // A rug and bedding inside the mouth.
+        c.matte(primer()).cuboid(v(0.0, 0.03, z * 0.45), v(w * 0.42, 0.05, l * 0.5));
+        c.matte(sack()).cuboid(v(-w * 0.2, 0.14, z * 0.2), v(0.55, 0.2, 1.1));
+        c.matte(wood());
+        for z in [-z + 0.1, z] {
+            c.rod(v(0.0, 0.0, z), v(0.0, h + 0.3, z), 0.06, 6);
+        }
+    });
+}
+
+/// A broad black-tent kind of thing: strips of cloth over two tall poles and a ring of short
+/// ones, walls hung round three sides, carpets and boxes under the open front.
+fn pavilion(c: &mut Clay, at: Vec3, yaw: f32, w: f32, l: f32, h: f32) {
+    c.set(at, turn(yaw, 0.0, 0.0), |c| {
+        let (x, z) = (w / 2.0, l / 2.0);
+        let (eave, n) = (1.5, 11);
+        let poles = [-0.42 * x, 0.42 * x];
+        let roof = |px: f32, pz: f32| {
+            let near = poles.map(|p| {
+                let d = v((px - p) / x, 0.0, pz / z).length();
+                (1.0 - d).max(0.0).powf(1.35)
+            });
+            let lift = near[0].max(near[1]) + 0.35 * near[0].min(near[1]);
+            let edge = (px / x).abs().max((pz / z).abs());
+            // Between the short poles the hem hangs.
+            let hem = 0.13 * (0.5 - 0.5 * ((px / x + 1.0) * PI * 4.0).cos()) * (pz / z).abs().powi(6);
+            eave + (h - eave) * lift - 0.18 * edge.powi(4) - hem + 0.03 * (px * 3.0 + pz * 2.0).sin()
+        };
+        for k in 0..n {
+            match k {
+                2 | 5 | 8 => c.team(),
+                _ if k % 2 == 0 => c.matte(tan() * 0.95),
+                _ => c.matte(sack() * 0.72),
+            };
+            c.sheet((2, 12), 0.05, |u, t| {
+                let (px, pz) = (((k as f32 + u) / n as f32 * 2.0 - 1.0) * x, (t * 2.0 - 1.0) * z);
+                v(px, roof(px, pz), pz)
+            });
+        }
+        // The walls, hung in folds; the front stands open but for a curtain at each end.
+        let wall = |c: &mut Clay, a: (f32, f32), b: (f32, f32), steps: usize, tint: Vec3| {
+            c.matte(tint);
+            c.sheet((steps, 3), 0.04, |u, t| {
+                let (px, pz) = (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
+                let fold = 0.07 * (u * steps as f32 * 1.9).sin() * (0.3 + t);
+                let out = v(px / x, 0.0, pz / z).normalize_or_zero();
+                v(px, (roof(px, pz) - 0.03) * (1.0 - t), pz) + out * (fold + 0.12 * t)
+            });
+        };
+        let (px, pz) = (x * 0.97, z * 0.97);
+        wall(c, (-px, -pz), (px, -pz), 22, tan() * 0.8);
+        wall(c, (-px, -pz), (-px, pz), 14, sack() * 0.8);
+        wall(c, (px, -pz), (px, pz), 14, sack() * 0.8);
+        wall(c, (-px, pz), (-px * 0.72, pz), 5, tan() * 0.85);
+        wall(c, (px * 0.72, pz), (px, pz), 5, tan() * 0.85);
+        c.matte(rgb(0.07, 0.055, 0.04)).cuboid(v(0.0, 0.8, -z * 0.35), v(w * 0.9, 1.5, 0.06));
+        c.matte(wood());
+        for p in poles {
+            c.rod(v(p, 0.0, 0.0), v(p, h + 0.45, 0.0), 0.08, 7);
+        }
+        for k in 0..5 {
+            let p = (k as f32 / 2.0 - 1.0) * px;
+            for s in [-1.0, 1.0] {
+                c.matte(wood()).rod(v(p, 0.0, s * pz), v(p, roof(p, s * pz) + 0.2, s * pz), 0.05, 5);
+                let peg = v(p * 1.06, 0.0, s * (z + 0.85));
+                c.matte(sack() * 0.8).rod(v(p, roof(p, s * pz) + 0.1, s * pz), peg, 0.02, 4);
+                c.matte(wood()).rod(peg - Vec3::Y * 0.05, peg + v(0.0, 0.2, s * 0.05), 0.04, 5);
             }
         }
+        for (k, (x, t)) in [(-1.25, primer()), (0.2, blue() * 0.7), (1.5, rust())].into_iter().enumerate() {
+            c.matte(t).set(v(x, 0.03, z * 0.55), turn(0.1 * k as f32 - 0.1, 0.0, 0.0), |c| {
+                c.cuboid(Vec3::ZERO, v(1.15, 0.05, 1.7));
+                c.matte(tan()).cuboid(v(0.0, 0.02, 0.0), v(0.7, 0.04, 1.2));
+            });
+        }
+        goods(c, v(-1.3, 0.05, 0.1), 4, 71);
+        goods(c, v(1.4, 0.05, 0.1), 5, 75);
     });
 }
 
@@ -343,79 +427,195 @@ pub(super) fn stash(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The barracks: a camp of ridge tents round a fire, a lookout on stilts, a tunnel mouth.
+/// The barracks: a camp. A great striped tent and two small ones round a fire, a mud hut with a
+/// dome, a lookout on stilts, and the ground where recruits are taught to shoot.
 pub(super) fn barracks(c: &mut Clay) -> Finish {
     ground(c, 7.0);
-    tent(c, v(-4.0, G, -3.8), 0.25, 3.6, 4.6, 2.9, tan());
-    tent(c, v(0.6, G, -4.4), -0.05, 3.6, 4.6, 2.9, sack());
-    tent(c, v(4.9, G, -2.6), -0.55, 3.0, 4.0, 2.5, tan() * 0.85);
-    // The lookout: scaffold, bags round its floor, an iron roof.
-    let at = v(-5.0, G, 3.2);
-    scaffold(c, at, 2.2, 2.2, 3.6);
-    c.set(at + v(-0.9, 3.65, 1.0), FLAT, |c| bags(c, Vec3::ZERO, 6, 15));
-    c.set(at + v(1.0, 3.65, 0.9), turn(PI / 2.0, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 6, 25));
-    c.matte(wood());
-    for (x, z) in [(-1.1, -1.1), (1.1, -1.1), (1.1, 1.1), (-1.1, 1.1)] {
-        c.rod(at + v(x, 4.4, z), at + v(x, 5.6, z), 0.07, 5);
+    pavilion(c, v(-1.9, G, -4.0), 0.06, 6.4, 4.4, 3.6);
+    tent(c, v(4.6, G, -3.6), -0.45, 3.2, 4.2, 2.6, tan());
+    tent(c, v(-5.2, G, 0.6), 1.25, 2.6, 3.2, 2.1, sack());
+
+    // The hut: thick walls, a dome, a striped awning over its door, a dish and a water butt.
+    let hut = [2.7, 6.1, 0.9, 4.0];
+    let top = mud(c, hut, G, 2.7, 0.22);
+    let mid = v((hut[0] + hut[1]) / 2.0, top, (hut[2] + hut[3]) / 2.0);
+    clad(c);
+    let dome = [(0.0, 1.22), (0.16, 1.2), (0.5, 1.08), (0.82, 0.8), (1.02, 0.42), (1.08, 0.0)];
+    c.turned(mid - v(0.25, 0.02, 0.1), Vec3::Y, &dome, 22);
+    c.matte(wood()).rod(mid + v(-0.25, 1.0, -0.1), mid + v(-0.25, 1.75, -0.1), 0.04, 5);
+    c.team().turned(mid + v(-0.25, 1.05, -0.1), Vec3::Y, &[(0.0, 0.34), (0.1, 0.26), (0.18, 0.1)], 14);
+    wall(c, hut, 0, |c, _| {
+        c.set(v(0.0, 0.0, -0.1), FLAT, |c| {
+            planks(c, -0.45, 1.05, 1.75);
+            window(c, 0.95, 1.6, 203);
+        });
+    });
+    wall(c, hut, 1, |c, _| c.set(v(0.0, 0.0, -0.1), FLAT, |c| window(c, 0.4, 1.6, 207)));
+    wall(c, hut, 3, |c, _| c.set(v(0.0, 0.0, -0.1), FLAT, |c| window(c, 0.0, 1.6, 209)));
+    awning(c, v(mid.x - 0.2, 2.35, hut[3] - 0.1), 0.0, 2.9, 1.25, 0.35, tan(), true);
+    // Where the render has come away, the bricks show.
+    for (k, (x, y)) in [(1.35, 0.85), (-1.45, 1.9), (1.4, 2.1)].into_iter().enumerate() {
+        for j in 0..6u32 {
+            let p =
+                v(mid.x + x + (j % 3) as f32 * 0.17 - 0.17, y + (j / 3) as f32 * 0.13, hut[3] - 0.02 - (y - G) * 0.09);
+            c.matte(rgb(0.46, 0.32, 0.20) * (0.8 + 0.4 * scatter(k as u32 * 9 + j)));
+            c.cuboid(p, v(0.15, 0.1, 0.1));
+        }
     }
-    let h = 5.95;
-    iron(
-        c,
-        [at + v(-1.5, h, 1.5), at + v(-1.5, h - 0.5, -1.5), at + v(1.5, h - 0.5, -1.5), at + v(1.5, h, 1.5)],
-        rust(),
-    );
-    c.team();
-    sheet(
-        c,
-        [
-            at + v(-1.0, h + 0.03, 1.0),
-            at + v(-1.0, h - 0.28, -0.9),
-            at + v(1.0, h - 0.28, -0.9),
-            at + v(1.0, h + 0.03, 1.0),
-        ],
-        0.05,
-    );
-    gunmetal(c).rod(at + v(0.2, 4.5, 0.5), at + v(0.5, 4.5, 2.3), 0.06, 6);
+    dish(c, mid + v(1.05, 0.1, -0.9), 0.42, tan(), 0.5);
+    c.paint(blue()).turned(v(6.55, G, 1.5), Vec3::Y, &[(0.0, 0.42), (0.9, 0.42), (1.0, 0.36), (1.02, 0.0)], 14);
+    c.metal(rust());
+    hoop(c, v(6.55, G + 0.3, 1.5), Vec3::Y, 0.46, 0.06);
     c.matte(wood());
     for s in [-0.2, 0.2] {
-        c.rod(at + v(1.7, 0.0, s), at + v(1.1, 3.7, s), 0.05, 4);
+        c.rod(v(hut[0] - 0.75, G, 2.2 + s), v(hut[0] + 0.15, 3.1, 2.2 + s), 0.05, 5);
     }
-    // The way down: a timbered mouth in a bank of bags.
-    c.matte(rgb(0.42, 0.33, 0.21)).lump(v(3.9, G, 3.6), FLAT, v(4.4, 2.6, 3.8), 12);
-    c.set(v(3.6, 0.0, 5.0), turn(-0.15, 0.0, 0.0), |c| {
-        c.matte(rgb(0.02, 0.02, 0.02)).cuboid(v(0.0, G + 0.7, 0.1), v(1.6, 1.4, 0.7));
-        c.matte(wood());
-        for x in [-0.9, 0.9] {
-            c.cuboid(v(x, G + 0.8, 0.45), v(0.26, 1.6, 0.26));
+    if !c.far {
+        for k in 0..7 {
+            let t = (k as f32 + 0.7) / 7.6;
+            let p = v(hut[0] - 0.75, G, 2.2).lerp(v(hut[0] + 0.15, 3.1, 2.2), t);
+            c.rod(p - Vec3::Z * 0.22, p + Vec3::Z * 0.22, 0.03, 4);
         }
-        c.cuboid(v(0.0, G + 1.65, 0.45), v(2.3, 0.28, 0.36));
-        c.team().cuboid(v(0.0, G + 1.85, 0.2), v(2.0, 0.08, 0.9));
+    }
+
+    // The lookout: legs that lean, two floors of planks, bags, a patched iron roof.
+    let at = v(-4.9, G, 4.3);
+    c.matte(wood());
+    let leg = |x: f32, z: f32, y: f32| at + v(x * (1.25 - 0.07 * y), y, z * (1.25 - 0.07 * y));
+    let feet = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    for k in 0..4 {
+        let ((x, z), (x1, z1)) = (feet[k], feet[(k + 1) % 4]);
+        c.rod(leg(x, z, 0.0), leg(x, z, 5.6), 0.1, 6);
+        for (a, b) in [(0.15, 1.8), (1.9, 3.5)] {
+            c.rod(leg(x, z, a), leg(x1, z1, b), 0.05, 5);
+            c.rod(leg(x1, z1, a), leg(x, z, b), 0.05, 5);
+        }
+        for y in [1.85, 3.5, 4.5] {
+            c.rod(leg(x, z, y), leg(x1, z1, y), 0.055, 5);
+        }
+    }
+    for k in 0..8 {
+        c.matte(wood() * (0.8 + 0.5 * scatter(k as u32 + 9)));
+        let x = (k as f32 - 3.5) * 0.31;
+        c.cuboid(at + v(x, 3.62, 0.06 * scatter(k as u32)), v(0.28, 0.08, 2.5));
+    }
+    c.set(at + v(-0.9, 3.68, 1.05), FLAT, |c| bags(c, Vec3::ZERO, 6, 15));
+    for s in [-1.05, 1.05] {
+        c.set(at + v(s, 3.68, 0.85), turn(PI / 2.0, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 5, 25));
+    }
+    let y = 5.95;
+    for (k, x) in [-0.96, 0.0, 0.96].into_iter().enumerate() {
+        let lift = 0.05 * (k % 2) as f32;
+        iron(
+            c,
+            [
+                at + v(x - 0.5, y + lift, 1.55),
+                at + v(x - 0.5, y - 0.5 + lift, -1.5),
+                at + v(x + 0.5, y - 0.5 + lift, -1.45),
+                at + v(x + 0.5, y + lift, 1.45 + 0.2 * lift),
+            ],
+            [rust(), tan() * 0.8, primer()][k],
+        );
+    }
+    c.team();
+    c.sheet((6, 3), 0.03, |u, t| {
+        at + v(-1.1 + 2.2 * u, 4.55 - 0.72 * t, 1.12 + 0.05 * (u * 14.0).sin() * t) - Vec3::Y * 0.07 * (u * PI).sin()
     });
-    bags(c, v(1.0, G, 5.2), 4, 33);
-    bags(c, v(5.0, G, 5.4), 4, 35);
-    // The fire, stones round it and logs to sit on.
-    let fire = v(-0.6, G, 1.4);
-    for k in 0..9 {
-        let a = k as f32 * TAU / 9.0;
+    gunmetal(c).cuboid(at + v(0.0, 4.32, 0.75), v(0.12, 0.17, 0.6));
+    c.rod(at + v(0.0, 4.34, 1.0), at + v(0.0, 4.36, 2.15), 0.045, 7);
+    c.paint(green()).cuboid(at + v(0.16, 4.27, 0.8), v(0.18, 0.2, 0.28));
+    c.matte(wood());
+    for s in [-0.2, 0.2] {
+        c.rod(at + v(1.95, 0.0, s), at + v(1.05, 3.9, s), 0.05, 5);
+    }
+    if !c.far {
+        for k in 0..9 {
+            let t = (k as f32 + 0.7) / 9.6;
+            let p = at + v(1.95 - 0.9 * t, 3.9 * t, 0.0);
+            c.rod(p - Vec3::Z * 0.22, p + Vec3::Z * 0.22, 0.03, 4);
+        }
+    }
+
+    // The fire: stones, logs burning down, a pot on three legs, more logs to sit on.
+    let fire = v(-0.6, G, 0.9);
+    for k in 0..10 {
+        let a = k as f32 * TAU / 10.0;
         c.matte(rgb(0.38, 0.35, 0.31) * (0.8 + 0.4 * scatter(k)));
-        c.lump(fire + v(a.sin() * 0.7, 0.05, a.cos() * 0.7), turn(a, 0.0, 0.0), v(0.36, 0.3, 0.3), 6);
+        c.lump(fire + v(a.sin() * 0.7, 0.05, a.cos() * 0.7), turn(a, 0.0, 0.0), v(0.36, 0.3, 0.3), 7);
     }
     c.matte(rgb(0.05, 0.04, 0.04)).turned(fire, Vec3::Y, &[(0.0, 0.6), (0.06, 0.5)], 10);
-    for (x, z, yaw) in [(-2.2, 1.5, 0.1), (0.9, 2.2, -0.5), (-0.9, 3.0, 1.4)] {
+    for k in 0..4 {
+        let a = k as f32 * 1.7;
+        c.matte(wood() * 0.45).rod(
+            fire + v(a.sin() * 0.45, 0.1, a.cos() * 0.45),
+            fire + v(-a.sin() * 0.1, 0.32, -a.cos() * 0.1),
+            0.075,
+            6,
+        );
+    }
+    let hook = fire + Vec3::Y * 1.65;
+    c.metal(rgb(0.16, 0.14, 0.13));
+    for k in 0..3 {
+        let a = k as f32 * TAU / 3.0 + 0.4;
+        c.rod(fire + v(a.sin() * 0.95, 0.0, a.cos() * 0.95), hook, 0.035, 5);
+    }
+    c.rod(hook, fire + Vec3::Y * 0.95, 0.02, 4);
+    c.turned(fire + Vec3::Y * 0.52, Vec3::Y, &[(0.0, 0.12), (0.06, 0.25), (0.26, 0.29), (0.4, 0.23), (0.42, 0.26)], 14);
+    for (x, z, yaw) in [(-2.3, 1.1, 0.1), (1.0, 1.7, -0.5), (-0.9, 2.6, 1.4)] {
         c.set(v(x, G + 0.18, z), turn(yaw, 0.0, 0.0), |c| {
-            c.matte(wood() * 0.8).rod(v(0.0, 0.0, -0.8), v(0.0, 0.0, 0.8), 0.18, 8);
+            c.matte(wood() * 0.8).rod(v(0.0, 0.0, -0.8), v(0.0, 0.0, 0.8), 0.19, 9);
+            c.matte(tan() * 0.9);
+            for z in [-0.81, 0.78] {
+                c.rod(v(0.0, 0.0, z), v(0.0, 0.0, z + 0.03), 0.16, 9);
+            }
         });
     }
-    // Targets to shoot at.
-    for (k, x) in [-2.9, -1.8, -0.7].into_iter().enumerate() {
-        c.matte(wood()).cuboid(v(x, G + 0.8, 5.9), v(0.12, 1.6, 0.12));
-        c.matte(sack()).turned(v(x, G + 1.5, 5.95), Vec3::Z, &[(0.0, 0.42), (0.08, 0.42)], 12);
-        c.team().turned(v(x, G + 1.5, 6.03), Vec3::Z, &[(0.0, 0.24 - k as f32 * 0.03), (0.02, 0.2)], 10);
+
+    // Targets on trestles, a rail to fire from, a rack of rifles.
+    for (k, x) in [-1.9, -0.7, 0.5].into_iter().enumerate() {
+        c.set(v(x, G, 5.9), turn(0.12 * (k as f32 - 1.0), 0.0, 0.0), |c| {
+            c.matte(wood());
+            for s in [-0.3, 0.3] {
+                c.rod(v(s, 0.0, 0.12), v(s * 0.6, 1.95, -0.02), 0.045, 5);
+            }
+            c.rod(v(0.0, 0.0, -0.6), v(0.0, 1.7, -0.02), 0.04, 5);
+            for (r, team) in [(0.46, false), (0.33, true), (0.2, false), (0.09, true)] {
+                if team {
+                    c.team();
+                } else {
+                    c.matte(sack());
+                }
+                let z = 0.05 + (0.5 - r) * 0.12;
+                c.turned(v(0.0, 1.25 + 0.08 * k as f32, z), Vec3::Z, &[(0.0, r), (0.04, r)], 16);
+            }
+        });
     }
-    goods(c, v(-1.9, G, -1.4), 5, 61);
-    barrel(c, 2.6, -1.0, rust());
-    barrel(c, 3.2, -0.6, blue());
-    flag(c, v(1.4, G, 6.2), 5.6);
+    c.set(v(2.1, G, 5.2), turn(-0.7, 0.0, 0.0), |c| {
+        c.matte(wood());
+        c.cuboid(v(0.0, 0.1, 0.0), v(1.5, 0.1, 0.4));
+        for x in [-0.72, 0.72] {
+            c.rod(v(x, 0.0, -0.1), v(x, 1.1, -0.1), 0.05, 5);
+        }
+        c.rod(v(-0.8, 0.9, -0.1), v(0.8, 0.9, -0.1), 0.045, 5);
+        for k in 0..5 {
+            let x = -0.5 + k as f32 * 0.25;
+            gunmetal(c).rod(v(x, 0.6, 0.02), v(x, 1.3, -0.12), 0.03, 5);
+            c.matte(wood() * 0.7).cuboid(v(x, 0.4, 0.08), v(0.055, 0.5, 0.13));
+        }
+    });
+    // Washing on a line, from the lookout to the small tent.
+    let line = |t: f32| v(-6.1, G + 2.1, 3.2).lerp(v(-6.4, G + 1.9, -0.6), t) - Vec3::Y * 0.3 * (t * PI).sin();
+    c.matte(sack()).wire(&(0..=6).map(|k| line(k as f32 / 6.0)).collect::<Vec<_>>(), 0.015, 4);
+    for (k, t) in [0.15, 0.36, 0.55, 0.76].into_iter().enumerate() {
+        c.matte([sand(), blue(), tan(), green()][k]);
+        c.sheet((3, 3), 0.025, |u, d| line(t + 0.14 * u) - v(0.07 * (u * 5.0 + d * 3.0).sin() * d, 0.62 * d, 0.0));
+    }
+    bags(c, v(3.0, G, 6.0), 6, 33);
+    c.set(v(5.3, G, 5.8), turn(0.9, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 4, 35));
+    goods(c, v(5.6, G, 4.75), 5, 61);
+    barrel(c, 1.75, -1.6, rust());
+    barrel(c, 2.45, -1.25, blue());
+    flag(c, v(1.5, G, 6.35), 5.6);
     done(finish())
 }
 
