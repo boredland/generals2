@@ -1019,6 +1019,13 @@ fn spawn_bridges(
         perceptual_roughness: 0.9,
         ..default()
     });
+    let plain = |c: [f32; 3]| StandardMaterial {
+        base_color: Color::srgb(c[0], c[1], c[2]),
+        perceptual_roughness: 0.95,
+        ..default()
+    };
+    let asphalt = materials.add(plain([0.17, 0.165, 0.16]));
+    let paint = materials.add(plain([0.62, 0.58, 0.46]));
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let scaffolding = materials.add(StandardMaterial {
         base_color: Color::srgb(0.62, 0.48, 0.26),
@@ -1066,6 +1073,37 @@ fn spawn_bridges(
                             0.7,
                         )),
                     ));
+                }
+                // A worn road down the middle with its line, joints across it, posts along the rails.
+                let whole = len + 2.0 * reach;
+                let top = thick / 2.0;
+                let mut bar = |m: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
+                    c.spawn((
+                        Mesh3d(cube.clone()),
+                        MeshMaterial3d(m.clone()),
+                        Transform::from_translation(at).with_scale(size),
+                    ));
+                };
+                let road = (width - 3.6).max(width * 0.6);
+                bar(&asphalt, Vec3::new(0.0, top, 0.0), Vec3::new(whole - 0.4, 0.08, road));
+                for side in [-1.0, 1.0] {
+                    let z = side * (road / 2.0 - 0.45);
+                    bar(&paint, Vec3::new(0.0, top + 0.03, z), Vec3::new(whole - 1.2, 0.06, 0.16));
+                }
+                let along = |n: i32, k: i32| whole * ((k as f32 + 0.5) / n as f32 - 0.5);
+                let dashes = (whole / 5.0).round().max(1.0) as i32;
+                for k in 0..dashes {
+                    bar(&paint, Vec3::new(along(dashes, k), top + 0.03, 0.0), Vec3::new(2.4, 0.06, 0.2));
+                }
+                let joints = (whole / 12.0).round().max(1.0) as i32;
+                for k in 0..joints {
+                    let x = along(joints, k);
+                    bar(&rail, Vec3::new(x, top + 0.035, 0.0), Vec3::new(0.3, 0.07, width - 1.0));
+                    for side in [-1.0, 1.0] {
+                        let z = side * (width / 2.0 - 0.35);
+                        bar(&deck, Vec3::new(x, top + 0.75, z), Vec3::new(0.9, 1.5, 0.95));
+                        bar(&deck, Vec3::new(x, -0.55, z), Vec3::new(0.7, 1.0, 0.8));
+                    }
                 }
             });
         // Piers every ~12 units, from the deck down to the ground below (bed or bank).
