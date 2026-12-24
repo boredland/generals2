@@ -199,7 +199,7 @@ pub(super) fn dish(c: &mut Clay, at: Vec3, r: f32, tint: Vec3, rate: f32) {
     c.paint(tint * 0.6);
     c.turned(at, Vec3::Y, &[(0.0, r * 0.45), (0.2, r * 0.4), (0.24, r * 0.2), (r * 0.9, r * 0.16)], 12);
     let hub = at + Vec3::Y * r * 0.95;
-    c.moving(Motion::Spin { pivot: hub, rate });
+    c.spinning(hub, rate);
     c.set(hub, turn(0.0, -0.75, 0.0), |c| {
         c.paint(tint);
         let bowl = [
@@ -361,12 +361,25 @@ pub(super) fn apron(c: &mut Clay, r: [f32; 4], cut: f32) {
     c.bevel = 0.04;
 }
 
-/// A runway along `X`, its markings in `mark`: keys at both ends, a broken line, lamps down the
-/// sides.
+/// A runway along `X`, its markings in `mark`: keys and a number at both ends, a broken line,
+/// shoulders, the rubber of many landings, lamps down the sides.
 pub(super) fn runway(c: &mut Clay, r: [f32; 4], mark: Vec3) {
     let [x0, x1, z0, z1] = r;
     let (mid, w) = ((z0 + z1) / 2.0, z1 - z0);
     drive(c, r, 0.34);
+    c.set(v(0.0, G + 0.032, 0.0), FLAT, |c| {
+        let bar =
+            |c: &mut Clay, a: f32, b: f32, z: f32, h: f32| c.mark(&[(a, z + h), (b, z + h), (b, z - h), (a, z - h)]);
+        c.matte(rgb(0.045, 0.043, 0.04));
+        for k in 0..14u32 {
+            let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let from = (x1 - x0) * (0.17 + 0.16 * scatter(700 + k));
+            let long = 1.5 + 2.6 * scatter(720 + k);
+            let x = (x0 + x1) / 2.0 + s * ((x1 - x0) / 2.0 - from);
+            let z = mid + (0.32 + 0.1 * scatter(740 + k)) * if k % 4 < 2 { 1.0 } else { -1.0 };
+            bar(c, x - long / 2.0, x + long / 2.0, z, 0.045);
+        }
+    });
     c.set(v(0.0, G + 0.04, 0.0), FLAT, |c| {
         c.paint(mark);
         let bar =
@@ -376,48 +389,38 @@ pub(super) fn runway(c: &mut Clay, r: [f32; 4], mark: Vec3) {
             bar(c, x0 + 0.5, x0 + 2.0, z, w * 0.045);
             bar(c, x1 - 2.0, x1 - 0.5, z, w * 0.045);
         }
-        let n = ((x1 - x0 - 6.0) / 2.0) as usize;
+        for z in [z0 + 0.14, z1 - 0.14] {
+            bar(c, x0 + 0.3, x1 - 0.3, z, 0.045);
+        }
+        for (x, yaw, number) in [(x0 + 2.9, -PI / 2.0, "09"), (x1 - 2.9, PI / 2.0, "27")] {
+            c.set(v(x, 0.0, mid), turn(yaw, 0.0, 0.0), |c| c.stencil(number, 1.0));
+        }
+        let n = ((x1 - x0 - 9.0) / 2.0) as usize;
         for k in 0..n {
-            let x = x0 + 3.4 + k as f32 * (x1 - x0 - 6.8) / (n - 1) as f32;
-            bar(c, x - 0.55, x + 0.55, mid, 0.1);
+            let x = x0 + 4.9 + k as f32 * (x1 - x0 - 9.8) / (n - 1) as f32;
+            bar(c, x - 0.55, x + 0.55, mid, 0.09);
         }
     });
-    c.glow();
     let n = ((x1 - x0) / 2.2) as usize;
     for k in 0..=n {
         let x = x0 + 0.2 + k as f32 * (x1 - x0 - 0.4) / n as f32;
         for z in [z0 - 0.12, z1 + 0.12] {
-            c.cuboid(v(x, G + 0.09, z), v(0.16, 0.14, 0.16));
+            c.paint(rgb(0.14, 0.15, 0.15)).turned(v(x, G, z), Vec3::Y, &[(0.0, 0.14), (0.08, 0.11)], 8);
+            c.glow().turned(v(x, G + 0.08, z), Vec3::Y, &[(0.0, 0.08), (0.07, 0.06), (0.1, 0.0)], 8);
         }
     }
 }
 
-/// An arched shelter open toward `+Z`: `w` either way of its middle and `h` high at `at`, `d`
-/// deep, of `n` plates `t` thick; a dark back wall with a strip of light.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn shelter(c: &mut Clay, at: Vec3, w: f32, h: f32, d: f32, t: f32, n: usize, tint: Vec3, lip: Vec3) {
-    c.set(at, FLAT, |c| {
-        // Steeper at the foot than a circle, so that a wing fits under it.
-        let p = |k: usize, o: f32| {
-            let (s, x) = (k as f32 / n as f32 * PI).sin_cos();
-            (x.signum() * x.abs().powf(0.7) * (w + o), s.abs().powf(0.8) * (h + o))
-        };
-        let arch = |c: &mut Clay, z0: f32, z1: f32, a: f32, b: f32| {
-            for k in 0..n {
-                let ring = [p(k, a), p(k, b), p(k + 1, b), p(k + 1, a)];
-                super::factory::bay(c, z0, z1, &ring);
-            }
-        };
-        c.paint(tint);
-        arch(c, 0.0, d, 0.0, t);
-        c.paint(lip);
-        arch(c, d - 0.3, d + 0.12, -0.04, t + 0.14);
-        arch(c, d * 0.45, d * 0.45 + 0.3, t - 0.05, t + 0.12);
-        let back: Vec<_> = (0..=n).map(|k| p(k, 0.05)).collect();
-        c.matte(rgb(0.07, 0.07, 0.075));
-        super::factory::bay(c, 0.0, 0.25, &back);
-        c.glow().cuboid(v(0.0, h * 0.62, 0.3), v(w * 0.9, 0.12, 0.08));
-    });
+/// A wind sock on a mast at `foot`, streaming along `+X` in rings of `band` and white.
+pub(super) fn sock(c: &mut Clay, foot: Vec3, h: f32, band: Vec3) {
+    c.metal(rgb(0.35, 0.35, 0.35)).rod(foot, foot + Vec3::Y * h, 0.05, 6);
+    let (mut at, mut r) = (foot + v(0.1, h - 0.2, 0.0), 0.26);
+    for k in 0..5 {
+        let next = at + v(0.36, -0.05 * k as f32, 0.02);
+        c.matte(if k % 2 == 0 { band } else { rgb(0.80, 0.79, 0.74) });
+        c.turned(at, next - at, &[(0.0, r), (0.37, r - 0.035)], 12);
+        (at, r) = (next, r - 0.035);
+    }
 }
 
 /// A missile standing at `at`, `l` long and `r` thick, along `dir`.

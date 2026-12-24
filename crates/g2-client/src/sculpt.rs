@@ -469,6 +469,12 @@ impl Clay {
         });
     }
 
+    /// What follows spins about the upright through `pivot`, a point of the current frame.
+    fn spinning(&mut self, pivot: Vec3, rate: f32) {
+        let pivot = self.frame.transform_point3(pivot);
+        self.moving(Motion::Spin { pivot, rate });
+    }
+
     /// Wheels of radius `r` on one axle, rolling together; `f` shapes them, centred on it.
     fn axle(&mut self, r: f32, f: impl FnOnce(&mut Clay)) {
         let was = self.group;
@@ -1381,6 +1387,22 @@ mod tests {
                 "{name} has changed: run G2_BAKE=1 cargo test --release -p g2-client shade"
             );
         }
+    }
+
+    /// What spins or swings does so about an axis through itself: a dish turns on its own mast
+    /// and doesn't circle the yard.
+    #[test]
+    fn what_turns_turns_on_the_spot() {
+        let mut astray = Vec::new();
+        for p in all_parts() {
+            let (Motion::Spin { pivot, .. } | Motion::Flag { pole: pivot, .. }) = p.motion else { continue };
+            let Prim::Sculpt { model, .. } = p.prim else { continue };
+            let off = Vec2::new(p.at.x - pivot.x, p.at.z - pivot.z).length();
+            if off > p.size.x.max(p.size.z) * if matches!(p.motion, Motion::Flag { .. }) { 5.0 } else { 0.5 } {
+                astray.push(format!("{}: {:.2} beside {pivot}", MODELS[model as usize].name, off));
+            }
+        }
+        assert!(astray.is_empty(), "{astray:#?}");
     }
 
     /// A bevelled box is closed: its triangles' area vectors sum to nothing, and every one of

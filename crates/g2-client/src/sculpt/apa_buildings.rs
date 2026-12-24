@@ -1053,76 +1053,266 @@ pub(super) fn tech_lab(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The airfield: vaulted bunkers for the aircraft under a shared parapet, a cast watch tower, the
-/// runway in front.
+/// The airfield: four shelters sunk in one bank of earth behind heavy portals, blast doors run
+/// back between them, a control tower under two swept roofs, the runway in front.
 pub(super) fn airfield(c: &mut Clay) -> Finish {
-    apron(c, [-12.6, 12.6, -8.3, 8.3], 1.0);
-    runway(c, [-11.9, 11.9, 3.4, 7.2], bone());
-    drive(c, [-11.8, 5.2, -2.4, 2.4], 0.6);
-    for (k, x) in [-9.6, -5.4, -1.2, 3.0].into_iter().enumerate() {
-        shelter(c, v(x, G, -7.7), 1.6, 2.6, 5.0, 0.42, 8, steel(), if k % 2 == 0 { red() } else { deep() });
-        c.team();
-        c.set(v(x, G + 3.0, -6.0), FLAT, |c| c.cuboid(Vec3::ZERO, v(0.9, 0.16, 1.5)));
-        c.set(v(x, G + 0.04, 0.0), FLAT, |c| {
+    apron(c, [-12.6, 12.6, -8.3, 8.3], 0.8);
+    runway(c, [-11.9, 11.9, 3.6, 7.4], bone());
+    drive(c, [-12.1, 6.4, -3.0, 3.0], 0.6);
+    // Where the rules' stands are: a plane's tail is in the vault, its nose out.
+    let bays = [0, 1, 2, 3].map(|k| -10.0 + 4.7 * k as f32);
+    let (half, n) = (2.35, 12);
+    // Steep at the foot, so that wings fit under it.
+    let vault = |k: usize, w: f32, h: f32| {
+        let (s, x) = (k as f32 / n as f32 * PI).sin_cos();
+        (x.signum() * x.abs().powf(0.55) * w, s.abs().powf(0.75) * h)
+    };
+    // The bank: earth over all four, dipping between them, down to the ground at its back.
+    let (left, right) = (bays[0] - half - 0.05, bays[3] + half + 0.05);
+    let bank = |x: f32, z: f32| {
+        let near = bays.into_iter().map(|b| ((x - b) / half).abs()).fold(f32::MAX, f32::min).min(1.0);
+        let over = 2.95 + 0.72 * (near * PI / 2.0).cos().max(0.0).powf(0.8);
+        let back = ((z + 8.15) / 1.9).clamp(0.0, 1.0);
+        let ends = ((x - left).min(right - x) / 1.0).clamp(0.0, 1.0);
+        let lumpy = 0.07 * (x * 1.9 + z * 1.3).sin() + 0.05 * (x * 3.7 - z * 2.9).cos();
+        G + 0.05 + (over + lumpy) * (back * (2.0 - back)).powf(0.8) * (0.62 + 0.38 * ends)
+    };
+    c.matte(rgb(0.25, 0.22, 0.13));
+    c.sheet((56, 10), 0.1, |u, t| {
+        let (x, z) = (left + (right - left) * u, -8.15 + 4.75 * t);
+        v(x, bank(x, z), z)
+    });
+    c.bevel = 0.06;
+    for x in [left, right] {
+        c.stuff(Slot::Concrete, Vec3::splat(0.75), 0.3);
+        let s = if x < 0.0 { 0.16 } else { -0.16 };
+        c.slab(x - 0.16 + s, x + 0.16 + s, &[(-8.1, G), (-3.1, G), (-3.1, 2.5), (-6.4, 2.35), (-8.1, 0.7)]);
+    }
+    if !c.far {
+        for k in 0..64u32 {
+            let (x, z) = (left + (right - left) * scatter(800 + k), -7.6 + 3.8 * scatter(870 + k));
+            c.matte(rgb(0.20, 0.25, 0.10) * (0.8 + 0.5 * scatter(940 + k)));
+            for j in 0..3 {
+                let b = (k * 3 + j) as f32 * 2.1;
+                let tuft = [(0.0, 0.07), (0.3 + 0.14 * scatter(k * 5 + j), 0.0)];
+                c.turned(v(x, bank(x, z), z), v(b.sin() * 0.45, 1.0, b.cos() * 0.45), &tuft, 4);
+            }
+        }
+    }
+    for (k, x) in bays.into_iter().enumerate() {
+        c.set(v(x, G, 0.0), FLAT, |c| {
+            c.bevel = 0.0;
+            // The vault's lining, ribbed, a lit back wall, stores along it.
+            let lining: Vec<_> = (0..=n).map(|j| vault(j, 2.16, 3.0)).collect();
+            c.stuff(Slot::Concrete, Vec3::splat(0.55), 0.0);
+            c.sheet((n, 1), 0.06, |u, t| {
+                let (x, y) = lining[(u * n as f32).round() as usize];
+                v(x, y, -7.9 + 4.6 * t)
+            });
+            c.paint(deep());
+            for z in [-6.6, -5.0] {
+                for w in lining.windows(2) {
+                    strap(c, &[v(w[0].0, w[0].1 - 0.05, z), v(w[1].0, w[1].1 - 0.05, z)], Vec3::Z, 0.16, 0.12);
+                }
+            }
+            c.paint(deep() * 0.8);
+            super::factory::bay(c, -7.95, -7.8, &lining);
+            c.glow();
+            c.cuboid(v(0.0, 2.15, -7.75), v(2.4, 0.16, 0.06));
+            for s in [-1.0, 1.0] {
+                c.cuboid(v(s * 1.62, 2.38, -5.6), v(0.08, 0.08, 3.0));
+            }
+            let olive = rgb(0.29, 0.33, 0.22);
+            for (j, s) in [0.75, 0.6, 0.7].into_iter().enumerate() {
+                crate_(c, v(-1.4 + 1.1 * ((j + k) % 3) as f32, 0.0, -7.3), 0.1 * j as f32, s, olive);
+            }
+            // The portal: a cast arch as deep as a man is tall, a painted lip, a keystone.
+            let (inner, outer) = (
+                |j| vault(j, 2.16, 3.0),
+                |j| {
+                    let (x, y) = vault(j, half, 3.0);
+                    (x, y + 0.62 * (j as f32 / n as f32 * PI).sin().max(0.0).powf(0.4))
+                },
+            );
+            c.bevel = 0.05;
+            c.stuff(Slot::Concrete, Vec3::splat(0.86), 0.4);
+            for j in 0..n {
+                super::factory::bay(c, -3.55, -2.75, &[inner(j), inner(j + 1), outer(j + 1), outer(j)]);
+            }
+            c.bevel = 0.0;
             c.paint(red());
-            c.mark(&[(-0.07, 3.2), (0.07, 3.2), (0.07, -4.0), (-0.07, -4.0)]);
-            c.mark(&[(-1.2, -1.0), (1.2, -1.0), (1.2, -1.14), (-1.2, -1.14)]);
+            for j in 1..n - 1 {
+                let p = |j: usize| (Vec2::from(inner(j)) * 0.62 + Vec2::from(outer(j)) * 0.38).extend(-2.73);
+                strap(c, &[p(j), p(j + 1)], Vec3::Y - Vec3::X * (0.5 - j as f32 / n as f32), 0.12, 0.05);
+            }
+            c.paint(steel()).slab(-0.42, 0.42, &[(-3.4, 2.92), (-2.6, 2.92), (-2.5, 3.2), (-2.6, 3.92), (-3.4, 3.92)]);
+            c.team().slab(-0.32, 0.32, &[(-2.62, 3.1), (-2.46, 3.2), (-2.55, 3.78), (-2.64, 3.78)]);
+            c.set(v(0.0, 3.93, -3.0), FLAT, |c| {
+                c.paint(bone());
+                c.stencil(["1", "2", "3", "4"][k], 0.5);
+            });
+            // The line out to the runway, and where to stop.
+            c.set(v(0.0, 0.04, 0.0), FLAT, |c| {
+                c.paint(red());
+                c.mark(&[(-0.07, -7.0), (0.07, -7.0), (0.07, 3.4), (-0.07, 3.4)]);
+                c.mark(&[(-1.2, 2.55), (1.2, 2.55), (1.2, 2.4), (-1.2, 2.4)]);
+                c.paint(bone());
+                for s in [-1.0, 1.0] {
+                    c.mark(&[(s * 0.5, 1.5), (s * 0.95, 1.5), (s * 0.95, 1.62), (s * 0.5, 1.62)]);
+                }
+            });
+        });
+        // A cloth in the owner's colour pegged over the bank, a vent beside it.
+        c.team();
+        c.sheet((6, 6), 0.05, |u, t| {
+            let (px, pz) = (x - 0.85 + 1.7 * u, -6.7 + 2.6 * t);
+            v(px, bank(px, pz) + 0.1, pz)
+        });
+        let at = v(x + 1.45, 0.0, -5.2 - 0.6 * (k % 2) as f32);
+        c.paint(steel());
+        c.turned(
+            at + Vec3::Y * (bank(at.x, at.z) - 0.1),
+            Vec3::Y,
+            &[(0.0, 0.26), (0.55, 0.24), (0.57, 0.4), (0.68, 0.38), (0.86, 0.0)],
+            14,
+        );
+    }
+    // Between the portals: buttresses, and the blast doors run back flat against them.
+    for k in 0..5 {
+        let x = bays[0] - half + 4.7 * k as f32;
+        c.bevel = 0.06;
+        c.paint(deep());
+        c.slab(x - 0.17, x + 0.17, &[(-3.2, G), (-1.9, G), (-2.0, 0.9), (-2.55, 2.5), (-2.6, 2.95), (-3.2, 2.95)]);
+        c.paint(red()).slab(x - 0.19, x + 0.19, &[(-2.9, 1.5), (-2.17, 1.4), (-2.25, 1.65), (-2.9, 1.72)]);
+        c.paint(steel()).cuboid(v(x, 3.36, -2.95), v(0.5, 0.2, 0.62));
+        c.glow().cuboid(v(x, 3.54, -2.9), v(0.24, 0.18, 0.24));
+    }
+
+    // The control tower: a keep, a leaning shaft, a gallery and a glazed cab, a roof to each.
+    let keep = [7.1, 12.1, -7.9, -3.1];
+    let mid = v(9.6, 0.0, -5.5);
+    c.bevel = 0.07;
+    c.paint(deep()).plan(G - 0.02, G + 0.7, 0.06, &oct(grown(keep, 0.16), 0.5));
+    clad(c).plan(G, 3.3, 0.2, &oct(keep, 0.45));
+    for side in 0..4 {
+        wall(c, keep, side, |c, len| {
+            if side == 0 {
+                c.set(v(0.0, 0.0, -0.05), FLAT, |c| gate(c, 0.0, 1.5, 1.95, deep(), red()));
+                for s in [-1.0, 1.0] {
+                    banner(c, s * 1.75, 0.8, 3.0, 0.72, 0.04);
+                }
+            } else {
+                c.bevel = 0.0;
+                for x in [-1.1, 0.0, 1.1] {
+                    c.set(v(x, 0.0, -0.1), FLAT, |c| {
+                        panes(c, -0.36, 0.36, 2.35, 0.55, 2, 180 + side as u32 * 3 + x as u32)
+                    });
+                }
+                c.bevel = 0.07;
+            }
+            c.paint(deep());
+            for x in [-len / 2.0 + 0.5, -0.55, 0.55, len / 2.0 - 0.5] {
+                if side != 0 || x.abs() > 1.0 {
+                    c.tapered(G, [x - 0.18, x + 0.18, -0.3, 0.42], 3.2, [x - 0.14, x + 0.14, -0.4, 0.05]);
+                }
+            }
         });
     }
-    // Fat walls between the bunkers.
-    for x in [-11.7, -7.5, -3.3, 0.9, 5.1] {
-        c.bevel = 0.07;
-        c.paint(deep()).tapered(G, [x - 0.42, x + 0.42, -7.9, -2.6], 2.0, [x - 0.3, x + 0.3, -7.8, -3.3]);
-        c.paint(red()).cuboid(v(x, 1.0, -2.75), v(0.6, 0.24, 0.2));
+    swept_roof(c, grown(keep, 0.42), 3.35, 1.25, 1.5, 0.5);
+    let ring = |w: f32| oct([mid.x - w, mid.x + w, mid.z - w, mid.z + w], w * 0.586);
+    c.bevel = 0.06;
+    c.paint(steel()).plan(3.9, 4.75, 0.1, &ring(1.55));
+    clad(c).plan(4.6, 8.0, 0.22, &ring(1.22));
+    c.paint(red());
+    for y in [5.35, 6.6] {
+        rim(c, &ring(1.25 - 0.065 * (y - 4.6)), y, 0.22, 0.14);
     }
-    c.bevel = 0.04;
-    // The watch tower on its keep.
-    let keep = [6.4, 11.9, -7.7, -2.7];
-    let low = bastion(c, keep, 0.8, G, 3.4, 0.22);
-    wall(c, keep, 0, |c, _| {
-        c.set(v(0.0, 0.0, -0.05), FLAT, |c| gate(c, 0.0, 1.8, 2.0, deep(), red()));
-        for s in [-1.0, 1.0] {
-            banner(c, s * 1.95, 0.9, 3.1, 0.8, 0.08);
+    c.set(mid, FLAT, |c| {
+        for k in 0..8 {
+            c.set(Vec3::ZERO, turn(k as f32 * PI / 4.0, 0.0, 0.0), |c| {
+                c.paint(deep());
+                c.slab(-0.09, 0.09, &[(0.8, 7.0), (1.02, 7.0), (1.75, 7.85), (1.75, 8.0), (0.8, 8.0)]);
+                if k % 2 == 0 {
+                    c.bevel = 0.0;
+                    c.set(v(0.0, 0.0, 1.1), FLAT, |c| panes(c, -0.2, 0.2, 6.0, 0.6, 1, 190 + k as u32));
+                    c.bevel = 0.06;
+                }
+            });
         }
     });
-    for side in 1..4 {
-        wall(c, keep, side, |c, len| piers(c, len - 1.8, G, 3.0, 3));
-    }
-    let hub = v(9.2, 0.0, -5.2);
-    clad(c).turned(hub + Vec3::Y * low, Vec3::Y, &[(0.0, 1.5), (0.3, 1.45), (0.4, 1.1), (3.6, 0.95), (4.1, 1.7)], 20);
+    c.paint(steel()).plan(7.95, 8.25, 0.0, &ring(1.95));
     c.paint(red());
-    for y in [1.6, 2.4] {
-        hoop(c, hub + Vec3::Y * (low + y), Vec3::Y, 1.12, 0.26);
-    }
-    glass(c).turned(hub + Vec3::Y * 7.5, Vec3::Y, &[(0.0, 1.55), (1.0, 1.75)], 20);
+    let rail_: Vec<_> = ring(1.85).into_iter().chain([ring(1.85)[0]]).map(|(x, z)| v(x, 8.25, z)).collect();
+    rail(c, &rail_, 0.45);
+    glass(c).plan(8.25, 9.35, -0.12, &ring(1.42));
     c.paint(deep());
-    for k in 0..8 {
-        let (s, z) = (k as f32 * TAU / 8.0).sin_cos();
-        c.rod(hub + v(s * 1.6, 7.45, z * 1.6), hub + v(s * 1.82, 8.55, z * 1.82), 0.08, 5);
+    for (p, q) in ring(1.45).into_iter().zip(ring(1.57)) {
+        c.rod(v(p.0, 8.25, p.1), v(q.0, 9.4, q.1), 0.08, 6);
     }
-    c.glow().turned(hub + Vec3::Y * 7.55, Vec3::Y, &[(0.0, 1.62), (0.12, 1.64)], 20);
-    c.paint(brick());
-    c.turned(hub + Vec3::Y * 8.45, Vec3::Y, &[(0.0, 1.8), (0.08, 2.2), (0.28, 2.2), (0.55, 1.6), (0.56, 0.0)], 24);
-    c.team().turned(hub + Vec3::Y * 8.75, Vec3::Y, &[(0.0, 2.02), (0.27, 1.62), (0.28, 1.2)], 24);
-    dish(c, hub + Vec3::Y * 8.98, 0.95, steel(), 1.1);
-    horns(c, v(7.2, low + 1.0, -3.6), 0.5);
-    c.paint(deep()).rod(v(7.2, low, -3.6), v(7.2, low + 1.0, -3.6), 0.1, 7);
-    // Fuel and bombs.
-    vessel(c, v(10.9, G, 0.2), 0.95, 1.9, steel(), red());
-    vessel(c, v(8.5, G, 0.2), 0.95, 1.9, steel(), bone());
-    c.metal(rgb(0.3, 0.3, 0.29)).wire(
-        &[v(10.9, 0.8, 1.3), v(10.9, 0.8, 1.9), v(8.5, 0.8, 1.9), v(8.5, 0.8, 1.3)],
-        0.1,
-        7,
-    );
-    for (k, x) in [5.4, 5.9, 6.4].into_iter().enumerate() {
-        c.paint(rgb(0.29, 0.33, 0.22));
-        c.turned(v(x, G + 0.2, -1.4), Vec3::Z, &[(0.0, 0.06), (0.25, 0.19), (1.1, 0.19), (1.5, 0.0)], 9);
-        crate_(c, v(5.2 + k as f32 * 0.9, G, 1.4), 0.1 * k as f32, 0.75, rgb(0.42, 0.34, 0.22));
+    c.glow().plan(8.32, 8.46, 0.0, &ring(1.5));
+    let eaves = [mid.x - 2.15, mid.x + 2.15, mid.z - 2.15, mid.z + 2.15];
+    swept_roof(c, eaves, 9.45, 1.35, 0.4, 0.42);
+    roof_cloth(c, eaves, 9.45, 1.35, 0.42);
+    horns(c, mid + v(0.0, 11.6, 0.0), 0.42);
+    c.metal(rgb(0.3, 0.3, 0.3)).rod(mid + Vec3::Y * 10.7, mid + Vec3::Y * 11.6, 0.07, 6);
+    aerial(c, mid + v(-1.55, 8.25, -1.0), 2.6);
+
+    // The radar on a mound of its own, fuel beside it, bombs in a rack, a tractor to tow with.
+    dome(c, v(11.35, G, -0.6), 0.85, steel());
+    dish(c, v(11.35, G + 0.95, -0.6), 0.85, steel(), 1.1);
+    for (x, z) in [(8.75, -0.9), (8.75, 1.3)] {
+        c.paint(steel());
+        c.turned(v(x, G, z), Vec3::Y, &[(0.0, 0.98), (0.25, 0.96), (0.28, 0.85), (1.7, 0.85)], 18);
+        c.paint(deep());
+        for y in [0.6, 1.45] {
+            hoop(c, v(x, G + y, z), Vec3::Y, 0.91, 0.1);
+        }
+        c.paint(red()).turned(v(x, G + 0.95, z), Vec3::Y, &[(0.0, 0.875), (0.32, 0.875)], 18);
+        c.stuff(Slot::Hull, Vec3::splat(1.3), 0.4);
+        c.turned(
+            v(x, G + 1.68, z),
+            Vec3::Y,
+            &[(0.0, 1.04), (0.08, 1.08), (0.3, 0.66), (0.6, 0.28), (0.78, 0.1), (0.8, 0.0)],
+            18,
+        );
+        c.paint(red()).lump(v(x, G + 2.52, z), FLAT, v(0.24, 0.28, 0.24), 8);
     }
-    flag(c, v(-11.9, G, 7.8), 5.4);
-    lamp(c, v(-11.9, G, -1.6), 3.2);
-    lamp(c, v(4.4, G, 2.8), 3.2);
+    c.metal(rgb(0.3, 0.3, 0.29));
+    c.wire(&[v(9.55, 0.7, -0.9), v(9.95, 0.7, -0.9), v(9.95, 0.7, 1.3), v(9.55, 0.7, 1.3)], 0.09, 7);
+    c.wire(&[v(9.95, 0.7, 0.2), v(10.4, 0.7, 0.2), v(10.4, G, 0.2)], 0.09, 7);
+    c.set(v(11.4, G, 1.7), turn(-0.1, 0.0, 0.0), |c| {
+        c.paint(deep());
+        for z in [-0.4, 0.4] {
+            c.cuboid(v(0.0, 0.2, z), v(1.5, 0.12, 0.12));
+        }
+        for (x, y) in [(-0.48, 0.42), (0.0, 0.42), (0.48, 0.42), (-0.24, 0.8), (0.24, 0.8)] {
+            c.paint(rgb(0.29, 0.33, 0.22));
+            c.turned(v(x, y, -0.8), Vec3::Z, &[(0.0, 0.08), (0.2, 0.2), (1.1, 0.21), (1.45, 0.12), (1.6, 0.0)], 10);
+            c.paint(red()).turned(v(x, y, 0.2), Vec3::Z, &[(0.0, 0.215), (0.08, 0.212)], 10);
+        }
+    });
+    c.set(v(bays[1] + half, G, -0.4), FLAT, |c| {
+        c.matte(rgb(0.07, 0.07, 0.07));
+        for (z, r) in [(-0.5, 0.24), (0.45, 0.17)] {
+            c.both(|c| c.turned(v(0.18, r, z), Vec3::X, &[(0.0, r), (0.1, r)], 12));
+        }
+        c.paint(red()).slab(
+            -0.24,
+            0.24,
+            &[(-0.8, 0.25), (0.75, 0.25), (0.75, 0.58), (0.05, 0.62), (0.0, 0.5), (-0.8, 0.5)],
+        );
+        c.paint(deep()).cuboid(v(0.0, 0.62, -0.35), v(0.34, 0.24, 0.1));
+        c.rod(v(0.0, 0.25, -0.8), v(0.0, 0.2, -1.5), 0.04, 5);
+    });
+    for x in [bays[0] + half, bays[2] + half] {
+        crate_(c, v(x, G, -0.9), 0.0, 0.42, rgb(0.42, 0.34, 0.22));
+        c.paint(steel());
+        c.turned(v(x, G, -0.2), Vec3::Y, &[(0.0, 0.16), (0.5, 0.16), (0.58, 0.06)], 10);
+    }
+    sock(c, v(7.0, G, 3.0), 2.6, red());
+    flag(c, v(-11.9, G, 7.85), 5.4);
+    lamp(c, v(-12.2, G, -0.8), 3.4);
+    lamp(c, v(6.8, G, -2.2), 3.4);
     done(finish())
 }
 

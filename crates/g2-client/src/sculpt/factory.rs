@@ -37,7 +37,7 @@ pub(super) fn ventilator(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
     c.turned(at, Vec3::Y, &ring, 28);
     c.matte(rgb(0.03, 0.03, 0.03));
     c.turned(at, Vec3::Y, &[(0.2, r * 0.95), (0.21, r * 0.95)], 20);
-    c.moving(Motion::Spin { pivot: at, rate: 3.0 });
+    c.spinning(at, 3.0);
     c.metal(rgb(0.33, 0.34, 0.36));
     for k in 0..6 {
         c.set(at + Vec3::Y * 0.42, Quat::from_rotation_y(k as f32 * TAU / 6.0), |c| {
