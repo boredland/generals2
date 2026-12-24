@@ -41,7 +41,7 @@ faction = "eu"
 hp = 300
 armour = "light"
 resists = "transport_helicopter"
-cost = 1200
+cost = 900                                                  # ours ("Balance"): 1200 in Zero Hour
 build_time = 10
 radius = 14
 speed = 150
@@ -521,8 +521,9 @@ speed = 25
 constructor = true
 experience = 0
 # Times ours: Zero Hour's worker takes 0.15 s at either end, but first walks into the dock and
-# then out of it again, one worker at a time. Here it stops at the edge.
-collector = { capacity = 75, load_time = 1.2, unload_time = 0.8 }
+# then out of it again, one worker at a time. Here it stops at the edge. The loading time
+# decides more than any weapon how strong the side is ("Balance" in docs/ZERO_HOUR.md).
+collector = { capacity = 75, load_time = 1.5, unload_time = 0.8 }
 builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_tunnel", "gla_rocket_site", "gla_demo_trap", "gla_scud", "gla_cc"]
 
 [[unit]]
@@ -739,7 +740,8 @@ radius = 12
 speed = 40
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
-weapon = { damage = 10, kind = "small_arms", range = 150, cooldown = 0.1 }
+# Ours, to even out the sides (docs/ZERO_HOUR.md, "Balance"): 10 in Zero Hour.
+weapon = { damage = 7, kind = "small_arms", range = 150, cooldown = 0.1 }
 second_weapon = { damage = 5, kind = "small_arms", range = 350, cooldown = 0.1, targets = "air" }
 
 [[unit]]
@@ -820,8 +822,9 @@ radius = 12
 speed = 20
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
-# The explosive warhead; the toxin one is left out.
-weapon = { damage = 300, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, shell = { radius = 50, speed = 200 }, missile = true }
+# The explosive warhead; the toxin one is left out. Its damage is ours ("Balance"): 300 in
+# Zero Hour.
+weapon = { damage = 200, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, shell = { radius = 50, speed = 200 }, missile = true }
 needs = ["gla_tech_lab"]
 
 # Aircraft. Planes (`jet`) each need a stand on an airfield; helicopters are only made there. Zero

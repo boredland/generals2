@@ -53,7 +53,51 @@ fn share<J: Sync, R: Send>(jobs: &[J], job: impl Fn(&J) -> R + Sync) -> Vec<R> {
     done.into_iter().map(|d| d.1).collect()
 }
 
+/// By def: credits spent on it, and the price of what it shot away.
 type Tally = std::collections::BTreeMap<String, (i64, i64)>;
+
+#[derive(Default)]
+struct Tallies {
+    of: Tally,
+    who: std::collections::BTreeMap<g2_sim::EntityId, DefId>,
+}
+
+impl Tallies {
+    /// Steps the match and counts what happened.
+    fn step(&mut self, w: &mut World) {
+        for e in w.entities().filter(|e| e.owner.is_some()) {
+            self.who.insert(e.id, e.def);
+        }
+        w.step();
+        let (who, tally) = (&self.who, &mut self.of);
+        let name = |d: DefId| w.rules.def(d).name.to_string();
+        for ev in w.events() {
+            match *ev {
+                Event::Produced { def, .. } | Event::Completed { def, .. } => {
+                    let d = w.rules.def(def);
+                    tally.entry(name(def)).or_default().0 += d.cost.credits / d.batch.max(1) as i64;
+                }
+                Event::Hit { shooter, target_def, damage, by, .. } => {
+                    let from = who.get(&shooter).map_or(format!("{:?} power", w.player(by).faction), |&d| name(d));
+                    let t = w.rules.def(target_def);
+                    let worth = t.cost.credits / t.batch.max(1) as i64 * 100 * damage as i64 / t.hp as i64;
+                    tally.entry(from).or_default().1 += worth;
+                }
+                Event::PowerUsed { player, slot, .. } => {
+                    let power = w.power_in(player, slot).unwrap().name;
+                    tally.entry(format!("uses of {power}")).or_default().0 += 1;
+                }
+                Event::Learnt { science, .. } => {
+                    tally.entry(format!("bought {}", w.rules.science(science).name)).or_default().0 += 1;
+                }
+                Event::Rejected { reason, .. } => {
+                    tally.entry(format!("refused {reason:?}")).or_default().0 += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+}
 
 fn line(w: &World, id: PlayerId) -> String {
     let p = w.player(id);
@@ -79,7 +123,7 @@ fn line(w: &World, id: PlayerId) -> String {
 
 /// Each level against the one below, every pairing of sides from both starts on one map: the
 /// stronger wins clearly (measured, with Alpine Assault and Winding River: Hard against Normal
-/// 38 of 54 with 2 undecided, 11 of 18 here; Normal against Easy 49 of 54, 17 here).
+/// 34 of 54 with 1 undecided; Normal against Easy 50 of 54).
 #[test]
 fn each_level_beats_the_one_below() {
     for (strong, weak, least) in [(AiLevel::Hard, AiLevel::Normal, 10), (AiLevel::Normal, AiLevel::Easy, 13)] {
@@ -107,9 +151,10 @@ fn each_level_beats_the_one_below() {
 #[test]
 fn hard_plays_the_whole_game() {
     share(&Faction::ALL, |&f| {
-        let s = setup(MAPS[2], [(f, AiLevel::Hard); 2]);
+        // A long way apart: the match lasts until a superweapon is charged.
+        let s = setup("zh:Killing Fields", [(f, AiLevel::Hard); 2]);
         let mut seen = std::collections::BTreeSet::new();
-        let (end, replay) = record(World::new(&s, zero_hour()), &s, 15 * 60 * S, |w| {
+        let (end, replay) = record(World::new(&s, zero_hour()), &s, 20 * 60 * S, |w| {
             for ev in w.events() {
                 match *ev {
                     Event::Completed { def, .. } => {
@@ -159,39 +204,9 @@ fn survey() {
     let out = share(&jobs, |&(map, seats)| {
         let mut w = game(map, seats);
         let mut text = format!("{map}: {seats:?}");
-        // By def: credits spent on it, and the price of what it shot away.
-        let mut tally: Tally = Tally::new();
-        let mut who = std::collections::BTreeMap::new();
+        let mut tally = Tallies::default();
         for t in 1..=30 * 60 * S {
-            for e in w.entities().filter(|e| e.owner.is_some()) {
-                who.insert(e.id, e.def);
-            }
-            w.step();
-            let name = |d: DefId| w.rules.def(d).name.to_string();
-            for ev in w.events() {
-                match *ev {
-                    Event::Produced { def, .. } | Event::Completed { def, .. } => {
-                        let d = w.rules.def(def);
-                        tally.entry(name(def)).or_default().0 += d.cost.credits / d.batch.max(1) as i64;
-                    }
-                    Event::Hit { shooter, target_def, damage, by, .. } => {
-                        let from = who.get(&shooter).map_or(format!("{:?} power", w.player(by).faction), |&d| name(d));
-                        let t = w.rules.def(target_def);
-                        tally.entry(from).or_default().1 += t.cost.credits * 100 * damage as i64 / t.hp as i64;
-                    }
-                    Event::PowerUsed { player, slot, .. } => {
-                        let power = w.power_in(player, slot).unwrap().name;
-                        tally.entry(format!("uses of {power}")).or_default().0 += 1;
-                    }
-                    Event::Learnt { science, .. } => {
-                        tally.entry(format!("bought {}", w.rules.science(science).name)).or_default().0 += 1;
-                    }
-                    Event::Rejected { reason, .. } => {
-                        tally.entry(format!("refused {reason:?}")).or_default().0 += 1;
-                    }
-                    _ => {}
-                }
-            }
+            tally.step(&mut w);
             let over = w.winner().is_some();
             if detail && (t.is_multiple_of(120 * S) || over) {
                 for i in 0..2 {
@@ -203,7 +218,7 @@ fn survey() {
             }
         }
         let won = w.winner().map(|p| seats[p.0 as usize]);
-        (format!("{text}: {won:?} at {}:{:02}", w.tick() / S / 60, w.tick() / S % 60), won, tally)
+        (format!("{text}: {won:?} at {}:{:02}", w.tick() / S / 60, w.tick() / S % 60), won, tally.of)
     });
     let mut wins = std::collections::BTreeMap::new();
     let mut all = Tally::new();
@@ -219,4 +234,100 @@ fn survey() {
         println!("{d:<28} spent {spent:>7} shot away {shot:>7} {:>5}%", shot * 100 / spent.max(1));
     }
     println!("{wins:?}");
+}
+
+/// How even the three sides are (measured, `EVERY=1`, 198 matches, "Balance" in
+/// docs/ZERO_HOUR.md): each against each other, equal levels, from both starts of
+/// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `G2_RULES_DIR` for
+/// figures to try:
+/// `cargo test -p g2-maps --test zero_hour_ai balance -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints, doesn't check"]
+fn balance() {
+    let var = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
+    let level = *AiLevel::ALL.iter().find(|l| l.name() == var("LEVEL", "Hard")).unwrap();
+    let maps = g2_maps::skirmish_maps(&g2_maps::vendored_root()).into_iter().filter(|m| m.starts == 2);
+    let maps: Vec<String> = maps.step_by(var("EVERY", "4").parse().unwrap()).map(|m| m.name).collect();
+    let mut jobs = Vec::new();
+    for map in &maps {
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let (a, b) = (Faction::ALL[a], Faction::ALL[b]);
+            jobs.extend([(map, [a, b]), (map, [b, a])]);
+        }
+    }
+    let out = share(&jobs, |&(map, sides)| {
+        let mut w = game(map, sides.map(|f| (f, level)));
+        let mut tally = Tallies::default();
+        // Every two minutes, per side: earned so far, and the price of its army.
+        let mut course: Vec<[[i64; 2]; 2]> = Vec::new();
+        while w.winner().is_none() && w.tick() < 30 * 60 * S {
+            tally.step(&mut w);
+            if w.tick().is_multiple_of(120 * S) {
+                course.push([0, 1].map(|i| {
+                    let id = PlayerId(i);
+                    let army = w.entities().filter(|e| e.owner == Some(id)).map(|e| w.rules.def(e.def));
+                    let army = army.filter(|d| d.is_unit() && d.weapon().is_some());
+                    [w.stats(id).earned, army.map(|d| d.cost.credits / d.batch.max(1) as i64).sum()]
+                }));
+            }
+        }
+        (w.winner().map(|p| p.0 as usize), w.tick(), course, tally.of)
+    });
+    // Over the matches still going: a side's average income and army.
+    for minute in 0..6 {
+        let mut line = format!("{:>2}:00", minute * 2 + 2);
+        for f in Faction::ALL {
+            let at = |c: usize| {
+                let all = jobs.iter().zip(&out).flat_map(|((_, sides), o)| {
+                    (0..2).filter(|&i| sides[i] == f).filter_map(move |i| o.2.get(minute).map(|m| m[i][c]))
+                });
+                let all: Vec<i64> = all.collect();
+                all.iter().sum::<i64>() / all.len().max(1) as i64
+            };
+            line += &format!("  {f:?} earned {:>6} army {:>6}", at(0), at(1));
+        }
+        println!("{line}");
+    }
+    // Per pairing: wins of the first, of the second, undecided.
+    let mut table = std::collections::BTreeMap::<String, [u32; 3]>::new();
+    let mut total = std::collections::BTreeMap::<String, [u32; 2]>::new();
+    let mut lengths: Vec<u32> = Vec::new();
+    for ((map, sides), (won, ticks, ..)) in jobs.iter().zip(&out) {
+        let mut names = sides.map(|f| format!("{f:?}"));
+        let winner = won.map(|i| names[i].clone());
+        names.sort();
+        let row = table.entry(format!("{} - {}", names[0], names[1])).or_default();
+        row[winner.as_ref().map_or(2, |w| usize::from(*w == names[1]))] += 1;
+        for n in names {
+            let t = total.entry(n.clone()).or_default();
+            t[0] += u32::from(winner.as_ref() == Some(&n));
+            t[1] += u32::from(winner.is_some());
+        }
+        lengths.push(ticks / S);
+        if !var("DETAIL", "").is_empty() {
+            println!("{map} {sides:?} {winner:?} {}:{:02}", ticks / S / 60, ticks / S % 60);
+        }
+    }
+    lengths.sort();
+    for (pair, r) in table {
+        println!("{pair}: {}-{}, {} undecided", r[0], r[1], r[2]);
+    }
+    let share: Vec<String> = total.iter().map(|(n, t)| format!("{n} {}%", t[0] * 100 / t[1].max(1))).collect();
+    println!(
+        "{} matches on {} maps, median {} s: {}",
+        jobs.len(),
+        maps.len(),
+        lengths[lengths.len() / 2],
+        share.join(", ")
+    );
+    if !var("TALLY", "").is_empty() {
+        let mut all = Tally::new();
+        for (d, t) in out.iter().flat_map(|o| &o.3) {
+            let a = all.entry(d.clone()).or_default();
+            (a.0, a.1) = (a.0 + t.0, a.1 + t.1 / 100);
+        }
+        for (d, (spent, shot)) in all {
+            println!("{d:<28} spent {spent:>7} shot away {shot:>7} {:>5}%", shot * 100 / spent.max(1));
+        }
+    }
 }

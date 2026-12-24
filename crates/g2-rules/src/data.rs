@@ -78,7 +78,14 @@ type Res<T> = Result<T, LoadError>;
 
 /// The embedded files, or, for each one `dir` holds, its copy there.
 pub fn load(dir: Option<&Path>) -> Res<Rules> {
-    let mut files = FILES;
+    parse(from_dir(FILES, dir)?)
+}
+
+/// `files`, each one `dir` holds replaced by its copy there.
+fn from_dir<const N: usize>(
+    mut files: [(&'static str, &'static str); N],
+    dir: Option<&Path>,
+) -> Res<[(&'static str, &'static str); N]> {
     if let Some(dir) = dir {
         for (name, text) in &mut files {
             let path = dir.join(*name);
@@ -100,7 +107,7 @@ pub fn load(dir: Option<&Path>) -> Res<Rules> {
             }
         }
     }
-    parse(files)
+    Ok(files)
 }
 
 /// The rules from `files`, named and ordered as `FILES`.
@@ -108,9 +115,10 @@ pub fn parse(files: [(&'static str, &'static str); 8]) -> Res<Rules> {
     read(files.map(|(name, text)| File { name, text, zero_hour: false }), None)
 }
 
-/// Zero Hour's rules, as far as they are written.
-pub fn zero_hour() -> Res<Rules> {
-    let [files @ .., armour] = ZERO_HOUR.map(|(name, text)| File { name, text, zero_hour: true });
+/// Zero Hour's rules, as far as they are written: the embedded files, or, for each one `dir`
+/// holds (in its folder `zh`), its copy there.
+pub fn zero_hour(dir: Option<&Path>) -> Res<Rules> {
+    let [files @ .., armour] = from_dir(ZERO_HOUR, dir)?.map(|(name, text)| File { name, text, zero_hour: true });
     read(files, Some(armour))
 }
 

@@ -1032,6 +1032,17 @@ impl Ai {
         }
     }
 
+    /// When its first wave may leave. By Zero Hour's rules `Hard` waits as long as `Normal`
+    /// does, in a mission too: the few units it had sent ahead before were lost for nothing, to an
+    /// enemy whose army comes later but whose turrets stand.
+    fn first_attack(&self, world: &World) -> u32 {
+        if world.rules.economy.grid && self.level == AiLevel::Hard {
+            self.pace.first_attack.max(AiLevel::Normal.pace().first_attack)
+        } else {
+            self.pace.first_attack
+        }
+    }
+
     /// `Normal`: weigh the fight before every move. Strength is `strength` summed; the army
     /// attacks once it is half again as strong as the enemy army seen lately (and at least a
     /// wave), a unit whose own fight goes worse than one to two falls back with the units
@@ -1149,12 +1160,16 @@ impl Ai {
         // New wave: every idle armed unit, at home or left in the field by an earlier wave,
         // once it outweighs the enemy army seen lately by half, the army isn't regrouping and
         // its pace lets it attack; or, with no income left, whatever is idle (`has_income`).
-        if world.tick() < self.regroup_until.max(self.pace.first_attack) {
+        if world.tick() < self.regroup_until.max(self.first_attack(world)) {
             return;
         }
         let idle: Vec<&&Entity> = army.iter().filter(|e| e.order == Order::Idle).collect();
         let ready = sum(&mut idle.iter().copied());
-        let strong = idle.len() >= wave(world) && ready * 2 >= self.enemy_seen * 3;
+        // An army that isn't growing (its side saves up, or can't pay) gains nothing by waiting.
+        let growing = !world.rules.economy.grid
+            || mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit()).any(|u| rules.def(u).weapon().is_some());
+        let size = if growing { wave(world) } else { NORMAL_WAVE };
+        let strong = idle.len() >= size && ready * 2 >= self.enemy_seen * 3;
         if (strong || (!has_income(world, me, mine) && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
@@ -1260,7 +1275,11 @@ impl Ai {
             let likely: Vec<Vec2> = world.map.spawns.iter().copied().chain(resources).collect();
             let theirs = other_starts(world, self.player, home);
             let near_theirs = |p: Vec2| theirs.iter().map(|&s| s.distance(p)).min().unwrap_or(Fx::ZERO);
-            nearest(&mut likely.iter().copied().filter(|&p| !vision.is_explored(p)))
+            // By Zero Hour's rules the starts come before the supply piles, which lie all round
+            // home: a whole army went from one to the next for minutes.
+            let first = if world.rules.economy.grid { &theirs[..] } else { &[] };
+            nearest(&mut first.iter().copied().filter(|&p| !vision.is_explored(p)))
+                .or_else(|| nearest(&mut likely.iter().copied().filter(|&p| !vision.is_explored(p))))
                 .or_else(|| {
                     vision
                         .unexplored_centres()

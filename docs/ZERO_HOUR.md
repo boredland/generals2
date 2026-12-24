@@ -87,19 +87,55 @@ In the order they are to be built. The old game stays online until step 6 is don
    rules on request: `--zero-hour`, or `?rules=zero-hour` in the web address. What is there:
    - The AI (`g2-sim/src/ai/zero_hour.rs`) builds, expands, trains what works against its enemy, spends
      points, and uses powers, superweapons, planes and specialists. Of 54 matches between levels Hard
-     won 38 against Normal and Normal 49 against Easy. As Hard against Normal
-     the GLA won 16 of its 18, the APA 12 and the EU 10: evening out the sides is still to do.
+     won 34 against Normal (19 lost) and Normal 50 against Easy.
+   - The three sides, even between equal AIs ("Balance" below).
    - Its own training course and the eight missions, which the Normal AI wins in the player's seat on
      Easy and Normal (`g2-maps/tests/zero_hour_campaign.rs`).
    - The points sheet (B), powers with their timers, every side's superweapon counted down at the top,
      a new aim for a beam or gunship at work, what a grayed button waits for, and the powers' effects.
    - Menus without generals and perks.
 
-   Still to do: the balance of the sides, the preview played by people, and then the switch: these rules
+   Still to do: the preview played by people, and then the switch: these rules
    become the only ones and the older ones go. `models::squad` draws the played rules' infantry in
    threes, `sculpt::STAND_INS` lends their units other models, and `sculpt/spare.rs` holds what only
    they have; all three go with them.
 7. **The nine other generals.**
+
+## Balance
+
+With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
+its games, the EU 25% and the APA 27%. With five figures of our own, each side against each other from
+both starts of all 33 two-player maps (198 matches a level):
+
+| | APA | EU | GLA | APA-EU | APA-GLA | EU-GLA |
+|---|---|---|---|---|---|---|
+| Hard | 51% | 46% | 52% | 37-25 | 27-36 | 33-30 |
+| Normal | 44% | 45% | 61% | 37-25 | 18-45 | 25-24 |
+
+Still uneven: the APA against the GLA at Normal. The figures:
+
+| Figure | Zero Hour | Ours |
+|---|---|---|
+| GLA Gun Truck, damage a shot at the ground | 10 | 7 |
+| GLA Rocket Artillery, damage of a rocket | 300 | 200 |
+| EU Harvester, price | 1200 | 900 |
+| APA Carpet Bombing, seconds between two | 150 | 240 |
+
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
+load makes its income fit. The roster below keeps Zero Hour's figures.
+
+The AI plays differently too, whichever side it has:
+- Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare
+  the money for a superweapon. Nor does a side facing the stronger army save for one.
+- It looks for the enemy at the starts first, not at every supply pile round its own base.
+- An army that has stopped growing attacks instead of waiting for more.
+- Hard's first wave waits four minutes, as Normal's does. Normal's and Easy's armies are limited by
+  price, and that limit grows faster the longer the match lasts, so a bigger economy pays.
+
+Measure it again after any change to a figure or to the AI; `G2_RULES_DIR` tries figures without
+building (docs/RULES.md):
+`EVERY=2 cargo test --release -p g2-maps --test zero_hour_ai balance -- --ignored --nocapture`.
+These are the AI's games. People may play the sides differently, which is what the preview is for.
 
 ## Roster
 

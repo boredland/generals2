@@ -68,6 +68,6 @@ mkdir mymod && cp crates/g2-rules/data/units.toml mymod/
 G2_RULES_DIR=$PWD/mymod cargo run -p g2-client --release
 ```
 
-Files missing from the folder come from the built-in set. A bad file stops the game at startup with its name, line and field: `mymod/units.toml:212: eu_recon.hp: expected a whole number`.
+Files missing from the folder come from the built-in set. Zero Hour's rules (`--zero-hour`) read theirs from the folder's `zh/`, laid out as `crates/g2-rules/data/zh/`. A bad file stops the game at startup with its name, line and field: `mymod/units.toml:212: eu_recon.hp: expected a whole number`.
 
 Rules decide the match, so both machines of a network game must run the same ones. The lobby compares a hash of the rules (`build_id` in `crates/g2-sim/src/net.rs`): it covers every value in these files, so a modded game refuses to play an unmodded one, or one with another mod. Replays carry no rules, so a replay recorded under a mod replays correctly only under the same mod.

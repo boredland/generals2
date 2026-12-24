@@ -7,7 +7,7 @@
 
 use g2_sim::TICKS_PER_SECOND as S;
 use g2_sim::defs::Faction::{Apa, Eu, Gla};
-use g2_sim::map::AiLevel::{Easy, Normal};
+use g2_sim::map::AiLevel::Easy;
 use g2_sim::mission::{Action, Area, Force, Goal, Mission, Objective, Side, Trigger, What, When};
 
 use crate::zero_hour_ids::*;
@@ -178,7 +178,7 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger { when: When::Done(0), then: &[Action::Say("The column is through. The road held.")] },
         ],
     },
-    // 3. GLA: take the pass, then raze an EU firebase that plays as `Normal`.
+    // 3. GLA: take the pass, then raze an EU firebase that plays from the start.
     Mission {
         key: "mountain-pass",
         name: "Mountain Pass",
@@ -190,7 +190,7 @@ pub static MISSIONS: [Mission; 8] = [
                    come looking for you.",
         sides: &[
             Side { faction: Gla, credits: 8_000, ai: Some(Easy), general: None, builds: None },
-            Side { faction: Eu, credits: 4_000, ai: Some(Normal), general: None, builds: None },
+            Side { faction: Eu, credits: 4_000, ai: Some(Easy), general: None, builds: None },
         ],
         forces: &[
             f(0, GLA_CC, 225, 122),
@@ -259,7 +259,7 @@ pub static MISSIONS: [Mission; 8] = [
             },
         ],
     },
-    // 4. EU: an APA base that plays as `Normal`, attack waves on top, and a command center to keep.
+    // 4. EU: an APA base that plays from the start, attack waves on top, and a command center to keep.
     Mission {
         key: "iron-dragon",
         name: "Iron Dragon",
@@ -274,7 +274,7 @@ pub static MISSIONS: [Mission; 8] = [
             Side {
                 faction: Apa,
                 credits: 2_000,
-                ai: Some(Normal),
+                ai: Some(Easy),
                 general: None,
                 builds: Some(&[
                     APA_CRANE,
@@ -609,7 +609,7 @@ pub static MISSIONS: [Mission; 8] = [
             f(0, GLA_BARRACKS, 79, 102),
             f(0, GLA_FACTORY, 85, 153),
             f(0, GLA_REBEL, 74, 129).times(8),
-            f(0, GLA_TECHNICAL, 56, 178).times(2),
+            f(0, GLA_TECHNICAL, 56, 178).times(4),
             f(0, GLA_RPG, 30, 100).times(2),
             f(1, EU_CC, 265, 150).tagged(2),
             f(1, EU_DOZER, 265, 175),
@@ -622,7 +622,7 @@ pub static MISSIONS: [Mission; 8] = [
             f(1, EU_CANNON_TURRET, 225, 200),
             f(1, EU_ROCKETS, 215, 132),
             f(1, EU_RANGER, 190, 60).times(4).tagged(4).patrol(&[(190, 60), (185, 190), (140, 250)]),
-            f(1, EU_AEGIS, 250, 205).times(3).guard(area(250, 205, 30)),
+            f(1, EU_AEGIS, 250, 205).times(2).guard(area(250, 205, 30)),
         ],
         objectives: &[
             Objective { text: "Destroy the EU war factory.", goal: Goal::Destroy { tag: 3 } },
@@ -637,7 +637,7 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[Action::Say("An EU patrol is walking the groves. Their tanks sit south of the factory.")],
             },
             Trigger {
-                when: When::Every { from: 180 * S, every: 110 * S, times: 5, while_alive: Some(3) },
+                when: When::Every { from: 180 * S, every: 150 * S, times: 5, while_alive: Some(3) },
                 then: &[
                     Action::Say("A fresh EU patrol is rolling out of the war factory."),
                     Action::Spawn {
@@ -649,8 +649,8 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger {
                 when: When::At(300 * S),
                 then: &[
-                    Action::Say("The villagers have dug up a cache: 3,000 credits and a pair of Scorpions."),
-                    Action::Credits { player: 0, amount: 3_000 },
+                    Action::Say("The villagers have dug up a cache: 5,000 credits and a pair of Scorpions."),
+                    Action::Credits { player: 0, amount: 5_000 },
                     Action::Spawn { forces: &[f(0, GLA_SCORPION, 30, 230).times(2)], route: &[] },
                 ],
             },
@@ -752,14 +752,14 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[Action::Say("APA to the south-east, GLA to the north-east. The GLA is watching, for now.")],
             },
             Trigger {
-                when: When::Every { from: 180 * S, every: 150 * S, times: 4, while_alive: Some(2) },
+                when: When::Every { from: 180 * S, every: 180 * S, times: 4, while_alive: Some(2) },
                 then: &[
                     Action::Say("An APA column is crossing the tundra!"),
                     Action::Spawn {
                         forces: &[
                             f(1, APA_RED_GUARD, 300, 270).times(4),
                             f(1, APA_TANK_HUNTER, 280, 270).times(2),
-                            f(1, APA_GATLING, 320, 275).times(2),
+                            f(1, APA_GATLING, 320, 275),
                         ],
                         route: &[(210, 310), (100, 150), (80, 110)],
                     },

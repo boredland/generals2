@@ -405,13 +405,17 @@ pub fn rules() -> &'static Rules {
 
 /// The rules, or what is wrong with a file `G2_RULES_DIR` gives.
 pub fn try_rules() -> Result<&'static Rules, &'static data::LoadError> {
-    RULES.get_or_init(|| data::load(std::env::var_os("G2_RULES_DIR").as_deref().map(std::path::Path::new))).as_ref()
+    RULES.get_or_init(|| data::load(rules_dir().as_deref())).as_ref()
+}
+
+fn rules_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("G2_RULES_DIR").map(Into::into)
 }
 
 /// Zero Hour's rules (`docs/ZERO_HOUR.md`): being built, and played only on request (`play_by`).
 pub fn zero_hour() -> &'static Rules {
     static ZERO_HOUR: OnceLock<Rules> = OnceLock::new();
-    ZERO_HOUR.get_or_init(|| data::zero_hour().unwrap_or_else(|e| panic!("bad rules file: {e}")))
+    ZERO_HOUR.get_or_init(|| data::zero_hour(rules_dir().as_deref()).unwrap_or_else(|e| panic!("bad rules file: {e}")))
 }
 
 static PLAYED: OnceLock<&'static Rules> = OnceLock::new();

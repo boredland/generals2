@@ -66,6 +66,10 @@ const ARMY_FIRST: i64 = 6_000;
 /// still pay.
 const GUARDS: usize = 2;
 
+/// What one fighter costs on average: the army's size is its price in these, or a crowd of
+/// cheap riflemen would pass for an army that can spare the money for a superweapon.
+const FIGHTER: i64 = 700;
+
 /// No collector is trained at a supply center with an armed enemy this close.
 const RAIDED: Fx = Fx::from_int(40);
 
@@ -83,6 +87,11 @@ struct Look<'a> {
     world: &'a World,
     mine: &'a [&'a Entity],
     home: Vec2,
+    /// Its fighters, those in training included.
+    heads: usize,
+    /// What they cost.
+    price: i64,
+    /// How many average fighters its army is worth (`FIGHTER`).
     army: usize,
 }
 
@@ -165,10 +174,16 @@ impl Ai {
         out: &mut Vec<CommandKind>,
     ) -> Vec<EntityId> {
         let Some(home) = home else { return Vec::new() };
-        let armed = |d: DefId| world.rules.def(d).is_unit() && world.rules.def(d).weapon().is_some();
-        let army = mine.iter().filter(|e| armed(e.def)).count()
-            + mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit().is_some_and(armed)).count();
-        let look = Look { world, mine, home, army };
+        let trained = mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit());
+        let fighters: Vec<&Def> = mine
+            .iter()
+            .map(|e| e.def)
+            .chain(trained)
+            .map(|d| world.rules.def(d))
+            .filter(|d| d.is_unit() && d.weapon().is_some())
+            .collect();
+        let price: i64 = fighters.iter().map(|d| d.cost.credits / d.batch.max(1) as i64).sum();
+        let look = Look { world, mine, home, heads: fighters.len(), price, army: (price / FIGHTER) as usize };
         self.learn(&look, out);
         self.call_powers(&look, out);
         let (mut credits, busy) = self.build(&look, fleeing, out);
@@ -368,8 +383,13 @@ impl Ai {
         {
             return Plan { want: Some(want), pile: Some(pile), first: true };
         }
+        // Who faces the stronger army has other things to buy than a superweapon.
+        let outgunned = self.enemy_seen > look.mine.iter().map(|e| strength(world, e)).sum::<i64>();
         for (i, &(goal, n, army)) in goals.iter().enumerate() {
             let Some(goal) = goal.filter(|&g| have(g) < n && !(rules.def(g).unique && have(g) > 0)) else { continue };
+            if outgunned && rules.def(goal).role() == Some(BuildingRole::Superweapon) {
+                continue;
+            }
             if i >= core && look.army < army && credits < price(Some(goal)) + ARMY_FIRST {
                 continue;
             }
@@ -593,15 +613,29 @@ impl Ai {
         foes
     }
 
+    /// What a skirmish `Normal` or `Easy` may have in its army, in credits: five average fighters
+    /// at four minutes for `Normal`, eleven at six, thirty at ten, a third of that for `Easy`. It
+    /// grows with the square of time, so the first attacks are ones a new player can meet, and
+    /// later on it is the economy that decides: held to the clock alone, a side that lives by a
+    /// big one got nothing for it, and the GLA won 84% of `Normal`'s games.
+    fn army_limit(&self, world: &World) -> i64 {
+        if self.pace.unit_every == 0 {
+            return i64::MAX;
+        }
+        let seconds = (world.tick() / TICKS_PER_SECOND) as i64;
+        let tenths = if self.level == AiLevel::Easy { 1 } else { 3 };
+        seconds * seconds * FIGHTER * tenths / 36_000
+    }
+
     /// Keeps every factory at work: each trains, of the units it can, the one it has fewest of
     /// for what it is worth (`worth`). Upgrades and specialists come out of a surplus.
     fn train(&self, look: &Look, credits: i64, out: &mut Vec<CommandKind>) {
         let (world, me, rules) = (look.world, self.player, look.world.rules);
         let foes = self.foes(look);
         let mut credits = credits;
-        let mut army = look.army;
-        // An army is dearer than under the older rules, whose limits would hardly be felt.
-        let cap = self.pace.army_cap(world.tick()).saturating_mul(5) / 8;
+        let mut army = look.heads;
+        let mut army_price = look.price;
+        let limit = self.army_limit(world);
         let mut planes = look.count(|d| d.flies() && d.weapon().is_some());
         let mut chosen: Vec<DefId> = Vec::new();
         for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
@@ -650,7 +684,7 @@ impl Ai {
                     .map(|b| b.1.0)
             };
             let pick = special.or_else(|| {
-                let room = army < cap && (fd.hangar.is_none() || planes * 3 <= army);
+                let room = army_price < limit && (fd.hangar.is_none() || planes * 3 <= army);
                 room.then(fights).flatten()
             });
             let Some(unit) = pick else { continue };
@@ -659,6 +693,7 @@ impl Ai {
                 credits -= price;
                 chosen.push(unit);
                 army += rules.def(unit).weapon().is_some() as usize;
+                army_price += price;
                 planes += rules.def(unit).flies() as usize;
                 out.push(CommandKind::Train { producer: f.id, def: unit });
             }
