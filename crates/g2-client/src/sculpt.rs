@@ -843,6 +843,46 @@ impl Clay {
         }
     }
 
+    /// A cloth `t` thick hung through `at(u, v)`, both running from 0 to 1, in `n` by `m` steps:
+    /// skirts, capes, flags.
+    fn sheet(&mut self, (n, m): (usize, usize), t: f32, at: impl Fn(f32, f32) -> Vec3) {
+        let (n, m) = if self.far { ((n / 2).max(1), (m / 3).max(1)) } else { (n, m) };
+        let at = |j: usize, i: usize| at(j as f32 / n as f32, i as f32 / m as f32);
+        let grid: Vec<Vec<Vec3>> = (0..=m).map(|i| (0..=n).map(|j| at(j, i)).collect()).collect();
+        let points = || grid.iter().flatten().copied();
+        let (lo, hi) = (points().fold(Vec3::MAX, Vec3::min), points().fold(Vec3::MIN, Vec3::max));
+        if self.lost(lo, hi) {
+            return;
+        }
+        let inside = (hi - lo) * 0.1;
+        let block = self.block(lo + inside, hi - inside, false);
+        let normal = |i: usize, j: usize| {
+            let across = grid[i][(j + 1).min(n)] - grid[i][j.saturating_sub(1)];
+            let along = grid[(i + 1).min(m)][j] - grid[i.saturating_sub(1)][j];
+            across.cross(along).normalize_or(Vec3::Y)
+        };
+        let corner = |(i, j): (usize, usize), side: f32| {
+            let n = normal(i, j) * side;
+            (grid[i][j] + n * t / 2.0, n)
+        };
+        for i in 0..m {
+            for j in 0..n {
+                let cell = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+                self.face(block, false, cell.map(|k| corner(k, 1.0)).into());
+                self.face(block, false, cell.iter().rev().map(|&k| corner(k, -1.0)).collect());
+            }
+        }
+        let rim = (0..n).map(|j| ((0, j + 1), (0, j)));
+        let rim = rim.chain((0..n).map(|j| ((m, j), (m, j + 1))));
+        let rim = rim.chain((0..m).map(|i| ((i, 0), (i + 1, 0))));
+        let rim = rim.chain((0..m).map(|i| ((i + 1, n), (i, n))));
+        for (a, b) in rim.filter(|_| !self.far).collect::<Vec<_>>() {
+            let points = [corner(a, 1.0).0, corner(a, -1.0).0, corner(b, -1.0).0, corner(b, 1.0).0];
+            let out = newell(points.iter().copied());
+            self.face(block, false, points.map(|p| (p, out)).into());
+        }
+    }
+
     /// Paint on a surface: a flat outline in the current frame's XZ plane, just off it.
     fn mark(&mut self, outline: &[(f32, f32)]) {
         let size = |f: fn(&(f32, f32)) -> f32| {

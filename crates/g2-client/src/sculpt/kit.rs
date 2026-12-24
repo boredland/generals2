@@ -284,3 +284,19 @@ pub(super) fn strap(c: &mut Clay, path: &[Vec3], wide: Vec3, w: f32, t: f32) {
         c.loft(&[a - x - up, a + x - up, a + x + up, a - x + up], &[b - x - up, b + x - up, b + x + up, b - x + up]);
     }
 }
+
+/// The same band laid round something upright through the middle, its face turned outward.
+pub(super) fn hug(c: &mut Clay, path: &[Vec3], w: f32, t: f32) {
+    for s in path.windows(2) {
+        let mid = (s[0] + s[1]) / 2.0;
+        let out = mid - Vec3::Y * mid.y.min(1.85);
+        strap(c, s, (s[1] - s[0]).cross(out).normalize(), w, t);
+    }
+}
+
+/// A bar along Z from `z0` to `z1`, `w` by `h`, its long edges cut by `cut`.
+pub(super) fn bar(c: &mut Clay, at: Vec3, (z0, z1): (f32, f32), (w, h): (f32, f32), cut: f32) {
+    let o = super::yard::oct([-w / 2.0, w / 2.0, -h / 2.0, h / 2.0], cut);
+    let end = |z: f32| o.map(|(x, y)| at + v(x, y, z));
+    c.loft(&end(z0), &end(z1));
+}

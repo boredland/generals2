@@ -77,7 +77,8 @@ In the order they are to be built. The old game stays online until step 6 is don
 5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
    one point each and three at the fifth, spent on units and powers; the three superweapons with
    their timers (particle cannon 4:00, nuclear missile 6:00, Scud storm 5:00).
-6. **AI, training, missions and menus** for all of that, with balance measured as before.
+6. **AI, training, missions and menus** for all of that, with balance measured as before. `models::sculpted`
+   draws the played rules' infantry as squads of three; that has to go when these rules are played.
 7. **The nine other generals.**
 
 ## Roster
