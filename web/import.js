@@ -33,7 +33,7 @@ onmessage = async ({ data: { files, copy, name, magic } }) => {
   let pack;
   try {
     if (copy) {
-      if (await copy.slice(-magic.length).text() !== magic) throw new Error('This is not a file that SAVE AS A FILE made.');
+      if (await copy.slice(-magic.length).text() !== magic) throw new Error('This is not a file that “Save as a file” made.');
       pack = await create(name);
       const put = writer(pack), STEP = 8 << 20;
       for (let at = 0; at < copy.size; at += STEP) {

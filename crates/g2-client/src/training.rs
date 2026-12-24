@@ -6,10 +6,11 @@
 use bevy::prelude::*;
 use g2_sim::{BuildingRole, Entity as Unit, Faction, Fx, Order, TICKS_PER_SECOND};
 
-use crate::hud::{TEAL, TEXT, abs, text};
+use crate::hud::{abs, text};
 use crate::input::Selection;
 use crate::menu::{SkirmishConfig, Slot};
 use crate::sim::Sim;
+use crate::theme::{ACCENT, SURFACE, TEXT};
 
 /// The match: the EU with money to spare on the built-in map, against an Easy GLA.
 pub fn config() -> SkirmishConfig {
@@ -51,7 +52,7 @@ const STEPS: [Step; 9] = [
         title: "Select your bulldozer",
         how: "Left-click the yellow bulldozer beside your Command Center. WASD or the screen edge moves the view, \
               the mouse wheel zooms. Your harvesters already bring in money on their own.",
-        touch: "Tap the yellow bulldozer below your Command Center, or BUILDER on the right. Drag to move \
+        touch: "Tap the yellow bulldozer below your Command Center, or Builder on the right. Drag to move \
                 the view, pinch to zoom. Your harvesters already bring in money on their own.",
         done: |sim, sel, _| {
             sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).is_constructor()))
@@ -102,7 +103,7 @@ const STEPS: [Step; 9] = [
         title: "Make your army a group",
         how: "Drag a box around your tanks and squads, then press Ctrl + 1. From now on 1 selects them, and 1 twice \
               jumps to them.",
-        touch: "Tap ARMY for every fighting unit you have. Or hold a finger still, then drag a box around \
+        touch: "Tap Army for every fighting unit you have. Or hold a finger still, then drag a box around \
                 some of them. A double tap picks all of one kind.",
         // Fingers have no number keys: having them selected is as good.
         done: |sim, sel, groups| {
@@ -114,8 +115,8 @@ const STEPS: [Step; 9] = [
         title: "Attack-move across the crater",
         how: "Select the group, hold Ctrl and right-click far out, toward the opposite corner of the minimap. Your \
               units fight whatever they meet on the way; a plain right click only moves them.",
-        touch: "With your army selected, tap the far corner of the minimap to look there, then ATTACK, then \
-                the ground. Your units fight whatever they meet on the way; without ATTACK they only move.",
+        touch: "With your army selected, tap the far corner of the minimap to look there, then Attack, then \
+                the ground. Your units fight whatever they meet on the way; without Attack they only move.",
         done: |sim, _, _| {
             let home = mine(sim).find(|e| sim.world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter));
             home.is_some_and(|home| {
@@ -194,21 +195,20 @@ fn spawn(
     for e in &old {
         commands.entity(e).try_despawn();
     }
-    let k = scale.map_or(1.0, |s| s.over());
+    let scale = scale.map_or_else(Default::default, |s| *s);
+    let k = scale.over();
     if training.step.is_none() {
         return;
     }
-    let mut panel = abs(px(14.0 * k), auto(), px(36.0 * k), auto());
+    let mut panel = abs(px(10.0 * k), auto(), px(scale.under_bar()), auto());
     panel.flex_direction = FlexDirection::Column;
     panel.row_gap = px(4.0 * k);
-    panel.width = px(360.0 * k);
-    panel.padding = UiRect::all(px(8.0 * k));
-    commands
-        .spawn((crate::menu::MatchEntity, Panel, panel, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6))))
-        .with_children(|p| {
-            p.spawn((text("", 14.0 * k, TEAL), Line::Title));
-            p.spawn((text("", 12.0 * k, TEXT), Line::How));
-        });
+    panel.width = px(330.0 * k);
+    panel.padding = UiRect::axes(px(14.0 * k), px(12.0 * k));
+    commands.spawn((crate::menu::MatchEntity, Panel, crate::theme::panel(panel, SURFACE, k))).with_children(|p| {
+        p.spawn((text("", 17.0 * k, ACCENT), Line::Title));
+        p.spawn((text("", 14.5 * k, TEXT), Line::How));
+    });
 }
 
 /// Ticks the step off once it is done, and moves on after a moment. A later step already done
@@ -228,10 +228,10 @@ fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups
 fn show(training: Res<Training>, touch: Option<Res<crate::touch::Touch>>, mut lines: Query<(&Line, &mut Text)>) {
     let Some(i) = training.step else { return };
     let touching = touch.is_some_and(|t| t.active);
-    let mark = if training.done_at.is_some() { "[x]" } else { "[ ]" };
+    let mark = if training.done_at.is_some() { "Done: " } else { "" };
     for (line, mut t) in &mut lines {
         let want = match line {
-            Line::Title => format!("{mark} {} / {}  {}", i + 1, STEPS.len(), STEPS[i].title.to_uppercase()),
+            Line::Title => format!("{mark}{}/{}  {}", i + 1, STEPS.len(), STEPS[i].title),
             Line::How => if touching { STEPS[i].touch } else { STEPS[i].how }.to_owned(),
         };
         if t.0 != want {

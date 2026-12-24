@@ -29,7 +29,7 @@
 //! flags; built natively it is a development tool: tests, headless renders, trying a match.
 //! Network matches (`lobby.rs`) need the multiplayer server, so they are played in the browser.
 //!
-//! With an imported 2013 alpha (2013 ALPHA in the main menu; natively `g2-tools alpha DIR
+//! With an imported 2013 alpha (2013 alpha in the main menu; natively `g2-tools alpha DIR
 //! import`, found in `$G2_ALPHA_CACHE` or `~/.local/share/generals2/alpha`), the client draws its
 //! models and plays its sounds, voices and menu music (`alpha.rs`); the match itself is the same either way.
 
@@ -65,6 +65,7 @@ mod sky;
 mod studio;
 mod surface;
 mod terrain;
+mod theme;
 mod thumbs;
 mod tooltip;
 mod touch;
@@ -675,6 +676,8 @@ mod headless {
             let p = |v: g2_sim::Vec2| Vec2::new(v.x.to_f32(), v.y.to_f32());
             ends.iter().fold(Vec2::ZERO, |s, &(from, at)| s + (p(from) + p(at)) / 2.0) / n
         });
+        // A menu page hides the HUD, so its pictures needn't be taken.
+        let pictures = ui.screen == crate::menu::Screen::Match;
         let mut app = App::new();
         crate::alpha::register(&mut app);
         app.add_plugins(
@@ -695,7 +698,7 @@ mod headless {
             crate::menu::MenuPlugin { blocking: true },
             crate::terrain::TerrainPlugin,
             crate::view::ViewPlugin,
-            (crate::hud::HudPlugin, crate::thumbs::ThumbsPlugin),
+            crate::hud::HudPlugin,
             crate::tooltip::TooltipPlugin,
             crate::alerts::AlertsPlugin,
             (crate::mission_hud::MissionHudPlugin, crate::training::TrainingPlugin),
@@ -709,6 +712,9 @@ mod headless {
         .insert_resource(crate::hud::HeadlessScreen(Vec2::new(size.0 as f32, size.1 as f32)))
         .add_systems(Update, crate::camera::fit_view)
         .init_resource::<crate::input::Placement>();
+        if pictures {
+            app.add_plugins(crate::thumbs::ThumbsPlugin);
+        }
         let selected = select.as_deref().and_then(|name| {
             let world = &app.world().resource::<Sim>().world;
             let me = app.world().resource::<Sim>().local;

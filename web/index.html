@@ -5,11 +5,11 @@
 <title>Open RTS</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <link rel="icon" href="data:,">
-<meta name="theme-color" content="#0c0e10">
+<meta name="theme-color" content="#0a0e13">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-  html, body { margin: 0; height: 100%; background: #0c0e10; color: #e2e8e8; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #0a0e13; color: #f0f4f7; overflow: hidden;
     font: 16px/1.5 system-ui, sans-serif; overscroll-behavior: none;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #stage { position: fixed; inset: 0;
@@ -17,25 +17,31 @@
   #frame { width: 100%; height: 100%; }
   #game { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
   #cover, #turn { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
-    align-items: center; justify-content: center; text-align: center; padding: 20px; background: #0c0e10; }
+    align-items: center; justify-content: center; text-align: center; padding: 20px; background: #0a0e13; }
   #turn { display: none; }
-  h1 { margin: 0; color: #ffbf00; letter-spacing: .04em; font-size: clamp(30px, 9vh, 56px); }
-  p { margin: 0; max-width: 34em; color: #949c9e; }
-  button { font: 600 18px system-ui, sans-serif; padding: 12px 44px; color: #0c0e10; background: #ffbf00;
-    border: 0; border-radius: 4px; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
-  progress { width: min(320px, 70vw); accent-color: #ffbf00; }
+  h1 { margin: 0; color: #f0f4f7; letter-spacing: -.02em; line-height: 1.1; font-size: clamp(32px, 10vh, 64px); }
+  h1::before { content: ""; display: inline-block; width: .11em; height: .74em; margin-right: .24em; border-radius: .05em; background: #c8f356; }
+  p { margin: 0; max-width: 34em; color: #a4b0bb; }
+  button { font: 600 17px system-ui, sans-serif; padding: 12px 40px; color: #10160a; background: #c8f356;
+    border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  button:disabled { opacity: .4; cursor: default; }
+  progress { width: min(320px, 70vw); height: 6px; border: 0; border-radius: 3px; overflow: hidden; appearance: none;
+    background: #ffffff1a; accent-color: #c8f356; }
+  progress::-webkit-progress-bar { background: #ffffff1a; border-radius: 3px; }
+  progress::-webkit-progress-value { background: #c8f356; border-radius: 3px; }
+  progress::-moz-progress-bar { background: #c8f356; border-radius: 3px; }
   #detail { font-size: 12px; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
   #note { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); padding: 10px 18px;
-    color: #0c0e10; background: #ffbf00; border-radius: 4px; }
-  #alpha { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0c0e10; }
+    color: #f0f4f7; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
+  #alpha { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0a0e13; }
   #alpha > div { max-width: 40em; margin: auto; display: flex; flex-direction: column; gap: 12px; }
-  #alpha h2 { margin: 0; color: #ffbf00; }
+  #alpha h2 { margin: 0; letter-spacing: -.01em; }
   #alpha nav { display: flex; flex-wrap: wrap; gap: 10px; }
   #alpha button { padding: 10px 18px; font-size: 15px; }
-  #alpha button.plain, #more { color: #ffbf00; background: none; border: 1px solid #ffbf0080; }
+  #alpha button.plain, #more { color: #f0f4f7; background: #ffffff14; border: 1px solid #ffffff1f; }
   #more { padding: 8px 18px; font-size: 14px; }
-  #alpha #state { color: #e2e8e8; white-space: pre-line; }
+  #alpha #state { color: #f0f4f7; white-space: pre-line; }
   [hidden] { display: none !important; }
   @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
 </style>
@@ -43,16 +49,16 @@
 <body>
 <div id="stage"><div id="frame"><canvas id="game" tabindex="0"></canvas></div></div>
 <div id="cover">
-  <h1>OPEN RTS</h1>
+  <h1>Open RTS</h1>
   <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
   <progress id="bar" max="1" value="0"></progress>
-  <button id="play" disabled>PLAY</button>
-  <button id="more" onclick="importAlpha()">2013 ALPHA</button>
+  <button id="play" disabled>Play</button>
+  <button id="more" onclick="importAlpha()">2013 alpha</button>
   <p id="said">Loading the game…</p>
   <p id="detail"></p>
 </div>
 <div id="alpha" hidden><div>
-  <h2>2013 ALPHA</h2>
+  <h2>2013 alpha</h2>
   <p>If you have the 2013 closed alpha of Generals 2 (“Generals2 F2P”), the game can use its models,
     sounds, unit voices, menu music, portraits and HUD. Pick the folder that CnC.exe is in: what the
     game needs is decoded here, in your browser, and kept in its storage (about 200 MB, a minute or
@@ -60,26 +66,26 @@
   <p>It is the client of October 2013, about 4 GB: a folder with CnC.exe, Data (cas.cat and cas_01.cas
     onwards) and UTFWinAssets in it. It is EA’s, so the game doesn’t come with it.</p>
   <p id="elsewhere">A phone may not let a page read a folder, and the alpha is 4 GB. Import it on a
-    computer, SAVE AS A FILE, copy that file to the phone and open it here.</p>
+    computer, save it as a file, copy that file to the phone and open it here.</p>
   <p id="state"></p>
   <progress id="step" hidden></progress>
   <nav>
-    <button id="folder">PICK THE FOLDER</button>
-    <button id="open" class="plain">OPEN A SAVED FILE</button>
-    <button id="save" class="plain">SAVE AS A FILE</button>
-    <button id="remove" class="plain">REMOVE</button>
-    <button id="close" class="plain">CLOSE</button>
+    <button id="folder">Pick the folder</button>
+    <button id="open" class="plain">Open a saved file</button>
+    <button id="save" class="plain">Save as a file</button>
+    <button id="remove" class="plain">Remove</button>
+    <button id="close" class="plain">Close</button>
   </nav>
   <input id="files" type="file" webkitdirectory multiple hidden>
   <input id="file" type="file" hidden>
 </div></div>
 <p id="note" hidden></p>
-<div id="turn"><h1>OPEN RTS</h1><p>Turn your device sideways to play.</p>
-  <button onclick="this.parentNode.remove()">PLAY LIKE THIS</button></div>
+<div id="turn"><h1>Open RTS</h1><p>Turn your device sideways to play.</p>
+  <button onclick="this.parentNode.remove()">Play like this</button></div>
 <script type="module">
   const $ = (id) => document.getElementById(id);
   const touch = matchMedia('(pointer: coarse)').matches;
-  if (!touch) $('how').textContent = 'Left click selects, right click orders, WASD or the screen edge moves the view. CONTROLS in the menu lists the rest.';
+  if (!touch) $('how').textContent = 'Left click selects, right click orders, WASD or the screen edge moves the view. Controls in the menu lists the rest.';
 
   // Phones have more pixels than their graphics can light: twice the layout size is sharp enough.
   // `?density=1` in the address draws fewer still. winit takes the size from these two.
@@ -100,7 +106,7 @@
   }
   addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // The game's INVITE button: the link that opens this page in the hosted game, handed to the
+  // The game's Invite button: the link that opens this page in the hosted game, handed to the
   // device's share sheet, the clipboard, or a dialog to copy it from.
   window.invite = async (code) => {
     const url = `${location.origin}${location.pathname}?join=${code}`;
@@ -165,7 +171,7 @@
     $('save').hidden = $('remove').hidden = !has;
     $('elsewhere').hidden = !touch;
     // The game takes the import in as it starts.
-    $('close').textContent = fresh && started ? 'RESTART THE GAME' : 'CLOSE';
+    $('close').textContent = fresh && started ? 'Restart the game' : 'Close';
   };
   window.importAlpha = () => { $('alpha').hidden = false; panel(); };
   $('close').onclick = () => {
@@ -230,10 +236,10 @@
   };
   const crashed = (e) => {
     const what = String(e.message ?? e.reason?.message ?? e.reason ?? '');
-    if (started && /unreachable|RuntimeError|out of memory/i.test(what)) fail('The game crashed. Reload the page; LOAD GAME has the last autosave.', panic || what);
+    if (started && /unreachable|RuntimeError|out of memory/i.test(what)) fail('The game crashed. Reload the page; Load game has the last autosave.', panic || what);
   };
   addEventListener('error', crashed); addEventListener('unhandledrejection', crashed);
-  $('game').addEventListener('webglcontextlost', () => fail('The browser took the graphics away from the game. Reload the page; LOAD GAME has the last autosave.'));
+  $('game').addEventListener('webglcontextlost', () => fail('The browser took the graphics away from the game. Reload the page; Load game has the last autosave.'));
 
   try {
     if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');

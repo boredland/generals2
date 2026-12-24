@@ -8,11 +8,10 @@
 use bevy::prelude::*;
 use g2_sim::{Armour, Class, Weapon};
 
-use crate::hud::{Slot, TEXT};
+use crate::hud::Slot;
 use crate::input::Selection;
 use crate::sim::Sim;
-
-const WARN: Color = Color::srgb(1.0, 0.4, 0.3);
+use crate::theme::{BAD, MUTED, TEXT};
 
 /// Headless only (`--hover-slot N`): show the tooltip of grid button N as if hovered.
 #[derive(Resource)]
@@ -222,7 +221,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
             return out;
         }
     };
-    out.push(Line::Info(format!("${cost}  -  {}", seconds(ticks))));
+    out.push(Line::Info(format!("${}  ·  {}", crate::hud::thousands(cost), seconds(ticks))));
     let focus = sel.0.first().and_then(|&id| world.entity(id));
     match slot {
         Slot::Def(d) => {
@@ -355,16 +354,18 @@ fn show(
     tip.row_gap = px(2.0 * k);
     tip.min_width = px(300.0 * k);
     tip.max_width = px(360.0 * k);
-    commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip), GlobalZIndex(20), Tip)).with_children(|p| {
-        for line in lines(&sim, &sel, slot) {
-            let (s, size, color) = match line {
-                Line::Title(s) => (s.to_uppercase(), 14.0, crate::hud::TEAL),
-                Line::Info(s) => (s, 12.0, TEXT),
-                Line::Warn(s) => (s, 12.0, WARN),
-            };
-            p.spawn(crate::hud::text(&s, size * k, color));
-        }
-    });
+    commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip, k), GlobalZIndex(20), Tip)).with_children(
+        |p| {
+            for line in lines(&sim, &sel, slot) {
+                let (s, size, color) = match line {
+                    Line::Title(s) => (s, 18.0, TEXT),
+                    Line::Info(s) => (s, 14.0, MUTED),
+                    Line::Warn(s) => (s, 14.0, BAD),
+                };
+                p.spawn(crate::hud::text(&s, size * k, color));
+            }
+        },
+    );
 }
 
 #[cfg(test)]
@@ -384,7 +385,7 @@ mod tests {
         let def = g2_rules::rules().def(APA_WARLORD);
         let want = [
             Line::Title("APA Warlord Tank".into()),
-            Line::Info(format!("${}  -  {}", def.cost.credits, seconds(def.build_ticks))),
+            Line::Info(format!("${}  ·  {}", def.cost.credits, seconds(def.build_ticks))),
             Line::Info("Heavy armour, 610 hp".into()),
             Line::Info("Weapon 40, range 35, every 1.5 s, ground only".into()),
             Line::Info("Strong vs light (+30)".into()),

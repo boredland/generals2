@@ -1,5 +1,5 @@
 //! Optional content from the 2013 closed alpha, used when the player has imported their own
-//! copy (2013 ALPHA in the main menu, which is `g2-import` in the browser, or `g2-tools alpha DIR
+//! copy (2013 alpha in the main menu, which is `g2-import` in the browser, or `g2-tools alpha DIR
 //! import`): its unit and building models, sound effects, unit voice responses and menu music. Without the cache everything stays procedural, and the
 //! game plays the same either way: this changes looks and sounds only.
 //!

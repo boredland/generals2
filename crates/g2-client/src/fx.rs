@@ -1844,7 +1844,7 @@ fn status_cues(
     }
 }
 
-/// The statuses on `e` for its selection line: "  -  shielded 0:07  -  stunned 0:02".
+/// The statuses on `e` for its selection line: "  ·  shielded 0:07  ·  stunned 0:02".
 pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
     use g2_sim::defs::StatusKind;
     let mut out = String::new();
@@ -1864,7 +1864,7 @@ pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
             (StatusKind::Rate, false) => "firing slower",
         };
         let secs = st.until.saturating_sub(tick).div_ceil(g2_sim::TICKS_PER_SECOND);
-        out += &format!("  -  {what} {}:{:02}", secs / 60, secs % 60);
+        out += &format!("  ·  {what} {}:{:02}", secs / 60, secs % 60);
     }
     out
 }

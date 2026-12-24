@@ -170,24 +170,23 @@ fn show(
     if let Some((kind, age)) = alerts.line {
         let alpha = (TEXT_SECS - age).clamp(0.0, 1.0);
         let k = scale.map_or(1.0, |s| s.over());
-        let mut row = crate::hud::abs(percent(50), auto(), px(36.0 * k), auto());
+        let mut row = crate::hud::abs(percent(50), auto(), px(92.0 * k), auto());
         row.margin = UiRect::left(px(-200.0 * k));
         row.width = px(400.0 * k);
         row.justify_content = JustifyContent::Center;
         commands.spawn((crate::menu::MatchEntity, row, Drawn)).with_children(|r| {
-            // On a dark plate like the match bar's, so it reads over bright roofs.
+            // On a panel, so it reads over bright roofs.
             r.spawn((
                 Node {
-                    padding: UiRect::axes(px(10.0 * k), px(2.0 * k)),
-                    border: UiRect::bottom(px(2.0 * k)),
+                    padding: UiRect::axes(px(16.0 * k), px(5.0 * k)),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7 * alpha)),
-                BorderColor::all(Color::srgba(1.0, 0.15, 0.1, alpha)),
+                BackgroundColor(Color::srgba(0.24, 0.03, 0.03, 0.9 * alpha)),
+                BorderColor::all(crate::theme::BAD.with_alpha(0.7 * alpha)),
             ))
-            .with_children(|l| {
-                l.spawn(crate::hud::text(kind.text(), 17.0 * k, Color::srgba(1.0, 0.32, 0.22, alpha)));
-            });
+            .with_child(crate::hud::text(kind.text(), 17.0 * k, crate::theme::TEXT.with_alpha(alpha)));
         });
     }
     let Ok((map_node, computed, node)) = minimap.single() else { return };

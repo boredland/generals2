@@ -7,8 +7,9 @@
 use bevy::prelude::*;
 use g2_sim::TICKS_PER_SECOND;
 
-use crate::hud::{TEXT, abs, text};
+use crate::hud::{abs, text};
 use crate::sim::Sim;
+use crate::theme::{MUTED, SURFACE, TEXT, WARN};
 
 /// How long a message stays up, in seconds of match time: long enough to read two lines.
 const MESSAGE_SECS: u32 = 8;
@@ -21,6 +22,10 @@ struct ObjectiveLine(usize);
 #[derive(Component)]
 struct MessageLines;
 
+/// Behind the messages; gone when there are none.
+#[derive(Component)]
+struct MessagePanel;
+
 pub struct MissionHudPlugin;
 
 impl Plugin for MissionHudPlugin {
@@ -31,10 +36,6 @@ impl Plugin for MissionHudPlugin {
         )
         .add_systems(Update, update.after(spawn));
     }
-}
-
-fn shadow() -> TextShadow {
-    TextShadow { offset: Vec2::splat(1.0), ..default() }
 }
 
 /// The objectives and the message line, drawn again when the HUD's scale changes.
@@ -50,53 +51,49 @@ fn spawn(
     for e in &old {
         commands.entity(e).try_despawn();
     }
-    let k = scale.map_or(1.0, |s| s.over());
+    let scale = scale.map_or_else(Default::default, |s| *s);
+    let k = scale.over();
     let Some(run) = sim.world.mission() else { return };
-    let mut list = abs(px(14.0 * k), auto(), px(34.0 * k), auto());
+    let mut list = abs(px(10.0 * k), auto(), px(scale.under_bar()), auto());
     list.flex_direction = FlexDirection::Column;
-    list.row_gap = px(2.0 * k);
-    list.max_width = px(360.0 * k);
-    list.padding = UiRect::all(px(6.0 * k));
-    commands
-        .spawn((crate::menu::MatchEntity, Panel, list, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45))))
-        .with_children(|l| {
-            l.spawn((text(&run.def.name.to_uppercase(), 13.0 * k, crate::hud::TEAL), shadow()));
-            for i in 0..run.def.objectives.len() {
-                l.spawn((text("", 12.0 * k, TEXT), shadow(), ObjectiveLine(i)));
-            }
-        });
-    let mut messages = abs(percent(50), auto(), px(84.0 * k), auto());
-    messages.margin = UiRect::left(px(-300.0 * k));
-    messages.width = px(600.0 * k);
+    list.row_gap = px(3.0 * k);
+    list.max_width = px(330.0 * k);
+    list.padding = UiRect::axes(px(14.0 * k), px(10.0 * k));
+    commands.spawn((crate::menu::MatchEntity, Panel, crate::theme::panel(list, SURFACE, k))).with_children(|l| {
+        l.spawn(text(run.def.name, 17.0 * k, TEXT));
+        for i in 0..run.def.objectives.len() {
+            l.spawn((text("", 14.0 * k, MUTED), ObjectiveLine(i)));
+        }
+    });
+    // Clear of the objectives at any width, and centred where the window is wide enough.
+    let mut messages = abs(px(350.0 * k), px(350.0 * k), px(126.0 * k), auto());
+    messages.min_width = px(300.0 * k);
     messages.justify_content = JustifyContent::Center;
-    commands.spawn((crate::menu::MatchEntity, Panel, messages)).with_child((
-        text("", 15.0 * k, Color::srgb(1.0, 0.86, 0.45)),
-        TextLayout { justify: Justify::Center, ..default() },
-        shadow(),
-        MessageLines,
-    ));
+    let pill = Node { padding: UiRect::axes(px(16.0 * k), px(9.0 * k)), display: Display::None, ..default() };
+    commands.spawn((crate::menu::MatchEntity, Panel, messages)).with_children(|m| {
+        m.spawn((crate::theme::panel(pill, SURFACE, k), MessagePanel)).with_child((
+            text("", 16.0 * k, WARN),
+            TextLayout { justify: Justify::Center, ..default() },
+            MessageLines,
+        ));
+    });
 }
 
 fn update(
     sim: Res<Sim>,
     mut lines: Query<(&ObjectiveLine, &mut Text, &mut TextColor), Without<MessageLines>>,
     mut messages: Query<&mut Text, With<MessageLines>>,
+    mut pill: Query<&mut Node, With<MessagePanel>>,
 ) {
     let Some(run) = sim.world.mission() else { return };
     for (line, mut t, mut colour) in &mut lines {
         let (Some(o), Some(&s)) = (run.def.objectives.get(line.0), run.objectives.get(line.0)) else { continue };
-        // ASCII marks: the HUD's monospace face has no box or check glyphs.
-        let (_, ink) = crate::menu::objective_mark(s);
-        let mark = match s {
-            g2_sim::mission::Status::Active => "[ ]",
-            g2_sim::mission::Status::Done => "[x]",
-            g2_sim::mission::Status::Failed => "[!]",
-        };
+        let (mark, ink) = crate::menu::objective_mark(s);
         let wanted = format!("{mark} {}", o.text);
         if t.0 != wanted {
             t.0 = wanted;
         }
-        colour.set_if_neq(TextColor(if s == g2_sim::mission::Status::Active { TEXT } else { ink }));
+        colour.set_if_neq(TextColor(if s == g2_sim::mission::Status::Active { MUTED } else { ink }));
     }
     let now = sim.world.tick();
     let recent: Vec<&str> =
@@ -105,6 +102,12 @@ fn update(
     for mut t in &mut messages {
         if t.0 != shown {
             t.0.clone_from(&shown);
+        }
+    }
+    let display = if shown.is_empty() { Display::None } else { Display::Flex };
+    for mut n in &mut pill {
+        if n.display != display {
+            n.display = display;
         }
     }
 }

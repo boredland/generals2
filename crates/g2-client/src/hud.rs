@@ -1,29 +1,27 @@
-//! HUD (docs/STYLE.md): conventional RTS zones (minimap bottom-left, selection and production
-//! bottom-right, clock top-centre) in our own framed design: bevelled gunmetal plates with a
-//! trim line in the local player's faction colour (`art.rs`). Every element shows live sim
-//! data; the frames are the only decoration.
+//! HUD (docs/STYLE.md, "Interface"): conventional RTS zones as rounded panels floating clear of
+//! the screen's edges, in the look the menus share (`theme.rs`). Every element shows live sim
+//! data.
 //!
-//! - Top centre: a compact match bar with both factions' tags around the clock.
-//! - Top left: menu label; top right: neutral project label (no EA trademarks in the UI).
-//! - Bottom left: a header strip with power (figures and a load meter) and credits over the
-//!   minimap, which sits in a recessed bezel, with team and resource dots.
-//! - Bottom centre: the support powers as framed tiles with a cooldown sweep.
-//! - Bottom right: the selection card (a picture of the selected model in a portrait bezel,
-//!   name, health, status, training queue with progress) and the 3×3 build/production tray,
-//!   each button with its picture, name, price and the progress of what it is training.
+//! - Top centre: the match pill, every side's tag around the clock.
+//! - Top left: the menu and the game speed.
+//! - Bottom left: money and power over the minimap, with team and resource dots.
+//! - Beside it: the support powers as tiles with a cooldown sweep.
+//! - Bottom right, while something is selected: its card (a picture of the model, name, health,
+//!   status, training queue with progress) and the 3×3 build/production grid, each button with its
+//!   picture, name, price and the progress of what it is training.
 //! - World overlays: collector count over own supply centers (red at the faction cap), health bars
 //!   over the selection and damaged entities.
 //!
 //! Everything scales with the window's height over 720 lines, so the HUD keeps its share of the
 //! screen (and its text stays legible) at 1080p and above, times the player's HUD Size option.
 //! A window as low as a phone on its side gets the compact layout instead (`COMPACT`): the same
-//! zones around a smaller minimap, cells as big as a fingertip, and nothing on the right until
-//! something is selected.
+//! zones around a smaller minimap, and cells as big as a fingertip.
 
 mod art;
 
 use bevy::color::Mix;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 use bevy::ui::RelativeCursorPosition;
 use g2_sim::entity::Product;
 use g2_sim::{Class, Faction, TICKS_PER_SECOND};
@@ -31,19 +29,13 @@ use g2_sim::{Class, Faction, TICKS_PER_SECOND};
 use crate::camera::RtsCamera;
 use crate::input::{Placement, PowerAim, Selection};
 use crate::sim::Sim;
-use art::{Face, Icon};
+use crate::theme::{
+    ACCENT, BAD, FAINT, GOOD, MUTED, ON_ACCENT, RAISED, ROUND_SMALL, SURFACE, TEXT, TRACK, WARN, shadow, veil,
+};
+use art::Face;
+pub(crate) use art::{HudArt, Icon};
 
-pub(crate) const PANEL: Color = Color::srgba(0.07, 0.08, 0.09, 0.92);
-pub(crate) const PANEL_EDGE: Color = Color::srgb(0.24, 0.27, 0.29);
 pub(crate) const TEAL: Color = Color::srgb(0.18, 0.78, 0.86);
-const MONEY: Color = Color::srgb(0.35, 0.95, 0.35);
-const XP: Color = Color::srgb(0.98, 0.86, 0.12);
-/// Prices the player can't pay, and a power drain over supply.
-const SHORT: Color = Color::srgb(0.95, 0.32, 0.25);
-pub(crate) const TEXT: Color = Color::srgb(0.88, 0.90, 0.90);
-pub(crate) const DIM: Color = Color::srgb(0.55, 0.58, 0.60);
-/// Status lines on the plates: lighter than `DIM`, which is too faint on gunmetal at 12 px.
-const INFO: Color = Color::srgb(0.70, 0.74, 0.76);
 const MINIMAP: f32 = 196.0;
 /// The keys that arm each power slot (`input::POWER_KEYS`), as the tiles label them.
 const POWER_LABELS: [&str; crate::input::POWER_KEYS.len()] = ["G", "F1", "F2", "F3", "F4", "F5", "F6"];
@@ -54,7 +46,7 @@ pub(crate) enum Field {
     /// A player's tag in the match bar, dimmed once that player is defeated.
     Tag(g2_sim::PlayerId),
     Power,
-    /// Power as bare figures ("20/180"), for the alpha's power slot beside its own icon.
+    /// The same without a colour of its own, for the alpha's power slot; "-" for the GLA.
     PowerFigures,
     Money,
     /// The general's power: "G <name>" when ready, else its countdown; hidden without one.
@@ -108,10 +100,6 @@ struct GridCount(usize);
 #[derive(Component)]
 struct Portrait;
 
-/// The selection card's health bar's track, hidden without a selection.
-#[derive(Component)]
-struct HealthTrack;
-
 /// A support-power tile's face, by power slot (as `input::POWER_KEYS`).
 #[derive(Component)]
 pub(crate) struct PowerTile(pub u8);
@@ -128,54 +116,89 @@ pub(crate) enum HudButton {
 /// The speeds the HUD's speed buttons offer, as the +/- keys step them; 0 pauses.
 pub(crate) const SPEEDS: [u32; 5] = [0, 1, 2, 4, 8];
 
-/// Top left: MENU, then pause and the `speeds` there are, the running one lit. `k` scales it as the rest of the HUD; `bold` is its type. MENU
-/// is a menu button (`menu::Btn`), so the menu's own click handling opens the in-game menu.
-fn hud_buttons(commands: &mut Commands, k: f32, bold: Option<Handle<Font>>, speeds: &[u32]) {
-    let mut row = abs(px(10.0 * k), auto(), px(6.0 * k), auto());
-    row.column_gap = px(4.0 * k);
-    commands.spawn((root(), row, HudPanel)).with_children(|r| {
-        let mut buttons = vec![(HudButton::Menu, if crate::platform::WEB { "MENU" } else { "MENU  (Esc)" }.to_owned())];
-        let name = |s| if s == 0 { "II".to_owned() } else { format!("x{s}") };
-        buttons.extend(speeds.iter().map(|&s| (HudButton::Speed(s), name(s))));
-        for (b, label) in buttons {
-            let mut font = TextFont { font_size: FontSize::Px(12.0 * k), ..default() };
-            if let Some(f) = &bold {
-                font.font = f.clone().into();
-            }
-            let mut e = r.spawn((
-                Node { border: UiRect::all(px(1)), padding: UiRect::axes(px(6.0 * k), px(2.0 * k)), ..default() },
-                BackgroundColor(PANEL),
-                BorderColor::all(PANEL_EDGE),
-                RelativeCursorPosition::default(),
-                b,
-            ));
-            if b == HudButton::Menu {
-                e.insert(crate::menu::Btn(crate::menu::Act::Pause));
-            }
-            e.with_child((Text::new(label), font, TextColor(TEXT), shadow()));
+/// Top left: the menu, then pause and the `speeds` there are, the running one lit. `k` scales it
+/// as the rest of the HUD. The menu is a menu button (`menu::Btn`), so the menu's own click
+/// handling opens the in-game menu.
+fn hud_buttons(
+    commands: &mut Commands,
+    k: f32,
+    fonts: Option<&crate::theme::Fonts>,
+    art: Option<&HudArt>,
+    speeds: &[u32],
+) {
+    let mut row = abs(px(MARGIN * k), auto(), px(MARGIN * k), auto());
+    row.column_gap = px(8.0 * k);
+    let button = |b: HudButton| {
+        (
+            Node {
+                width: px(30.0 * k),
+                height: px(28.0 * k),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::all(px(ROUND_SMALL * k)),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+            RelativeCursorPosition::default(),
+            b,
+        )
+    };
+    let group = || Node { padding: UiRect::all(px(2.0 * k)), column_gap: px(1.0 * k), ..default() };
+    let sign = |b: &mut EntityCommands, i: Icon| {
+        if let Some(art) = art {
+            let size = Node { width: px(16.0 * k), height: px(16.0 * k), ..default() };
+            b.with_child((size, ImageNode::new(art.icon(i)).with_color(TEXT)));
         }
+    };
+    commands.spawn((root(), row, HudPanel)).with_children(|r| {
+        r.spawn(crate::theme::panel(group(), SURFACE, k)).with_children(|g| {
+            let mut e = g.spawn((button(HudButton::Menu), crate::menu::Btn(crate::menu::Act::Pause)));
+            sign(&mut e, Icon::Menu);
+        });
+        if speeds.is_empty() {
+            return;
+        }
+        r.spawn(crate::theme::panel(group(), SURFACE, k)).with_children(|g| {
+            for &speed in speeds {
+                let mut e = g.spawn(button(HudButton::Speed(speed)));
+                if speed == 0 {
+                    sign(&mut e, Icon::Pause);
+                } else {
+                    let font = crate::theme::font(fonts, FontSize::Px(14.0 * k), true);
+                    e.with_child((Text::new(format!("{speed}x")), font, TextColor(TEXT)));
+                }
+            }
+        });
     });
 }
 
 /// Lights the speed button for the running speed and any button under the cursor.
+#[allow(clippy::type_complexity)]
 fn hud_button_faces(
     sim: Res<Sim>,
-    mut buttons: Query<(&HudButton, &RelativeCursorPosition, &Children, &mut BorderColor)>,
+    mut buttons: Query<(&HudButton, &RelativeCursorPosition, &Children, &mut BackgroundColor), Without<PowerTile>>,
     mut ink: Query<&mut TextColor>,
+    mut signs: Query<&mut ImageNode, Without<HudButton>>,
 ) {
-    for (b, cursor, children, mut edge) in &mut buttons {
+    for (b, cursor, children, mut fill) in &mut buttons {
+        if matches!(b, HudButton::Power(_)) {
+            continue;
+        }
         let on = matches!(*b, HudButton::Speed(s) if s == sim.speed);
-        let color = if on {
-            XP
-        } else if cursor.cursor_over() {
-            TEXT
-        } else {
-            PANEL_EDGE
+        let (back, front) = match (on, cursor.cursor_over()) {
+            (true, _) => (ACCENT, ON_ACCENT),
+            (_, true) => (veil(0.26), TEXT),
+            _ => (Color::NONE, MUTED),
         };
-        edge.set_if_neq(BorderColor::all(color));
+        fill.set_if_neq(BackgroundColor(back));
         for &c in children {
             if let Ok(mut t) = ink.get_mut(c) {
-                t.set_if_neq(TextColor(if on { XP } else { TEXT }));
+                t.set_if_neq(TextColor(front));
+            }
+            if let Ok(mut i) = signs.get_mut(c)
+                && i.color != front
+            {
+                i.color = front;
             }
         }
     }
@@ -225,7 +248,7 @@ impl Plugin for HudPlugin {
                 Update,
                 spawn.run_if(crate::menu::scene_start.or_eager(resized_in_match)).after(crate::menu::MenuSet),
             )
-            .add_systems(Update, (measure.before(crate::menu::MenuSet), compact_plate.after(spawn)))
+            .add_systems(Update, (measure.before(crate::menu::MenuSet), selection_panel.after(spawn)))
             .add_systems(
                 Update,
                 (update_fields, tags, minimap, overlays, popups, grid_icons, selection_portrait, alpha_power_icons)
@@ -329,8 +352,7 @@ fn load_alpha_layout(mut commands: Commands, cache: Option<Res<crate::alpha::Cac
 fn tags(sim: Res<Sim>, mut q: Query<(&Field, &mut TextColor)>) {
     for (f, mut c) in &mut q {
         if let Field::Tag(id) = *f {
-            let team = sim.team_color(id);
-            c.set_if_neq(TextColor(if sim.world.player(id).defeated { team.with_alpha(0.3) } else { team }));
+            c.set_if_neq(TextColor(if sim.world.player(id).defeated { FAINT } else { TEXT }));
         }
     }
 }
@@ -349,8 +371,8 @@ fn popups(
     for (depot, credits) in deliveries.0.drain(..) {
         commands.spawn((
             abs(px(-100.0), auto(), px(-100.0), auto()),
-            text(&format!("+{credits}"), 13.0 * k, MONEY),
-            TextShadow { offset: Vec2::splat(1.0), ..default() },
+            text(&format!("+{credits}"), 15.0 * k, ACCENT),
+            shadow(),
             Popup { depot, age: 0.0 },
         ));
     }
@@ -366,7 +388,7 @@ fn popups(
         let t = p.age / POPUP_SECS;
         node.left = px(screen.x - 14.0 * k);
         node.top = px(screen.y - (60.0 + t * 24.0) * k);
-        color.0 = MONEY.with_alpha(1.0 - t * t);
+        color.0 = ACCENT.with_alpha(1.0 - t * t);
     }
 }
 
@@ -384,12 +406,26 @@ pub(crate) fn abs(left: Val, right: Val, top: Val, bottom: Val) -> Node {
     Node { position_type: PositionType::Absolute, left, right, top, bottom, ..default() }
 }
 
-/// A small plain panel for transient pop-ups (tooltips and the like), which stay lighter than
-/// the framed plates.
-pub(crate) fn panel_node(mut node: Node) -> impl Bundle {
-    node.border = UiRect::all(px(1));
-    node.padding = UiRect::all(px(6));
-    (node, BackgroundColor(PANEL), BorderColor::all(PANEL_EDGE))
+/// The panel of what pops up over the HUD (tooltips and the like).
+pub(crate) fn panel_node(mut node: Node, k: f32) -> impl Bundle {
+    node.padding = UiRect::axes(px(12.0 * k), px(10.0 * k));
+    crate::theme::panel(node, RAISED, k)
+}
+
+/// `12500` as `12,500`.
+pub(crate) fn thousands(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    if n < 0 {
+        out.push('-');
+    }
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn faction_initial(f: Faction) -> &'static str {
@@ -430,8 +466,8 @@ impl HudScale {
             // side must fit whatever is asked for.
             (screen.y / 390.0 * size.factor()).clamp(0.8, 1.4).min(screen.x / 520.0)
         } else {
-            // The bottom plates span about 1130 of 1280 columns, so a narrower window scales by
-            // its width; below 0.85 the 11 px labels would drop under 10 px.
+            // The bottom panels span about 1130 of 1280 columns, so a narrower window scales by
+            // its width; below 0.85 the 11.5 px labels would drop under 10 px.
             let fit = (screen.y / 720.0).min(screen.x / 1280.0);
             (fit * size.factor()).clamp(0.85, 4.0).min(screen.x / 1140.0)
         };
@@ -442,7 +478,15 @@ impl HudScale {
     pub fn over(&self) -> f32 {
         self.k.max(1.0)
     }
+
+    /// Where a panel under the menu and speed buttons starts; a phone's buttons are taller.
+    pub fn under_bar(&self) -> f32 {
+        (if self.compact { 58.0 } else { 52.0 }) * self.over()
+    }
 }
+
+/// How far the panels stay off the screen's edges, and off each other.
+const MARGIN: f32 = 10.0;
 
 /// The sizes that differ between the full and the compact layout.
 struct Sizes {
@@ -451,16 +495,32 @@ struct Sizes {
     cell: (f32, f32),
     /// A support-power tile's face.
     power: f32,
+    /// The selection card's width beside the build tray; on a phone it lies over it instead.
+    card: f32,
+    margin: f32,
+    /// Inside a panel.
+    pad: f32,
 }
 
-const FULL: Sizes = Sizes { minimap: MINIMAP, cell: (96.0, 48.0), power: 56.0 };
+const FULL: Sizes = Sizes { minimap: MINIMAP, cell: (96.0, 60.0), power: 56.0, card: 226.0, margin: MARGIN, pad: 10.0 };
 /// A finger needs about 44 px each way.
-const SMALL: Sizes = Sizes { minimap: 108.0, cell: (88.0, 44.0), power: 46.0 };
+const SMALL: Sizes = Sizes { minimap: 108.0, cell: (88.0, 44.0), power: 46.0, card: 0.0, margin: 6.0, pad: 6.0 };
+/// Between the build tray's buttons.
+const GAP: f32 = 5.0;
+/// Between the minimap and its panel's edge.
+const BEZEL: f32 = 6.0;
 
 impl Sizes {
-    /// The bottom-left plate's width: the minimap, its bezel (5 a side) and the plate's padding.
+    /// Where the minimap's panel ends.
     fn left_plate(&self) -> f32 {
-        self.minimap + 10.0 + 24.0
+        self.margin + self.minimap + 2.0 * BEZEL + 2.0
+    }
+
+    /// The selection's panel and its margin.
+    #[cfg(test)]
+    fn right_plate(&self) -> f32 {
+        let card = if self.card > 0.0 { self.card + self.pad } else { 0.0 };
+        self.margin + 2.0 * self.pad + 2.0 + card + 3.0 * self.cell.0 + 2.0 * GAP
     }
 }
 
@@ -469,17 +529,15 @@ impl Sizes {
 struct Pen {
     k: f32,
     sizes: &'static Sizes,
-    regular: Option<Handle<Font>>,
-    bold: Option<Handle<Font>>,
+    fonts: Option<crate::theme::Fonts>,
 }
 
 impl Pen {
-    fn new(scale: HudScale, fonts: Option<&crate::menu::MenuFonts>) -> Self {
+    fn new(scale: HudScale, fonts: Option<&crate::theme::Fonts>) -> Self {
         Pen {
             k: scale.k,
             sizes: if scale.compact { &SMALL } else { &FULL },
-            regular: fonts.map(|f| f.regular.clone()),
-            bold: fonts.map(|f| f.bold.clone()),
+            fonts: fonts.map(|f| crate::theme::Fonts { regular: f.regular.clone(), bold: f.bold.clone() }),
         }
     }
 
@@ -488,47 +546,63 @@ impl Pen {
     }
 
     fn text(&self, s: &str, size: f32, color: Color, bold: bool) -> impl Bundle {
-        let mut font = TextFont { font_size: FontSize::Px(size * self.k), ..default() };
-        if let Some(f) = if bold { &self.bold } else { &self.regular } {
-            font.font = f.clone().into();
-        }
+        let font = crate::theme::font(self.fonts.as_ref(), FontSize::Px(size * self.k), bold);
         (Text::new(s), font, TextColor(color))
+    }
+
+    /// Corners of a control inside a panel.
+    fn round(&self) -> BorderRadius {
+        BorderRadius::all(self.px(ROUND_SMALL))
+    }
+
+    /// A meter's track, `height` thick, and its bar at nothing.
+    fn meter(&self, p: &mut ChildSpawnerCommands, mut track: Node, height: f32, color: Color, what: impl Bundle) {
+        let round = BorderRadius::all(self.px(height / 2.0));
+        track.height = self.px(height);
+        track.border_radius = round;
+        p.spawn((track, BackgroundColor(TRACK))).with_child((
+            Node { width: percent(0), height: percent(100), border_radius: round, ..default() },
+            BackgroundColor(color),
+            what,
+        ));
     }
 }
 
-/// A tight drop shadow for text on the world or on bright trim; the 4 px default reads as a
-/// doubled label at these sizes.
-fn shadow() -> TextShadow {
-    TextShadow { offset: Vec2::splat(1.0), ..default() }
-}
-
-/// The compact layout's bottom-right plate, there only while something is selected.
+/// The selection's panel, there only while something is selected.
 #[derive(Component)]
-struct CompactPlate;
+struct SelectionPanel;
 
-/// Shows the compact layout's selection plate with a selection, and of its build tray only the
-/// rows with something in them.
-fn compact_plate(
+/// The build tray in it, there only for a selection that makes something.
+#[derive(Component)]
+struct Tray;
+
+/// Shows the selection's panel with a selection, the build tray with something in it, and in the
+/// compact layout only the tray's rows with something in them.
+fn selection_panel(
     sim: Res<Sim>,
     sel: Res<Selection>,
     scale: Res<HudScale>,
-    mut plates: Query<&mut Visibility, With<CompactPlate>>,
+    mut panels: Query<&mut Visibility, With<SelectionPanel>>,
+    mut trays: Query<&mut Node, (With<Tray>, Without<GridButton>)>,
     mut cells: Query<(&GridButton, &mut Node), Without<GridIcon>>,
 ) {
-    if !scale.compact {
-        return;
-    }
-    for mut v in &mut plates {
+    for mut v in &mut panels {
         v.set_if_neq(if sel.0.is_empty() { Visibility::Hidden } else { Visibility::Inherited });
     }
-    let menu = build_menu(&sim, &sel);
-    for (b, mut node) in &mut cells {
-        let row = b.0 / 3 * 3;
-        let used = (row..row + 3).any(|i| menu.get(i).is_some_and(Option::is_some));
-        let display = if used { Display::Flex } else { Display::None };
+    let show = |node: &mut Mut<Node>, used: bool, display: Display| {
+        let display = if used { display } else { Display::None };
         if node.display != display {
             node.display = display;
         }
+    };
+    let menu = build_menu(&sim, &sel);
+    for mut node in &mut trays {
+        show(&mut node, menu.iter().any(Option::is_some), Display::Grid);
+    }
+    for (b, mut node) in &mut cells {
+        let row = b.0 / 3 * 3;
+        let used = !scale.compact || (row..row + 3).any(|i| menu.get(i).is_some_and(Option::is_some));
+        show(&mut node, used, Display::Flex);
     }
 }
 
@@ -538,8 +612,8 @@ fn spawn(
     sim: Res<Sim>,
     layout: Option<Res<crate::alpha_hud::Layout>>,
     server: Option<Res<AssetServer>>,
-    art: Option<Res<art::HudArt>>,
-    fonts: Option<Res<crate::menu::MenuFonts>>,
+    art: Option<Res<HudArt>>,
+    fonts: Option<Res<crate::theme::Fonts>>,
     window: Query<&Window>,
     headless: Option<Res<HeadlessScreen>>,
     scale: Res<HudScale>,
@@ -560,135 +634,107 @@ fn spawn(
         && crate::alpha_hud::spawn(&mut commands, &layout, &server, faction, screen)
     {
         spawn_alpha_extras(&mut commands, scale.over());
-        hud_buttons(&mut commands, scale.over(), fonts.as_ref().map(|f| f.bold.clone()), speeds);
+        hud_buttons(&mut commands, scale.over(), fonts.as_deref(), art.as_deref(), speeds);
         return;
     }
     let Some(art) = art else { return };
-    let kit = art.kit(faction);
     let trim = art::trim(faction);
     let pen = Pen::new(scale, fonts.as_deref());
     let k = pen.k;
-    let plate = || art::sliced(kit.plate.clone(), art::PLATE_EDGE, k);
-    let well = || art::sliced(kit.well.clone(), art::WELL_EDGE, k);
-    // Inside a bottom plate: clear of its bevel and trim, and of the cut corners on top.
-    let plate_pad = if compact {
-        UiRect::new(pen.px(8.0), pen.px(8.0), pen.px(9.0), pen.px(6.0))
-    } else {
-        UiRect::new(pen.px(12.0), pen.px(12.0), pen.px(13.0), pen.px(9.0))
-    };
+    let sizes = pen.sizes;
+    let panel = |node: Node| crate::theme::panel(node, SURFACE, k);
 
-    // Top left: the in-match menu and the game speed; top right: neutral project label (no EA
-    // trademarks).
-    hud_buttons(&mut commands, if compact { 1.2 * k } else { k }, fonts.as_ref().map(|f| f.bold.clone()), speeds);
-    if !compact {
-        commands.spawn((
-            root(),
-            abs(auto(), pen.px(14.0), pen.px(8.0), auto()),
-            pen.text("OPEN RTS", 12.0, DIM, true),
-            shadow(),
-        ));
-    }
+    hud_buttons(&mut commands, if compact { 1.2 * k } else { k }, fonts.as_deref(), Some(&art), speeds);
 
-    // Top centre: one compact match bar hanging from the top edge, its top rim above the
-    // screen: own tag, clock, then every opponent's tag in its team colour (dimmed once
-    // defeated); a general shows after its faction, where there is room.
-    let bar = if compact { 230.0 } else { 440.0 };
-    commands
-        .spawn((
-            root(),
-            Node {
-                position_type: PositionType::Absolute,
-                top: pen.px(-7.0),
-                left: percent(50),
-                margin: UiRect::left(pen.px(-bar / 2.0)),
-                width: pen.px(bar),
-                height: pen.px(38.0),
-                padding: UiRect::new(pen.px(14.0), pen.px(14.0), pen.px(8.0), pen.px(6.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                column_gap: pen.px(14.0),
-                ..default()
-            },
-            art::sliced(kit.bar.clone(), art::BAR_EDGE, k),
-            HudPanel,
-        ))
-        .with_children(|t| {
+    // Top centre: the match pill. The local side's tag, the clock, then every other's (dimmed once
+    // defeated), each behind a dot in its team colour; a general shows after its faction, where
+    // there is room.
+    let middle = |top: f32| Node { justify_content: JustifyContent::Center, ..abs(px(0), px(0), pen.px(top), auto()) };
+    commands.spawn((root(), middle(sizes.margin))).with_children(|m| {
+        let mut pill = Node {
+            height: pen.px(34.0),
+            padding: UiRect::horizontal(pen.px(16.0)),
+            align_items: AlignItems::Center,
+            column_gap: pen.px(14.0),
+            ..default()
+        };
+        if compact {
+            (pill.height, pill.padding, pill.column_gap) =
+                (pen.px(28.0), UiRect::horizontal(pen.px(12.0)), pen.px(10.0));
+        }
+        m.spawn((panel(pill), HudPanel)).with_children(|t| {
             let label = |p: &g2_sim::Player| match p.general {
-                Some(g) if !compact => {
-                    format!("{} {}", faction_initial(p.faction), world.rules.general(g).name.to_uppercase())
-                }
+                Some(g) if !compact => format!("{} {}", faction_initial(p.faction), world.rules.general(g).name),
                 _ => faction_initial(p.faction).to_owned(),
             };
             for (i, p) in world.players().iter().enumerate() {
                 let id = g2_sim::PlayerId(i as u8);
-                t.spawn((pen.text(&label(p), 12.0, sim.team_color(id), true), Field::Tag(id)));
+                t.spawn(Node { align_items: AlignItems::Center, column_gap: pen.px(6.0), ..default() }).with_children(
+                    |side| {
+                        side.spawn((
+                            Node {
+                                width: pen.px(8.0),
+                                height: pen.px(8.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(sim.team_color(id)),
+                        ));
+                        side.spawn((pen.text(&label(p), 14.0, TEXT, true), Field::Tag(id)));
+                    },
+                );
                 if id == sim.local {
-                    t.spawn((pen.text("0:00:00", 16.0, TEXT, true), Field::Clock));
+                    t.spawn((pen.text("0:00", 19.0, TEXT, true), Field::Clock));
                 }
             }
         });
-    // Onslaught's wave countdown under the bar, and the status line (link, placement, pause,
+    });
+    // Onslaught's wave countdown under the pill, and the status line (link, placement, pause,
     // speed) under that.
-    for (top, field) in [(36.0, Field::Waves), (58.0, Field::Status)] {
-        let mut line = abs(percent(50), auto(), pen.px(top), auto());
-        line.margin = UiRect::left(pen.px(-220.0));
-        line.width = pen.px(440.0);
-        line.justify_content = JustifyContent::Center;
-        commands.spawn((root(), line)).with_children(|s| {
-            s.spawn((pen.text("", 14.0, XP, true), shadow(), field));
+    for (top, field) in [(48.0, Field::Waves), (68.0, Field::Status)] {
+        commands.spawn((root(), middle(top))).with_children(|s| {
+            s.spawn((pen.text("", 15.0, WARN, true), shadow(), field));
         });
     }
 
-    // Bottom left: the header strip (power with its load meter, credits) over the minimap in
-    // its bezel.
-    let mut corner = abs(px(0), auto(), auto(), px(0));
+    // Bottom left: money and power over the minimap.
+    let mut corner = abs(pen.px(sizes.margin), auto(), auto(), pen.px(sizes.margin));
     corner.flex_direction = FlexDirection::Column;
-    corner.width = pen.px(pen.sizes.left_plate());
-    corner.padding = plate_pad;
-    commands.spawn((root(), corner, plate(), HudPanel)).with_children(|p| {
-        p.spawn((
-            Node {
-                height: pen.px(22.0),
-                padding: UiRect::horizontal(pen.px(6.0)),
-                margin: UiRect::bottom(pen.px(5.0)),
-                border: UiRect::all(px(1)),
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                ColorStop::auto(Color::srgba(0.0, 0.0, 0.0, 0.8)),
-                ColorStop::auto(Color::srgba(0.06, 0.07, 0.08, 0.8)),
-            ])),
-            BorderColor::all(trim.with_alpha(0.4)),
-        ))
-        .with_children(|h| {
-            h.spawn(Node { align_items: AlignItems::Center, column_gap: pen.px(6.0), ..default() }).with_children(
-                |pw| {
-                    let size = if compact { 10.0 } else { 12.0 };
-                    pw.spawn((pen.text("PWR 0/0", size, XP, true), Field::Power));
-                    // GLA runs without power: no meter to fill. The compact strip has no room.
-                    if faction.uses_power() && !compact {
+    corner.row_gap = pen.px(6.0);
+    commands.spawn((root(), corner)).with_children(|p| {
+        let strip = Node {
+            height: pen.px(if compact { 24.0 } else { 32.0 }),
+            padding: UiRect::horizontal(pen.px(if compact { 8.0 } else { 12.0 })),
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        };
+        p.spawn((panel(strip), HudPanel)).with_children(|h| {
+            let (sign, size) = if compact { (11.0, 13.0) } else { (14.0, 17.0) };
+            h.spawn((pen.text("$0", size, TEXT, true), Field::Money));
+            // GLA runs without power: nothing to show.
+            if faction.uses_power() {
+                h.spawn(Node { align_items: AlignItems::Center, column_gap: pen.px(5.0), ..default() }).with_children(
+                    |pw| {
                         pw.spawn((
-                            Node { width: pen.px(44.0), height: pen.px(6.0), ..default() },
-                            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-                        ))
-                        .with_child((
-                            Node { width: percent(0), height: percent(100), ..default() },
-                            BackgroundColor(XP),
-                            Meter::Power,
+                            Node { width: pen.px(sign), height: pen.px(sign), ..default() },
+                            ImageNode::new(art.icon(Icon::Bolt)).with_color(ACCENT),
                         ));
-                    }
-                },
-            );
-            h.spawn((pen.text("$0", if compact { 12.0 } else { 14.0 }, MONEY, true), Field::Money));
+                        pw.spawn((pen.text("0/0", size - 3.0, TEXT, true), Field::Power));
+                        // The compact strip has no room for a meter.
+                        if !compact {
+                            pen.meter(pw, Node { width: pen.px(44.0), ..default() }, 5.0, ACCENT, Meter::Power);
+                        }
+                    },
+                );
+            }
         });
-        p.spawn((Node { padding: UiRect::all(pen.px(5.0)), ..default() }, well())).with_children(|w| {
+        p.spawn((panel(Node { padding: UiRect::all(pen.px(BEZEL)), ..default() }), HudPanel)).with_children(|w| {
             w.spawn((
-                // The fog layer overshoots the map by part of a cell; the bezel's edge cuts it.
+                // The fog layer overshoots the map by part of a cell; the clip cuts it.
                 Node {
-                    width: pen.px(pen.sizes.minimap),
-                    height: pen.px(pen.sizes.minimap),
+                    width: pen.px(sizes.minimap),
+                    height: pen.px(sizes.minimap),
                     overflow: Overflow::clip(),
                     ..default()
                 },
@@ -698,195 +744,177 @@ fn spawn(
         });
     });
 
-    // Bottom centre, beside the minimap: the general's and the faction's support powers as
-    // tiles, with the line that says what an armed power waits for above them.
+    // Beside the minimap: the general's and the faction's support powers as tiles, with the line
+    // that says what an armed power waits for above them.
     let powers: Vec<(usize, g2_sim::defs::Power)> =
         sim.powers().into_iter().enumerate().filter_map(|(slot, p)| Some((slot, p?))).collect();
-    let tray_left = pen.sizes.left_plate() + 4.0;
-    let mut hint = abs(pen.px(tray_left + 8.0), auto(), auto(), pen.px(if compact { 74.0 } else { 118.0 }));
+    let tray_left = sizes.left_plate() + 8.0;
+    let mut hint = abs(pen.px(tray_left + 4.0), auto(), auto(), pen.px(if compact { 74.0 } else { 122.0 }));
     hint.width = pen.px(420.0);
     commands.spawn((root(), hint)).with_children(|h| {
-        h.spawn((pen.text("", 13.0, XP, true), shadow(), Field::Aim));
+        h.spawn((pen.text("", 15.0, WARN, true), shadow(), Field::Aim));
     });
     if !powers.is_empty() {
-        let mut tray = abs(pen.px(tray_left), auto(), auto(), px(0));
+        let mut tray = abs(pen.px(tray_left), auto(), auto(), pen.px(sizes.margin));
         tray.column_gap = pen.px(4.0);
-        tray.padding = plate_pad;
-        commands.spawn((root(), tray, plate(), HudPanel)).with_children(|t| {
+        tray.padding = UiRect::all(pen.px(6.0));
+        commands.spawn((root(), panel(tray), HudPanel)).with_children(|t| {
             for (slot, p) in powers {
-                power_tile(t, &pen, &art, kit, slot, &p);
+                power_tile(t, &pen, &art, slot, &p);
             }
         });
     }
 
-    // Bottom right: the selection card (portrait, name, health, status, training) beside the
-    // 3×3 build tray.
-    let mut right = abs(auto(), px(0), auto(), px(0));
-    right.column_gap = pen.px(10.0);
-    right.padding = plate_pad;
-    let mut card = Node { width: pen.px(236.0), column_gap: pen.px(8.0), ..default() };
+    // Bottom right: the selection's card (portrait, name, health, status, training) beside the
+    // 3×3 build tray; on a phone over it and without its portrait, for the battlefield is what
+    // there is to see.
+    let mut right = abs(auto(), pen.px(sizes.margin), auto(), pen.px(sizes.margin));
+    right.column_gap = pen.px(sizes.pad);
+    right.padding = UiRect::all(pen.px(sizes.pad));
+    let mut card = Node { width: pen.px(sizes.card), column_gap: pen.px(10.0), ..default() };
     if compact {
-        // The card over the tray, without its portrait: the battlefield is what there is to see.
         right.flex_direction = FlexDirection::Column;
-        right.row_gap = pen.px(3.0);
-        card.width = pen.px(3.0 * pen.sizes.cell.0 + 12.0);
+        right.row_gap = pen.px(4.0);
+        card.width = pen.px(3.0 * sizes.cell.0 + 2.0 * GAP);
     }
-    let mut right = commands.spawn((root(), right, plate(), HudPanel));
-    if compact {
-        right.insert((CompactPlate, Visibility::Hidden));
-    }
-    right.with_children(|p| {
+    commands.spawn((root(), panel(right), HudPanel, SelectionPanel, Visibility::Hidden)).with_children(|p| {
         p.spawn(card).with_children(|c| {
-            let mut bezel = c.spawn((
+            c.spawn((
                 Node {
-                    width: pen.px(78.0),
-                    height: pen.px(78.0),
-                    padding: UiRect::all(pen.px(5.0)),
+                    width: pen.px(72.0),
+                    height: pen.px(72.0),
                     flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: pen.round(),
                     display: if compact { Display::None } else { Display::Flex },
                     ..default()
                 },
-                well(),
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::auto(trim.mix(&Color::BLACK, 0.55)),
+                    ColorStop::auto(trim.mix(&Color::BLACK, 0.86)),
+                ])),
+            ))
+            .with_child((
+                Node { width: percent(PORTRAIT_GLYPH), height: percent(PORTRAIT_GLYPH), ..default() },
+                ImageNode::new(art.icon(Icon::Building)),
+                Visibility::Hidden,
+                Portrait,
             ));
-            bezel.with_children(|w| {
-                w.spawn((
+            c.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                row_gap: pen.px(4.0),
+                ..default()
+            })
+            .with_children(|col| {
+                col.spawn((pen.text("", if compact { 14.0 } else { 17.0 }, TEXT, true), Field::SelName));
+                pen.meter(col, Node::default(), 5.0, GOOD, Meter::Health);
+                col.spawn((pen.text("", if compact { 12.0 } else { 13.0 }, MUTED, false), Field::SelInfo));
+                // Training: hidden (display none) until the selection has something queued.
+                col.spawn((
                     Node {
-                        width: percent(100),
-                        height: percent(100),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: pen.px(4.0),
+                        display: Display::None,
                         ..default()
                     },
-                    BackgroundGradient::from(RadialGradient::new(
-                        UiPosition::CENTER,
-                        RadialGradientShape::FarthestCorner,
-                        vec![
-                            ColorStop::auto(trim.mix(&Color::BLACK, 0.72)),
-                            ColorStop::auto(Color::srgb(0.02, 0.02, 0.03)),
-                        ],
-                    )),
+                    QueueRow,
                 ))
-                .with_child((
-                    Node { width: percent(PORTRAIT_GLYPH), height: percent(PORTRAIT_GLYPH), ..default() },
-                    ImageNode::new(art.icon(Icon::Building)),
-                    Visibility::Hidden,
-                    Portrait,
-                ));
-            });
-            c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: pen.px(3.0), ..default() })
-                .with_children(|col| {
-                    col.spawn((pen.text("", 14.0, TEXT, true), Field::SelName));
-                    col.spawn((
-                        Node { height: pen.px(5.0), ..default() },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-                        Visibility::Hidden,
-                        HealthTrack,
-                    ))
-                    .with_child((
-                        Node { width: percent(0), height: percent(100), ..default() },
-                        BackgroundColor(MONEY),
-                        Meter::Health,
-                    ));
-                    col.spawn((pen.text("", 11.0, INFO, false), Field::SelInfo));
-                    // Training: hidden (display none) until the selection has something queued.
-                    col.spawn((
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: pen.px(2.0),
-                            display: Display::None,
-                            ..default()
-                        },
-                        QueueRow,
-                    ))
-                    .with_children(|q| {
-                        q.spawn((pen.text("", 11.0, TEXT, false), Field::Queue));
-                        q.spawn((
-                            Node { height: pen.px(6.0), ..default() },
-                            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-                        ))
-                        .with_child((
-                            Node { width: percent(0), height: percent(100), ..default() },
-                            BackgroundColor(trim),
-                            Meter::Queue,
-                        ));
-                    });
+                .with_children(|q| {
+                    q.spawn((pen.text("", if compact { 12.0 } else { 13.0 }, TEXT, false), Field::Queue));
+                    pen.meter(q, Node::default(), 5.0, ACCENT, Meter::Queue);
                 });
+            });
         });
         p.spawn((
             Node {
                 display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::px(3, pen.sizes.cell.0 * k),
-                row_gap: pen.px(3.0),
-                column_gap: pen.px(3.0),
-                padding: UiRect::all(pen.px(3.0)),
+                grid_template_columns: RepeatedGridTrack::px(3, sizes.cell.0 * k),
+                row_gap: pen.px(GAP),
+                column_gap: pen.px(GAP),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+            Tray,
         ))
         .with_children(|g| {
-            for i in 0..9 {
-                grid_button(g, &pen, &art, kit, trim, i);
+            for i in 0..GRID_CELLS {
+                grid_button(g, &pen, &art, i);
             }
         });
     });
 }
 
-/// One build-tray button: the slot's picture (its class icon until the picture is taken), name
-/// and price on a framed face, the progress of what the selection is training from it along
-/// the bottom edge, and the count queued.
-fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &art::HudArt, kit: &art::Kit, trim: Color, i: usize) {
+/// One build-tray button: the slot's picture (its class icon until the picture is taken) with its
+/// name over the top and price at the foot, the progress of what the selection is training from it
+/// along the bottom edge, and the count queued.
+fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, i: usize) {
+    let (_, tall) = pen.sizes.cell;
+    let compact = pen.sizes.card == 0.0;
+    let (fill, edge) = Face::Empty.colors();
     g.spawn((
         Node {
-            height: pen.px(pen.sizes.cell.1),
-            padding: UiRect::new(pen.px(5.0), pen.px(4.0), pen.px(3.0), pen.px(5.0)),
-            align_items: AlignItems::Center,
+            height: pen.px(tall),
+            padding: UiRect::new(pen.px(7.0), pen.px(4.0), pen.px(if compact { 2.0 } else { 4.0 }), pen.px(4.0)),
+            border: UiRect::all(px(1)),
+            border_radius: pen.round(),
             overflow: Overflow::clip(),
             ..default()
         },
-        art::sliced(kit.face(Face::Off), art::FACE_EDGE, pen.k),
+        BackgroundColor(fill),
+        BorderColor::all(edge),
         RelativeCursorPosition::default(),
         GridButton(i),
     ))
     .with_children(|b| {
-        // The picture sits to the right, under the name and price where a long name runs
-        // over it; a square as tall as the face inside its bevel.
-        let mut picture = abs(auto(), pen.px(3.0), pen.px(3.0), auto());
-        (picture.width, picture.height) =
-            (pen.px(pen.sizes.cell.1 - 48.0 + GLYPH), pen.px(pen.sizes.cell.1 - 48.0 + GLYPH));
+        // To the right and low, under the name, which may run over it.
+        let mut picture = abs(auto(), pen.px(1.0), auto(), pen.px(1.0));
+        (picture.width, picture.height) = (pen.px(tall - 6.0), pen.px(tall - 6.0));
         b.spawn((picture, ImageNode::new(art.icon(Icon::Vehicle)), Visibility::Hidden, GridGlyph(i)));
-        b.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_shrink: 1.0, ..default() })
-            .with_children(|t| {
-                t.spawn((pen.text("", 10.5, TEXT, true), shadow(), Field::GridCell(i)));
-                t.spawn((pen.text("", 11.0, MONEY, false), shadow(), Field::GridCost(i)));
-            });
-        let mut track = abs(pen.px(4.0), pen.px(4.0), auto(), pen.px(3.0));
+        b.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceBetween,
+            flex_grow: 1.0,
+            ..default()
+        })
+        .with_children(|t| {
+            t.spawn((
+                pen.text("", 12.5, TEXT, true),
+                TextLayout::default(),
+                LineHeight::RelativeToFont(1.0),
+                shadow(),
+                Field::GridCell(i),
+            ));
+            t.spawn((pen.text("", 12.5, MUTED, true), shadow(), Field::GridCost(i)));
+        });
+        let mut track = abs(px(0), px(0), auto(), px(0));
         track.height = pen.px(3.0);
         b.spawn(track).with_child((
             Node { width: percent(0), height: percent(100), ..default() },
-            BackgroundColor(trim),
+            BackgroundColor(ACCENT),
             Meter::Grid(i),
         ));
-        b.spawn((abs(auto(), pen.px(5.0), pen.px(2.0), auto()), pen.text("", 11.0, XP, true), shadow(), GridCount(i)));
+        b.spawn((
+            abs(auto(), pen.px(6.0), pen.px(2.0), auto()),
+            pen.text("", 13.0, ACCENT, true),
+            shadow(),
+            GridCount(i),
+        ));
     });
 }
 
-/// One support-power tile: its icon on a framed face with its key, a sweep that uncovers the
-/// face as the power recharges, the time left (or READY), and its name under it.
-fn power_tile(
-    t: &mut ChildSpawnerCommands,
-    pen: &Pen,
-    art: &art::HudArt,
-    kit: &art::Kit,
-    slot: usize,
-    power: &g2_sim::defs::Power,
-) {
+/// One support-power tile: its icon with its key, a sweep that uncovers the tile as the power
+/// recharges, the time left (or that it is ready), and its name under it.
+fn power_tile(t: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, slot: usize, power: &g2_sim::defs::Power) {
     let face = pen.sizes.power;
     let named = face >= FULL.power;
+    let (fill, edge) = Face::Off.colors();
     t.spawn(Node {
         width: pen.px(if named { 72.0 } else { face }),
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Center,
-        row_gap: pen.px(3.0),
+        row_gap: pen.px(4.0),
         ..default()
     })
     .with_children(|c| {
@@ -896,35 +924,44 @@ fn power_tile(
                 height: pen.px(face),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                border: UiRect::all(px(1)),
+                border_radius: pen.round(),
                 ..default()
             },
-            art::sliced(kit.face(Face::Off), art::FACE_EDGE, pen.k),
+            BackgroundColor(fill),
+            BorderColor::all(edge),
             PowerTile(slot as u8),
             HudButton::Power(slot as u8),
             RelativeCursorPosition::default(),
         ))
         .with_children(|f| {
             f.spawn((
-                Node { width: pen.px(face - 18.0), height: pen.px(face - 18.0), ..default() },
+                Node {
+                    width: pen.px(face - 24.0),
+                    height: pen.px(face - 24.0),
+                    margin: UiRect::bottom(pen.px(6.0)),
+                    ..default()
+                },
                 ImageNode::new(art.icon(Icon::of_power(&power.kind))),
             ));
             f.spawn((
-                abs(pen.px(2.0), pen.px(2.0), pen.px(2.0), pen.px(2.0)),
+                Node { border_radius: BorderRadius::all(pen.px(ROUND_SMALL - 1.0)), ..abs(px(0), px(0), px(0), px(0)) },
                 BackgroundGradient::default(),
                 PowerSweep(slot as u8),
             ));
             f.spawn((
                 abs(pen.px(5.0), auto(), pen.px(2.0), auto()),
-                pen.text(POWER_LABELS[slot], 10.0, TEXT, true),
+                pen.text(POWER_LABELS[slot], 11.5, MUTED, true),
                 shadow(),
             ));
-            let mut foot = abs(px(0), px(0), auto(), pen.px(3.0));
+            let mut foot = abs(px(0), px(0), auto(), pen.px(2.0));
             foot.justify_content = JustifyContent::Center;
-            f.spawn(foot).with_child((pen.text("", 11.0, TEXT, true), shadow(), PowerTimer(slot as u8)));
+            f.spawn(foot).with_child((pen.text("", 13.0, TEXT, true), shadow(), PowerTimer(slot as u8)));
         });
         if named {
             c.spawn((
-                pen.text(&power.name.to_uppercase(), 10.0, INFO, true),
+                pen.text(power.name, 11.5, MUTED, true),
+                LineHeight::RelativeToFont(1.0),
                 TextLayout::default().with_justify(Justify::Center),
             ));
         }
@@ -935,7 +972,6 @@ fn power_tile(
 /// for the power in `slot`, the charging sweep over it, its key in the corner and the time
 /// left (or READY, AIM) along the bottom. Hidden while the slot is empty.
 pub(crate) fn alpha_power(t: &mut ChildSpawnerCommands, slot: u8, font: TextFont) {
-    let shadow = || TextShadow { offset: Vec2::splat(1.0), ..default() };
     t.spawn((
         Node { width: percent(100), height: percent(100), ..default() },
         ImageNode::default(),
@@ -991,19 +1027,18 @@ fn alpha_power_icons(
 /// status line top-centre, and the selection's name, state and training queue in the
 /// bottom-right panel's unit area.
 fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
-    let shadow = || TextShadow { offset: Vec2::splat(1.0), ..default() };
     let mut corner = abs(px(8.0 * k), auto(), auto(), percent(36));
     corner.flex_direction = FlexDirection::Column;
     commands.spawn((root(), corner)).with_children(|p| {
         p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::GeneralPower));
-        p.spawn((text("", 13.0 * k, XP), shadow(), Field::Waves));
+        p.spawn((text("", 13.0 * k, WARN), shadow(), Field::Waves));
     });
     let mut status = abs(percent(50), auto(), px(58.0 * k), auto());
     status.margin = UiRect::left(px(-200.0 * k));
     status.width = px(400.0 * k);
     status.justify_content = JustifyContent::Center;
     commands.spawn((root(), status)).with_children(|s| {
-        s.spawn((text("", 14.0 * k, XP), shadow(), Field::Status));
+        s.spawn((text("", 14.0 * k, WARN), shadow(), Field::Status));
     });
     // The selection's text sits over the bottom-right panel's unit area (the alpha drew its
     // own unit card there, which this game doesn't have).
@@ -1013,7 +1048,7 @@ fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
     sel.row_gap = px(2.0 * k);
     commands.spawn((root(), sel)).with_children(|p| {
         p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::SelName));
-        p.spawn((text("", 11.0 * k, DIM), shadow(), Field::SelInfo));
+        p.spawn((text("", 11.0 * k, MUTED), shadow(), Field::SelInfo));
         p.spawn((
             Node { align_items: AlignItems::Center, column_gap: px(6.0 * k), display: Display::None, ..default() },
             QueueRow,
@@ -1027,7 +1062,7 @@ fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
             .with_children(|bar| {
                 bar.spawn((
                     Node { width: percent(0), height: percent(100), ..default() },
-                    BackgroundColor(Color::srgb(0.98, 0.89, 0.02)),
+                    BackgroundColor(ACCENT),
                     Meter::Queue,
                 ));
             });
@@ -1059,7 +1094,7 @@ pub(crate) fn alpha_grid(g: &mut ChildSpawnerCommands, w: f32, h: f32) {
             Visibility::Hidden,
         ))
         .with_children(|c| {
-            c.spawn((text("", 10.0, TEXT), TextShadow { offset: Vec2::splat(1.0), ..default() }, Field::GridTag(i)));
+            c.spawn((text("", 10.0, TEXT), shadow(), Field::GridTag(i)));
         });
     }
 }
@@ -1125,7 +1160,7 @@ fn meters(sim: Res<Sim>, sel: Res<Selection>, mut bars: Query<(&Meter, &mut Node
         let frac = match *meter {
             Meter::Power => {
                 let over = me.power_drain > me.power_supply;
-                color.set_if_neq(BackgroundColor(if over { SHORT } else { XP }));
+                color.set_if_neq(BackgroundColor(if over { BAD } else { ACCENT }));
                 me.power_drain as f32 / me.power_supply.max(1) as f32
             }
             Meter::Health => focus.map_or(0.0, |e| {
@@ -1149,11 +1184,11 @@ fn meters(sim: Res<Sim>, sel: Res<Selection>, mut bars: Query<(&Meter, &mut Node
 /// Health bar colour: green above half, yellow above a quarter, red below.
 fn health_color(frac: f32) -> Color {
     if frac > 0.5 {
-        Color::srgb(0.3, 0.95, 0.3)
+        GOOD
     } else if frac > 0.25 {
-        Color::srgb(0.95, 0.85, 0.2)
+        WARN
     } else {
-        Color::srgb(0.95, 0.25, 0.2)
+        BAD
     }
 }
 
@@ -1166,17 +1201,16 @@ fn grid_faces(
     sim: Res<Sim>,
     sel: Res<Selection>,
     placing: Res<Placement>,
-    art: Option<Res<art::HudArt>>,
+    art: Option<Res<HudArt>>,
     mut thumbs: Option<ResMut<crate::thumbs::Thumbs>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     forced: Option<Res<crate::tooltip::HoverSlot>>,
-    mut faces: Query<(&GridButton, &RelativeCursorPosition, &mut ImageNode), (Without<GridIcon>, Without<GridGlyph>)>,
+    mut faces: Query<(&GridButton, &RelativeCursorPosition, &mut BackgroundColor, &mut BorderColor), Without<GridIcon>>,
     mut glyphs: Query<(&GridGlyph, &mut ImageNode, &mut Visibility), Without<GridButton>>,
     mut counts: Query<(&GridCount, &mut Text)>,
 ) {
     let Some(art) = art else { return };
     let world = &sim.world;
-    let kit = art.kit(world.player(sim.local).faction);
     let credits = world.player(sim.local).credits;
     let menu = build_menu(&sim, &sel);
     let held = mouse.is_some_and(|m| m.pressed(MouseButton::Left));
@@ -1187,11 +1221,12 @@ fn grid_faces(
         menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits)
     };
     let mut states = [Face::Off; 9];
-    for (button, cursor, mut img) in &mut faces {
+    for (button, cursor, mut fill, mut edge) in &mut faces {
         let slot = menu.get(button.0).copied().flatten();
         // A headless shot's `--hover-slot` lights its button as the cursor would.
         let over = cursor.cursor_over() || forced.as_ref().is_some_and(|f| f.0 == button.0);
         let face = match slot {
+            None => Face::Empty,
             Some(Slot::Def(d)) if placing.0 == Some(d) => Face::Pressed,
             _ if !usable(button.0) => Face::Off,
             _ if over && held => Face::Pressed,
@@ -1201,10 +1236,9 @@ fn grid_faces(
         if let Some(s) = states.get_mut(button.0) {
             *s = face;
         }
-        let want = kit.face(face);
-        if img.image != want {
-            img.image = want;
-        }
+        let (back, rim) = face.colors();
+        fill.set_if_neq(BackgroundColor(back));
+        edge.set_if_neq(BorderColor::all(rim));
     }
     for (glyph, mut img, mut vis) in &mut glyphs {
         let Some(&slot) = menu.get(glyph.0).and_then(Option::as_ref) else {
@@ -1254,29 +1288,24 @@ fn grid_faces(
 #[allow(clippy::type_complexity)]
 fn power_tiles(
     sim: Res<Sim>,
-    art: Option<Res<art::HudArt>>,
     aim: Option<Res<PowerAim>>,
-    mut faces: Query<(&PowerTile, &mut ImageNode)>,
+    mut faces: Query<(&PowerTile, &mut BackgroundColor, &mut BorderColor)>,
     mut sweeps: Query<(&PowerSweep, &mut BackgroundGradient)>,
     mut timers: Query<(&PowerTimer, &mut Text, &mut TextColor)>,
 ) {
-    let Some(art) = art else { return };
-    let faction = sim.world.player(sim.local).faction;
-    let (kit, trim) = (art.kit(faction), art::trim(faction));
     let aim = aim.and_then(|a| a.0);
     let powers = sim.powers();
     let wait = |slot: u8| sim.power_wait(slot);
-    for (tile, mut img) in &mut faces {
+    for (tile, mut fill, mut edge) in &mut faces {
         let face = match wait(tile.0) {
             _ if aim == Some(tile.0) => Face::Pressed,
             Some(0) => Face::Hover,
             Some(_) => Face::Idle,
             None => Face::Off,
         };
-        let want = kit.face(face);
-        if img.image != want {
-            img.image = want;
-        }
+        let (back, rim) = face.colors();
+        fill.set_if_neq(BackgroundColor(back));
+        edge.set_if_neq(BorderColor::all(rim));
     }
     for (sweep, mut grad) in &mut sweeps {
         // A charge runs `first_ticks` at the start and `cooldown_ticks` after each use (the
@@ -1287,19 +1316,19 @@ fn power_tiles(
             Some(t) => (t as f32 / total as f32).min(1.0),
             None => 1.0,
         };
-        let shade = Color::srgba(0.0, 0.0, 0.0, 0.68);
+        let shade = Color::srgba(0.0, 0.0, 0.0, 0.55);
         let want = if left <= 0.0 {
             BackgroundGradient::default()
         } else {
-            // The charged part is clear, with a glow in the trim colour fading in behind the
-            // hand so the sweep reads on a dark face; the part still to charge is shaded.
+            // The charged part is clear, with a glow in the accent fading in behind the
+            // hand so the sweep reads on a dark tile; the part still to charge is shaded.
             let done = (1.0 - left) * std::f32::consts::TAU;
             BackgroundGradient::from(ConicGradient::new(
                 UiPosition::CENTER,
                 vec![
                     AngularColorStop::new(Color::NONE, 0.0),
-                    AngularColorStop::new(trim.with_alpha(0.0), (done - 0.9).max(0.0)),
-                    AngularColorStop::new(trim.with_alpha(0.4), done),
+                    AngularColorStop::new(ACCENT.with_alpha(0.0), (done - 0.9).max(0.0)),
+                    AngularColorStop::new(ACCENT.with_alpha(0.35), done),
                     AngularColorStop::new(shade, done),
                     AngularColorStop::new(shade, std::f32::consts::TAU),
                 ],
@@ -1311,13 +1340,13 @@ fn power_tiles(
     }
     for (timer, mut t, mut color) in &mut timers {
         let (want, c) = match wait(timer.0) {
-            _ if aim == Some(timer.0) => ("AIM".to_owned(), XP),
-            Some(0) => ("READY".to_owned(), MONEY),
+            _ if aim == Some(timer.0) => ("Aim".to_owned(), WARN),
+            Some(0) => ("Ready".to_owned(), ACCENT),
             Some(w) => {
                 let s = w.div_ceil(TICKS_PER_SECOND);
                 (format!("{}:{:02}", s / 60, s % 60), TEXT)
             }
-            None => ("-".to_owned(), DIM),
+            None => ("–".to_owned(), FAINT),
         };
         if t.0 != want {
             t.0 = want;
@@ -1327,24 +1356,20 @@ fn power_tiles(
 }
 
 /// The selection card's picture of the selected entity's model in its owner's colours
-/// (`thumbs.rs`), filling the bezel; until that is taken, the silhouette of its class, tinted
-/// toward the faction trim. Its health bar too; both hidden without a selection.
+/// (`thumbs.rs`), filling its tile; until that is taken, the silhouette of its class, tinted
+/// toward the faction trim. Hidden without a selection.
 #[allow(clippy::type_complexity)]
 fn portrait(
     sim: Res<Sim>,
     sel: Res<Selection>,
-    art: Option<Res<art::HudArt>>,
+    art: Option<Res<HudArt>>,
     mut thumbs: Option<ResMut<crate::thumbs::Thumbs>>,
     mut icon: Query<(&mut ImageNode, &mut Node, &mut Visibility), With<Portrait>>,
-    mut track: Query<&mut Visibility, (With<HealthTrack>, Without<Portrait>)>,
 ) {
     let Some(art) = art else { return };
     let world = &sim.world;
     let focus = sel.0.first().and_then(|&id| world.entity(id));
     let shown = if focus.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-    for mut v in &mut track {
-        v.set_if_neq(shown);
-    }
     let Ok((mut img, mut node, mut vis)) = icon.single_mut() else { return };
     vis.set_if_neq(shown);
     if let Some(e) = focus {
@@ -1369,10 +1394,7 @@ fn portrait(
     }
 }
 
-/// The build tray's picture side (layout pixels at 720p): as tall as a button face inside its
-/// bevel.
-const GLYPH: f32 = 42.0;
-/// The portrait silhouette's share of the bezel's inside (56 of 68 px), as before pictures.
+/// The portrait silhouette's share of its tile.
 const PORTRAIT_GLYPH: f32 = 82.0;
 
 /// A build-tray picture's tint by its button's face: as it is when idle, a little lifted under
@@ -1384,7 +1406,7 @@ fn picture_tint(face: Face) -> Color {
         Face::Idle => Color::WHITE,
         Face::Hover => Color::srgb(1.12, 1.12, 1.12),
         Face::Pressed => Color::srgb(0.82, 0.82, 0.82),
-        Face::Off => Color::srgba(0.7, 0.7, 0.7, 0.7),
+        Face::Off | Face::Empty => Color::srgba(0.7, 0.7, 0.7, 0.7),
     }
 }
 
@@ -1492,10 +1514,13 @@ pub(crate) fn refund(sim: &Sim, sel: &Selection) -> Option<i64> {
 
 pub(crate) fn clock(ticks: u32) -> String {
     let s = ticks / TICKS_PER_SECOND;
-    format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", (s / 60) % 60, s % 60),
+    }
 }
 
-/// "Wave 3/10 in 0:00:41", or "Last wave" once every wave is out; `None` without an
+/// "Wave 3/10 in 0:41", or "Last wave" once every wave is out; `None` without an
 /// `Onslaught` opponent.
 fn onslaught_status(world: &g2_sim::World) -> Option<String> {
     use g2_sim::onslaught::{WAVES, next_wave};
@@ -1510,14 +1535,14 @@ fn onslaught_status(world: &g2_sim::World) -> Option<String> {
 }
 
 /// The line shown while the selection's special shot or an aimed ability is armed:
-/// "GRENADE VOLLEY: click the ground", "PARTICLE ACCELERATOR: click an enemy". `None` while a
+/// "Grenade volley: click the ground", "Particle accelerator: click an enemy". `None` while a
 /// power is armed (its own line says so).
 fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
     let world = &sim.world;
     let defs = || sel.0.iter().filter_map(|&id| world.entity(id)).map(|e| world.rules.def(e.def));
     if aim == crate::input::SPECIAL {
-        let name = defs().find_map(|d| d.special).map_or("SPECIAL", |s| s.name);
-        return Some(format!("{}: click an enemy", name.to_uppercase()));
+        let name = defs().find_map(|d| d.special).map_or("Special", |s| s.name);
+        return Some(format!("{name}: click an enemy"));
     }
     let slot = aim.checked_sub(crate::input::ABILITY)? as usize;
     let a = defs().find_map(|d| d.abilities.get(slot))?;
@@ -1525,7 +1550,7 @@ fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
         g2_sim::defs::AbilityAim::Unit(_) | g2_sim::defs::AbilityAim::Do(..) => "click an enemy",
         _ => "click the ground",
     };
-    Some(format!("{}: {what}", a.name.to_uppercase()))
+    Some(format!("{}: {what}", a.name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1555,18 +1580,14 @@ fn update_fields(
             Field::Clock => t.0 = clock(world.tick()),
             Field::Tag(_) => {}
             Field::Power => {
-                t.0 = if me.faction.uses_power() {
-                    format!("PWR {}/{}", me.power_drain, me.power_supply)
-                } else {
-                    "PWR -".into()
-                };
-                color.set_if_neq(TextColor(if me.power_drain > me.power_supply { SHORT } else { XP }));
+                t.0 = format!("{}/{}", me.power_drain, me.power_supply);
+                color.set_if_neq(TextColor(if me.power_drain > me.power_supply { BAD } else { TEXT }));
             }
             Field::PowerFigures => {
                 t.0 =
                     if me.faction.uses_power() { format!("{}/{}", me.power_drain, me.power_supply) } else { "-".into() }
             }
-            Field::Money => t.0 = format!("${}", me.credits),
+            Field::Money => t.0 = format!("${}", thousands(me.credits)),
             Field::GeneralPower => {
                 // One line per power, its key first: ready, recharging, or being aimed.
                 let lines: Vec<String> = sim
@@ -1575,10 +1596,10 @@ fn update_fields(
                     .enumerate()
                     .filter_map(|(slot, p)| {
                         let (p, key) = (p.as_ref()?, POWER_LABELS.get(slot)?);
-                        let name = p.name.to_uppercase();
+                        let name = p.name;
                         Some(match sim.power_wait(slot as u8) {
                             _ if aim == Some(slot as u8) => format!("{name}: click to aim"),
-                            Some(0) => format!("{key}  {name}  READY"),
+                            Some(0) => format!("{key}  {name}  ready"),
                             Some(t) => format!("{key}  {name}  {}", clock(t)),
                             None => return None,
                         })
@@ -1591,9 +1612,7 @@ fn update_fields(
                 let power = |slot: u8| sim.powers().get(slot as usize).copied().flatten();
                 t.0 = match aim {
                     Some(a) if a >= crate::input::ABILITY => aim_label(&sim, &sel, a).unwrap_or_default(),
-                    Some(slot) => {
-                        power(slot).map_or(String::new(), |p| format!("{}: click to aim", p.name.to_uppercase()))
-                    }
+                    Some(slot) => power(slot).map_or(String::new(), |p| format!("{}: click to aim", p.name)),
                     None => String::new(),
                 }
             }
@@ -1609,18 +1628,18 @@ fn update_fields(
                     (_, Some(_), _, _) => String::new(),
                     // The tray says CANCEL, and a phone has no room for more.
                     (_, _, _, Some(_)) if touch.as_ref().is_some_and(|t| t.active) => String::new(),
-                    (_, _, _, Some(def)) => format!("Place {}  -  Esc cancels", rules.def(def).name),
-                    // Screenshot mode freezes the frame; a "PAUSED" label there would be a lie.
-                    (_, _, 0, _) if !menu_open && frozen.is_none() => "PAUSED".into(),
+                    (_, _, _, Some(def)) => format!("Place {}  ·  Esc cancels", rules.def(def).name),
+                    // Screenshot mode freezes the frame; a "Paused" label there would be a lie.
+                    (_, _, 0, _) if !menu_open && frozen.is_none() => "Paused".into(),
                     (_, _, 0 | 1, _) => String::new(),
-                    (_, _, s, _) => format!("x{s}"),
+                    (_, _, s, _) => format!("{s}x speed"),
                 }
             }
             Field::SelName => {
                 t.0 = match (sel.0.len(), focus) {
-                    (0, _) | (_, None) => "No selection".into(),
-                    (1, Some(e)) => rules.def(e.def).name.to_uppercase(),
-                    (n, Some(_)) => format!("{n} UNITS"),
+                    (0, _) | (_, None) => String::new(),
+                    (1, Some(e)) => rules.def(e.def).name.to_owned(),
+                    (n, Some(_)) => format!("{n} units"),
                 }
             }
             Field::SelInfo => {
@@ -1628,39 +1647,39 @@ fn update_fields(
                     let d = rules.def(e.def);
                     let mut s = format!("{}/{}", e.hp, world.max_hp(e));
                     if d.veterancy.is_some() {
-                        s += &format!("  -  {}", rank_label(world.rank(e)));
+                        s += &format!("  ·  {}", rank_label(world.rank(e)));
                     }
                     if let (Some(done), Some(owner)) = (e.construction, e.owner) {
-                        s += &format!("  -  building {}%", done * 100 / world.build_ticks_for(owner, e.def));
+                        s += &format!("  ·  building {}%", done * 100 / world.build_ticks_for(owner, e.def));
                     }
                     if let Class::Building { power, .. } = d.class
                         && power < 0
                         && e.is_complete()
                     {
-                        s += if e.powered { "  -  powered" } else { "  -  UNPOWERED" };
+                        s += if e.powered { "  ·  powered" } else { "  ·  no power" };
                     }
                     if e.cargo > 0 {
-                        s += &format!("  -  carrying ${}", e.cargo);
+                        s += &format!("  ·  carrying ${}", e.cargo);
                     }
                     if d.deploy.is_some() {
                         use g2_sim::entity::DeployState;
                         s += match e.deploy {
-                            DeployState::Packed => "  -  mobile (T: deploy)",
-                            DeployState::Deploying(_) => "  -  setting up",
-                            DeployState::Deployed => "  -  DEPLOYED (T: pack up)",
-                            DeployState::Packing(_) => "  -  packing up",
+                            DeployState::Packed => "  ·  mobile (T: deploy)",
+                            DeployState::Deploying(_) => "  ·  setting up",
+                            DeployState::Deployed => "  ·  deployed (T: pack up)",
+                            DeployState::Packing(_) => "  ·  packing up",
                         };
                     }
                     if d.becomes.is_some() && e.owner == Some(sim.local) {
-                        s += "  -  T: become a bunker";
+                        s += "  ·  T: become a bunker";
                     }
                     let ready = |key: &str, name: &str, at: u32| {
                         let left = at.saturating_sub(world.tick());
                         if left == 0 {
-                            format!("  -  {key}: {} READY", name.to_lowercase())
+                            format!("  ·  {key}: {} ready", name.to_lowercase())
                         } else {
                             let secs = left.div_ceil(g2_sim::TICKS_PER_SECOND);
-                            format!("  -  {} {}:{:02}", name.to_lowercase(), secs / 60, secs % 60)
+                            format!("  ·  {} {}:{:02}", name.to_lowercase(), secs / 60, secs % 60)
                         }
                     };
                     if let (Some(sp), true) = (d.special, e.owner == Some(sim.local)) {
@@ -1674,20 +1693,20 @@ fn update_fields(
                     // Only its owner learns it is a hologram, and how long it has left.
                     if let (Some(until), true) = (e.decoy_until, e.owner == Some(sim.local)) {
                         let secs = until.saturating_sub(world.tick()).div_ceil(g2_sim::TICKS_PER_SECOND);
-                        s += &format!("  -  HOLOGRAM {}:{:02}", secs / 60, secs % 60);
+                        s += &format!("  ·  hologram {}:{:02}", secs / 60, secs % 60);
                     }
                     s += &crate::fx::status_text(e, world.tick());
                     if let Some(g) = d.garrison {
                         let n = world.occupants(e.id).len();
-                        s += &format!("  -  garrison {n}/{}", g.capacity);
+                        s += &format!("  ·  garrison {n}/{}", g.capacity);
                         if n > 0 && e.owner == Some(sim.local) {
                             s += " (E: evacuate)";
                         }
                     }
                     if d.stealth {
-                        s += if world.hidden(e) { "  -  stealthed" } else { "  -  REVEALED" };
+                        s += if world.hidden(e) { "  ·  stealthed" } else { "  ·  revealed" };
                     } else if world.hidden(e) {
-                        s += "  -  cloaked";
+                        s += "  ·  cloaked";
                     }
                     s
                 })
@@ -1717,12 +1736,12 @@ fn update_fields(
             Field::GridCost(i) => {
                 let slot = menu.get(*i).copied().flatten();
                 if matches!(slot, Some(Slot::Cancel | Slot::Sell)) {
-                    t.0 = refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}"));
-                    color.set_if_neq(TextColor(MONEY));
+                    t.0 = refund(&sim, &sel).map_or(String::new(), |c| format!("+${}", thousands(c)));
+                    color.set_if_neq(TextColor(GOOD));
                 } else {
                     let cost = slot.map(|slot| slot_cost(&sim, slot));
-                    t.0 = cost.map_or(String::new(), |c| format!("${c}"));
-                    color.set_if_neq(TextColor(if cost.is_some_and(|c| c > me.credits) { SHORT } else { MONEY }));
+                    t.0 = cost.map_or(String::new(), |c| format!("${}", thousands(c)));
+                    color.set_if_neq(TextColor(if cost.is_some_and(|c| c > me.credits) { BAD } else { MUTED }));
                 }
             }
             Field::GridTag(i) => {
@@ -1842,11 +1861,16 @@ fn overlays(
     bars: Query<Entity, With<Overlay>>,
     panels: Panels,
     scale: Res<HudScale>,
+    ui: Option<Res<crate::menu::Ui>>,
 ) {
     // Labels, pips and bars grow with the HUD, so they stay legible on a big screen.
     let k = scale.over();
     for e in labels.iter().chain(bars.iter()) {
         commands.entity(e).despawn();
+    }
+    // A page over the battlefield has nothing to do with what is on it.
+    if ui.is_some_and(|u| u.screen != crate::menu::Screen::Match) {
+        return;
     }
     let Ok((camera, cam_tf)) = cam.single() else { return };
     let view = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
@@ -1888,13 +1912,12 @@ fn overlays(
         });
         if let (Some((n, cap)), Some(label_y)) = (crate::view::depot_label(&sim, e), label_y) {
             // Zero Hour's supply centers take as many as come.
-            let count = if cap == u32::MAX { format!("COLLECTORS {n}") } else { format!("COLLECTORS {n}/{cap}") };
-            let color = if n >= cap { Color::srgb(0.95, 0.25, 0.2) } else { Color::srgb(0.3, 0.95, 0.3) };
+            let count = if cap == u32::MAX { format!("Collectors {n}") } else { format!("Collectors {n}/{cap}") };
+            let color = if n >= cap { BAD } else { TEXT };
             commands.spawn((
                 abs(px(screen.x - 50.0 * k), auto(), px(label_y), auto()),
-                text(&count, 12.0 * k, color),
-                // A tight shadow for contrast; the 4 px default reads as a doubled label at 12 px.
-                TextShadow { offset: Vec2::splat(1.0), ..default() },
+                text(&count, 14.0 * k, color),
+                shadow(),
                 WorldLabel,
             ));
         }
@@ -1920,7 +1943,7 @@ fn overlays(
                 ))
                 .with_children(|row| {
                     for i in 0..5 {
-                        let c = if i < filled { MONEY } else { Color::srgb(0.18, 0.20, 0.20) };
+                        let c = if i < filled { GOOD } else { Color::srgb(0.18, 0.20, 0.20) };
                         row.spawn((Node { width: px(6.0 * k), height: px(5.0 * k), ..default() }, BackgroundColor(c)));
                     }
                 });
@@ -2008,7 +2031,7 @@ fn overlays(
                         BackgroundColor(color),
                     ));
                 });
-            // Rank chevrons at the bar's left end, one gold mark per rank.
+            // Rank chevrons at the bar's left end, one amber mark per rank.
             if rank > 0 {
                 commands
                     .spawn((
@@ -2025,7 +2048,7 @@ fn overlays(
                         for _ in 0..rank {
                             row.spawn((
                                 Node { width: px(3.0 * k), height: px(8.0 * k), ..default() },
-                                BackgroundColor(XP),
+                                BackgroundColor(WARN),
                             ));
                         }
                     });
@@ -2034,11 +2057,11 @@ fn overlays(
     }
 }
 
-/// The selection panel's rank: "RECRUIT", or one chevron per rank.
+/// The selection panel's rank: "Recruit", or "Rank 2".
 fn rank_label(rank: u8) -> String {
     match rank {
-        0 => "RECRUIT".into(),
-        n => format!("RANK {}", "^".repeat(n as usize)),
+        0 => "Recruit".into(),
+        n => format!("Rank {n}"),
     }
 }
 
@@ -2115,8 +2138,7 @@ mod tests {
             for size in HudSize::ALL {
                 let s = at(w, h, size);
                 let sizes = if s.compact { &SMALL } else { &FULL };
-                let card = if s.compact { 0.0 } else { 246.0 };
-                let across = sizes.left_plate() + 4.0 + sizes.power + 24.0 + card + 3.0 * sizes.cell.0 + 36.0;
+                let across = sizes.left_plate() + 8.0 + sizes.power + 14.0 + sizes.right_plate();
                 assert!(across * s.k <= w, "{w}x{h} {size:?}: {} across", across * s.k);
                 assert_eq!(s.compact, h < 500.0);
                 if s.compact && size != HudSize::Small && w > 600.0 {
