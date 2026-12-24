@@ -5,160 +5,402 @@ use super::kit::*;
 use super::tanks::{grille, hatch, headlight, smoke, turn, v};
 use super::*;
 
-/// The constructor: a low tracked tractor behind a great curved blade, a folded arm on its back.
+/// Six corners at height `y`, `w` to either side from `z0` to a nose at `z1` cut back by `cut`.
+fn prow(y: f32, w: f32, z0: f32, z1: f32, cut: f32) -> [Vec3; 6] {
+    let n = w * 0.55;
+    [v(-w, y, z0), v(w, y, z0), v(w, y, z1 - cut), v(n, y, z1), v(-n, y, z1), v(-w, y, z1 - cut)]
+}
+
+/// The constructor: a tractor on tall three-cornered tracks behind a great curved blade, a glazed
+/// cab in a cage, a folded arm with a grab on its back.
 pub(super) fn bulldozer(c: &mut Clay) -> Finish {
     tracks(
         c,
         &Tracks {
-            x: 1.15,
+            x: 1.2,
             width: 0.62,
-            r: 0.32,
-            zs: &[-1.35, -0.62, 0.1, 0.82],
-            ends: &[(1.6, 0.66, 0.32), (-2.1, 0.68, 0.34)],
+            r: 0.24,
+            zs: &[-1.3, -0.74, -0.18, 0.38, 0.94],
+            ends: &[(1.5, 0.52, 0.36), (-1.9, 0.52, 0.36), (-0.75, 1.28, 0.36)],
             disc: slate(),
         },
     );
-    c.bevel = 0.05;
-    c.paint(orange());
-    c.slab(-0.82, 0.82, &[(-2.5, 0.55), (1.9, 0.55), (2.05, 0.95), (1.75, 1.35), (0.35, 1.45), (-2.5, 1.35)]);
-    c.paint(slate());
-    c.both(|c| {
-        c.slab(0.84, 1.5, &[(-2.45, 1.08), (1.75, 1.08), (1.95, 1.0), (1.7, 1.22), (-2.45, 1.22)]);
-        // Push arms down to the blade.
-        c.slab(1.5, 1.68, &[(-0.3, 0.62), (2.5, 0.42), (2.5, 0.68), (-0.3, 0.98)]);
-        c.metal(rgb(0.5, 0.5, 0.5));
-        c.rod(v(0.95, 1.25, 1.2), v(1.1, 0.95, 2.5), 0.06, 8);
-        gunmetal(c).rod(v(0.95, 1.25, 1.0), v(1.03, 1.1, 1.85), 0.1, 8);
-    });
-    // The blade, in three facets with end plates and a bright cutting edge.
-    c.paint(orange());
-    c.slab(-1.95, 1.95, &[(2.62, 0.3), (2.82, 0.3), (2.7, 0.85), (2.95, 1.45), (2.78, 1.5), (2.5, 0.85)]);
+    c.bevel = 0.045;
+    // Between the tracks: belly, frame, the final drives behind the high sprockets.
     c.paint(dark());
-    for k in 0..5 {
-        let x = -1.55 + k as f32 * 0.78;
-        c.set(v(x, 1.2, 2.875), turn(0.0, 1.17, 0.0), |c| {
-            c.mark(&[(-0.2, 0.18), (0.05, 0.18), (0.3, -0.18), (0.05, -0.18)])
-        });
-    }
-    c.metal(rgb(0.55, 0.55, 0.54));
-    c.cuboid(v(0.0, 0.2, 2.74), v(3.95, 0.24, 0.1));
-    c.paint(slate());
-    c.both(|c| c.slab(1.93, 2.03, &[(2.45, 0.12), (3.0, 0.12), (3.08, 1.5), (2.45, 1.5)]));
-    // A tall glazed cab with a guard frame and the owner's colour on the roof.
-    c.paint(pale());
-    c.tapered(1.4, [-0.72, 0.72, -1.15, 0.35], 2.45, [-0.62, 0.62, -1.05, 0.1]);
-    glass(c);
-    c.set(v(0.0, 1.98, 0.24), turn(0.0, -0.235, 0.0), |c| c.cuboid(Vec3::ZERO, v(1.05, 0.72, 0.05)));
-    c.both(|c| c.set(v(0.68, 1.98, -0.45), turn(0.0, 0.0, 0.095), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.7, 0.85))));
-    c.paint(slate());
-    c.cuboid(v(0.0, 2.5, -0.45), v(1.6, 0.12, 1.6));
-    c.team();
-    c.cuboid(v(0.0, 2.57, -0.45), v(1.25, 0.05, 1.2));
+    c.slab(-0.86, 0.86, &[(-2.3, 0.62), (1.7, 0.5), (1.95, 0.8), (1.9, 1.05), (-2.4, 1.1)]);
     c.both(|c| {
-        gunmetal(c).rod(v(0.74, 1.3, 0.3), v(0.74, 2.5, 0.25), 0.05, 6);
-        headlight(c, v(0.55, 2.62, 0.4), 0.09, slate());
-        headlight(c, v(0.6, 1.12, 2.0), 0.1, slate());
-    });
-    c.paint(orange() * 1.1);
-    c.turned(v(-0.45, 2.6, -1.0), Vec3::Y, &[(0.0, 0.12), (0.16, 0.11), (0.22, 0.04)], 10);
-    grille(c, v(0.0, 1.42, 1.0), 1.1, 0.7, 6, slate());
-    // The arm folded along the back, with a claw and hoses.
-    c.paint(orange());
-    c.bevel = 0.04;
-    c.set(v(0.0, 1.5, -1.75), turn(0.0, 0.0, 0.0), |c| {
-        c.turned(v(0.0, -0.15, 0.0), Vec3::Y, &[(0.0, 0.45), (0.2, 0.42), (0.22, 0.3)], 16);
-        c.slab(-0.16, 0.16, &[(-0.3, 0.05), (0.2, 0.05), (-0.45, 1.15), (-0.75, 1.1)]);
-        c.slab(-0.13, 0.13, &[(-0.75, 1.0), (-0.45, 1.18), (-1.05, 0.2), (-1.2, 0.3)]);
-        c.metal(rgb(0.5, 0.5, 0.5));
-        c.rod(v(0.0, 0.3, 0.2), v(0.0, 0.95, -0.35), 0.06, 8);
+        c.paint(orange() * 0.9);
+        c.slab(1.44, 1.56, &[(-1.75, 0.45), (1.35, 0.45), (1.42, 0.62), (0.55, 0.72), (-0.95, 0.72), (-1.8, 0.62)]);
+        c.paint(slate());
+        c.turned(v(1.42, 1.38, -0.75), Vec3::X, &[(0.0, 0.3), (0.08, 0.27), (0.1, 0.16), (0.17, 0.13)], 12);
+        // Fenders over the falling runs of track, with a step cut into them.
+        let guard = [v(1.2, 1.18, 1.05), v(1.2, 1.5, 0.15), v(1.2, 1.83, -0.62)];
+        strap(c, &guard, Vec3::X, 0.6, 0.06);
+        strap(c, &[v(1.2, 1.83, -0.85), v(1.2, 1.5, -1.5), v(1.2, 1.16, -2.1)], Vec3::X, 0.6, 0.06);
         gunmetal(c);
-        for s in [-0.12, 0.12] {
-            c.slab(s - 0.04, s + 0.04, &[(-1.25, 0.32), (-1.0, 0.22), (-0.95, -0.15), (-1.3, -0.05)]);
+        for (y, z) in [(1.3, 0.82), (1.44, 0.44), (1.58, 0.06)] {
+            c.cuboid(v(1.2, y + 0.05, z), v(0.46, 0.05, 0.12));
         }
     });
+
+    // The bonnet: long, waisted, falling to the nose; a guarded radiator, louvred flanks.
+    c.paint(orange());
+    c.loft(
+        &[v(-0.72, 1.0, 0.0), v(0.72, 1.0, 0.0), v(0.66, 0.92, 2.0), v(-0.66, 0.92, 2.0)],
+        &[v(-0.7, 1.52, 0.0), v(0.7, 1.52, 0.0), v(0.6, 1.4, 2.06), v(-0.6, 1.4, 2.06)],
+    );
+    c.loft(
+        &[v(-0.7, 1.52, 0.0), v(0.7, 1.52, 0.0), v(0.6, 1.4, 2.06), v(-0.6, 1.4, 2.06)],
+        &[v(-0.5, 1.8, 0.0), v(0.5, 1.8, 0.0), v(0.42, 1.62, 1.88), v(-0.42, 1.62, 1.88)],
+    );
+    c.set(v(0.0, 1.74, 0.98), turn(0.0, 0.095, 0.0), |c| {
+        c.paint(slate()).cuboid(v(0.0, 0.0, 0.0), v(0.5, 0.07, 1.4));
+        grille(c, v(0.0, 0.035, 0.36), 0.4, 0.5, 5, slate());
+    });
+    c.both(|c| {
+        c.paint(dark()).cuboid(v(0.685, 1.24, 1.0), v(0.05, 0.36, 1.3));
+        c.metal(rgb(0.28, 0.28, 0.28));
+        for k in 0..6 {
+            c.set(v(0.715, 1.09 + k as f32 * 0.06, 1.0), turn(0.0, 0.0, -0.5), |c| {
+                c.cuboid(Vec3::ZERO, v(0.06, 0.015, 1.24))
+            });
+        }
+        headlight(c, v(0.47, 1.5, 2.1), 0.085, slate());
+    });
+    c.paint(slate());
+    c.cuboid(v(0.0, 1.08, 2.06), v(1.1, 0.5, 0.08));
+    c.metal(rgb(0.24, 0.24, 0.24));
+    for k in 0..7 {
+        c.cuboid(v(-0.42 + k as f32 * 0.14, 1.08, 2.115), v(0.035, 0.44, 0.04));
+    }
+    // Exhaust and air cleaner standing on the bonnet.
+    c.metal(rgb(0.22, 0.19, 0.17));
+    c.turned(
+        v(0.3, 1.7, 0.36),
+        Vec3::Y,
+        &[(0.0, 0.07), (0.1, 0.07), (0.12, 0.12), (0.6, 0.12), (0.62, 0.065), (0.95, 0.065), (0.95, 0.045)],
+        10,
+    );
+    c.paint(dark());
+    c.turned(v(-0.32, 1.7, 0.36), Vec3::Y, &[(0.0, 0.06), (0.22, 0.06), (0.24, 0.15), (0.42, 0.15), (0.48, 0.06)], 10);
+
+    // The cab: a glass house with narrow posts, inside a cage that would hold if it rolled.
+    c.paint(orange());
+    c.tapered(1.05, [-0.8, 0.8, -1.4, 0.02], 1.78, [-0.78, 0.78, -1.36, 0.0]);
+    c.matte(rgb(0.09, 0.09, 0.09));
+    c.tapered(1.78, [-0.6, 0.6, -1.2, -0.2], 2.55, [-0.56, 0.56, -1.15, -0.32]);
+    glass(c);
+    c.tapered(1.78, [-0.7, 0.7, -1.32, -0.04], 2.62, [-0.6, 0.6, -1.24, -0.26]);
+    c.paint(pale());
+    c.both(|c| {
+        let post = |c: &mut Clay, a: Vec3, b: Vec3| {
+            let h = |p: Vec3| {
+                [
+                    p + v(-0.045, 0.0, -0.045),
+                    p + v(0.045, 0.0, -0.045),
+                    p + v(0.045, 0.0, 0.045),
+                    p + v(-0.045, 0.0, 0.045),
+                ]
+            };
+            c.loft(&h(a), &h(b));
+        };
+        post(c, v(0.7, 1.76, -0.05), v(0.6, 2.64, -0.27));
+        post(c, v(0.71, 1.76, -0.72), v(0.61, 2.64, -0.76));
+        post(c, v(0.7, 1.76, -1.31), v(0.6, 2.64, -1.23));
+        c.cuboid(v(0.735, 1.8, -0.68), v(0.06, 0.08, 1.3));
+        gunmetal(c).rod(v(0.76, 2.0, -0.62), v(0.72, 2.3, -0.62), 0.02, 5);
+        // Mirrors out on arms.
+        c.wire(&[v(0.66, 2.5, -0.2), v(1.0, 2.5, 0.0), v(1.0, 2.3, 0.0)], 0.02, 5);
+        c.paint(slate()).cuboid(v(1.0, 2.26, 0.0), v(0.16, 0.26, 0.04));
+    });
+    c.cuboid(v(0.0, 1.8, -0.03), v(1.42, 0.08, 0.08));
+    c.paint(slate());
+    c.plan(
+        2.62,
+        2.74,
+        0.04,
+        &[(-0.76, -1.34), (0.76, -1.34), (0.78, -0.3), (0.66, 0.02), (-0.66, 0.02), (-0.78, -0.3)],
+    );
+    c.team();
+    c.plan(
+        2.74,
+        2.79,
+        0.03,
+        &[(-0.6, -1.2), (0.6, -1.2), (0.62, -0.42), (0.52, -0.22), (-0.52, -0.22), (-0.62, -0.42)],
+    );
+    for x in [-0.45, -0.15, 0.15, 0.45] {
+        headlight(c, v(x, 2.68, 0.08), 0.07, slate());
+    }
+    c.paint(orange() * 1.1);
+    c.turned(v(-0.52, 2.79, -1.08), Vec3::Y, &[(0.0, 0.1), (0.03, 0.1), (0.05, 0.085), (0.16, 0.08), (0.2, 0.03)], 10);
+    gunmetal(c);
+    c.both(|c| {
+        c.wire(
+            &[v(0.86, 1.2, 0.1), v(0.86, 2.3, 0.02), v(0.8, 2.72, -0.16), v(0.8, 2.72, -1.3), v(0.84, 1.3, -1.52)],
+            0.042,
+            6,
+        );
+    });
+    c.wire(&[v(-0.8, 2.72, -1.3), v(0.8, 2.72, -1.3)], 0.042, 6);
+
+    // The blade: a deep curve, wings swept forward, a spill guard, a bright edge on the ground.
+    let face = |u: f32, t: f32| {
+        let x = (u - 0.5) * 4.0;
+        let wing = ((x.abs() - 1.35).max(0.0) / 0.65).powi(2) * 0.3;
+        // Hollow in front, its lip curling forward.
+        let z = 2.62 + 0.55 * (t - 0.45).powi(2) * 1.6 + wing;
+        v(x, 0.16 + 1.36 * t, z)
+    };
+    c.paint(orange());
+    c.sheet((12, 8), 0.09, face);
+    c.paint(dark());
+    c.both(|c| {
+        for (u, w) in [(0.58, 0.05), (0.74, 0.05), (0.9, 0.05)] {
+            c.sheet((1, 5), 0.02, |a, t| face(u + a * w - 0.09 * (t - 0.3), 0.42 + 0.42 * t) + Vec3::Z * 0.06);
+        }
+    });
+    c.metal(rgb(0.56, 0.56, 0.55));
+    c.sheet((12, 1), 0.12, |u, t| face(u, t * 0.13 - 0.06) + Vec3::Z * 0.03);
+    c.paint(slate());
+    c.both(|c| c.slab(1.99, 2.08, &[(2.55, 0.1), (3.25, 0.1), (3.42, 0.6), (3.36, 1.5), (3.05, 1.56), (2.75, 0.9)]));
+    c.set(v(0.0, 1.5, 2.86), turn(0.0, 0.25, 0.0), |c| {
+        for k in 0..9 {
+            c.cuboid(v(-1.28 + k as f32 * 0.32, 0.14, 0.0), v(0.05, 0.28, 0.05));
+        }
+        c.cuboid(v(0.0, 0.3, 0.0), v(2.66, 0.06, 0.07));
+    });
+    // Stiffeners behind it, push arms, tilt rods, the two lifting rams.
+    for x in [-1.1, -0.4, 0.4, 1.1] {
+        c.slab(x - 0.04, x + 0.04, &[(2.6, 0.25), (2.42, 0.5), (2.42, 1.0), (2.72, 1.4)]);
+    }
+    c.both(|c| {
+        c.paint(orange() * 0.9);
+        c.slab(1.58, 1.76, &[(-0.35, 0.42), (0.0, 0.4), (2.6, 0.3), (2.6, 0.56), (0.0, 0.74), (-0.35, 0.68)]);
+        gunmetal(c).turned(v(1.54, 0.56, -0.12), Vec3::X, &[(0.0, 0.15), (0.26, 0.15), (0.28, 0.1)], 10);
+        c.metal(rgb(0.55, 0.55, 0.55)).rod(v(1.67, 0.72, 1.5), v(1.6, 1.12, 2.6), 0.045, 8);
+        c.rod(v(0.8, 1.18, 1.7), v(0.72, 0.95, 2.5), 0.05, 8);
+        c.paint(slate()).rod(v(1.68, 0.6, 1.0), v(1.63, 0.93, 2.05), 0.08, 8);
+        c.turned(v(0.86, 1.32, 1.0), v(-0.06, -0.14, 0.72), &[(0.0, 0.07), (0.02, 0.1), (0.72, 0.1), (0.74, 0.06)], 10);
+    });
+
+    // The arm: a turntable, a kinked boom laid forward beside the cab's back, a stick, a grab.
+    c.bevel = 0.035;
+    c.paint(slate());
+    c.slab(-0.8, 0.8, &[(-2.9, 0.75), (-1.42, 0.9), (-1.42, 1.3), (-2.9, 1.22)]);
+    c.turned(v(0.0, 1.22, -2.2), Vec3::Y, &[(0.0, 0.46), (0.1, 0.44), (0.12, 0.34), (0.2, 0.33)], 16);
+    c.paint(orange());
+    c.both(|c| c.slab(0.12, 0.24, &[(-2.5, 1.38), (-1.9, 1.38), (-2.0, 1.9), (-2.25, 1.95)]));
+    c.slab(-0.11, 0.11, &[(-2.24, 1.72), (-2.0, 1.68), (-2.12, 2.4), (-2.55, 2.98), (-2.75, 2.92), (-2.4, 2.35)]);
+    c.slab(-0.085, 0.085, &[(-2.5, 3.0), (-2.72, 3.06), (-3.3, 1.9), (-3.28, 1.55), (-3.12, 1.6)]);
+    gunmetal(c);
+    c.both(|c| c.turned(v(0.08, 2.92, -2.62), Vec3::X, &[(0.0, 0.1), (0.06, 0.1), (0.08, 0.06)], 9));
+    c.metal(rgb(0.55, 0.55, 0.55)).rod(v(0.0, 2.2, -2.55), v(0.0, 2.62, -2.9), 0.04, 7);
+    c.paint(slate()).rod(v(0.0, 1.5, -2.5), v(0.0, 2.25, -2.56), 0.075, 8);
+    // Four fingers, half closed.
+    c.turned(v(0.0, 1.42, -3.22), Vec3::Y, &[(0.0, 0.17), (0.12, 0.2), (0.16, 0.09)], 12);
+    for k in 0..4 {
+        let a = (k as f32 + 0.5) * TAU / 4.0;
+        let at = |r: f32, y: f32| v(a.sin() * r, y, -3.22 + a.cos() * r);
+        strap(
+            c,
+            &[at(0.14, 1.46), at(0.33, 1.3), at(0.34, 1.05), at(0.14, 0.84)],
+            v(a.cos(), 0.0, -a.sin()),
+            0.12,
+            0.05,
+        );
+    }
+    c.matte(black());
+    c.wire(
+        &[v(0.13, 1.7, -2.2), v(0.17, 2.3, -2.4), v(0.15, 2.85, -2.75), v(0.12, 2.2, -3.12), v(0.06, 1.55, -3.2)],
+        0.022,
+        5,
+    );
     finish()
 }
 
-/// The collector flies: a cargo cradle slung under a flat body between four ducted fans.
+fn black() -> Vec3 {
+    rgb(0.04, 0.04, 0.04)
+}
+
+/// The collector flies: a blunt body between four ducted fans on stub wings, a ribbed container
+/// gripped by four hinged claws beneath.
 pub(super) fn harvester(c: &mut Clay) -> Finish {
     let y = 7.2;
-    c.bevel = 0.06;
-    c.paint(grey());
-    c.plan_both(y, y + 0.55, 0.16, &[(0.55, 3.3), (0.95, 2.4), (1.0, -2.2), (0.6, -3.0)]);
-    c.paint(pale());
-    c.plan_both(y + 0.5, y + 0.95, 0.22, &[(0.4, 2.6), (0.72, 1.9), (0.75, -1.6), (0.45, -2.2)]);
-    // The cockpit, wrapped in glass at the nose.
-    glass(c);
-    c.plan_both(y + 0.42, y + 0.84, 0.18, &[(0.36, 3.02), (0.68, 2.35), (0.7, 1.75)]);
+    c.bevel = 0.05;
+    // The body in three storeys: a dark keel, a wide shoulder, a narrower back.
     c.paint(slate());
-    c.slab(-0.05, 0.05, &[(1.8, y + 0.8), (2.5, y + 0.8), (3.1, y + 0.42), (3.0, y + 0.4), (1.8, y + 0.7)]);
+    c.loft(&prow(y - 0.05, 0.55, -2.5, 2.5, 0.4), &prow(y + 0.2, 0.86, -2.8, 2.95, 0.6));
+    c.paint(grey());
+    c.loft(&prow(y + 0.2, 0.86, -2.8, 2.95, 0.6), &prow(y + 0.42, 0.98, -2.95, 3.12, 0.7));
+    c.loft(&prow(y + 0.42, 0.98, -2.95, 3.12, 0.7), &prow(y + 0.72, 0.78, -2.8, 1.95, 0.5));
+    c.paint(pale());
+    c.loft(&prow(y + 0.7, 0.7, -2.4, 1.2, 0.35), &prow(y + 1.0, 0.5, -2.1, 0.75, 0.25));
+    // The canopy: glass from the nose to the back, over dark posts.
+    glass(c);
+    c.loft(&prow(y + 0.46, 0.76, 0.6, 2.72, 0.62), &prow(y + 1.0, 0.48, 0.6, 1.5, 0.35));
+    c.paint(slate());
+    let post = |c: &mut Clay, a: Vec3, b: Vec3| strap(c, &[a, b], Vec3::X, 0.07, 0.07);
+    post(c, v(0.0, y + 0.47, 2.74), v(0.0, y + 1.02, 1.5));
+    c.both(|c| {
+        post(c, v(0.42, y + 0.47, 2.72), v(0.265, y + 1.02, 1.5));
+        strap(c, &[v(0.77, y + 0.48, 2.08), v(0.485, y + 1.02, 1.14)], Vec3::Y, 0.07, 0.07);
+    });
+    c.plan(
+        y + 0.99,
+        y + 1.05,
+        0.02,
+        &[(-0.5, 0.5), (0.5, 0.5), (0.5, 1.14), (0.28, 1.54), (-0.28, 1.54), (-0.5, 1.14)],
+    );
+    // Under the chin, an eye in a ball; lamps in the shoulders.
+    c.paint(dark());
+    c.lump(v(0.0, y + 0.02, 2.4), FLAT, v(0.44, 0.44, 0.44), 12);
+    glass(c).turned(v(0.0, y, 2.5), v(0.0, -0.25, 1.0), &[(0.0, 0.16), (0.12, 0.14), (0.14, 0.08)], 11);
+    c.both(|c| {
+        headlight(c, v(0.62, y + 0.33, 2.84), 0.085, slate());
+        // Intakes along the back, panels in the flanks.
+        c.paint(slate());
+        c.set(v(0.62, y + 0.86, -0.4), turn(0.0, 0.0, -0.58), |c| {
+            c.cuboid(Vec3::ZERO, v(0.05, 0.22, 1.1));
+            c.matte(black());
+            for k in 0..5 {
+                c.cuboid(v(0.025, 0.0, -0.42 + k as f32 * 0.21), v(0.03, 0.15, 0.13));
+            }
+        });
+        c.paint(pale());
+        c.set(v(0.905, y + 0.57, -0.1), turn(0.0, 0.0, 0.59), |c| {
+            c.cuboid(v(0.0, 0.0, 1.0), v(0.04, 0.22, 0.6));
+            c.cuboid(v(0.0, 0.0, -1.5), v(0.04, 0.22, 0.7));
+        });
+        c.paint(orange());
+        c.set(v(0.905, y + 0.57, 0.0), turn(0.0, 0.0, 0.59), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.24, 0.12)));
+        // Fins in a V, lamps at their tips.
+        c.paint(grey());
+        c.set(v(0.56, y + 0.6, -2.55), turn(0.0, 0.0, -0.5), |c| {
+            c.slab(-0.05, 0.05, &[(-0.5, -0.1), (0.7, -0.1), (0.05, 1.05), (-0.55, 1.05)]);
+            c.paint(slate()).slab(-0.03, 0.03, &[(-0.72, 0.1), (-0.49, 0.1), (-0.54, 0.95), (-0.76, 0.95)]);
+            c.team().slab(-0.062, 0.062, &[(-0.52, 0.68), (0.25, 0.68), (0.05, 1.06), (-0.56, 1.06)]);
+        });
+    });
+    // The owner's colour, broad across the back.
     c.team();
-    c.plan_both(y + 0.94, y + 0.99, 0.02, &[(0.34, 1.35), (0.5, 0.9), (0.5, -0.7), (0.0, -1.15)]);
-    c.paint(orange());
-    c.set(v(0.0, y + 0.96, -1.62), FLAT, |c| c.mark(&[(-0.42, 0.1), (0.42, 0.1), (0.42, -0.1), (-0.42, -0.1)]));
+    c.plan(y + 1.0, y + 1.045, 0.02, &[(-0.42, -1.75), (0.42, -1.75), (0.42, 0.1), (0.0, 0.42), (-0.42, 0.1)]);
+    grille(c, v(0.0, y + 1.05, -1.1), 0.5, 0.7, 6, slate());
+    aerial(c, v(0.2, y + 1.04, 0.1), 0.9);
+    c.paint(orange() * 1.1).turned(v(-0.22, y + 1.04, -0.1), Vec3::Y, &[(0.0, 0.08), (0.1, 0.07), (0.14, 0.02)], 9);
+
     for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let at = v(sx * 2.0, y + 0.1, sz * 1.75);
-        // The arm out to the duct, the duct, its vanes and the fan.
-        c.paint(slate());
+        // A stub wing, faired and hinged, out to the duct.
+        c.paint(grey() * 0.9);
+        let z = sz * 1.75;
         c.slab(
-            sx * 0.85,
-            sx * 1.25,
-            &[
-                (sz * 1.75 - 0.32, y + 0.12),
-                (sz * 1.75 + 0.32, y + 0.12),
-                (sz * 1.75 + 0.22, y + 0.42),
-                (sz * 1.75 - 0.22, y + 0.42),
-            ],
+            sx * 0.8,
+            sx * 1.12,
+            &[(z - 0.5, y + 0.18), (z + 0.5, y + 0.18), (z + 0.36, y + 0.52), (z - 0.36, y + 0.52)],
         );
-        c.paint(if sx * sz > 0.0 { grey() } else { grey() * 1.08 });
+        gunmetal(c).turned(v(sx * 0.95, y + 0.36, z), Vec3::X * sx, &[(0.0, 0.2), (0.2, 0.2), (0.22, 0.13)], 12);
+        // The duct: a rounded lip, a waist with a bright band, struts and hinge plates on it.
+        c.paint(pale());
         c.turned(
             at,
             Vec3::Y,
-            &[(0.0, 0.92), (0.1, 1.0), (0.4, 1.04), (0.52, 0.98), (0.5, 0.88), (0.1, 0.84), (0.0, 0.92)],
-            24,
+            &[
+                (-0.06, 0.88),
+                (-0.04, 0.95),
+                (0.1, 0.99),
+                (0.36, 1.03),
+                (0.46, 1.05),
+                (0.54, 1.02),
+                (0.56, 0.95),
+                (0.5, 0.88),
+                (0.36, 0.85),
+                (0.05, 0.84),
+                (-0.06, 0.88),
+            ],
+            26,
         );
         c.paint(orange());
-        c.turned(at + Vec3::Y * 0.2, Vec3::Y, &[(0.0, 1.0), (0.0, 1.035), (0.1, 1.045), (0.1, 1.0), (0.0, 1.0)], 24);
+        c.turned(at + Vec3::Y * 0.16, Vec3::Y, &[(0.0, 0.98), (0.0, 1.03), (0.1, 1.045), (0.1, 1.0), (0.0, 0.98)], 26);
+        c.paint(slate());
+        for k in 0..6 {
+            let a = (k as f32 + 0.5) * TAU / 6.0;
+            c.set(at, Quat::from_rotation_y(a), |c| c.cuboid(v(0.0, 0.2, 1.03), v(0.13, 0.46, 0.07)));
+        }
+        // Vanes under the fan that turn the wash.
         gunmetal(c);
-        for k in 0..2 {
-            c.set(at + Vec3::Y * 0.1, Quat::from_rotation_y(k as f32 * PI / 2.0 + 0.4), |c| {
-                c.cuboid(Vec3::ZERO, v(1.72, 0.1, 0.05))
+        for k in 0..3 {
+            c.set(at + Vec3::Y * 0.06, Quat::from_rotation_y(k as f32 * PI / 3.0 + 0.3), |c| {
+                c.cuboid(Vec3::ZERO, v(1.7, 0.14, 0.035))
             });
         }
+        c.turned(at - Vec3::Y * 0.1, Vec3::Y, &[(0.0, 0.08), (0.06, 0.2), (0.3, 0.2)], 12);
         c.moving(Motion::Spin { pivot: at, rate: crate::models::ROTOR_SPEED });
         c.metal(rgb(0.2, 0.2, 0.21));
-        for k in 0..5 {
-            c.set(at + Vec3::Y * 0.36, Quat::from_rotation_y(k as f32 * TAU / 5.0), |c| {
-                c.set(v(0.0, 0.0, 0.44), turn(0.0, 0.0, 0.4), |c| c.cuboid(Vec3::ZERO, v(0.2, 0.025, 0.72)));
+        for k in 0..6 {
+            c.set(at + Vec3::Y * 0.34, Quat::from_rotation_y(k as f32 * TAU / 6.0), |c| {
+                // Broad at the tip and twisted.
+                c.sheet((1, 3), 0.025, |u, t| {
+                    let (w, a) = (0.17 + 0.12 * t, 0.75 - 0.45 * t);
+                    v((u - 0.5) * w * a.cos(), (u - 0.5) * w * a.sin(), 0.14 + 0.67 * t)
+                });
             });
         }
-        c.turned(at + Vec3::Y * 0.28, Vec3::Y, &[(0.0, 0.17), (0.12, 0.16), (0.2, 0.05)], 10);
+        c.paint(orange()).turned(
+            at + Vec3::Y * 0.26,
+            Vec3::Y,
+            &[(0.0, 0.19), (0.12, 0.18), (0.22, 0.11), (0.27, 0.0)],
+            12,
+        );
         c.moving(Motion::Still);
     }
-    // A tail with two fins, and lamps.
-    c.paint(grey());
+
+    // The container, ribbed and strapped, a warning band about it.
+    let h = y - 1.0;
+    c.paint(rgb(0.42, 0.41, 0.34));
+    c.cuboid(v(0.0, h, 0.0), v(1.3, 1.2, 2.3));
+    c.paint(rgb(0.34, 0.33, 0.27));
     c.both(|c| {
-        c.set(v(0.5, y + 0.45, -2.75), turn(0.0, 0.0, -0.35), |c| {
-            c.slab(-0.05, 0.05, &[(-0.55, 0.0), (0.45, 0.0), (-0.15, 0.85), (-0.55, 0.85)])
-        });
-        headlight(c, v(0.42, y + 0.1, 3.2), 0.09, slate());
+        for k in 0..9 {
+            c.cuboid(v(0.66, h, -0.96 + k as f32 * 0.24), v(0.07, 0.98, 0.1));
+        }
     });
-    // The cradle: four struts, a frame, and a crate of supplies in it.
-    gunmetal(c);
-    for (x, z) in [(0.7, 0.9), (-0.7, 0.9), (0.7, -0.9), (-0.7, -0.9)] {
-        c.rod(v(x, y, z), v(x * 1.15, y - 1.7, z * 1.1), 0.06, 6);
+    for s in [-1.0, 1.0] {
+        for k in 0..5 {
+            c.cuboid(v(-0.46 + k as f32 * 0.23, h, s * 1.16), v(0.1, 0.98, 0.06));
+        }
     }
     c.paint(slate());
-    for x in [-0.8, 0.8] {
-        c.cuboid(v(x, y - 1.72, 0.0), v(0.14, 0.14, 2.3));
+    for (x, z) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        c.cuboid(v(x * 0.64, h, z * 1.14), v(0.13, 1.26, 0.13));
     }
-    c.cuboid(v(0.0, y - 1.76, 0.0), v(1.7, 0.08, 1.9));
-    c.paint(rgb(0.42, 0.40, 0.33));
-    c.cuboid(v(0.0, y - 1.1, 0.0), v(1.25, 1.2, 1.6));
-    c.metal(rgb(0.25, 0.25, 0.25));
-    for z in [-0.5, 0.5] {
-        c.cuboid(v(0.0, y - 1.1, z), v(1.3, 1.24, 0.1));
+    for (y, z) in [(-0.58, 1.14), (0.58, 1.14), (-0.58, -1.14), (0.58, -1.14)] {
+        c.cuboid(v(0.0, h + y, z), v(1.36, 0.1, 0.1));
     }
+    c.both(|c| {
+        for y in [-0.58, 0.58] {
+            c.cuboid(v(0.65, h + y, 0.0), v(0.1, 0.1, 2.3));
+        }
+        // The claws: a shoulder under the body, a ram, a jaw under the container's edge.
+        for z in [-0.72, 0.72] {
+            c.paint(orange());
+            let arm = [v(0.6, y + 0.02, z), v(0.86, y - 0.3, z), v(0.86, y - 1.5, z), v(0.6, y - 1.68, z)];
+            strap(c, &arm, Vec3::Z, 0.2, 0.09);
+            gunmetal(c).turned(v(0.8, y - 0.3, z - 0.13), Vec3::Z, &[(0.0, 0.09), (0.26, 0.09)], 9);
+            c.metal(rgb(0.55, 0.55, 0.55)).rod(v(0.45, y - 0.12, z), v(0.8, y - 0.36, z), 0.035, 6);
+        }
+        // Skids, folded up beside it.
+        c.paint(slate());
+        c.wire(
+            &[v(1.02, y - 1.35, 1.5), v(1.06, y - 1.5, 1.2), v(1.06, y - 1.5, -1.2), v(1.02, y - 1.35, -1.5)],
+            0.05,
+            6,
+        );
+        gunmetal(c);
+        for z in [-1.1, 1.1] {
+            c.rod(v(0.7, y + 0.1, z), v(1.06, y - 1.5, z), 0.04, 6);
+        }
+    });
     let mut fin = finish();
     fin.dusty = 0.15;
     fin
@@ -253,108 +495,211 @@ pub(super) fn fox(c: &mut Clay) -> Finish {
     finish()
 }
 
-/// The howitzer: a tracked gun with a tall sloped turret set right back and a very long barrel.
+/// The howitzer: a tracked gun with a great faceted turret set right back, armour hung on it in
+/// blocks, and a very long barrel.
 pub(super) fn howitzer(c: &mut Clay) -> Finish {
     tracks(
         c,
         &Tracks {
             x: 1.42,
-            width: 0.58,
+            width: 0.56,
             r: 0.33,
             zs: &[-2.2, -1.42, -0.64, 0.14, 0.92, 1.7],
             ends: &[(2.6, 0.74, 0.32), (-2.95, 0.72, 0.32)],
             disc: slate(),
         },
     );
-    c.bevel = 0.05;
-    c.paint(slate());
-    c.slab(-1.08, 1.08, &[(-3.2, 0.45), (2.3, 0.42), (3.0, 0.9), (-3.3, 0.95)]);
+    c.bevel = 0.045;
+    c.paint(dark());
+    c.slab(-1.08, 1.08, &[(-3.2, 0.45), (2.2, 0.42), (2.9, 0.86), (2.9, 1.0), (-3.3, 1.0)]);
+    // The hull: out over the tracks, a long wedge of a nose, a level deck.
+    c.paint(grey() * 0.88);
+    c.loft(&prow(0.98, 1.6, -3.25, 2.85, 0.4), &prow(1.2, 1.72, -3.35, 3.15, 0.5));
     c.paint(grey());
-    c.slab(-1.7, 1.7, &[(-3.35, 0.98), (2.9, 0.98), (3.15, 1.08), (1.5, 1.5), (-3.35, 1.5)]);
+    c.loft(&prow(1.2, 1.72, -3.35, 3.15, 0.5), &prow(1.53, 1.6, -3.25, 1.45, 0.3));
     c.both(|c| {
-        c.paint(pale());
-        for k in 0..4 {
-            let z = 2.55 - k as f32 * 1.4;
-            c.slab(1.72, 1.84, &[(z - 1.3, 0.75), (z - 0.05, 0.75), (z, 1.4), (z - 1.35, 1.4)]);
+        // Skirts: a hard upper plate, rubber flaps under it, a step cut in each.
+        for k in 0..5 {
+            let (z0, z1) = (2.3 - k as f32 * 1.12, 2.3 - k as f32 * 1.12 - 1.05);
+            c.paint(if k == 1 { orange() } else { pale() * [1.0, 1.0, 0.95, 1.02, 0.97][k] });
+            let nose = if k == 0 { 0.35 } else { 0.0 };
+            c.slab(1.7, 1.83, &[(z1, 0.86), (z0 - nose, 0.86), (z0, 1.12), (z0 - 0.05, 1.42), (z1, 1.42)]);
+            c.metal(rgb(0.25, 0.26, 0.27));
+            for z in [z1 + 0.12, z0 - 0.2] {
+                c.cuboid(v(1.84, 1.33, z), v(0.03, 0.055, 0.055));
+            }
+            c.matte(dark()).slab(
+                1.71,
+                1.76,
+                &[(z1 + 0.02, 0.66), (z0 - nose - 0.06, 0.66), (z0 - nose, 0.88), (z1, 0.88)],
+            );
         }
-        headlight(c, v(1.3, 1.24, 2.85), 0.1, slate());
-        // Folded recoil spades at the back.
+        // Lamps under a brow, tow hooks.
+        c.paint(slate());
+        c.slab(1.0, 1.42, &[(2.3, 1.3), (2.62, 1.26), (2.66, 1.5), (2.2, 1.56)]);
+        for x in [1.11, 1.3] {
+            headlight(c, v(x, 1.4, 2.66), 0.075, dark());
+        }
+        c.metal(rgb(0.3, 0.3, 0.3));
+        c.turned(v(0.6, 1.0, 2.98), Vec3::X, &[(0.0, 0.05), (0.0, 0.1), (0.08, 0.1), (0.08, 0.05)], 10);
+        // The spades that dig in behind, folded up, on their rams.
         c.paint(orange());
-        c.slab(0.35, 1.45, &[(-3.4, 0.4), (-3.55, 0.38), (-3.75, 1.2), (-3.55, 1.3)]);
-        grille(c, v(1.15, 1.51, 1.1), 0.7, 0.9, 7, slate());
+        c.loft(
+            &[v(0.3, 0.36, -3.5), v(1.5, 0.36, -3.5), v(1.5, 0.42, -3.62), v(0.3, 0.42, -3.62)],
+            &[v(0.4, 1.12, -3.72), v(1.4, 1.12, -3.72), v(1.4, 1.14, -3.84), v(0.4, 1.14, -3.84)],
+        );
+        c.paint(slate());
+        for x in [0.55, 0.9, 1.25] {
+            c.slab(x - 0.035, x + 0.035, &[(-3.56, 0.36), (-3.68, 0.34), (-3.96, 1.0), (-3.82, 1.1)]);
+        }
+        gunmetal(c).rod(v(0.9, 1.2, -3.2), v(0.9, 0.85, -3.75), 0.06, 8);
     });
-    hatch(c, v(0.0, 1.5, 1.35), 0.26, grey());
+    // On the nose: a splash board, spare links, the owner's mark, the gun's rest folded flat.
+    let slope = (0.33f32 / 1.65).atan();
+    c.set(v(0.0, 1.375, 2.28), turn(0.0, slope, 0.0), |c| {
+        c.paint(pale());
+        c.plan(0.0, 0.05, 0.02, &[(-0.82, -0.62), (0.82, -0.62), (0.86, 0.5), (0.6, 0.72), (-0.6, 0.72), (-0.86, 0.5)]);
+        c.team();
+        c.set(v(0.0, 0.052, 0.28), FLAT, |c| {
+            c.both(|c| c.mark(&[(0.0, 0.34), (0.42, 0.04), (0.42, -0.22), (0.0, 0.08)]))
+        });
+        gunmetal(c);
+        c.wire(&[v(-0.55, 0.1, -0.5), v(-0.16, 0.12, 0.1), v(0.16, 0.12, 0.1), v(0.55, 0.1, -0.5)], 0.045, 6);
+        c.turned(v(-0.18, 0.13, 0.13), Vec3::X, &[(0.0, 0.08), (0.36, 0.08)], 9);
+        c.metal(rgb(0.24, 0.23, 0.22));
+        for k in 0..4 {
+            c.cuboid(v(-1.22, 0.06, -0.45 + k as f32 * 0.2), v(0.42, 0.09, 0.16));
+        }
+    });
+    hatch(c, v(-0.95, 1.53, 1.02), 0.25, pale());
+    for a in [-0.5, 0.0, 0.5f32] {
+        c.set(v(-0.95 + a.sin() * 0.34, 1.55, 1.02 + a.cos() * 0.34), turn(a, 0.0, 0.0), |c| {
+            c.paint(slate()).cuboid(v(0.0, 0.04, 0.0), v(0.17, 0.12, 0.1));
+            glass(c).cuboid(v(0.0, 0.06, 0.05), v(0.13, 0.06, 0.02));
+        });
+    }
+    grille(c, v(0.92, 1.54, 0.82), 0.95, 0.8, 8, slate());
+    c.metal(rgb(0.21, 0.19, 0.175));
+    c.turned(v(1.52, 1.62, 1.2), -Vec3::Z, &[(0.0, 0.07), (0.05, 0.1), (0.8, 0.1), (0.85, 0.07), (1.05, 0.065)], 10);
+
     let ring = v(0.0, 1.55, -1.15);
     c.paint(dark());
     c.turned(ring - Vec3::Y * 0.06, Vec3::Y, &[(0.0, 1.25), (0.14, 1.22)], 28);
     c.moving(Motion::Turret(ring));
+    // The turret swells to a shoulder, then falls in to the roof.
+    c.paint(grey() * 0.88);
+    c.loft(&prow(1.66, 1.22, -2.95, 0.3, 0.7), &prow(1.94, 1.5, -3.1, 0.62, 0.85));
     c.paint(grey());
-    c.loft(
-        &[
-            v(-1.45, 1.66, -3.05),
-            v(1.45, 1.66, -3.05),
-            v(1.45, 1.66, 0.1),
-            v(0.7, 1.66, 0.62),
-            v(-0.7, 1.66, 0.62),
-            v(-1.45, 1.66, 0.1),
-        ],
-        &[
-            v(-1.12, 2.85, -2.85),
-            v(1.12, 2.85, -2.85),
-            v(1.12, 2.85, -0.55),
-            v(0.55, 2.85, -0.2),
-            v(-0.55, 2.85, -0.2),
-            v(-1.12, 2.85, -0.55),
-        ],
-    );
+    c.loft(&prow(1.94, 1.5, -3.1, 0.62, 0.85), &prow(2.82, 1.02, -2.85, -0.35, 0.5));
+    let lean = (0.48f32 / 0.88).atan();
+    c.both(|c| {
+        for (k, (z0, z1)) in [(-1.08, -0.4), (-1.92, -1.16), (-2.78, -2.0)].into_iter().enumerate() {
+            c.set(v(1.27, 2.37, (z0 + z1) / 2.0), turn(0.0, 0.0, lean), |c| {
+                let l = (z1 - z0) / 2.0;
+                let nose = if k == 0 { 0.3 } else { 0.0 };
+                let side =
+                    |g: f32| [(-l + g, -0.38 + g), (l - g, -0.38 + g), (l - g - nose, 0.38 - g), (-l + g, 0.38 - g)];
+                c.bevel = 0.03;
+                if k == 1 {
+                    c.team()
+                } else {
+                    c.paint(pale() * [1.0, 1.0, 0.95][k])
+                };
+                c.slab(-0.02, 0.14, &side(0.0));
+                if k != 1 {
+                    c.paint(grey()).slab(0.13, 0.165, &side(0.11));
+                }
+                c.metal(rgb(0.25, 0.26, 0.27));
+                for (z, y) in [(-l + 0.06, -0.32), (l - 0.06, -0.32), (-l + 0.06, 0.32), (l - 0.06 - nose, 0.32)] {
+                    c.cuboid(v(0.145, y, z), v(0.03, 0.05, 0.05));
+                }
+            });
+        }
+        // Cheeks either side of the gun.
+        c.paint(pale());
+        c.set(v(0.96, 2.36, -0.18), turn(0.88, -0.52, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.62, 0.66, 0.13)));
+        smoke(c, v(1.3, 2.2, -0.1), 4, slate());
+    });
+    // The roof: a raised plate, commander's glass, hatch, a gun that looks after itself.
+    c.bevel = 0.035;
     c.paint(pale());
-    c.plan_both(2.84, 2.92, 0.03, &[(0.45, -0.5), (0.95, -0.85), (0.95, -2.65)]);
+    c.plan_both(2.81, 2.88, 0.03, &[(0.42, -0.45), (0.9, -0.8), (0.9, -2.7)]);
     c.team();
-    c.set(v(0.0, 2.925, -1.75), FLAT, |c| c.both(|c| c.mark(&[(0.0, -0.75), (0.8, -0.35), (0.8, 0.0), (0.0, -0.4)])));
-    c.both(|c| c.set(v(1.33, 2.2, -1.5), turn(0.0, 0.0, 0.27), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.4, 1.4))));
-    hatch(c, v(0.5, 2.92, -1.05), 0.27, grey());
+    c.set(v(0.0, 2.885, -2.0), FLAT, |c| {
+        c.both(|c| c.mark(&[(0.0, -0.62), (0.74, -0.25), (0.74, 0.08), (0.0, -0.29)]))
+    });
+    hatch(c, v(0.46, 2.88, -1.2), 0.28, grey());
     c.paint(slate());
-    c.turned(v(-0.5, 2.9, -0.95), Vec3::Y, &[(0.0, 0.2), (0.1, 0.2), (0.12, 0.14), (0.4, 0.15), (0.44, 0.1)], 12);
-    c.glow();
-    c.cuboid(v(-0.5, 3.18, -0.8), v(0.16, 0.12, 0.04));
-    // Ready ammunition stood in a rack behind.
+    c.turned(v(-0.48, 2.86, -1.0), Vec3::Y, &[(0.0, 0.24), (0.08, 0.23), (0.09, 0.15), (0.16, 0.15)], 14);
+    c.paint(pale());
+    c.plan(3.0, 3.3, 0.04, &[(-0.7, -0.84), (-0.26, -0.84), (-0.22, -1.0), (-0.3, -1.2), (-0.66, -1.2), (-0.74, -1.0)]);
+    glass(c).cuboid(v(-0.48, 3.16, -0.85), v(0.3, 0.17, 0.04));
+    gunmetal(c);
+    c.turned(v(-0.16, 3.15, -0.95), Vec3::Z, &[(0.0, 0.05), (0.35, 0.05), (0.36, 0.025), (0.95, 0.022)], 8);
+    c.paint(slate()).cuboid(v(-0.1, 3.1, -1.05), v(0.16, 0.2, 0.3));
+    aerial(c, v(0.82, 2.86, -2.62), 1.6);
+    aerial(c, v(-0.82, 2.86, -2.62), 1.2);
+    // The bustle: a drum either side that feeds the gun, shells in the open rack between.
     c.paint(slate());
-    c.cuboid(v(0.0, 2.1, -3.2), v(2.0, 0.7, 0.4));
-    c.paint(orange());
-    for k in 0..5 {
-        c.turned(v(-0.8 + k as f32 * 0.4, 2.42, -3.2), Vec3::Y, &[(0.0, 0.11), (0.14, 0.11), (0.34, 0.02)], 8);
+    c.slab(-1.2, 1.2, &[(-3.62, 1.86), (-3.05, 1.8), (-3.05, 2.6), (-3.5, 2.45)]);
+    c.both(|c| {
+        c.paint(pale() * 0.95);
+        c.turned(v(0.62, 2.3, -3.42), Vec3::X, &[(0.0, 0.36), (0.04, 0.4), (0.5, 0.4), (0.54, 0.36), (0.55, 0.1)], 14);
+        c.paint(orange()).turned(v(0.84, 2.3, -3.42), Vec3::X, &[(0.0, 0.412), (0.1, 0.412)], 14);
+    });
+    for k in 0..4 {
+        let x = -0.42 + k as f32 * 0.28;
+        c.paint(orange());
+        c.turned(v(x, 2.42, -3.4), Vec3::Y, &[(0.0, 0.11), (0.26, 0.11), (0.4, 0.07), (0.52, 0.015)], 9);
+        c.metal(rgb(0.55, 0.42, 0.18)).turned(v(x, 2.6, -3.4), Vec3::Y, &[(0.0, 0.114), (0.04, 0.114)], 9);
     }
-    c.both(|c| smoke(c, v(1.12, 2.6, -0.4), 3, slate()));
-    aerial(c, v(0.95, 2.9, -2.6), 1.6);
+
     let trunnion = v(0.0, 2.3, -0.1);
     c.moving(Motion::Barrel { pivot: ring, trunnion });
-    c.paint(slate());
-    c.cuboid(v(0.0, 2.3, 0.3), v(0.85, 0.7, 0.9));
-    c.turned(
-        v(0.0, 2.3, 0.7),
-        Vec3::Z,
-        &[
-            (0.0, 0.27),
-            (0.55, 0.25),
-            (0.57, 0.18),
-            (3.5, 0.13),
-            (3.52, 0.24),
-            (3.72, 0.24),
-            (3.74, 0.15),
-            (3.82, 0.15),
-            (3.84, 0.24),
-            (4.0, 0.23),
-            (4.0, 0.1),
-            (3.9, 0.095),
-        ],
-        14,
+    // The mantlet, a canvas boot behind it, the cradle with its brakes, the barrel.
+    c.bevel = 0.04;
+    c.matte(rgb(0.10, 0.10, 0.10));
+    bar(c, v(0.0, 2.32, 0.0), (-0.1, 0.32), (0.98, 0.72), 0.16);
+    c.paint(pale());
+    c.loft(
+        &[v(-0.52, 1.95, 0.3), v(0.52, 1.95, 0.3), v(0.52, 2.72, 0.12), v(-0.52, 2.72, 0.12)],
+        &[v(-0.34, 2.06, 0.72), v(0.34, 2.06, 0.72), v(0.34, 2.56, 0.66), v(-0.34, 2.56, 0.66)],
     );
+    c.paint(slate());
+    bar(c, v(0.0, 2.3, 0.0), (0.6, 1.35), (0.5, 0.46), 0.1);
     c.both(|c| {
-        c.metal(rgb(0.5, 0.5, 0.5));
-        c.rod(v(0.22, 2.52, 0.7), v(0.22, 2.52, 1.7), 0.06, 8);
+        c.paint(grey());
+        c.turned(v(0.17, 2.56, 0.5), Vec3::Z, &[(0.0, 0.07), (0.03, 0.095), (0.72, 0.095), (0.75, 0.06)], 10);
+        c.metal(rgb(0.55, 0.55, 0.55)).rod(v(0.17, 2.56, 1.2), v(0.17, 2.52, 1.75), 0.05, 8);
     });
+    c.paint(slate()).cuboid(v(0.0, 2.45, 1.74), v(0.46, 0.22, 0.12));
+    c.paint(grey() * 0.8);
+    let gun = [
+        (0.0, 0.2),
+        (0.72, 0.19),
+        (0.74, 0.165),
+        (1.6, 0.15),
+        (1.62, 0.2),
+        (1.68, 0.21),
+        (2.1, 0.21),
+        (2.16, 0.2),
+        (2.18, 0.14),
+        (3.02, 0.125),
+    ];
+    c.turned(v(0.0, 2.3, 1.2), Vec3::Z, &gun, 16);
     c.paint(orange());
-    c.turned(v(0.0, 2.3, 3.5), Vec3::Z, &[(0.0, 0.158), (0.1, 0.157)], 14);
+    c.turned(v(0.0, 2.3, 3.45), Vec3::Z, &[(0.0, 0.15), (0.09, 0.149)], 14);
+    // The brake at the muzzle: three baffles between side plates, dark between them.
+    c.paint(black());
+    bar(c, v(0.0, 2.3, 0.0), (4.18, 4.86), (0.26, 0.26), 0.06);
+    c.paint(slate());
+    for (z, w) in [(4.16, 0.44), (4.44, 0.48), (4.78, 0.46)] {
+        bar(c, v(0.0, 2.3, 0.0), (z, z + 0.12), (w, 0.38), 0.09);
+    }
+    for y in [-0.15, 0.15] {
+        c.cuboid(v(0.0, 2.3 + y, 4.5), v(0.24, 0.07, 0.66));
+    }
+    c.matte(black()).turned(v(0.0, 2.3, 4.895), Vec3::Z, &[(0.0, 0.1), (0.012, 0.09)], 12);
     finish()
 }
 

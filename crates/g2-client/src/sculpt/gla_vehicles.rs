@@ -543,10 +543,9 @@ pub(super) fn radar_van(c: &mut Clay) -> Finish {
     finish()
 }
 
-/// A city bus's body, windows and all, from `z0` to `z1`: `whole` with its glass and paint, or
-/// burnt out.
-pub(super) fn bus_body(c: &mut Clay, whole: bool) {
-    let (hide, roof) = if whole { (tan(), sand()) } else { (rust() * 0.55, rust() * 0.4) };
+/// A city bus's body, its windows still to be set in.
+pub(super) fn bus_body(c: &mut Clay) {
+    let (hide, roof) = (tan(), sand());
     c.bevel = 0.06;
     c.paint(rust() * 0.5);
     c.cuboid(v(0.0, 0.7, 0.0), v(1.7, 0.24, 6.4));
@@ -572,7 +571,7 @@ pub(super) fn battle_bus(c: &mut Clay) -> Finish {
     for z in [2.2, -2.15] {
         axle(c, 1.24, z, 0.52, 0.36, rust());
     }
-    bus_body(c, true);
+    bus_body(c);
     glass(c);
     c.set(v(0.0, 1.98, 3.36), turn(0.0, -0.05, 0.0), |c| c.both(|c| c.cuboid(v(0.5, 0.0, 0.0), v(0.86, 0.58, 0.05))));
     c.both(|c| {
@@ -788,53 +787,215 @@ pub(super) fn artillery(c: &mut Clay) -> Finish {
     finish()
 }
 
-/// What is left of the battle bus: the burnt body down on its rims, barricaded where it stopped.
+/// What is left of the battle bus: burnt through and down on its rims, its flanks torn, the roof
+/// fallen in between bare ribs; and its passengers dug in among it.
 pub(super) fn bus_wreck(c: &mut Clay) -> Finish {
-    c.within(Affine3A::from_rotation_translation(turn(0.0, 0.03, 0.05), v(0.0, -0.42, 0.0)), |c| {
-        bus_body(c, false);
-        c.metal(rgb(0.2, 0.14, 0.1));
-        for (x, z) in [(1.0, 2.2), (-1.0, 2.2), (1.0, -2.15), (-1.0, -2.15)] {
-            c.turned(
-                v(x - 0.12, 0.7, z),
-                Vec3::X,
-                &[(0.0, 0.32), (0.06, 0.24), (0.2, 0.24), (0.26, 0.32), (0.26, 0.1)],
-                12,
+    let (char_, ash, bare) = (rgb(0.085, 0.075, 0.07), rgb(0.25, 0.235, 0.22), rgb(0.36, 0.17, 0.085));
+    c.within(Affine3A::from_rotation_translation(turn(0.0, 0.035, 0.07), v(0.0, -0.42, 0.0)), |c| {
+        c.bevel = 0.03;
+        c.paint(char_ * 1.3);
+        c.cuboid(v(0.0, 0.72, 0.0), v(2.2, 0.16, 6.7));
+        // The flanks: skins buckled by the heat, their tops torn; paint is left low down.
+        for s in [1.0, -1.0] {
+            let torn = |u: f32| {
+                let k = (u * 11.0) as u32 + if s > 0.0 { 300 } else { 330 };
+                1.62 - 0.42 * scatter(k).powi(2) - if s > 0.0 { 0.5 * (-((u - 0.62) * 9.0).powi(2)).exp() } else { 0.0 }
+            };
+            let skin = |u: f32, y: f32| {
+                let z = -3.42 + 6.8 * u;
+                let buckle = 0.05 * (z * 3.7 + y * 2.0).sin() + 0.035 * (z * 9.0 - y * 5.0).cos();
+                v(s * (1.13 + buckle * (y - 0.6).max(0.0)), y, z)
+            };
+            c.paint(bare * 0.8);
+            c.sheet((22, 3), 0.05, |u, t| skin(u, 0.98 + (torn(u) - 0.98) * t));
+            c.paint(tan() * 0.72);
+            c.sheet((22, 2), 0.06, |u, t| skin(u, 0.6 + (0.4 + 0.13 * (u * 23.0).sin() * (u * 7.0).cos()) * t));
+            // Pillars, some still up, some bent out, one gone.
+            c.paint(char_ * 1.5);
+            for k in 0..7 {
+                let z = -3.3 + k as f32 * 1.09;
+                let r = scatter(360 + k + if s > 0.0 { 0 } else { 20 });
+                if r < 0.16 {
+                    continue;
+                }
+                let out = if r > 0.72 { 0.3 } else { 0.03 };
+                let top = if (3..5).contains(&k) { 2.12 } else { 2.42 };
+                let bent = [
+                    v(s * 1.1, 1.0, z),
+                    v(s * (1.1 + out * 0.3), 1.65, z),
+                    v(s * (1.05 + out), top, z + 0.2 * (r - 0.5)),
+                ];
+                strap(c, &bent, Vec3::Z, 0.13, 0.08);
+            }
+            // The arches over the wheels.
+            c.paint(ash * 0.7);
+            for z in [2.2, -2.15] {
+                let arch = [
+                    v(s * 1.17, 0.66, z - 0.66),
+                    v(s * 1.17, 1.06, z - 0.42),
+                    v(s * 1.17, 1.14, z),
+                    v(s * 1.17, 1.06, z + 0.42),
+                    v(s * 1.17, 0.66, z + 0.66),
+                ];
+                strap(c, &arch, Vec3::X, 0.12, 0.06);
+            }
+        }
+        // The roof: whole behind, fallen in amidships over its ribs, peeled up in front.
+        let across = |u: f32| (u - 0.5) * 2.24;
+        let crown = |x: f32| 2.55 - 0.13 * (x / 1.12).powi(4);
+        c.paint(bare * 0.75);
+        c.sheet((8, 6), 0.05, |u, t| {
+            let (x, z) = (across(u), -3.4 + 2.5 * t + 0.2 * (u * 15.0).sin() * t);
+            v(x, crown(x) - 0.1 * t * t + 0.025 * (x * 5.0 + z * 4.0).sin(), z)
+        });
+        c.paint(ash);
+        c.sheet((8, 6), 0.05, |u, t| {
+            let (x, z) = (across(u) * 0.94, -0.75 + 1.75 * t);
+            let sag = 0.95 * (t * PI).sin().powf(0.7) * (1.0 - (x / 1.25).powi(2)) + 0.12;
+            v(x, crown(x) - sag + 0.05 * (x * 7.0 + t * 9.0).sin(), z)
+        });
+        c.paint(bare);
+        c.sheet((8, 6), 0.05, |u, t| {
+            let x = across(u);
+            let (z, up) = (1.35 + 1.95 * t, 0.75 * (1.0 - t).powi(3) * (0.4 + u));
+            v(x, crown(x) + up + 0.03 * (x * 6.0 + t * 5.0).cos(), z - 0.25 * up)
+        });
+        c.metal(char_ * 1.6);
+        for (k, z) in [-2.6, -1.5, -0.4, 0.5, 1.25, 2.3].into_iter().enumerate() {
+            let sag = if (2..5).contains(&k) { 0.2 + 0.18 * scatter(500 + k as u32) } else { 0.02 };
+            c.wire(
+                &[
+                    v(-1.1, 2.3, z),
+                    v(-0.8, 2.5 - sag * 0.4, z),
+                    v(0.1, 2.52 - sag, z + 0.06),
+                    v(0.85, 2.5 - sag * 0.3, z),
+                    v(1.1, 2.3, z),
+                ],
+                0.04,
+                5,
             );
         }
-        for (k, (x, z, w, t)) in [
-            (1.2, 1.3, 1.1, primer()),
-            (1.2, -0.9, 1.3, rust()),
-            (1.2, -2.8, 0.9, green()),
-            (-1.2, 0.3, 1.4, rust()),
-            (-1.2, -1.9, 1.1, blue()),
+        // Seats burnt to their frames, seen through the holes.
+        for k in 0..6 {
+            let z = -2.7 + k as f32 * 0.95;
+            for x in [-0.62, 0.62] {
+                c.metal(ash * 0.8);
+                c.wire(
+                    &[v(x - 0.3, 0.8, z), v(x - 0.3, 1.62, z - 0.12), v(x + 0.3, 1.62, z - 0.12), v(x + 0.3, 0.8, z)],
+                    0.03,
+                    5,
+                );
+                c.matte(char_).cuboid(v(x, 1.16, z + 0.16), v(0.62, 0.07, 0.42));
+            }
+        }
+        // The face: stove in, screens gone, one lamp left hanging, the ram thrown down before it.
+        c.paint(tan() * 0.6);
+        c.sheet((8, 4), 0.06, |u, t| {
+            let x = across(u);
+            let dent = 0.45 * (-((x - 0.45) * 1.6).powi(2) - ((t - 0.55) * 2.0).powi(2)).exp();
+            v(x, 0.6 + 0.98 * t, 3.44 - dent + 0.03 * (x * 8.0).sin())
+        });
+        c.paint(char_ * 1.5);
+        strap(c, &[v(-1.06, 1.55, 3.36), v(-1.0, 2.42, 3.22)], Vec3::X, 0.13, 0.1);
+        strap(c, &[v(0.02, 1.5, 3.3), v(-0.16, 2.0, 3.36), v(-0.05, 2.44, 3.2)], Vec3::X, 0.1, 0.08);
+        strap(c, &[v(1.06, 1.5, 3.3), v(1.14, 2.0, 3.1), v(1.0, 2.42, 3.18)], Vec3::X, 0.13, 0.1);
+        c.matte(black_()).cuboid(v(-0.75, 1.15, 3.44), v(0.3, 0.3, 0.06));
+        c.metal(ash).turned(
+            v(0.72, 0.92, 3.26),
+            v(0.3, -0.5, 1.0),
+            &[(0.0, 0.06), (0.06, 0.13), (0.16, 0.14), (0.16, 0.1)],
+            10,
+        );
+        c.wire(&[v(0.72, 1.2, 3.1), v(0.8, 1.05, 3.3), v(0.73, 0.93, 3.28)], 0.015, 4);
+        // Engine cover sprung open behind.
+        c.paint(bare * 0.7);
+        c.set(v(0.1, 1.5, -3.5), turn(PI, 0.75, 0.1), |c| c.cuboid(v(0.0, 0.0, 0.32), v(1.5, 0.05, 0.75)));
+        c.metal(char_ * 1.4).cuboid(v(0.0, 1.05, -3.3), v(1.3, 0.55, 0.4));
+        // On its rims: three bare, a tyre melted round the fourth.
+        for (k, (s, z)) in [(1.0, 2.2), (-1.0, 2.2), (1.0, -2.15), (-1.0, -2.15)].into_iter().enumerate() {
+            let at = v(s * 0.98, 0.74, z);
+            c.metal(bare * 0.8);
+            c.turned(
+                at,
+                Vec3::X * s,
+                &[(0.0, 0.32), (0.06, 0.25), (0.18, 0.25), (0.22, 0.33), (0.24, 0.3), (0.12, 0.14), (0.2, 0.1)],
+                14,
+            );
+            if k == 2 {
+                c.matte(black_()).lump(at + v(s * 0.1, -0.2, 0.0), FLAT, v(0.34, 0.38, 1.05), 10);
+            }
+        }
+        for (k, (x, z, y, w, t)) in [
+            (1.24, 1.05, 1.4, 1.15, primer()),
+            (1.27, -0.75, 1.3, 0.95, blue()),
+            (-1.24, 1.7, 1.42, 1.0, green()),
+            (-1.26, -1.35, 1.35, 1.2, rust()),
         ]
         .into_iter()
         .enumerate()
         {
-            let tilt = 0.24 * (scatter(220 + k as u32) - 0.5);
-            plate(c, v(x, 1.45, z), PI / 2.0 * f32::signum(x), tilt, w, 0.8, t * 0.7);
+            let tilt = 0.5 * (scatter(220 + k as u32) - 0.5);
+            plate(c, v(x, y, z), PI / 2.0 * f32::signum(x), tilt, w, 0.8, t * 0.75);
         }
-        // The bonnet sprung, a window frame hanging.
-        c.paint(rust() * 0.5);
-        c.set(v(0.1, 1.5, 3.6), turn(0.1, 0.9, 0.08), |c| c.cuboid(Vec3::ZERO, v(1.7, 0.06, 0.7)));
+        // A sheet in the owner's colour, stretched over the back of the roof and roped.
         c.team();
-        tarp(c, v(0.1, 2.55, -1.2), 1.4, 0.9);
-        bags(c, v(-0.72, 2.6, 1.9), 5, 230);
+        let cloth = |u: f32, t: f32| {
+            let (x, z) = ((u - 0.5) * 2.7, -2.95 + 1.55 * t);
+            let over = (x.abs() - 1.12).max(0.0);
+            v(
+                x - over * x.signum() * 0.8,
+                crown(x.clamp(-1.12, 1.12)) + 0.1 - over * 2.4 + 0.035 * (x * 5.0 + z * 6.0).sin(),
+                z,
+            )
+        };
+        c.sheet((14, 6), 0.03, cloth);
+        c.matte(rgb(0.24, 0.19, 0.13));
+        for t in [0.12, 0.88] {
+            let line: Vec<Vec3> = (0..=8).map(|k| cloth(k as f32 / 8.0, t) + Vec3::Y * 0.04).collect();
+            c.wire(&line, 0.022, 5);
+        }
+        bags(c, v(-0.72, 2.56, 2.45), 5, 230);
+        bags(c, v(-0.55, 2.58, -1.2), 4, 260);
     });
-    // Bags and tyres heaped round it.
-    for (x, z, yaw) in [(1.65, 1.2, PI / 2.0), (1.6, -2.2, 1.4), (-1.65, -0.9, 1.7), (-0.7, 3.9, 0.1)] {
-        c.set(v(x, 0.0, z), turn(yaw, 0.0, 0.0), |c| bags(c, v(-0.6, 0.0, 0.0), 4, (240.0 + x * 7.0 + z) as u32));
+
+    // Dug in round it: bags, tyres, a gun over them, what fell off lying about.
+    for (x, z, yaw, n) in [(1.75, 1.75, 1.5, 5), (1.7, -1.0, 1.65, 5), (-1.75, 0.6, 1.62, 5), (-0.95, 4.05, 0.12, 6)] {
+        c.set(v(x, 0.0, z), turn(yaw, 0.0, 0.0), |c| bags(c, Vec3::ZERO, n, (240.0 + x * 7.0 + z) as u32));
     }
-    c.matte(rgb(0.09, 0.085, 0.08));
-    for (x, y, z) in [(-1.7, 0.0, 1.5), (-1.62, 0.24, 1.55), (1.75, 0.0, -0.4)] {
-        c.turned(
-            v(x, y, z),
-            Vec3::Y,
-            &[(0.0, 0.32), (0.03, 0.44), (0.22, 0.44), (0.25, 0.32), (0.25, 0.22), (0.0, 0.22)],
-            14,
-        );
+    for (x, y, z) in [(-1.78, 0.0, 1.35), (-1.7, 0.24, 1.4), (1.85, 0.0, -3.1), (1.6, 0.0, 3.05)] {
+        c.matte(rgb(0.09, 0.085, 0.08));
+        let tyre = [(0.0, 0.32), (0.03, 0.44), (0.22, 0.44), (0.25, 0.32), (0.25, 0.22), (0.0, 0.22)];
+        c.turned(v(x, y, z), Vec3::Y, &tyre, 14);
+    }
+    c.set(v(1.75, 0.45, 0.95), turn(1.35, -0.05, 0.0), |c| {
+        gunmetal(c);
+        c.cuboid(v(0.0, 0.0, -0.1), v(0.11, 0.16, 0.55));
+        c.rod(v(0.0, 0.02, 0.1), v(0.0, 0.02, 0.95), 0.03, 7);
+        c.turned(v(0.0, 0.02, 0.9), Vec3::Z, &[(0.0, 0.045), (0.14, 0.045)], 7);
+        c.paint(green()).cuboid(v(0.14, -0.04, -0.1), v(0.16, 0.18, 0.26));
+    });
+    c.paint(tan() * 0.55);
+    c.set(v(0.65, 0.14, 4.2), turn(0.5, -0.1, 0.12), |c| {
+        c.sheet((5, 3), 0.05, |u, t| v((u - 0.5) * 1.5, 0.1 * (u * 5.0).sin() * t, (t - 0.5) * 0.8))
+    });
+    c.paint(bare * 0.8);
+    c.set(v(-1.95, 0.1, -2.3), turn(0.7, 0.0, 0.2), |c| c.cuboid(Vec3::ZERO, v(0.9, 0.04, 1.2)));
+    for k in 0..14u32 {
+        let a = k as f32 * 2.4;
+        let r = 1.0 + 0.25 * scatter(440 + k);
+        c.metal([char_ * 1.5, bare, ash][k as usize % 3]);
+        c.set(v(a.sin() * 1.75 * r, 0.05, a.cos() * 3.7 * r), turn(a * 3.0, 0.2, 0.3), |c| {
+            c.cuboid(Vec3::ZERO, v(0.12 + 0.25 * scatter(460 + k), 0.05, 0.16))
+        });
     }
     c.metal(rgb(0.2, 0.15, 0.11));
-    c.wire(&[v(-0.4, 2.2, 0.4), v(-0.7, 2.75, 0.5), v(-0.6, 3.2, 0.2)], 0.035, 5);
-    finish()
+    c.wire(&[v(-0.4, 2.1, 0.9), v(-0.7, 2.6, 1.0), v(-0.6, 3.1, 0.7)], 0.035, 5);
+    let mut fin = finish();
+    fin.dusty = 0.45;
+    fin.dust_height = 0.35;
+    fin
+}
+
+fn black_() -> Vec3 {
+    rgb(0.045, 0.042, 0.04)
 }
