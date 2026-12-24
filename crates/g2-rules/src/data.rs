@@ -12,10 +12,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Class, Clip, CollectorSpec, Cost, DamageKind, Def,
-    DefId, Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, Hangar, Jet,
-    MAX_ABILITIES, Modifier, Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Shell,
-    Special, Spin, StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, DamageKind,
+    Def, DefId, Deploy, Economy, Effect, Faction, Field, Gains, Garrison, General, GeneralUnit, Guard, Hangar, Jet,
+    MAX_ABILITIES, Modifier, Outer, Perk, PerkId, Power, PowerKind, PowerTuning, Residue, Resists, Rules, Science,
+    ScienceId, Shell, Special, Spin, StatusEffect, StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -41,7 +41,7 @@ const ZERO_HOUR: [(&str, &str); 9] = [
     ("zh/abilities.toml", include_str!("../data/zh/abilities.toml")),
     ("zh/buildings.toml", include_str!("../data/zh/buildings.toml")),
     ("zh/units.toml", include_str!("../data/zh/units.toml")),
-    ("zh/powers.toml", ""),
+    ("zh/powers.toml", include_str!("../data/zh/powers.toml")),
     ("zh/upgrades.toml", include_str!("../data/zh/upgrades.toml")),
     ("zh/perks.toml", ""),
     ("zh/generals.toml", ""),
@@ -155,6 +155,7 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
         abilities: HashMap::new(),
         resists: tables,
         gains: None,
+        sciences: HashMap::new(),
     };
     for (key, v) in named(weapons, d_weapons) {
         ids.weapons.insert(key, weapon_table(v.table()?)?);
@@ -162,6 +163,17 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
     for (key, v) in named(abilities, d_abilities) {
         ids.abilities.insert(key, ability(v.table()?, &ids)?);
     }
+
+    let science_list =
+        ordered(keyed(list(powers, d_powers, "science", &["support", "ranks"])?)?, &NO_KEYS, powers.name)?;
+    ids.sciences = index(&science_list, ScienceId);
+    let match_ranks = match d_powers.get("ranks") {
+        Some(v) => {
+            let list = Val { file: powers, path: "ranks".to_owned(), v }.array()?;
+            list.iter().map(|r| r.ints().map(|[skill, points]| (skill, points))).collect::<Res<Vec<(u32, u32)>>>()?
+        }
+        None => Vec::new(),
+    };
 
     let ranks = match d_units.get("ranks") {
         Some(v) => {
@@ -188,7 +200,8 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
     let upgrades = upgrade_list.into_iter().map(|o| upgrade(o.entry, &ids)).collect::<Res<Vec<_>>>()?;
     let perks = perk_list.into_iter().map(|o| perk(o.entry, &ids)).collect::<Res<Vec<_>>>()?;
     let generals = general_list.into_iter().map(|o| general(o.entry, &ids)).collect::<Res<Vec<_>>>()?;
-    let support = list(powers, d_powers, "support", &[])?
+    let sciences = science_list.into_iter().map(|o| science(o.entry, &ids)).collect::<Res<Vec<_>>>()?;
+    let support = list(powers, d_powers, "support", &["science", "ranks"])?
         .into_iter()
         .map(|mut e| Ok((e.need("faction", Val::faction)?, power(e, &ids)?)))
         .collect::<Res<Vec<_>>>()?;
@@ -201,6 +214,8 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
         upgrades: leak(upgrades),
         perks: leak(perks),
         support: leak(support),
+        sciences: leak(sciences),
+        ranks: leak(match_ranks),
         missions: if old { &crate::missions::MISSIONS } else { &[] },
     })
 }
@@ -407,6 +422,10 @@ impl<'a> Val<'a> {
 
     fn def(&self, ids: &Ids) -> Res<DefId> {
         self.lookup(&ids.defs, "unit or building")
+    }
+
+    fn science(&self, ids: &Ids) -> Res<ScienceId> {
+        self.lookup(&ids.sciences, "science")
     }
 
     fn defs(&self, ids: &Ids) -> Res<&'static [DefId]> {
@@ -623,7 +642,11 @@ struct Ids {
     resists: HashMap<&'static str, &'static Resists>,
     /// Zero Hour's rank gains, the same for every unit.
     gains: Option<Gains>,
+    sciences: HashMap<&'static str, ScienceId>,
 }
+
+/// For entries no code refers to by a constant.
+const NO_KEYS: [(&str, ()); 0] = [];
 
 fn bonus(v: &Val) -> Res<[i32; 4]> {
     let mut t = v.table()?;
@@ -718,7 +741,11 @@ fn spin(v: &Val) -> Res<Spin> {
 /// The weaker outer part of a blast.
 fn outer(v: &Val) -> Res<Outer> {
     let mut t = v.table()?;
-    let o = Outer { damage: t.need("damage", Val::points)?, radius: t.need("radius", Val::dist)? };
+    let o = Outer {
+        damage: t.need("damage", Val::points)?,
+        radius: t.need("radius", Val::dist)?,
+        fades: t.or("fades", false, Val::bool)?,
+    };
     t.done()?;
     Ok(o)
 }
@@ -787,13 +814,14 @@ fn field(t: &mut Entry) -> Res<Field> {
     Ok(Field {
         radius: t.need("radius", Val::dist)?,
         delay_ticks: t.or("delay", 0, Val::time)?,
-        damage: t.or("damage", 0, Val::int)?,
-        hp: t.or("hp", 0, Val::int)?,
+        damage: t.or("damage", 0, Val::points)?,
+        hp: t.or("hp", 0, Val::points)?,
         ranks: t.or("ranks", 0, Val::int)?,
         ticks: t.or("duration", 0, Val::time)?,
         allies: t.or("allies", [None; 2], statuses)?,
         enemies: t.or("enemies", [None; 2], statuses)?,
         vehicles: t.or("vehicles", false, Val::bool)?,
+        emp: t.or("emp", false, Val::bool)?,
     })
 }
 
@@ -912,10 +940,67 @@ fn act(v: &Val) -> Res<Act> {
 fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
     let name = t.need("name", Val::str)?;
     let cooldown_ticks = t.need("recharge", Val::time)?;
-    let first_ticks = t.or("first", cooldown_ticks, Val::time)?;
+    let science = t.get("science", |v| v.science(ids))?;
+    let first_ticks = t.or("first", if science.is_some() { 0 } else { cooldown_ticks }, Val::time)?;
     let blind = t.or("blind", false, Val::bool)?;
     let requires = t.get("requires", |v| v.def(ids))?;
     let rank = t.or("rank", 1, Val::int)?;
+    let levels = t.or("levels", &[][..], |v| {
+        let level = |v: &Val| {
+            let mut l = v.table()?;
+            let level = (l.need("science", |v| v.science(ids))?, power_kind(&mut l, ids)?);
+            l.done()?;
+            Ok(level)
+        };
+        Ok(leak(v.array()?.iter().map(level).collect::<Res<_>>()?))
+    })?;
+    let kind = power_kind(&mut t, ids)?;
+    t.done()?;
+    Ok(Power { name, kind, first_ticks, cooldown_ticks, blind, requires, rank, science, levels })
+}
+
+/// What a science brings besides the powers and units that name it.
+fn science(mut t: Entry, ids: &Ids) -> Res<Science> {
+    let s = Science {
+        name: t.need("name", Val::str)?,
+        faction: t.get("faction", Val::faction)?,
+        rank: t.need("rank", Val::int)?,
+        after: t.get("after", |v| v.science(ids))?,
+        trains: t.or("trains", &[][..], |v| v.defs(ids))?,
+        bounty: t.or("bounty", 0, Val::int)?,
+    };
+    t.done()?;
+    Ok(s)
+}
+
+/// What a support plane drops.
+fn cargo(v: &Val, ids: &Ids) -> Res<Cargo> {
+    let mut t = v.table()?;
+    let c = if let Some(b) = t.get("bomb", blast)? {
+        Cargo::Bomb(b)
+    } else if let Some(d) = t.get("unit", |v| v.def(ids))? {
+        Cargo::Unit(d)
+    } else if let Some(f) = t.get("field", |v| {
+        let mut f = v.table()?;
+        let field = field(&mut f)?;
+        f.done()?;
+        Ok(field)
+    })? {
+        Cargo::Field(f)
+    } else {
+        Cargo::Mines {
+            count: t.need("mines", Val::int)?,
+            spread: t.need("spread", Val::dist)?,
+            trip: t.need("trip", Val::dist)?,
+            blast: t.need("blast", blast)?,
+        }
+    };
+    t.done()?;
+    Ok(c)
+}
+
+/// A power's `kind` and the fields that go with it.
+fn power_kind(t: &mut Entry, ids: &Ids) -> Res<PowerKind> {
     let kind = t.need("kind", |v| {
         v.pick(&[
             ("barrage", 0),
@@ -927,9 +1012,16 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
             ("cloak", 6),
             ("sabotage", 7),
             ("decoys", 8),
+            ("shelling", 9),
+            ("flyby", 10),
+            ("beam", 11),
+            ("gunship", 12),
+            ("cash_hack", 13),
+            ("raise", 14),
+            ("scramble", 15),
         ])
     })?;
-    let kind = match kind {
+    Ok(match kind {
         0 => PowerKind::Barrage {
             shells: t.need("shells", Val::int)?,
             delay_ticks: t.need("delay", Val::time)?,
@@ -938,7 +1030,7 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
             bonus: t.or("bonus", [0; 4], bonus)?,
             radius: t.need("radius", Val::dist)?,
         },
-        1 => PowerKind::Field(field(&mut t)?),
+        1 => PowerKind::Field(field(t)?),
         2 => PowerKind::Ambush { def: t.need("unit", |v| v.def(ids))?, count: t.need("count", Val::int)? },
         3 => PowerKind::Airstrike {
             def: t.need("aircraft", |v| v.def(ids))?,
@@ -975,10 +1067,47 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
         }
         6 => PowerKind::Cloak { radius: t.need("radius", Val::dist)?, ticks: t.need("duration", Val::time)? },
         7 => PowerKind::Sabotage { damage: t.need("damage", Val::int)? },
-        _ => PowerKind::Decoys { radius: t.need("radius", Val::dist)?, ticks: t.need("duration", Val::time)? },
-    };
-    t.done()?;
-    Ok(Power { name, kind, first_ticks, cooldown_ticks, blind, requires, rank })
+        8 => PowerKind::Decoys { radius: t.need("radius", Val::dist)?, ticks: t.need("duration", Val::time)? },
+        9 => PowerKind::Shelling {
+            shells: t.or("shells", 1, Val::int)?,
+            delay_ticks: t.or("delay", 0, Val::time)?,
+            every_ticks: t.or("every", 0, Val::time)?,
+            speed: t.or("speed", Fx::ZERO, Val::speed)?,
+            spread: t.or("spread", Fx::ZERO, Val::dist)?,
+            blast: t.need("blast", blast)?,
+        },
+        10 => PowerKind::Flyby {
+            def: t.need("aircraft", |v| v.def(ids))?,
+            planes: t.or("planes", 1, Val::int)?,
+            gap: t.or("gap", Fx::ZERO, Val::dist)?,
+            count: t.or("count", 1, Val::int)?,
+            every_ticks: t.or("every", 0, Val::time)?,
+            spacing: t.or("spacing", Fx::ZERO, Val::dist)?,
+            fall_ticks: t.need("fall", Val::time)?,
+            cargo: t.need("cargo", |v| cargo(v, ids))?,
+        },
+        11 => PowerKind::Beam {
+            delay_ticks: t.need("delay", Val::time)?,
+            ticks: t.need("duration", Val::time)?,
+            pulses: t.need("pulses", Val::int)?,
+            damage: t.need("damage", Val::points)?,
+            kind: t.need("damage_kind", Val::kind)?,
+            radius: t.need("radius", Val::dist)?,
+            length: t.need("length", Val::dist)?,
+            sway: t.need("sway", Val::dist)?,
+            speed: t.need("speed", Val::speed)?,
+        },
+        12 => PowerKind::Gunship {
+            def: t.need("aircraft", |v| v.def(ids))?,
+            ticks: t.need("duration", Val::time)?,
+            area: t.need("area", Val::dist)?,
+            orbit: t.need("orbit", Val::dist)?,
+            speed: t.need("speed", Val::speed)?,
+        },
+        13 => PowerKind::CashHack { credits: t.need("credits", Val::int)? },
+        14 => PowerKind::Raise { def: t.need("building", |v| v.def(ids))?, delay_ticks: t.need("delay", Val::time)? },
+        _ => PowerKind::Scramble { radius: t.need("radius", Val::dist)? },
+    })
 }
 
 /// `{ credits, every }`.
@@ -1224,6 +1353,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool, ranks: Option<([u32; 3], i32)>) -> R
         second_leads: t.or("second_leads", false, Val::bool)?,
         trip: t.or("trip", Fx::ZERO, Val::dist)?,
         crowd: t.or("crowd", 0, Val::int)?,
+        science: t.get("science", |v| v.science(ids))?,
     };
     t.done()?;
     Ok(d)

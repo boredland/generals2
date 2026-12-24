@@ -152,7 +152,7 @@ pub fn hidden(rules: &Rules, e: &Entity, tick: u32) -> bool {
     let quiet = e.revealed_until.is_none_or(|t| tick >= t);
     let d = rules.def(e.def);
     let still = (!d.still || e.vel == Vec2::ZERO) && e.is_complete();
-    quiet && (d.stealth && still || e.cloaked_until.is_some_and(|t| tick < t))
+    quiet && ((d.stealth && still || e.scrambled) || e.cloaked_until.is_some_and(|t| tick < t))
 }
 
 /// Recomputes every player's visible cells, the enemy stealth units their side's detectors
@@ -185,8 +185,9 @@ pub fn update(visions: &mut [Vision], teams: &[u8], entities: &Entities, rules: 
         .filter_map(|e| Some((e.owner?, e.pos, rules.def(e.def).detection)))
         .filter(|&(_, _, r)| r > Fx::ZERO)
         .collect();
-    for e in
-        entities.iter().filter(|e| e.hp > 0 && (rules.def(e.def).stealth || e.cloaked_until.is_some_and(|t| tick < t)))
+    for e in entities
+        .iter()
+        .filter(|e| e.hp > 0 && (rules.def(e.def).stealth || e.scrambled || e.cloaked_until.is_some_and(|t| tick < t)))
     {
         let Some(owner) = e.owner else { continue };
         for &(d, at, r) in &detectors {

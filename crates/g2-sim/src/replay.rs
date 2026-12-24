@@ -3,7 +3,7 @@
 //! "Crater Ridge" is built in; `<gen|zh>:<name>` is imported from the original game's map.
 
 use crate::command::{Aim, Command, CommandKind};
-use crate::defs::{DefId, Faction, UpgradeId};
+use crate::defs::{DefId, Faction, ScienceId, UpgradeId};
 use crate::entity::{EntityId, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, PlayerSetup};
@@ -21,8 +21,9 @@ const MAGIC: &[u8; 4] = b"G2RP";
 /// command's slot and aim (tag 22; tag 19 still decodes, as the first slot used in place), v19
 /// the `Hard` level (AI byte 4; `Normal`, byte 2, before it was what is now `Hard`, and decodes
 /// as that), v20 the `CancelItem` and `CancelConstruction` commands (tags 23, 24), v21 the
-/// `Sell` and `Repair` commands (tags 25, 26). Older replays still decode.
-pub const VERSION: u16 = 21;
+/// `Sell` and `Repair` commands (tags 25, 26), v22 the `BuyScience` command (tag 27). Older
+/// replays still decode.
+pub const VERSION: u16 = 22;
 /// The first version whose `Normal` is the slower one, not today's `Hard`.
 const HARD_VERSION: u16 = 19;
 /// The first version with the mission field: a u16 after the players, `NO_MISSION` for none.
@@ -420,6 +421,10 @@ impl Writer {
                 self.ids(units);
                 self.id(*target);
             }
+            CommandKind::BuyScience { science } => {
+                self.u8(27);
+                self.u16(science.0);
+            }
         }
     }
 }
@@ -527,6 +532,7 @@ impl Reader<'_> {
             24 => CommandKind::CancelConstruction { site: self.id()? },
             25 => CommandKind::Sell { building: self.id()? },
             26 => CommandKind::Repair { units: self.ids()?, target: self.id()? },
+            27 => CommandKind::BuyScience { science: ScienceId(self.u16()?) },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

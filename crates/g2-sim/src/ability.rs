@@ -10,7 +10,7 @@
 //! (`spring_traps`) and production (`has_or_trains`).
 
 use crate::command::{Aim, CommandKind, Reject};
-use crate::defs::{AbilityAim, AbilityKind, Act, Armour, Burst, DefId, Weapon};
+use crate::defs::{AbilityAim, AbilityKind, Act, Armour, Blast, Burst, DefId, Weapon};
 use crate::entity::{EntityId, Order, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::world::{
@@ -23,17 +23,18 @@ pub const ABILITY_FIELD: u8 = 0x80;
 
 /// A trap a unit ability set (`AbilityKind::Trap`): hidden from every other player, it lies at
 /// `at` until an aircraft of an enemy of `owner` comes within `radius`, then deals `damage` to
-/// every such aircraft that near and is spent. Part of the state hash.
+/// every such aircraft that near and is spent. One with a `blast` waits for what is on the ground
+/// instead, and lets that off (a support plane's mines). Part of the state hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trap {
     pub shooter: EntityId,
     pub owner: PlayerId,
-    /// The def and ability slot that set it, for drawing it.
-    pub def: DefId,
-    pub slot: u8,
+    /// What set it, for drawing it.
+    pub source: ShellSource,
     pub at: Vec2,
     pub radius: Fx,
     pub damage: i32,
+    pub blast: Option<Blast>,
 }
 
 impl World {
@@ -301,7 +302,7 @@ impl World {
                 if let Some((t, tpos, tdef)) = target {
                     self.shots.push((id, owner, t, weapon.damage_to(tdef), false));
                     // As any shot: a stealth unit is given away, a cloak's cover ends.
-                    let stealthy = self.rules.def(def).stealth;
+                    let stealthy = self.stealthy(self.entities.get(id).unwrap());
                     let e = self.entities.get_mut(id).unwrap();
                     if stealthy {
                         e.revealed_until = Some(tick + STEALTH_REVEAL_TICKS);
@@ -322,7 +323,8 @@ impl World {
             }
             AbilityKind::Earn { .. } => unreachable!("earned step by step"),
             AbilityKind::Trap { radius, damage, .. } => {
-                self.traps.push(Trap { shooter: id, owner, def, slot, at, radius, damage });
+                let source = ShellSource::Ability { def, slot };
+                self.traps.push(Trap { shooter: id, owner, source, at, radius, damage, blast: None });
             }
             AbilityKind::Sacrifice { radius, blast, .. } => {
                 let fallen: Vec<(EntityId, Vec2)> = self
@@ -347,7 +349,17 @@ impl World {
                     self.entities.get_mut(u).unwrap().hp = 0;
                     self.stats[owner.0 as usize].units_lost += 1;
                     let lands = tick + 1;
-                    self.blasts.push(PendingBlast { shooter: u, owner, def, at: upos, lands, blast, on: None });
+                    let source = ShellSource::Blast { def };
+                    self.blasts.push(PendingBlast {
+                        shooter: u,
+                        owner,
+                        source,
+                        at: upos,
+                        lands,
+                        blast,
+                        on: None,
+                        launch: None,
+                    });
                 }
             }
         }
@@ -355,7 +367,8 @@ impl World {
     }
 
     /// Traps whose owner is out are dropped; the rest go off once an enemy aircraft is within
-    /// reach, hitting every enemy aircraft that near (the damage joins this tick's shots).
+    /// reach, hitting every enemy aircraft that near (the damage joins this tick's shots), or,
+    /// mines, once an enemy on the ground is.
     pub(crate) fn spring_traps(&mut self) {
         if self.traps.is_empty() {
             return;
@@ -370,7 +383,8 @@ impl World {
                 .iter()
                 .filter(|e| {
                     let d = self.rules.def(e.def);
-                    d.flies()
+                    d.is_unit()
+                        && d.flies() == t.blast.is_none()
                         && self.hostile(t.owner, e.owner)
                         && e.hp > 0
                         && e.inside.is_none()
@@ -382,11 +396,23 @@ impl World {
                 self.traps.push(t);
                 continue;
             }
+            if let Some(blast) = t.blast {
+                self.blasts.push(PendingBlast {
+                    shooter: t.shooter,
+                    owner: t.owner,
+                    source: t.source,
+                    at: t.at,
+                    lands: self.tick + 1,
+                    blast,
+                    on: None,
+                    launch: None,
+                });
+                continue;
+            }
             for e in caught {
                 self.shots.push((t.shooter, t.owner, e, t.damage, true));
             }
-            let source = ShellSource::Ability { def: t.def, slot: t.slot };
-            self.events.push(Event::Landed { at: t.at, radius: t.radius, source });
+            self.events.push(Event::Landed { at: t.at, radius: t.radius, source: t.source });
         }
     }
 }

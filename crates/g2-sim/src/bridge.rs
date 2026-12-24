@@ -155,7 +155,7 @@ impl World {
             return (pos, order);
         }
         let tick = self.tick;
-        let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
+        let stealthy = self.stealthy(self.entities.get(id).unwrap());
         let e = self.entities.get_mut(id).unwrap();
         e.cooldown = e.shot(w, tick);
         if stealthy {

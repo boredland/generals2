@@ -194,6 +194,14 @@ impl Ai {
         };
         match power.kind {
             PowerKind::Recon { .. } => None,
+            // Zero Hour's: its AI is to come (docs/ZERO_HOUR.md, step 6).
+            PowerKind::Shelling { .. }
+            | PowerKind::Flyby { .. }
+            | PowerKind::Beam { .. }
+            | PowerKind::Gunship { .. }
+            | PowerKind::CashHack { .. }
+            | PowerKind::Raise { .. }
+            | PowerKind::Scramble { .. } => None,
             PowerKind::Cloak { .. } if slot > 0 => None,
             // A cloak over our largest group of combat units out in the field (at least three,
             // away from home), so they close in unseen.

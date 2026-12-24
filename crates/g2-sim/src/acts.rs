@@ -5,7 +5,7 @@
 
 use crate::defs::{Act, BuildingRole, StatusEffect, StatusKind};
 use crate::entity::{EntityId, Order, PlayerId, Route};
-use crate::world::{Event, PendingBlast, STEALTH_REVEAL_TICKS, World};
+use crate::world::{Event, PendingBlast, STEALTH_REVEAL_TICKS, ShellSource, World};
 
 /// src: Zero Hour's `AwardXPForTriggering` for a building captured and for money stolen.
 const EXPERIENCE: u32 = 20;
@@ -28,7 +28,7 @@ impl World {
     /// stealthy unit is seen at it.
     pub(crate) fn busy(&mut self, id: EntityId, ticks: u32) -> bool {
         let tick = self.tick;
-        let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
+        let stealthy = self.stealthy(self.entities.get(id).unwrap());
         let e = self.entities.get_mut(id).unwrap();
         e.route = Route::default();
         if stealthy {
@@ -137,15 +137,16 @@ impl World {
             }
             Act::Charge { fuse, blast } => {
                 let lands = fuse.map_or(u32::MAX, |f| tick + f);
-                let def = self.entities.get(unit).unwrap().def;
+                let source = ShellSource::Blast { def: self.entities.get(unit).unwrap().def };
                 self.blasts.push(PendingBlast {
                     shooter: unit,
                     owner: player,
-                    def,
+                    source,
                     at,
                     lands,
                     blast,
                     on: Some(target),
+                    launch: None,
                 });
             }
         }
@@ -157,7 +158,7 @@ impl World {
         self.entities.get_mut(id).unwrap().add_status(StatusEffect { kind: StatusKind::Stun, percent: 0, ticks }, tick);
     }
 
-    fn steal(&mut self, player: PlayerId, victim: Option<PlayerId>, credits: i64) {
+    pub(crate) fn steal(&mut self, player: PlayerId, victim: Option<PlayerId>, credits: i64) {
         let Some(v) = victim else { return };
         let from = &mut self.players[v.0 as usize].credits;
         let taken = credits.min(*from).max(0);

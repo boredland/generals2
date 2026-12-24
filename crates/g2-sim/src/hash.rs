@@ -2,7 +2,7 @@
 //! field that influences future ticks must be fed in here, in a fixed order.
 
 use crate::entity::{GatherPhase, Order};
-use crate::world::World;
+use crate::world::{ShellSource, World};
 
 struct Fnv(u64);
 
@@ -105,6 +105,13 @@ impl World {
             if p.team != 0 {
                 h.u64(0x7465_616d_0000 | p.team as u64);
             }
+            // Only under rules with ranks in a match, so others hash as before.
+            if p.skill != 0 || p.points != 0 {
+                h.u64(0x736b_0000_0000_0000 | (p.points as u64) << 32 | p.skill as u64);
+            }
+            for s in &p.sciences {
+                h.u64(0x7363_0000 | s.0 as u64);
+            }
         }
         for v in &self.visions {
             v.hash_into(|x| h.u64(x));
@@ -156,6 +163,9 @@ impl World {
             // Only while cloaked by a power, so matches without one hash as before.
             if let Some(t) = e.cloaked_until {
                 h.u64(0x636c_0000_0000 | t as u64);
+            }
+            if e.scrambled {
+                h.u64(0x7363_7261);
             }
             // Only once a special shot has been fired, so matches without one hash as before.
             if e.special_at != 0 {
@@ -268,7 +278,7 @@ impl World {
             }
             if let Some(o) = s.outer {
                 h.i64(o.damage as i64);
-                h.i64(o.radius.0);
+                h.i64(o.radius.0 << o.fades as u32);
             }
         }
         // Only once there are clouds, so matches without them hash as before.
@@ -294,7 +304,7 @@ impl World {
             h.u64(((d.delay_ticks as u64) << 32) | d.ticks as u64);
             h.i64(d.damage as i64);
             h.i64(d.hp as i64);
-            h.u64(((d.ranks as u64) << 1) | d.vehicles as u64);
+            h.u64(((d.emp as u64) << 16) | ((d.ranks as u64) << 1) | d.vehicles as u64);
             for (kind, percent) in
                 d.allies.iter().chain(&d.enemies).map(|s| s.map_or((u64::MAX, 0), |(k, p)| (k as u64, p)))
             {
@@ -305,7 +315,12 @@ impl World {
         // Only while a blast is on its way, so matches without them hash as before.
         for b in &self.blasts {
             id(&mut h, b.shooter);
-            h.u64(0x626c_0000 | (b.owner.0 as u64) << 16 | b.def.0 as u64);
+            let source = match b.source {
+                ShellSource::Blast { def } => def.0 as u64,
+                ShellSource::Power { slot, .. } => 1 << 32 | slot as u64,
+                ShellSource::Gun { def, .. } | ShellSource::Ability { def, .. } => 2 << 32 | def.0 as u64,
+            };
+            h.u64(0x626c_0000 | (b.owner.0 as u64) << 16 | source);
             h.i64(b.at.x.0);
             h.i64(b.at.y.0);
             h.u64(b.lands as u64);
@@ -323,7 +338,7 @@ impl World {
             }
             if let Some(o) = x.outer {
                 h.i64(o.damage as i64);
-                h.i64(o.radius.0);
+                h.i64(o.radius.0 << o.fades as u32);
             }
             if let Some(on) = b.on {
                 id(&mut h, on);
@@ -332,12 +347,43 @@ impl World {
         // Only while a trap lies, so matches without them hash as before.
         for t in &self.traps {
             id(&mut h, t.shooter);
-            h.u64(0x7472_6170_0000 | (t.owner.0 as u64) << 16 | t.def.0 as u64);
+            let (def, slot) = match t.source {
+                ShellSource::Ability { def, slot } => (def.0 as u64, slot),
+                ShellSource::Power { slot, .. } => (1 << 32, slot),
+                ShellSource::Gun { def, .. } | ShellSource::Blast { def } => (2 << 32 | def.0 as u64, 0),
+            };
+            h.u64(0x7472_6170_0000 | (t.owner.0 as u64) << 16 | def);
             h.i64(t.at.x.0);
             h.i64(t.at.y.0);
             h.i64(t.radius.0);
             h.i64(t.damage as i64);
-            h.u64(t.slot as u64);
+            h.u64(slot as u64);
+            if let Some(b) = t.blast {
+                h.i64(b.damage as i64);
+                h.i64(b.radius.0);
+            }
+        }
+        // Only while something comes down, so matches without such powers hash as before.
+        for d in &self.drops {
+            h.u64(0x6472_6f70_0000 | (d.owner.0 as u64) << 8 | d.slot as u64);
+            h.i64(d.at.x.0);
+            h.i64(d.at.y.0);
+            h.u64(d.lands as u64);
+            h.u64(match d.cargo {
+                crate::defs::Cargo::Unit(def) => def.0 as u64,
+                crate::defs::Cargo::Mines { count, .. } => 1 << 32 | count as u64,
+                crate::defs::Cargo::Bomb(_) | crate::defs::Cargo::Field(_) => 2 << 32,
+            });
+        }
+        for b in &self.beams {
+            h.u64(0x6265_616d_0000 | (b.owner.0 as u64) << 8 | b.slot as u64);
+            id(&mut h, b.site);
+            for p in [b.at, b.along, b.foot, b.sent.unwrap_or(b.foot)] {
+                h.i64(p.x.0);
+                h.i64(p.y.0);
+            }
+            h.u64(((b.from as u64) << 32) | b.until as u64);
+            h.u64(b.sent.is_some() as u64);
         }
         // Only once a bridge has been hurt, so matches without that hash as before.
         self.bridges.hash_into(|x| h.u64(x));
@@ -475,6 +521,14 @@ fn hash_order(h: &mut Fnv, o: Order) {
             h.i64(exit.x.0);
             h.i64(exit.y.0);
             h.u64(((slot as u64) << 1) | dropped as u64);
+        }
+        Order::Orbit { at, aim, slot, until } => {
+            h.u64(11);
+            for p in [at, aim] {
+                h.i64(p.x.0);
+                h.i64(p.y.0);
+            }
+            h.u64(((slot as u64) << 32) | until as u64);
         }
         Order::AttackBridge { bridge } => h.u64(0x6162_0000 | bridge as u64),
         Order::RepairBridge { bridge } => h.u64(0x7262_0000 | bridge as u64),

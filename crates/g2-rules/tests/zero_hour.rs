@@ -1231,6 +1231,8 @@ fn the_stealth_plane_is_seen_when_it_fires() {
         (1, "GLA Barracks", 250, 200),
         (1, "GLA RPG Trooper", 170, 200),
     ]);
+    let science = w.rules.find_science("Stealth Helicopter").unwrap();
+    assert_eq!(order(&mut w, CommandKind::BuyScience { science }), None);
     let (field, target) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Barracks"));
     let jet = plane(&mut w, field, "EU Stealth Helicopter");
     assert_eq!(order(&mut w, CommandKind::Attack { units: vec![jet], target }), None);

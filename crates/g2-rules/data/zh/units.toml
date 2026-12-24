@@ -90,6 +90,7 @@ armour = "infantry"
 resists = "infantry"
 cost = 600
 build_time = 10
+science = "eu_sniper"
 radius = 7
 speed = 30
 experience = [40, 40, 60, 80]
@@ -189,6 +190,7 @@ armour = "heavy"
 resists = "tank"
 cost = 1100
 build_time = 12
+science = "eu_laser"
 radius = 14
 speed = 30
 experience = [100, 100, 200, 400]
@@ -495,6 +497,7 @@ armour = "heavy"
 resists = "tank"
 cost = 1600
 build_time = 20
+science = "apa_sunstorm"
 radius = 20
 speed = 20
 experience = [50, 100, 200, 400]
@@ -596,6 +599,7 @@ armour = "infantry"
 resists = "infantry"
 cost = 400
 build_time = 10
+science = "gla_hijacker"
 radius = 7
 speed = 30
 sight = 150
@@ -682,6 +686,7 @@ armour = "heavy"
 resists = "tank"
 cost = 800
 build_time = 10
+science = "gla_shrapnel_tank"
 radius = 14
 speed = 40
 experience = [100, 100, 200, 300]
@@ -808,6 +813,7 @@ armour = "light"
 resists = "truck"
 cost = 1200
 build_time = 15
+science = "gla_artillery"
 radius = 12
 speed = 20
 experience = [50, 50, 100, 150]
@@ -856,7 +862,7 @@ experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 320, min_range = 100, targets = "both", cooldown = 0.15, clip = { shots = 4, reload = 8 }, missile = true }
 
-# Seen only while it fires. It costs a general's point in Zero Hour (step 5).
+# Seen only while it fires.
 [[unit]]
 id = "eu_stealth"
 name = "EU Stealth Helicopter"
@@ -866,6 +872,7 @@ armour = "light"
 resists = "plane"
 cost = 1600
 build_time = 25
+science = "eu_stealth"
 radius = 10
 speed = 175
 flies = true
@@ -930,3 +937,97 @@ experience = [50, 100, 150, 200]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 6, kind = "vulcan", range = 115, cooldown = 0.1 }
 garrison = { capacity = 5 }
+
+# What powers send (powers.toml): never built, and beyond anyone's orders.
+
+# It hovers where it was sent.
+[[unit]]
+id = "eu_spy_drone"
+name = "EU Spy Drone"
+faction = "eu"
+hp = 200
+armour = "light"
+resists = "plane"
+radius = 5
+speed = 0
+flies = true
+stealth = true
+detection = 250
+sight = 250
+experience = 0
+
+[[unit]]
+id = "eu_cargo_plane"
+name = "EU Cargo Plane"
+faction = "eu"
+hp = 1000
+armour = "heavy"
+resists = "plane"
+radius = 24
+speed = 125
+flies = true
+experience = 40
+
+[[unit]]
+id = "eu_strike_jet"
+name = "EU Strike Jet"
+faction = "eu"
+hp = 600
+armour = "light"
+resists = "plane"
+radius = 12
+speed = 120
+flies = true
+experience = 40
+
+# Its speed is on the way in and out; the power says how fast it circles.
+[[unit]]
+id = "eu_gunship"
+name = "EU Gunship"
+faction = "eu"
+hp = 600
+armour = "heavy"
+resists = "plane"
+radius = 24
+speed = 290
+flies = true
+sight = 300
+experience = 40
+weapon = { damage = 90, kind = "gatling", range = 500, cooldown = 0.1 }
+second_weapon = { damage = 80, kind = "explosion", range = 500, cooldown = 0.3, shell = { radius = 25, speed = 500 } }
+
+[[unit]]
+id = "apa_cargo_plane"
+name = "APA Cargo Plane"
+faction = "apa"
+hp = 1000
+armour = "heavy"
+resists = "plane"
+radius = 24
+speed = 125
+flies = true
+experience = 40
+
+[[unit]]
+id = "apa_bomber"
+name = "APA Bomber"
+faction = "apa"
+hp = 1000
+armour = "heavy"
+resists = "plane"
+radius = 24
+speed = 125
+flies = true
+experience = 50
+
+[[unit]]
+id = "gla_cargo_plane"
+name = "GLA Cargo Plane"
+faction = "gla"
+hp = 1000
+armour = "heavy"
+resists = "plane"
+radius = 24
+speed = 125
+flies = true
+experience = 40

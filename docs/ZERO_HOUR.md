@@ -1,8 +1,8 @@
 # Zero Hour's gameplay, Generals 2's look
 
 The target: Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
-Generals 2. **Status: steps 1 to 4 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`):
-damage, economy, every unit and building of the three sides, and aircraft. But the game doesn't play by it
+Generals 2. **Status: steps 1 to 5 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`):
+damage, economy, every unit and building of the three sides, aircraft, and generals' powers. But the game doesn't play by it
 yet: it still uses the 2013 alpha's rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
 
 Decided:
@@ -66,18 +66,25 @@ In the order they are to be built. The old game stays online until step 6 is don
    Left out so far, of the buildings: EU rocket turrets helping each other out and doing less harm
    to aircraft, the men of a rocket site killed one by one, vehicles in tunnels, men in the GLA's
    palace, the network center's satellite hacks, the EU tech lab's battle plans and its gun, and a
-   demo trap's blast reaching its own side. The superweapons stand but don't fire until step 5,
-   and the airfields launch what step 4 gives them.
-   Units that cost a general's point are free of it until step 5.
+   demo trap's blast reaching its own side.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm: done, six of
    them. A plane needs a stand on an airfield to be built, goes home when its load is spent, and
    is mended and rearmed there.
    Left out so far: taxiing to the runway, the Longbow's rocket pods, and the APA Air Transport's
    passengers and add-ons.
-5. **Generals' points and powers.** Five ranks a match from kills (800, 1,500, 2,500 and 5,000 points),
-   one point each and three at the fifth, spent on units and powers; the three superweapons with
-   their timers (particle cannon 4:00, nuclear missile 6:00, Scud storm 5:00).
-6. **AI, training, missions and menus** for all of that, with balance measured as before. `models::squad`
+5. **Generals' points and powers (done).** Five ranks a match from kills (800, 1,500, 2,500 and 5,000
+   points), one point each and three at the fifth. A point buys a science: a unit, training that
+   makes a unit come out a veteran, a power or a better one, a bounty on kills. All of it is in
+   `powers.toml`, with the three superweapons and their timers (orbital cannon 4:00, nuclear missile
+   6:00, Scud storm 5:00), which only run while the side has power enough. The planes that bring a
+   power's load can be shot down before they let go of it; the orbital cannon's beam and the EU's
+   gunship take a new aim while they are at work.
+   Left out so far: the upgrades that make the bombs bigger, a power's harm to its own side,
+   several superweapons of a kind with a timer each (they share one, and a second only stands in
+   for a lost first), what the EU's satellites and the APA's network center see, and workers
+   clearing mines. There are no buttons, marks or effects for any of this yet, and the AI doesn't
+   use it: that is step 6.
+6. **AI, training, missions, menus and effects** for all of that, with balance measured as before. `models::squad`
    draws the played rules' infantry in threes, `sculpt::STAND_INS` lends their units other models, and
    `sculpt/spare.rs` holds what only they have; all three go when these rules are played.
 7. **The nine other generals.**

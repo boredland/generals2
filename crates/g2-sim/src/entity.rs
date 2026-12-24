@@ -66,6 +66,14 @@ pub enum Order {
         slot: u8,
         dropped: bool,
     },
+    /// A support power's gunship: to its circle around `at`, round it until the tick `until` (0:
+    /// not there yet), firing at those nearest `aim`, then off the map. Takes no orders.
+    Orbit {
+        at: Vec2,
+        aim: Vec2,
+        slot: u8,
+        until: u32,
+    },
     /// Walk to the building `target` and work there: a constructor mends it while it is
     /// damaged; any other unit is mended itself (`World::repairs_at`). Idle once done.
     Repair {
@@ -155,6 +163,8 @@ pub struct Entity {
     pub revealed_until: Option<u32>,
     /// Hidden as a stealth unit by a cloaking power until this tick (or until it fires).
     pub cloaked_until: Option<u32>,
+    /// Made a stealth unit for good (`PowerKind::Scramble`).
+    pub scrambled: bool,
     /// Units with a `Def::special`: the tick from which it can fire again (0: ready).
     pub special_at: u32,
     /// Per entry of `Def::abilities`: the tick from which it can be used again (0: ready).
@@ -453,6 +463,7 @@ mod tests {
             inside: None,
             revealed_until: None,
             cloaked_until: None,
+            scrambled: false,
             special_at: 0,
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,

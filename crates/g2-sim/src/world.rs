@@ -1,6 +1,6 @@
 use crate::ai::Ai;
 use crate::command::{Command, CommandKind, Reject};
-use crate::defs::{BuildingRole, Class, DefId, Effect, Faction, PowerKind, Rules, StatusKind, UpgradeId};
+use crate::defs::{BuildingRole, Class, DefId, Effect, Faction, PowerKind, Rules, ScienceId, StatusKind, UpgradeId};
 use crate::entity::{
     DeployState, Entities, Entity, EntityId, GatherPhase, Order, PlayerId, Product, Production, Route,
 };
@@ -79,6 +79,12 @@ pub struct Player {
     pub rank: u8,
     /// Side, from `PlayerSetup::team`: 0 alone, else allied with every player of the same team.
     pub team: u8,
+    /// What this match's kills were worth (`Rules::ranks`), and the general's points it brought
+    /// that aren't spent yet.
+    pub skill: u32,
+    pub points: u32,
+    /// What points were spent on, in ascending id order.
+    pub sciences: Vec<ScienceId>,
 }
 
 /// Running totals for the end-of-match screen. Output only: nothing in the simulation reads
@@ -256,6 +262,22 @@ pub enum Event {
     BridgeUp {
         bridge: u16,
     },
+    /// `player` spent a general's point on `science`. Output only.
+    Learnt {
+        player: PlayerId,
+        science: ScienceId,
+    },
+    /// `player` reached `rank` in this match (`Rules::ranks`). Output only.
+    Ranked {
+        player: PlayerId,
+        rank: u8,
+    },
+    /// `player` was paid `credits` for what they destroyed at `at`. Output only.
+    Bounty {
+        player: PlayerId,
+        credits: i64,
+        at: Vec2,
+    },
 }
 
 /// What sent a shell, for drawing it: the weapon of a unit def (which outlives the shooter,
@@ -330,19 +352,21 @@ pub struct PendingField {
     pub field: crate::defs::Field,
 }
 
-/// A blast on its way (`Def::blast`, or a special shot's): it goes off at `at` on tick
-/// `lands`, for `owner`, as `def`'s. Part of the state hash.
+/// A blast on its way (`Def::blast`, a special shot's, a power's bomb or shell): it goes off at
+/// `at` on tick `lands`, for `owner`. Part of the state hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingBlast {
     pub shooter: EntityId,
     pub owner: PlayerId,
-    pub def: DefId,
+    pub source: ShellSource,
     pub at: Vec2,
     /// `u32::MAX`: when its shooter says so.
     pub lands: u32,
     pub blast: crate::defs::Blast,
     /// What it is stuck to: it goes where that goes, and with it.
     pub on: Option<EntityId>,
+    /// The tick it is fired on and where from, for drawing it; not hashed.
+    pub launch: Option<(u32, Vec2)>,
 }
 
 pub struct World {
@@ -383,6 +407,9 @@ pub struct World {
     pub(crate) blasts: Vec<PendingBlast>,
     /// Unit abilities' traps lying in wait (`crate::ability::Trap`), in order of setting.
     pub(crate) traps: Vec<crate::ability::Trap>,
+    /// Men, mines and buildings on their way, in order of use (`crate::powers`).
+    pub(crate) drops: Vec<crate::powers::PendingDrop>,
+    pub(crate) beams: Vec<crate::powers::Beam>,
     /// What each player sees and has explored (index = player). Updated every tick before
     /// units act, so targeting only ever uses what is visible at the start of the tick.
     pub(crate) visions: Vec<crate::fog::Vision>,
@@ -492,6 +519,8 @@ impl World {
             fields: Vec::new(),
             blasts: Vec::new(),
             traps: Vec::new(),
+            drops: Vec::new(),
+            beams: Vec::new(),
             visions: setup.players.iter().map(|_| crate::fog::Vision::new(setup.map.width, setup.map.height)).collect(),
             stats: vec![Stats::default(); setup.players.len()],
             checkpoints: Vec::new(),
@@ -521,7 +550,7 @@ impl World {
                 defeated: false,
                 // A power that needs a building starts unavailable: a finished one charges it
                 // (the starting command center, from the first tick: `update_power_sites` below).
-                power_ready: crate::defs::powers(rules, p.faction, p.general, p.rank, &p.perks)
+                power_ready: crate::defs::powers(rules, p.faction, p.general, p.rank, &p.perks, &[])
                     .iter()
                     .map(|pw| pw.filter(|pw| pw.requires.is_none()).map(|pw| pw.first_ticks))
                     .collect(),
@@ -530,6 +559,9 @@ impl World {
                 perks: p.perks.clone(),
                 rank: p.rank,
                 team: p.team,
+                skill: 0,
+                points: rules.ranks.iter().filter(|r| r.0 == 0).map(|r| r.1).sum(),
+                sciences: Vec::new(),
             });
             world.ai.push(p.ai.map(|level| Ai::new(owner, level, mission.is_some())));
             // The onslaught has no base: its waves are all there is of it. A mission places
@@ -609,6 +641,7 @@ impl World {
             inside: None,
             revealed_until: None,
             cloaked_until: None,
+            scrambled: false,
             special_at: 0,
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,
@@ -806,7 +839,7 @@ impl World {
     /// it; `None` without one), then their faction's support powers.
     pub fn powers_of(&self, player: PlayerId) -> Vec<Option<crate::defs::Power>> {
         let p = self.player(player);
-        crate::defs::powers(self.rules, p.faction, p.general, p.rank, &p.perks)
+        crate::defs::powers(self.rules, p.faction, p.general, p.rank, &p.perks, &p.sciences)
     }
 
     /// What `maker` (a factory def, or a constructor def) offers `player`: its own list, with
@@ -828,27 +861,34 @@ impl World {
     /// required building the player doesn't have.
     pub fn power_wait(&self, player: PlayerId, slot: u8) -> Option<u32> {
         let ready = self.player(player).power_ready.get(slot as usize).copied().flatten()?;
+        let bought = self.power_in(player, slot).filter(|p| p.science.is_some() && p.requires.is_some());
+        if bought.is_some_and(|p| self.power_site(player, &p).is_none()) {
+            return None;
+        }
         Some(ready.saturating_sub(self.tick))
     }
 
     /// Charges or disables the powers that need a building: one whose required building
     /// `player` now has a finished copy of, and had none before, starts charging; one whose
-    /// last copy is gone becomes unavailable.
+    /// last copy is gone becomes unavailable. On a grid (`Economy::grid`) it charges only while
+    /// one of them is at work. Those a science buys keep their own time.
     fn update_power_sites(&mut self) {
         for p in 0..self.players.len() {
             let player = PlayerId(p as u8);
             // A faction's command-center powers sit next to each other, so remembering the
             // last building looked for scans for each one once.
-            let mut last: Option<(DefId, bool)> = None;
+            let mut last: Option<(DefId, (bool, bool))> = None;
             for (slot, power) in self.powers_of(player).into_iter().enumerate() {
+                let power = power.filter(|pw| pw.science.is_none());
                 let Some((power, def)) = power.and_then(|pw| Some((pw, pw.requires?))) else { continue };
-                let has = match last {
+                let (has, works) = match last {
                     Some((d, has)) if d == def => has,
                     _ => {
                         let has = self
                             .entities
                             .iter()
-                            .any(|e| e.owner == Some(player) && e.def == def && e.is_complete() && e.hp > 0);
+                            .filter(|e| e.owner == Some(player) && e.def == def && e.is_complete() && e.hp > 0)
+                            .fold((false, false), |(_, works), e| (true, works || (e.powered && !e.stunned())));
                         last = Some((def, has));
                         has
                     }
@@ -857,6 +897,7 @@ impl World {
                 match (has, *ready) {
                     (true, None) => *ready = Some(self.tick + power.first_ticks),
                     (false, Some(_)) => *ready = None,
+                    (true, Some(t)) if self.rules.economy.grid && !works && t > self.tick => *ready = Some(t + 1),
                     _ => {}
                 }
             }
@@ -1113,6 +1154,8 @@ impl World {
         self.land_bridge_shells();
         self.land_shells();
         self.trip_mines();
+        self.land_drops();
+        self.update_beams();
         self.land_blasts();
         self.land_fields();
         self.poison_clouds();
@@ -1413,6 +1456,9 @@ impl World {
                 if !self.offers_of(player, b.def).contains(def) {
                     return Err(Reject::CannotBuild);
                 }
+                if !self.unlocked(player, *def) {
+                    return Err(Reject::Locked);
+                }
                 if !self.has_needs(player, *def) {
                     return Err(Reject::NeedsBuilding);
                 }
@@ -1448,6 +1494,9 @@ impl World {
                 let pd = self.rules.def(p.def);
                 if !p.is_complete() || !self.offers_of(player, p.def).contains(def) {
                     return Err(Reject::CannotProduce);
+                }
+                if !self.unlocked(player, *def) {
+                    return Err(Reject::Locked);
                 }
                 if !self.has_needs(player, *def) {
                     return Err(Reject::NeedsBuilding);
@@ -1643,6 +1692,7 @@ impl World {
                 Ok(())
             }
             CommandKind::Power { slot, at } => self.use_power(player, *slot, *at),
+            CommandKind::BuyScience { science } => self.buy_science(player, *science),
             CommandKind::Garrison { units, container } => {
                 if !self.enterable(player, *container) {
                     return Err(Reject::CannotGarrison);
@@ -2053,6 +2103,9 @@ impl World {
                 let spawn_at = self.map.clamp(front + Vec2::new(across, Fx::ZERO));
                 let unit = self.spawn_owned(def, owner, spawn_at);
                 let spawn_at = self.stand_on(unit, id).unwrap_or(spawn_at);
+                if self.trained(owner, def) {
+                    self.promote(unit, 1);
+                }
                 self.stats[owner.0 as usize].units_built += 1;
                 self.events.push(Event::Produced { player: owner, def, at: spawn_at });
                 if let Some((rider, count)) = ud.payload {
@@ -2488,6 +2541,10 @@ impl World {
             self.fly_sortie(id, aim, exit, slot, dropped);
             return;
         }
+        if let Order::Orbit { at, aim, slot, until } = e.order {
+            self.circle(id, at, aim, slot, until);
+            return;
+        }
         if !e.stunned() && !self.fly(id) {
             return;
         }
@@ -2740,7 +2797,7 @@ impl World {
             },
             Order::AttackBridge { bridge } => self.attack_bridge_step(id, bridge, weapon, speed),
             Order::RepairBridge { bridge } => self.repair_bridge_step(id, bridge, speed),
-            Order::Sortie { .. } => unreachable!("flown by fly_sortie"),
+            Order::Sortie { .. } | Order::Orbit { .. } => unreachable!("flown by fly_sortie and circle"),
         };
         // The order keeps the pace it was given, not the one a speed status made of it.
         let kept = match (new_order, given) {
@@ -2935,7 +2992,7 @@ impl World {
         let (tpos, tdef) = (t.pos, self.rules.def(t.def));
         let tick = self.tick;
         let e = self.entities.get(id).unwrap();
-        let (pos, owner, stealthy) = (e.pos, e.owner.unwrap(), self.rules.def(e.def).stealth);
+        let (pos, owner, stealthy) = (e.pos, e.owner.unwrap(), self.stealthy(e));
         let e = self.entities.get_mut(id).unwrap();
         e.special_at = tick + s.cooldown_ticks;
         if stealthy {
@@ -2948,8 +3005,17 @@ impl World {
             // faster than a shell), landing at least a tick later.
             Some(blast) => {
                 let lands = tick + (pos.distance(tpos) / Fx::from_int(10)).floor_int().max(1) as u32;
-                let def = self.entities.get(id).unwrap().def;
-                self.blasts.push(PendingBlast { shooter: id, owner, def, at: tpos, lands, blast, on: None });
+                let source = ShellSource::Blast { def: self.entities.get(id).unwrap().def };
+                self.blasts.push(PendingBlast {
+                    shooter: id,
+                    owner,
+                    source,
+                    at: tpos,
+                    lands,
+                    blast,
+                    on: None,
+                    launch: None,
+                });
             }
         }
         self.events.push(Event::SpecialFired { shooter: id, target, from: pos, at: tpos });
@@ -2995,7 +3061,7 @@ impl World {
             return pos;
         }
         let tick = self.tick;
-        let stealthy = self.rules.def(self.entities.get(id).unwrap().def).stealth;
+        let stealthy = self.stealthy(self.entities.get(id).unwrap());
         let e = self.entities.get_mut(id).unwrap();
         e.cooldown = e.shot(w, tick);
         if let (true, Some(clip), 0) = (sd.second_leads, w.clip, e.clip_spent) {
@@ -3260,20 +3326,28 @@ impl World {
             for id in self.entities.ids() {
                 let e = self.entities.get(id).unwrap();
                 let d = self.rules.def(e.def);
-                if e.hp <= 0 || e.inside.is_some() || self.aloft(e) || e.pos.distance(p.at) - d.radius > f.radius {
+                if e.hp <= 0 || e.inside.is_some() || e.pos.distance(p.at) - d.radius > f.radius {
                     continue;
                 }
+                if f.emp && self.hostile(owner, e.owner) && !d.is_support_jet() {
+                    self.pulse(id, owner, f.ticks);
+                    continue;
+                }
+                if self.aloft(e) {
+                    continue;
+                }
+                let vehicle = d.is_unit() && d.armour != crate::defs::Armour::Infantry;
                 if self.hostile(owner, e.owner) {
                     if f.damage > 0 {
                         self.shots.push((POWER_SOURCE, owner, id, f.damage, true));
                     }
-                    if d.is_unit() && !(f.vehicles && d.armour == crate::defs::Armour::Infantry) {
+                    if d.is_unit() && (vehicle || !f.vehicles) {
                         let e = self.entities.get_mut(id).unwrap();
                         for s in f.enemies.into_iter().filter_map(status) {
                             e.add_status(s, tick);
                         }
                     }
-                } else if e.owner == Some(owner) && !d.is_support_jet() {
+                } else if e.owner == Some(owner) && !d.is_support_jet() && (vehicle || !f.vehicles) {
                     if d.is_unit() {
                         self.promote(id, f.ranks);
                         let e = self.entities.get_mut(id).unwrap();
@@ -3288,7 +3362,7 @@ impl World {
                     }
                 }
             }
-            let hostile = f.damage > 0 || f.enemies.iter().any(Option::is_some);
+            let hostile = f.damage > 0 || f.emp || f.enemies.iter().any(Option::is_some);
             self.events.push(Event::FieldLanded { player: owner, slot: p.slot, at: p.at, radius: f.radius, hostile });
         }
     }
@@ -3367,12 +3441,18 @@ impl World {
     fn land_blasts(&mut self) {
         let tick = self.tick;
         self.carry_charges();
+        for b in &self.blasts {
+            if let Some((_, from)) = b.launch.filter(|l| l.0 == tick) {
+                let (shooter, at, lands, source) = (b.shooter, b.at, b.lands, b.source);
+                self.events.push(Event::Fired { shooter, from, at, lands, source });
+            }
+        }
         let (due, later): (Vec<_>, Vec<_>) =
             core::mem::take(&mut self.blasts).into_iter().partition(|b| b.lands <= tick);
         self.blasts = later;
         for p in due {
             let b = p.blast;
-            self.events.push(Event::Landed { at: p.at, radius: b.radius, source: ShellSource::Blast { def: p.def } });
+            self.events.push(Event::Landed { at: p.at, radius: b.radius, source: p.source });
             for e in self.entities.iter() {
                 if !self.hostile(p.owner, e.owner) || e.hp <= 0 || e.inside.is_some() {
                     continue;
@@ -3413,6 +3493,9 @@ impl World {
     /// missiles fly like artillery shells, with no shooter entity (`POWER_SOURCE`), and are
     /// hashed with every other shell.
     fn use_power(&mut self, player: PlayerId, slot: u8, at: Vec2) -> Result<(), Reject> {
+        if self.map.contains(at) && self.redirect(player, slot, at) {
+            return Ok(());
+        }
         let power = self.power_in(player, slot).ok_or(Reject::PowerNotReady)?;
         if self.power_wait(player, slot).is_none_or(|t| t > 0) {
             return Err(Reject::PowerNotReady);
@@ -3453,10 +3536,15 @@ impl World {
                 let spread = r * Fx::from_int(2);
                 let spots: Vec<Vec2> =
                     (0..count).map(|k| if k == 0 { at } else { self.map.clamp(at + around(k - 1, spread)) }).collect();
-                if spots.iter().any(|&p| !self.map.walkable(p) || self.map.terrain_within(p, r)) {
+                // Under rules with sciences only the point has to be; the others stand as near as they can.
+                let near = power.science.is_some();
+                let flies = self.rules.def(def).flies();
+                let asked = if near { &spots[..1] } else { &spots[..] };
+                if !flies && asked.iter().any(|&p| !self.map.walkable(p) || self.map.terrain_within(p, r)) {
                     return Err(Reject::InvalidTarget);
                 }
                 for pos in spots {
+                    let pos = if near && !flies { self.nav.free_point(pos) } else { pos };
                     self.spawn_owned(def, player, pos);
                     self.stats[player.0 as usize].units_built += 1;
                     self.events.push(Event::Produced { player, def, at: pos });
@@ -3603,6 +3691,13 @@ impl World {
                 // power's blast there.
                 self.events.push(Event::Landed { at: pos, radius, source: ShellSource::Power { player, slot } });
             }
+            PowerKind::Shelling { .. }
+            | PowerKind::Flyby { .. }
+            | PowerKind::Beam { .. }
+            | PowerKind::Gunship { .. }
+            | PowerKind::CashHack { .. }
+            | PowerKind::Raise { .. }
+            | PowerKind::Scramble { .. } => self.call(player, slot, &power, at)?,
         }
         self.players[player.0 as usize].power_ready[slot as usize] = Some(self.tick + power.cooldown_ticks);
         self.events.push(Event::PowerUsed { player, slot, at });
@@ -3612,7 +3707,7 @@ impl World {
     /// Where `player`'s jets enter and leave for a pass over `at`: in from the map edge behind
     /// their start, along the line from the start through `at`, and out the edge beyond. With
     /// `at` on the start itself, they come in from the map's left edge.
-    fn flight_line(&self, player: PlayerId, at: Vec2) -> (Vec2, Vec2) {
+    pub(crate) fn flight_line(&self, player: PlayerId, at: Vec2) -> (Vec2, Vec2) {
         let home = self.map.spawns.get(player.0 as usize).copied().unwrap_or(at);
         let delta = at - home;
         let dir =
@@ -3623,7 +3718,7 @@ impl World {
     }
 
     /// A support jet appears at `entry` on its way to `aim`.
-    fn launch(&mut self, def: DefId, player: PlayerId, entry: Vec2, aim: Vec2, exit: Vec2, slot: u8) {
+    pub(crate) fn launch(&mut self, def: DefId, player: PlayerId, entry: Vec2, aim: Vec2, exit: Vec2, slot: u8) {
         let (aim, exit) = (self.map.clamp(aim), self.map.clamp(exit));
         let id = self.spawn_owned(def, player, self.map.clamp(entry));
         self.entities.get_mut(id).unwrap().order = Order::Sortie { aim, exit, slot, dropped: false };
@@ -3639,9 +3734,11 @@ impl World {
             let next = pos.step_toward(aim, speed);
             self.entities.get_mut(id).unwrap().pos = next;
             if next == aim {
-                if let Some(PowerKind::Airstrike { bombs, spacing, damage, bonus, radius, .. }) =
-                    self.power_in(owner, slot).map(|p| p.kind)
-                {
+                let kind = self.power_in(owner, slot).map(|p| p.kind);
+                if let Some(kind @ PowerKind::Flyby { .. }) = kind {
+                    self.let_go(owner, slot, aim, exit, kind);
+                }
+                if let Some(PowerKind::Airstrike { bombs, spacing, damage, bonus, radius, .. }) = kind {
                     let heading = exit - aim;
                     let step =
                         if heading.length() < Fx::ONE { Vec2::ZERO } else { heading.scale(spacing / heading.length()) };
@@ -3731,7 +3828,7 @@ impl World {
             let killed = was_alive && t.hp <= 0;
             let at = t.pos;
             let rank = rank_for(self.rules.def(t.def).veterancy, t.experience);
-            let (victim, def) = (t.owner, t.def);
+            let (victim, def, finished) = (t.owner, t.def, t.is_complete());
             if let Some(v) = victim
                 && damage > 0
                 && self.entities.get(shooter).is_some_and(|s| self.rules.def(s.def).stealth)
@@ -3746,6 +3843,9 @@ impl World {
                     if self.rules.def(def).is_unit() { s.units_lost += 1 } else { s.buildings_lost += 1 }
                 }
                 self.gain_experience(shooter, self.rules.def(def).experience[rank as usize]);
+                if let Some(v) = victim.filter(|_| finished) {
+                    self.reward(by, v, def, rank, at);
+                }
             }
         }
     }
@@ -4052,8 +4152,17 @@ impl World {
                     && e.hp <= 0
                     && e.is_complete()
                 {
-                    let (at, def, lands) = (e.pos, e.def, self.tick + 1);
-                    self.blasts.push(PendingBlast { shooter: id, owner, def, at, lands, blast, on: None });
+                    let (at, source, lands) = (e.pos, ShellSource::Blast { def: e.def }, self.tick + 1);
+                    self.blasts.push(PendingBlast {
+                        shooter: id,
+                        owner,
+                        source,
+                        at,
+                        lands,
+                        blast,
+                        on: None,
+                        launch: None,
+                    });
                 }
                 self.entities.despawn(id);
             }
@@ -4161,7 +4270,7 @@ pub(crate) fn around(k: u32, r: Fx) -> Vec2 {
 /// Where the ray from `from` along unit vector `dir` leaves `map`: `from` moved along `dir`
 /// until it first reaches the map edge (at most `far`). Fixed point throughout; the axis it
 /// leaves by is set exactly to the edge, so rounding never stops it a hair short.
-fn edge_point(map: &crate::map::MapDef, from: Vec2, dir: Vec2, far: Fx) -> Vec2 {
+pub(crate) fn edge_point(map: &crate::map::MapDef, from: Vec2, dir: Vec2, far: Fx) -> Vec2 {
     // Distance to the edge along each axis the ray moves on, and that edge; the nearer one is
     // where it exits.
     let reach = |p: Fx, d: Fx, size: Fx| {
@@ -4211,7 +4320,7 @@ fn first_contact(rel: Vec2, w: Vec2, reach: Fx, limit: Fx) -> Option<Fx> {
 }
 
 /// `v` turned a quarter left and scaled to length `len`; zero for a zero `v`.
-fn perpendicular(v: Vec2, len: Fx) -> Vec2 {
+pub(crate) fn perpendicular(v: Vec2, len: Fx) -> Vec2 {
     let l = v.length();
     if l == Fx::ZERO {
         return Vec2::ZERO;

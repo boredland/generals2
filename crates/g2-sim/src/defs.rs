@@ -180,6 +180,8 @@ pub struct Spin {
 pub struct Outer {
     pub damage: i32,
     pub radius: Fx,
+    /// The damage falls evenly from the full one, at the inner radius, to this one at the edge.
+    pub fades: bool,
 }
 
 /// What a weapon can fire at: the alpha's `TargetType` (0 both, 1 ground, 2 air).
@@ -549,7 +551,13 @@ impl Burst {
     /// Its damage to a `def` whose edge is `gap` from the burst; `None` out of its reach or
     /// for a def proof against it.
     pub fn damage_at(&self, def: &Def, gap: Fx) -> Option<i32> {
-        let damage = if gap <= self.radius { self.damage } else { self.outer.filter(|o| gap <= o.radius)?.damage };
+        let damage = if gap <= self.radius {
+            self.damage
+        } else {
+            let o = self.outer.filter(|o| gap <= o.radius)?;
+            let lost = (self.damage - o.damage) as i64 * (gap - self.radius).0 / (o.radius - self.radius).0.max(1);
+            if o.fades { self.damage - lost as i32 } else { o.damage }
+        };
         match (self.kind, def.resists) {
             (Some(kind), Some(r)) => Some(resisted(damage, kind, r)).filter(|&d| d > 0),
             _ => Some((damage + self.bonus[def.armour as usize]).max(1)),
@@ -684,6 +692,8 @@ pub struct Def {
     /// How many people a crowd is that is one unit (0: not a crowd): with each part of its hit
     /// points lost it is one fewer, and does that much less damage.
     pub crowd: u8,
+    /// The science its player must have bought (`Science`), under rules that have them.
+    pub science: Option<ScienceId>,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
@@ -937,17 +947,95 @@ pub struct Power {
     pub blind: bool,
     pub requires: Option<DefId>,
     pub rank: u8,
+    /// The science that buys it (`Science`): ready as soon as bought, and from then on its time
+    /// runs whether or not the building it `requires` stands; it can't be used without one.
+    pub science: Option<ScienceId>,
+    /// What further sciences make of it, the best one owned last.
+    pub levels: &'static [(ScienceId, PowerKind)],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ScienceId(pub u16);
+
+/// What a general's point buys for the rest of the match (Zero Hour's `Science`), once the
+/// player has reached `rank` (`Rules::ranks`) and has the one it comes `after`. Powers and units
+/// name the science they need; besides, units of `trains` leave their factory as veterans, and
+/// each enemy destroyed pays `bounty` percent of its price (the best of those owned).
+#[derive(Clone, Debug)]
+pub struct Science {
+    pub name: &'static str,
+    /// `None`: every side's.
+    pub faction: Option<Faction>,
+    pub rank: u8,
+    pub after: Option<ScienceId>,
+    pub trains: &'static [DefId],
+    pub bounty: i64,
+}
+
+/// What a support plane lets go of over its target, piece by piece (`PowerKind::Flyby`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cargo {
+    Bomb(Blast),
+    /// A soldier (or vehicle) on a parachute.
+    Unit(DefId),
+    /// An area effect; its delay counts from when it is let go.
+    Field(Field),
+    /// Hidden mines strewn within `spread` of where it bursts, each going off once, as `blast`,
+    /// when an enemy on the ground comes within `trip` of it.
+    Mines {
+        count: u32,
+        spread: Fx,
+        trip: Fx,
+        blast: Blast,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerKind {
+    /// `shells` shells of `blast` come down on spots drawn at random within `spread` of the
+    /// point, one every `every_ticks` after `delay_ticks`: fired from the building the power
+    /// requires at `speed`, or, with a `speed` of zero, out of nowhere.
+    Shelling { shells: u32, delay_ticks: u32, every_ticks: u32, speed: Fx, spread: Fx, blast: Blast },
+    /// `planes` aircraft of `def` fly in as an airstrike's jets do, `gap` apart, and each lets go
+    /// of `count` pieces of `cargo`, one every `every_ticks` and `spacing` further on, in a line
+    /// centred on its aim point; a piece takes `fall_ticks` to come down. A plane shot down
+    /// before it is there brings nothing.
+    Flyby { def: DefId, planes: u32, gap: Fx, count: u32, every_ticks: u32, spacing: Fx, fall_ticks: u32, cargo: Cargo },
+    /// From `delay_ticks` on, for `ticks`, a beam burns what is within `radius` of its foot,
+    /// `pulses` times `damage` in all. The foot winds through the point on an S `length` long and
+    /// `sway` wide to either side, along the line from the building that fires it; using the
+    /// power again meanwhile sends the foot to a new point at `speed`. The beam ends with its
+    /// building.
+    Beam {
+        delay_ticks: u32,
+        ticks: u32,
+        pulses: u32,
+        damage: i32,
+        kind: DamageKind,
+        radius: Fx,
+        length: Fx,
+        sway: Fx,
+        speed: Fx,
+    },
+    /// One aircraft of `def` circles the point at `orbit` from it for `ticks`, `speed` its pace on
+    /// the circle, and fires both its weapons at the enemies on the ground it sees within `area`
+    /// of the point, those nearest its aim first. Using the power again meanwhile moves its aim.
+    Gunship { def: DefId, ticks: u32, area: Fx, orbit: Fx, speed: Fx },
+    /// Aimed at an enemy supply center the player can see: its owner loses up to `credits` to
+    /// them.
+    CashHack { credits: i64 },
+    /// A building of `def` stands at the point, finished, after `delay_ticks`: open ground, as
+    /// for any building.
+    Raise { def: DefId, delay_ticks: u32 },
+    /// The player's own ground units within `radius` of the point are stealth units from now on.
+    Scramble { radius: Fx },
     /// `shells` artillery shells land around the point, one every `every_ticks` after
     /// `delay_ticks`, each like an artillery weapon's (damage, bonus, blast radius).
     Barrage { shells: u32, delay_ticks: u32, every_ticks: u32, damage: i32, bonus: [i32; 4], radius: Fx },
     /// Everything within `radius` of the point is touched by the `Field` after its delay.
     Field(Field),
     /// `count` units of `def` appear at and around the point, each on open ground (else the
-    /// power is refused).
+    /// power is refused). Aircraft hover over the point instead.
     Ambush { def: DefId, count: u32 },
     /// `jets` aircraft of `def` fly in from the map edge behind the player's start, side by
     /// side `spread` apart, and fly out the far edge. Each drops `bombs` bombs `spacing` apart
@@ -989,7 +1077,7 @@ pub enum PowerKind {
 
 /// An area power acting once, `delay_ticks` after the order, on what stands within `radius`
 /// of the point then: enemy ground units and buildings whose edge is within it take `damage`;
-/// enemy ground units there (only vehicles, not infantry, with `vehicles`) take on each of
+/// enemy ground units there (only vehicles, not infantry nor, of the player's own, buildings, with `vehicles`) take on each of
 /// `enemies`; the player's own units and buildings regain up to `hp` hit points; their own
 /// units gain `ranks` veterancy ranks (as far as rank 3) and take on each of `allies`. Every
 /// status lasts `ticks`. Support jets are left alone.
@@ -1006,6 +1094,9 @@ pub struct Field {
     /// `(kind, percent)` statuses for enemy ground units.
     pub enemies: [Option<(StatusKind, i32)>; 2],
     pub vehicles: bool,
+    /// An electromagnetic pulse: every enemy vehicle and building within reach stands still for
+    /// `ticks`, and enemy aircraft in the air there fall.
+    pub emp: bool,
 }
 
 /// A per-def change, in whole percent; several for one def multiply.
@@ -1068,6 +1159,11 @@ pub struct Rules {
     /// Each faction's support powers, in slot order: every player of the faction has them,
     /// after their general's power (slot 0), as slots 1, 2, ...
     pub support: &'static [(Faction, Power)],
+    /// What general's points buy, by `ScienceId`.
+    pub sciences: &'static [Science],
+    /// A player's ranks within a match: the skill (what their victims were worth) that reaches
+    /// each, and the points it brings. Empty: no such ranks.
+    pub ranks: &'static [(u32, u32)],
     /// The missions, by `MissionId` (`crate::mission`).
     pub missions: &'static [crate::mission::Mission],
 }
@@ -1091,6 +1187,14 @@ impl Rules {
 
     pub fn perk(&self, id: PerkId) -> &Perk {
         &self.perks[id.0 as usize]
+    }
+
+    pub fn science(&self, id: ScienceId) -> &Science {
+        &self.sciences[id.0 as usize]
+    }
+
+    pub fn find_science(&self, name: &str) -> Option<ScienceId> {
+        self.sciences.iter().position(|s| s.name == name).map(|i| ScienceId(i as u16))
     }
 
     /// `faction`'s support powers, in slot order (the first is slot 1).
@@ -1148,8 +1252,8 @@ impl Rules {
 
 /// Every power a player has, by slot: `general`'s first (slot 0, at the level their `rank`
 /// with it reaches, tuned by `perks`), or `None` in slot 0 without a general power, then
-/// `faction`'s support powers (`None` for one their `rank` doesn't reach yet, so each keeps its
-/// slot and key), then the powers `perks` add, in slotted order. Perk tunings add up (two -10%
+/// `faction`'s support powers (`None` for one their `rank` doesn't reach yet or no science of theirs
+/// has bought, so each keeps its slot and key), then the powers `perks` add, in slotted order. Perk tunings add up (two -10%
 /// cooldown perks make -20%), as upgrade effects do; they apply to the general's power only.
 pub fn powers(
     rules: &Rules,
@@ -1157,11 +1261,23 @@ pub fn powers(
     general: Option<GeneralId>,
     rank: u8,
     perks: &[PerkId],
+    sciences: &[ScienceId],
 ) -> Vec<Option<Power>> {
     let mut out = vec![general.and_then(|g| general_power(rules.general(g), rank)).map(|p| tuned(rules, p, perks))];
-    out.extend(rules.support_powers(faction).map(|&p| (rank >= p.rank).then_some(p)));
+    out.extend(rules.support_powers(faction).map(|&p| (rank >= p.rank).then(|| bought(p, sciences)).flatten()));
     out.extend(perks.iter().filter_map(|&k| rules.perk(k).adds_power).map(Some));
     out
+}
+
+/// `power` as `sciences` have it: `None` without the one that buys it, else at its best level.
+fn bought(mut power: Power, sciences: &[ScienceId]) -> Option<Power> {
+    if power.science.is_some_and(|s| !sciences.contains(&s)) {
+        return None;
+    }
+    if let Some(&(_, kind)) = power.levels.iter().rfind(|(s, _)| sciences.contains(s)) {
+        power.kind = kind;
+    }
+    Some(power)
 }
 
 /// `general`'s power at general `rank`: level 1 below the first `POWER_LEVEL_RANKS` rank, else
@@ -1226,6 +1342,8 @@ fn tuned(rules: &Rules, mut power: Power, perks: &[PerkId]) -> Power {
             PowerKind::Decoys { radius, ticks: scale(ticks as i64, strength) as u32 }
         }
         PowerKind::Sabotage { damage } => PowerKind::Sabotage { damage: scale(damage as i64, strength) as i32 },
+        // No general has one of the rest.
+        kind => kind,
     };
     power
 }

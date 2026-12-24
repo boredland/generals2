@@ -323,6 +323,8 @@ fn the_build_id_follows_the_rules() {
             upgrades: Box::leak(upgrades.into_boxed_slice()),
             perks: base.perks,
             support: base.support,
+            sciences: base.sciences,
+            ranks: base.ranks,
             missions: base.missions,
         }))
     };

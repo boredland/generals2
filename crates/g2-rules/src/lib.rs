@@ -657,6 +657,7 @@ mod tests {
                 let off: i64 = f.allies.iter().chain(&f.enemies).flatten().map(|&(_, p)| (p - 100).abs() as i64).sum();
                 f.radius.0 * (f.damage as i64 + f.hp as i64 + f.ranks as i64 * 100 + f.ticks as i64 * (1 + off))
             }
+            _ => unreachable!("Zero Hour's"),
         };
         for g in rules().generals {
             let first = g.power.unwrap_or_else(|| panic!("{}: no power", g.name));

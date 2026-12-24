@@ -1,4 +1,4 @@
-use crate::defs::{DefId, UpgradeId};
+use crate::defs::{DefId, ScienceId, UpgradeId};
 use crate::entity::{EntityId, PlayerId};
 use crate::fixed::Vec2;
 
@@ -95,6 +95,10 @@ pub enum CommandKind {
         slot: u8,
         at: Vec2,
     },
+    /// Spend a general's point on `science` (`Rules::sciences`).
+    BuyScience {
+        science: ScienceId,
+    },
     /// Infantry walk to `container` (a building or vehicle of theirs, or an empty neutral one)
     /// and get in, as many as fit.
     Garrison {
@@ -188,6 +192,11 @@ pub enum Reject {
     NoStand,
     /// The player has none of the buildings it needs first (`Def::needs`).
     NeedsBuilding,
+    /// It takes a science the player hasn't bought (`Def::science`), or one they can't buy yet:
+    /// another side's, above their rank, or after one they lack.
+    Locked,
+    /// No general's point left to spend.
+    NoPoint,
 }
 
 /// What a unit ability is aimed at (`AbilityKind::aim`).

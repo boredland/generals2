@@ -192,8 +192,7 @@ experience = 200
 needs = ["eu_power"]
 needs_power = true
 
-# The three sides' superweapons stand and can be brought down; they fire once the generals'
-# powers are in.
+# The three sides' superweapons: what they fire is in powers.toml. They charge while they have power.
 [[building]]
 id = "eu_orbital_cannon"
 name = "EU Orbital Cannon"
@@ -208,6 +207,7 @@ radius = 50
 regen = 3
 experience = 400
 needs = ["eu_tech_lab"]
+needs_power = true
 
 # ---- APA --------------------------------------------------------------------------------
 
@@ -394,6 +394,7 @@ build_time = 60
 radius = 52
 experience = 400
 needs = ["apa_tech_lab"]
+needs_power = true
 
 # ---- GLA --------------------------------------------------------------------------------
 
@@ -498,6 +499,20 @@ sight = 200
 detection = 150
 experience = 100
 needs = ["gla_barracks"]
+
+# What a sneak attack brings up (powers.toml): another way out of the network, without a gun.
+[[building]]
+id = "gla_sneak_tunnel"
+name = "GLA Sneak Tunnel"
+faction = "gla"
+role = "tunnel"
+garrison = { capacity = 10, heal_time = 5 }
+hp = 1000
+resists = "structure"
+radius = 25
+sight = 200
+detection = 150
+experience = 100
 
 # Three men with launchers fire together and load for two seconds. That they can be killed one
 # by one and come back is left out.

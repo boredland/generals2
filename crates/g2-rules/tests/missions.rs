@@ -23,6 +23,8 @@ fn with(missions: Vec<Mission>) -> &'static Rules {
         upgrades: base.upgrades,
         perks: base.perks,
         support: base.support,
+        sciences: base.sciences,
+        ranks: base.ranks,
         missions: Box::leak(missions.into_boxed_slice()),
     }))
 }

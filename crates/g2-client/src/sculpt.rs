@@ -22,6 +22,7 @@ mod kit;
 mod neutral;
 pub mod site;
 mod spare;
+mod support;
 mod tanks;
 mod yard;
 
@@ -51,7 +52,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 112] = [
+static MODELS: [Model; 118] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -164,6 +165,12 @@ static MODELS: [Model; 112] = [
     model("APA Inferno Squad", 1.75, infantry::inferno),
     model("APA Napalm Mortar Squad", 1.75, infantry::mortar),
     model("APA Urban Assault Squad", 1.75, infantry::assault),
+    model("EU Cargo Plane", 6.0, support::eu_cargo),
+    model("EU Strike Jet", 3.0, support::eu_strike_jet),
+    model("EU Gunship", 6.0, support::eu_gunship),
+    model("APA Cargo Plane", 6.0, support::apa_cargo),
+    model("GLA Cargo Plane", 6.0, support::gla_cargo),
+    model("GLA Sneak Tunnel", 4.46, support::sneak_tunnel),
 ];
 
 /// Defs drawn with another's model: the squads of the rules played by with the man of Zero

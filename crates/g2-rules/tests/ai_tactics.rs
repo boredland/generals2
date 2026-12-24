@@ -43,6 +43,8 @@ fn scene(ai: Faction, level: AiLevel, enemy: Faction, forces: Vec<Force>, trigge
         upgrades: base.upgrades,
         perks: base.perks,
         support: base.support,
+        sciences: base.sciences,
+        ranks: base.ranks,
         missions: Box::leak(vec![mission].into_boxed_slice()),
     }));
     let s = r.missions[0].setup(r, crater_ridge(), 1, Some(level));

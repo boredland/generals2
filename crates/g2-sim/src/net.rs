@@ -34,19 +34,19 @@ use crate::replay::{DecodeError, HASH_INTERVAL, Reader, Replay, Writer};
 use crate::world::World;
 
 /// Bumped on any change to `Message` or to how turns are scheduled.
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 /// Bumped on any change to simulation logic that the rules tables don't show (AI, combat,
 /// movement): two machines must run the same sim, or they drift apart within a second.
-pub const SIM_VERSION: u32 = 30;
+pub const SIM_VERSION: u32 = 31;
 
 /// What both machines must agree on before a match: `SIM_VERSION` and the rules tables
-/// (every unit, building, weapon, general, upgrade, perk and support power). Two different
+/// (every unit, building, weapon, general, upgrade, perk, support power and science). Two different
 /// releases, or two sets of modded rules, almost always differ here, so they are refused at the
 /// handshake instead of failing with "out of sync".
 pub fn build_id(rules: &crate::defs::Rules) -> u64 {
     let text = format!(
-        "{SIM_VERSION} {:?} {:?} {:?} {:?} {:?}",
-        rules.defs, rules.generals, rules.upgrades, rules.perks, rules.support
+        "{SIM_VERSION} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        rules.defs, rules.generals, rules.upgrades, rules.perks, rules.support, rules.sciences, rules.ranks
     );
     // FNV-1a, as `state_hash`.
     text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
