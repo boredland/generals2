@@ -1,0 +1,9 @@
+{
+  "name": "half-past-zero-moved",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "cf": "^1.3.0",
+    "wrangler": "^4.177.0"
+  }
+}

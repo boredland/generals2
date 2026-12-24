@@ -155,17 +155,17 @@ Not yet:
 
 ![EU base at 3 minutes, in-game camera](docs/img/m1-eu-base-3min.png)
 
-![An EU base under fire at 3:45: a GLA vehicle in the field, smoke and wreckage by the supply center, in-game camera](docs/img/m3-eu-attacks-gla.png)
+![APA tanks on the way to a GLA command center at 6:10, wreckage smoking in the field, in-game camera](docs/img/m3-apa-attacks-gla.png)
 
 ![APA vs GLA after 5 minutes, whole-map view](docs/img/m1-apa-vs-gla-5min.png)
 
-*Above, each under player 0's fog of war: an EU base at 3:00 (EU vs GLA AI, `--view base`); the same base under fire at 3:45, smoke and wreckage by its supply center (`--view battle --ticks 6750`); and APA (red) vs GLA (sand) after 5 minutes of AI vs AI (`--view map`), where only the APA's explored ground is lit and the GLA base stays hidden. All rendered headless with `--screenshot` on a software renderer, in the game's own look (no alpha import): power and credits over the minimap, the support powers as tiles (F1-F3), the selection card and the build tray.*
+*Above, the first and the last under player 0's fog of war: an EU base at 3:00 (EU vs GLA AI, `--view base`); an APA column at a GLA command center at 6:10 (APA vs GLA, `--ai hard --spectate --reveal --view at:285,300 --ticks 11100`); and APA (red) vs GLA (sand) after 5 minutes of AI vs AI (`--view map`), where only the APA's explored ground is lit and the GLA base stays hidden. All rendered headless with `--screenshot` on a software renderer, in the game's own look (no alpha import): power and credits over the minimap, the support powers as tiles (F1-F3), the selection card and the build tray.*
 
-![APA Thunderfist deployed in the field at 5:35, its infantry around it](docs/img/m4-apa-thunderfist-deployed.png)
+![An APA base at 4 minutes, the war factory selected](docs/img/m4-apa-war-factory.png)
 
-![A GLA Toxin Artillery shell bursting green beside an EU supply center at 3:05](docs/img/m4-gla-toxin-artillery.png)
+![An EU building going up at 1:30](docs/img/m4-eu-building-site.png)
 
-*Above: artillery. A deployed APA Thunderfist with its infantry around it (EU vs APA, `--spectate --view at:165,171 --ticks 10051`), and a GLA Toxin Artillery shell bursting green beside an EU supply center (GLA vs EU, `--spectate --view at:214,260 --ticks 5571`).*
+*Above: an APA base at 4:00 with the war factory selected (`--faction apa --view selected --select APA_War_Factory --ticks 7200`), and an EU building going up at 1:30.*
 
 ![Zero Hour's Tournament Desert, EU base at 3 minutes](docs/img/m2-zh-tournament-desert-base.png)
 
