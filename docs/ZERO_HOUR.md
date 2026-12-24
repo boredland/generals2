@@ -1,8 +1,8 @@
 # Zero Hour's gameplay, Generals 2's look
 
-The target: the game plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
-Generals 2. **Status: steps 1 and 2 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`), with
-48 ground units and every building of the three sides to try it on, but the game doesn't play by it
+The target: Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
+Generals 2. **Status: steps 1 to 4 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`):
+damage, economy, every unit and building of the three sides, and aircraft. But the game doesn't play by it
 yet: it still uses the 2013 alpha's rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
 
 Decided:

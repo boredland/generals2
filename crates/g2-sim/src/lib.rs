@@ -1,4 +1,4 @@
-//! Deterministic simulation for the Generals 2 recreation.
+//! Half Past Zero's deterministic simulation.
 //!
 //! Rules for everything in this crate:
 //! - No floating point in state or logic (`Fx` fixed point only; `to_f32` is for rendering).

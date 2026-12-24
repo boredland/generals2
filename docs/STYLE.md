@@ -1,6 +1,6 @@
 # Visual style
 
-Target mood: the 2013 alpha gameplay footage of the cancelled game: a warm, hard-lit military RTS seen from a steep angle, on dry savanna ground, with a spotlit centre. We match the **mood and readability**, not the content. Every model, texture and UI element is designed here and generated procedurally; no shapes, icons or layouts are traced from the footage. The one exception is the menus, which copy Command & Conquer: Generals' own (see Menus), by choice.
+Target mood: the 2013 alpha gameplay footage of the cancelled *Generals 2*: a warm, hard-lit military RTS seen from a steep angle, on dry savanna ground, with a spotlit centre. We match the **mood and readability**, not the content. Every model, texture and UI element is designed here and generated procedurally; no shapes, icons or layouts are traced from the footage.
 
 Reference footage (local-only):
 
