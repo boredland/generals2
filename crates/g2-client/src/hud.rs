@@ -1650,7 +1650,8 @@ fn superweapons(world: &g2_sim::World) -> Option<String> {
             if let Some(wait) = world.power_wait(p, slot as u8).filter(|_| !world.player(p).defeated) {
                 lines.push(match wait {
                     0 => format!("{} ready", def.name),
-                    t => format!("{} {}", def.name, clock(t)),
+                    // Rounded up, as on the power's tile.
+                    t => format!("{} {}", def.name, clock(t.next_multiple_of(TICKS_PER_SECOND))),
                 });
             }
         }
