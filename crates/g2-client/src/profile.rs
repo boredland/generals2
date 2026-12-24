@@ -18,6 +18,14 @@ use bevy::prelude::*;
 use g2_sim::defs::{GeneralId, PerkId, Rules};
 use g2_sim::mission::Difficulty;
 
+/// The folder for progress and saved games played by `rules`. Zero Hour's have one of their own
+/// while they are a preview: they know no generals, so saving there would drop the experience
+/// and perks of the other game, whose autosave they would overwrite too.
+pub fn home(rules: &Rules) -> Option<PathBuf> {
+    let dir = g2_frostbite::import::data_dir()?;
+    Some(if rules.economy.grid { dir.join("zero-hour") } else { dir })
+}
+
 /// The highest general rank: one perk slot per rank.
 pub const MAX_RANK: u8 = g2_sim::defs::PERK_SLOTS as u8;
 
@@ -76,7 +84,7 @@ impl Profile {
         if let Some(p) = std::env::var_os("G2_PROFILE") {
             return Some(PathBuf::from(p));
         }
-        Some(g2_frostbite::import::data_dir()?.join("profile"))
+        Some(home(g2_rules::played())?.join("profile"))
     }
 
     /// Reads the profile at `path`; a missing file is an empty profile. Lines that don't parse,
@@ -322,6 +330,14 @@ mod tests {
         assert_eq!((q.generals.len(), j.xp, j.rank), (1, 7, MAX_RANK));
         assert_eq!((j.bought, j.slotted), (vec![JY_SCAVENGER], vec![JY_SCAVENGER]));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The preview of Zero Hour's rules writes nowhere the other game reads.
+    #[test]
+    fn the_preview_keeps_its_own_folder() {
+        let (old, new) = (home(g2_rules::rules()), home(g2_rules::zero_hour()));
+        assert!(old.is_some() && old != new, "{old:?} {new:?}");
+        assert_eq!(old, g2_frostbite::import::data_dir());
     }
 
     /// Missions won are saved by key and difficulty and read back; a key alone (an older

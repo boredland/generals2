@@ -6,7 +6,7 @@
 //! the way. A save made by a version whose rules or sim differ is caught there and refused,
 //! never continued as another match. A few minutes of play are a few kilobytes.
 //!
-//! In the game's data folder (`g2_frostbite::import::data_dir`), or under `$G2_SAVES`:
+//! In the game's data folder (`profile::home`), or under `$G2_SAVES`:
 //! - `saves/*.g2sv`: `G2SV`, one byte for the fog setting, then the replay. `autosave.g2sv` is
 //!   written every `AUTOSAVE_TICKS` of a match and when one is left unfinished.
 //! - `replays/*.g2rp`: every finished match, the newest `KEEP_REPLAYS`; plain replay files, so
@@ -80,7 +80,7 @@ pub struct Summary {
 impl Library {
     /// The folder saves are kept in for a real game.
     pub fn at_home() -> Library {
-        Library(std::env::var_os("G2_SAVES").map(PathBuf::from).or_else(g2_frostbite::import::data_dir))
+        Library(std::env::var_os("G2_SAVES").map(PathBuf::from).or_else(|| crate::profile::home(g2_rules::played())))
     }
 
     fn folder(&self, kind: Kind) -> Option<PathBuf> {
