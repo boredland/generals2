@@ -50,9 +50,9 @@ fn trains(sim: &Sim, what: &str) -> bool {
 const STEPS: [Step; 9] = [
     Step {
         title: "Select your bulldozer",
-        how: "Left-click the yellow bulldozer beside your Command Center. WASD or the screen edge moves the view, \
+        how: "Left-click the bulldozer beside your Command Center. WASD or the screen edge moves the view, \
               the mouse wheel zooms. Your harvesters already bring in money on their own.",
-        touch: "Tap the yellow bulldozer below your Command Center, or Builder on the right. Drag to move \
+        touch: "Tap the bulldozer below your Command Center, or Builder on the right. Drag to move \
                 the view, pinch to zoom. Your harvesters already bring in money on their own.",
         done: |sim, sel, _| {
             sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).is_constructor()))
