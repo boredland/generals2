@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open RTS — an open-source RTS engine</title>
-<meta name="description" content="Open RTS: a deterministic real-time strategy engine written in Rust, in the spirit of the cancelled Generals 2. Skirmish against two AI levels on 174 original maps. Free and open source.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23121417'/%3E%3Crect x='3' y='3' width='10' height='10' fill='none' stroke='%23c8f356' stroke-width='2'/%3E%3C/svg%3E">
+<title>Half Past Zero — an open-source RTS engine</title>
+<meta name="description" content="Half Past Zero: a deterministic real-time strategy engine written in Rust, in the spirit of the cancelled Generals 2. Skirmish against two AI levels on 174 original maps. Free and open source.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121417'/%3E%3Cg fill='none' stroke='%23c8f356' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='5.6'/%3E%3Cpath d='M8 11.4V8l.9-2.3'/%3E%3C/g%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #0a0e13;
@@ -41,9 +41,7 @@
     max-width: 1080px; margin: 0 auto; padding: 14px 20px;
     display: flex; align-items: center; gap: 14px;
   }
-  .mark {
-    width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 3px;
-  }
+  .mark { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
   .brand { font-weight: 700; letter-spacing: 0.14em; font-size: 14px; white-space: nowrap; }
   .bar nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; }
   .bar nav a { color: var(--dim); }
@@ -125,8 +123,8 @@
 <body>
 <header>
   <div class="bar">
-    <div class="mark"></div>
-    <div class="brand">OPEN RTS</div>
+    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 15v-5l1.3-3.4"/></svg>
+    <div class="brand">HALF PAST ZERO</div>
     <nav>
       <a href="#features">Features</a>
       <a href="#screens">Screenshots</a>
@@ -143,7 +141,7 @@
     <img src="media/hero-poster.jpg" alt="APA and GLA armies fighting on Crater Ridge at 6:01, smoke and toxin over the field, the game's camera without its HUD">
     <div class="veil"></div>
     <div class="copy">
-      <h1>Open RTS <span class="glow">— hold the line.</span></h1>
+      <h1>Half Past Zero <span class="glow">— the war runs late.</span></h1>
       <p>A deterministic real-time strategy engine written in Rust, in the spirit of the cancelled
         <em>Generals 2</em>. Pick one of fourteen generals, build an economy, field an army, and take on the AI,
         the Onslaught's waves alone or with a friend, or a short campaign, on the original Generals and Zero Hour maps.</p>
@@ -241,7 +239,7 @@
       <figcaption>The same moment with a copy of the 2013 alpha imported: the alpha's models and bottom bar, fed by the same simulation.</figcaption>
     </figure>
     <figure>
-      <img src="img/menu.png" alt="The Open RTS main menu over an APA base: a gold-framed column of Training, Missions, Skirmish, Onslaught, Network, Load Game, Replays, Generals, 2013 Alpha, Options, Controls and Exit Game">
+      <img src="img/menu.png" alt="The Half Past Zero main menu over an APA base: a gold-framed column of Training, Missions, Skirmish, Onslaught, Network, Load Game, Replays, Generals, 2013 Alpha, Options, Controls and Exit Game">
       <figcaption>The main menu, laid out as Command &amp; Conquer: Generals&#39; own, over the frozen battlefield.</figcaption>
     </figure>
     <figure>
@@ -273,7 +271,7 @@
       <figcaption>GLA under Thrax at six minutes, the command center selected: the Toxin Bomb recharging beside Sabotage.</figcaption>
     </figure>
     <figure>
-      <img src="img/maps.png" alt="Zero Hour's Tournament Desert imported into Open RTS, whole map revealed">
+      <img src="img/maps.png" alt="Zero Hour's Tournament Desert imported into Half Past Zero, whole map revealed">
       <figcaption>The original maps load from EA's GPL map sources at runtime: Tournament Desert, whole map.</figcaption>
     </figure>
     <figure>
@@ -356,7 +354,7 @@ cargo test --workspace</pre>
 
 <footer>
   <div class="inner">
-    <div>Open RTS — an original open-source RTS engine. Source at
+    <div>Half Past Zero — an original open-source RTS engine. Source at
       <a href="https://github.com/boredland/generals2">github.com/boredland/generals2</a>.</div>
     <div>Not affiliated with or endorsed by EA. <em>Command &amp; Conquer</em> and
       <em>Generals</em> are trademarks of Electronic Arts Inc.</div>

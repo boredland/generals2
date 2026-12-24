@@ -88,7 +88,7 @@ mod imp {
     use wasm_bindgen::JsCast;
 
     /// Every key of ours in `localStorage`, which the page's whole origin shares.
-    const PREFIX: &str = "open-rts:";
+    const PREFIX: &str = "half-past-zero:";
 
     /// Has `g2_maps` read its files from the server, beside the page.
     pub fn install() {

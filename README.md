@@ -1,8 +1,8 @@
-# generals2
+# Half Past Zero
 
 Open-source recreation of the cancelled *Command & Conquer: Generals 2*, as a new engine written in Rust. Not affiliated with or endorsed by EA. All trademarks are the property of their respective owners.
 
-**Play it in your browser:** <https://open-rts.boredland.workers.dev/play/> · **Website:** <https://open-rts.boredland.workers.dev/>
+**Play it in your browser:** <https://half-past-zero.boredland.workers.dev/play/> · **Website:** <https://half-past-zero.boredland.workers.dev/>
 
 The engine needs no game files. EA's GPL release of *Generals/Zero Hour* in `vendor/` is reference for the engine: no code from it is ported or copied into `crates/`. The one runtime use of `vendor/` is map data: the original Generals and Zero Hour **maps** can be played, read at runtime from EA's GPL map sources (`vendor/ea/CnC_Modding_Support`, a git submodule) and never copied into this repository. All art is original and procedural: meshes built from primitives, generated terrain and textures, our own HUD design. The archived 2013 footage sets the target mood (warm hard light, steep camera, savanna ground); `docs/STYLE.md` describes it as requirements, not as elements to copy.
 
@@ -251,7 +251,7 @@ A bad file stops the game at startup with its file, line and field (`mymod/units
 
 ### The browser game
 
-The game is played in a browser with WebGL 2, on a desktop or a phone: <https://open-rts.boredland.workers.dev/play/>. It downloads
+The game is played in a browser with WebGL 2, on a desktop or a phone: <https://half-past-zero.boredland.workers.dev/play/>. It downloads
 about 11 MB, and each map as it is picked. Saves, replays, settings and the profile stay in the
 browser's storage; autosaves come every 30 seconds, since a phone may drop the page. It draws without
 ambient occlusion, and two player matches need the server below.

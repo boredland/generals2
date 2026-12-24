@@ -1,4 +1,4 @@
-//! Open RTS, the client.
+//! Half Past Zero, the client.
 //!
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
 //!             [--perks NAME,..] [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
@@ -536,7 +536,7 @@ fn windowed(
     alpha::register(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Open RTS".into(),
+            title: "Half Past Zero".into(),
             // In a browser the game fills the page's canvas.
             canvas: Some("#game".into()),
             fit_canvas_to_parent: true,

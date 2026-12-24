@@ -525,7 +525,7 @@ fn portrait(c: &mut ChildSpawnerCommands, kit: &Kit, faction: Faction, general: 
 /// under them, all at the left of the battlefield.
 fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     c.spawn((Node { border_radius: kit.round(3.0), ..rect(64.0, 60.0, 70.0, 104.0) }, BackgroundColor(ACCENT)));
-    strong(c, kit, "Open RTS", rect(84.0, 54.0, 560.0, 110.0), 54.0, TEXT);
+    strong(c, kit, "Half Past Zero", rect(84.0, 54.0, 560.0, 110.0), 54.0, TEXT);
     let play = [
         ("Training", "Learn the game in a first match, step by step", Act::StartTraining),
         ("Missions", "A campaign, each mission opening the next", Act::OpenMissions),
