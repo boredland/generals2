@@ -786,6 +786,63 @@ impl Clay {
         });
     }
 
+    /// A smooth skin stretched over `rings`, each its middle and its two half axes: limbs, cloth,
+    /// helmets, anything that isn't cut or turned. `full` is how square the rings are (2 is
+    /// round, 4 a cushion), and `fold(along, angle)` swells it, `along` counted in rings.
+    fn skin(&mut self, rings: &[(Vec3, Vec3, Vec3)], sides: usize, full: f32, fold: impl Fn(f32, f32) -> f32) {
+        let kept: Vec<usize> = (0..rings.len()).filter(|&k| !self.far || k % 3 == 0 || k + 1 == rings.len()).collect();
+        let sides = if self.far { (sides / 2).clamp(5, 8) } else { sides };
+        let at = |k: usize, j: usize| {
+            let ((mid, x, z), a) = (rings[k], j as f32 * TAU / sides as f32);
+            let (s, c) = a.sin_cos();
+            let r = (s.abs().powf(full) + c.abs().powf(full)).powf(-1.0 / full) * fold(k as f32, a);
+            mid + (x * s + z * c) * r
+        };
+        let grid: Vec<Vec<Vec3>> = kept.iter().map(|&k| (0..sides).map(|j| at(k, j)).collect()).collect();
+        let points = || grid.iter().flatten().copied();
+        let (lo, hi) = (points().fold(Vec3::MAX, Vec3::min), points().fold(Vec3::MIN, Vec3::max));
+        if self.lost(lo, hi) {
+            return;
+        }
+        let inside = (hi - lo) * 0.075;
+        let block = self.block(lo + inside, hi - inside, false);
+        let last = grid.len() - 1;
+        let across = |i: usize, j: usize| grid[i][(j + 1) % sides] - grid[i][(j + sides - 1) % sides];
+        let along = |i: usize, j: usize| grid[(i + 1).min(last)][j] - grid[i.saturating_sub(1)][j];
+        // Which way round the grid runs is the same all over it.
+        let out: f32 = (0..=last)
+            .flat_map(|i| (0..sides).map(move |j| (i, j)))
+            .map(|(i, j)| across(i, j).cross(along(i, j)).dot(grid[i][j] - rings[kept[i]].0))
+            .sum();
+        let normal = |i: usize, j: usize| {
+            let n = (across(i, j).cross(along(i, j)) * out.signum()).normalize_or_zero();
+            // At a pole, straight out of the end.
+            let end = rings[kept[(i + 1).min(last)]].0 - rings[kept[i.saturating_sub(1)]].0;
+            if n == Vec3::ZERO { end.normalize_or_zero() * if i == 0 { -1.0 } else { 1.0 } } else { n }
+        };
+        for i in 0..last {
+            for j in 0..sides {
+                let z = (j + 1) % sides;
+                let mut corners: Vec<_> =
+                    [(i, j), (i, z), (i + 1, z), (i + 1, j)].map(|(i, j)| (grid[i][j], normal(i, j))).into();
+                corners.dedup_by(|x, y| x.0.distance_squared(y.0) < 1e-9);
+                if out < 0.0 {
+                    corners.reverse();
+                }
+                self.face(block, false, corners);
+            }
+        }
+        for (i, sign) in [(0, -1.0), (last, 1.0)] {
+            let n = newell(grid[i].iter().copied());
+            let end = (rings[kept[last]].0 - rings[kept[0]].0) * sign;
+            let mut cap: Vec<_> = grid[i].iter().map(|&p| (p, n * n.dot(end).signum())).collect();
+            if n.dot(end) < 0.0 {
+                cap.reverse();
+            }
+            self.face(block, false, cap);
+        }
+    }
+
     /// Paint on a surface: a flat outline in the current frame's XZ plane, just off it.
     fn mark(&mut self, outline: &[(f32, f32)]) {
         let size = |f: fn(&(f32, f32)) -> f32| {

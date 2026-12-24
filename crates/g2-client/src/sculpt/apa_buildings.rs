@@ -4,7 +4,7 @@
 use super::factory::{chiller, lamp, ventilator};
 use super::kit::apa::*;
 use super::kit::*;
-use super::tanks::{turn, v};
+use super::tanks::{hatch, turn, v};
 use super::yard::*;
 use super::*;
 
@@ -267,66 +267,363 @@ pub(super) fn supply_center(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The barracks: a long vaulted hall behind a parade ground, a gatehouse with banners.
+/// A roof of two pitches over `r`, its eaves at `y` and far out, its ridge `2 * ridge` long and
+/// `h` higher: seams down it, heavy hips whose feet turn up, a beam along the ridge.
+fn swept_roof(c: &mut Clay, r: [f32; 4], y: f32, h: f32, ridge: f32, seam: f32) {
+    let (mx, mz) = ((r[0] + r[1]) / 2.0, (r[2] + r[3]) / 2.0);
+    let (wx, wz) = ((r[1] - r[0]) / 2.0, (r[3] - r[2]) / 2.0);
+    let top = [ridge, 0.16];
+    let mid = [ridge + (wx - ridge) * 0.55, wz * 0.55];
+    // The corners of the eave, the bend and the ridge.
+    let tiers = [([wx, wz], y), (mid, y + h * 0.33), (top, y + h)];
+    let rect = |[x, z]: [f32; 2]| [mx - x, mx + x, mz - z, mz + z];
+    c.bevel = 0.05;
+    c.paint(deep()).tapered(y - 0.2, rect([wx - 0.12, wz - 0.12]), y, rect([wx, wz]));
+    for w in tiers.windows(2) {
+        c.stuff(Slot::Hull, Vec3::splat(1.3), 0.4).tapered(w[0].1, rect(w[0].0), w[1].1, rect(w[1].0));
+    }
+    for w in tiers.windows(2) {
+        let ((lo, y0), (hi, y1)) = (w[0], w[1]);
+        c.paint(deep() * 1.35);
+        // Seams on the four slopes, each stopping where a hip does.
+        for (long, across) in [(0, 1), (1, 0)] {
+            let n = (lo[long] / seam) as i32;
+            for k in -n..=n {
+                let x = k as f32 * seam;
+                let t = ((lo[long] - x.abs()) / (lo[long] - hi[long]).max(1e-3)).min(1.0);
+                if t < 0.15 {
+                    continue;
+                }
+                for s in [-1.0, 1.0] {
+                    let at = |t: f32| {
+                        let out = s * (lo[across] + (hi[across] - lo[across]) * t);
+                        let (px, pz) = if long == 0 { (x, out) } else { (out, x) };
+                        v(mx + px, y0 + (y1 - y0) * t + 0.02, mz + pz)
+                    };
+                    let wide = if long == 0 { Vec3::X } else { Vec3::Z };
+                    strap(c, &[at(0.0), at(t)], wide, 0.09, 0.09);
+                }
+            }
+        }
+        c.paint(steel());
+        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let at = |p: [f32; 2], y: f32| v(mx + sx * p[0], y + 0.05, mz + sz * p[1]);
+            let (foot, head, out) = (at(lo, y0), at(hi, y1), v(sx, 0.0, sz).normalize());
+            let wide = v(-sz, 0.0, sx).normalize();
+            strap(c, &[foot, head], wide, seam * 0.42, 0.2);
+            if y0 == y {
+                strap(
+                    c,
+                    &[foot - Vec3::Y * 0.02, foot + out * seam * 0.6 + Vec3::Y * seam * 0.32],
+                    wide,
+                    seam * 0.42,
+                    0.2,
+                );
+            }
+        }
+    }
+    c.paint(deep()).cuboid(v(mx, y + h + 0.1, mz), v(2.0 * ridge + 0.5, 0.34, 0.42));
+    c.paint(steel());
+    for s in [-1.0, 1.0] {
+        let end = mx + s * (ridge + 0.2);
+        c.slab(
+            end - 0.16,
+            end + 0.16,
+            &[(mz - 0.3, y + h - 0.1), (mz + 0.3, y + h - 0.1), (mz + 0.24, y + h + 0.6), (mz - 0.24, y + h + 0.6)],
+        );
+    }
+}
+
+/// Where soldiers are drilled: a long two-storey hall under a swept steel roof, a gatehouse
+/// with banners before it, a watchtower at one end, and a walled yard with its obstacles.
 pub(super) fn barracks(c: &mut Clay) -> Finish {
     pad(c, 6.5, 0.8);
-    drive(c, [-5.8, 5.8, 0.6, 5.9], 0.68);
-    let arch = |w: f32, y: f32, h: f32| {
-        let mut o = vec![(-6.0 + 2.9 - w, G), (-6.0 + 2.9 + w, G)];
-        o.extend((0..=10).map(|k| k as f32 / 10.0 * PI).map(|a| (-3.1 + a.cos() * w, y + a.sin() * h)));
-        o
-    };
-    clad(c).slab(-5.7, 5.7, &arch(2.6, 2.3, 1.9));
-    for k in 0..7 {
-        c.paint(if k == 1 || k == 5 { red() } else { deep() });
-        let x = -5.55 + k as f32 * 1.85;
-        c.slab(x - 0.17, x + 0.17, &arch(2.75, 2.3, 2.04));
+    drive(c, [-4.3, 4.3, 0.7, 6.3], 0.68);
+
+    // The hall, leaning in, piers between its windows.
+    let hall = [-5.35, 5.35, -5.6, -1.5];
+    c.bevel = 0.07;
+    c.paint(deep()).plan(G - 0.02, G + 0.7, 0.06, &oct(grown(hall, 0.2), 0.4));
+    clad(c).plan(G, 4.0, 0.22, &oct(hall, 0.35));
+    c.paint(steel());
+    rim(c, &oct(grown(hall, -0.02), 0.35), 2.3, 0.26, 0.22);
+    for (side, n) in [(0, 7), (1, 3), (2, 7), (3, 3)] {
+        wall(c, hall, side, |c, len| {
+            let bay = (len - 0.4) / n as f32;
+            for k in 0..n {
+                let x = (k as f32 + 0.5 - n as f32 / 2.0) * bay;
+                if side == 0 && x.abs() < 1.8 {
+                    continue;
+                }
+                for (y, h, d) in [(1.62, 0.62, 0.0), (3.1, 0.55, -0.13)] {
+                    c.set(v(x, 0.0, d), FLAT, |c| {
+                        panes(c, -0.42, 0.42, y, h, 2, 130 + 9 * side as u32 + k as u32 + y as u32);
+                        c.paint(steel()).cuboid(v(0.0, y + h / 2.0 + 0.06, 0.12), v(1.0, 0.1, 0.34));
+                    });
+                }
+            }
+            c.paint(deep());
+            for k in 0..=n {
+                let x = (k as f32 - n as f32 / 2.0) * bay;
+                if side == 0 && x.abs() < 1.6 {
+                    continue;
+                }
+                c.tapered(G, [x - 0.2, x + 0.2, -0.3, 0.5], 3.9, [x - 0.16, x + 0.16, -0.4, 0.1]);
+            }
+        });
     }
-    c.team();
-    c.slab(-3.5, 3.5, &[(-3.9, 4.22), (-2.3, 4.22), (-2.4, 4.4), (-3.8, 4.4)]);
-    c.set(v(0.0, 0.0, -0.5), FLAT, |c| {
-        for (k, x) in [-4.62, -2.77, 2.77, 4.62].into_iter().enumerate() {
-            c.set(v(x, 0.0, 0.02), FLAT, |c| panes(c, -0.6, 0.6, 1.6, 0.8, 2, 130 + k as u32));
+    swept_roof(c, grown(hall, 0.62), 4.05, 2.15, 3.3, 0.55);
+    // The owner's colour over the middle of both slopes, ventilators and dormers beside it.
+    c.set(v(0.0, 0.0, (hall[2] + hall[3]) / 2.0), FLAT, |c| {
+        for s in [-1.0, 1.0] {
+            c.set(Vec3::ZERO, turn(if s > 0.0 { 0.0 } else { PI }, 0.0, 0.0), |c| {
+                let slope = |x0: f32, x1: f32, lift: f32, (z0, y0): (f32, f32), (z1, y1): (f32, f32)| {
+                    [v(x1, y1 + lift, z1), v(x0, y1 + lift, z1), v(x0, y0 + lift, z0), v(x1, y0 + lift, z0)]
+                };
+                let (eave, bend, ridge) = ((2.62, 4.07), (1.47, 4.76), (0.2, 6.16));
+                c.team();
+                sheet(c, slope(-1.38, 1.38, 0.1, eave, bend), 0.09);
+                sheet(c, slope(-1.38, 1.38, 0.1, bend, ridge), 0.09);
+                c.paint(bone());
+                for x in [-1.5, 1.5] {
+                    sheet(c, slope(x - 0.08, x + 0.08, 0.12, eave, bend), 0.12);
+                    sheet(c, slope(x - 0.08, x + 0.08, 0.12, bend, ridge), 0.12);
+                }
+                for x in [-2.75, 2.75] {
+                    c.paint(steel()).cuboid(v(x, 4.95, 1.3), v(0.95, 0.75, 1.1));
+                    c.set(v(x, 5.36, 1.32), FLAT, |c| {
+                        c.paint(deep()).tapered(0.0, [-0.62, 0.62, -0.7, 0.72], 0.3, [-0.2, 0.2, -0.7, 0.55]);
+                    });
+                    c.set(v(x, 0.0, 1.86), FLAT, |c| louvre(c, 0.0, 4.98, 0.7, 0.46));
+                }
+            });
         }
     });
-    // The gatehouse, taller than the hall.
-    let house = [-1.75, 1.75, -1.6, 1.0];
-    let top = bastion(c, house, 0.4, G, 4.9, 0.2);
+    // A stove chimney through the back.
+    stack(c, v(-4.1, 4.2, -4.4), 0.26, 2.5, steel(), red());
+
+    // The gatehouse, its door deep between two buttresses under a heavy lintel.
+    let house = [-1.7, 1.7, -2.0, 0.35];
+    let top = bastion(c, house, 0.35, G, 4.35, 0.18);
     wall(c, house, 0, |c, _| {
-        gate(c, 0.0, 1.5, 2.2, deep(), red());
-        c.paint(bone()).cuboid(v(0.0, 3.9, 0.0), v(1.9, 0.5, 0.2));
-        c.paint(red()).cuboid(v(0.0, 3.9, 0.04), v(1.6, 0.2, 0.22));
+        gate(c, 0.0, 1.5, 2.1, deep(), red());
+        c.paint(steel()).tapered(2.8, [-1.35, 1.35, -0.1, 0.95], 3.0, [-1.25, 1.25, -0.1, 0.8]);
+        c.paint(bone()).cuboid(v(0.0, 3.55, -0.06), v(1.9, 0.56, 0.2));
+        c.paint(red()).cuboid(v(0.0, 3.55, -0.02), v(1.6, 0.24, 0.22));
+        c.stuff(Slot::Concrete, Vec3::splat(0.85), 0.2);
+        c.cuboid(v(0.0, G + 0.08, 0.75), v(2.3, 0.18, 1.0));
+        c.cuboid(v(0.0, G + 0.03, 1.15), v(2.9, 0.12, 1.1));
     });
-    for side in [1, 3] {
-        wall(c, house, side, |c, _| banner(c, 0.0, 1.0, 4.4, 1.1, 0.06));
+    for s in [-1.0, 1.0] {
+        c.set(v(s * 1.62, 0.0, 0.3), turn(s * 0.0, 0.0, 0.0), |c| {
+            c.paint(deep()).tapered(G, [-0.34, 0.34, -0.5, 0.62], 3.7, [-0.27, 0.27, -0.5, 0.2]);
+            c.paint(steel()).cuboid(v(0.0, 3.78, -0.08), v(0.72, 0.2, 0.8));
+        });
+        // Long banners down the hall on both sides of it.
+        c.set(v(s * 2.62, 0.0, -1.18), FLAT, |c| banner(c, 0.0, 0.95, 3.75, 0.92, 0.12));
+        lamp(c, v(s * 2.2, G, 1.3), 2.1);
     }
-    c.set(v(0.0, top, -0.3), FLAT, |c| {
-        c.metal(rgb(0.3, 0.3, 0.3)).rod(Vec3::ZERO, v(0.0, 1.3, 0.0), 0.08, 6);
-        horns(c, v(0.0, 1.35, 0.0), 0.55);
+    c.set(v(0.0, top, -0.7), FLAT, |c| {
+        ventilator(c, v(-0.7, 0.0, 0.0), 0.42, steel());
+        hatch(c, v(0.6, 0.0, 0.2), 0.3, steel());
     });
-    // Drill marks, straw men on posts, a wall to climb, the flag.
-    c.set(v(0.0, G + 0.04, 3.6), FLAT, |c| {
-        c.paint(bone());
-        for r in 0..3 {
-            for k in 0..6 {
-                let (x, z) = (-2.0 + k as f32 * 0.8, -1.2 + r as f32 * 1.2);
-                c.mark(&[(x - 0.13, z - 0.13), (x + 0.13, z - 0.13), (x + 0.13, z + 0.13), (x - 0.13, z + 0.13)]);
+
+    // The watchtower: a leaning shaft, a glazed cabin on brackets, a roof like the hall's.
+    let shaft = [4.15, 5.85, -0.85, 0.85];
+    c.bevel = 0.06;
+    c.paint(deep()).plan(G - 0.02, G + 0.6, 0.05, &oct(grown(shaft, 0.16), 0.3));
+    clad(c).plan(G, 5.7, 0.26, &oct(shaft, 0.3));
+    c.paint(steel());
+    for y in [2.2, 4.1] {
+        rim(c, &oct(grown(shaft, 0.02 - 0.05 * y), 0.3), y, 0.2, 0.2);
+    }
+    for side in 0..4 {
+        wall(c, shaft, side, |c, _| {
+            c.paint(deep());
+            for x in [-0.42, 0.42] {
+                c.slab(x - 0.09, x + 0.09, &[(-0.3, 4.75), (-0.2, 4.75), (0.42, 5.6), (0.42, 5.75), (-0.3, 5.75)]);
+            }
+            if side != 3 {
+                c.set(v(0.0, 0.0, -0.14), FLAT, |c| panes(c, -0.2, 0.2, 3.15, 0.7, 1, 170 + side as u32));
+            }
+        });
+    }
+    let cabin = grown(shaft, 0.3);
+    c.paint(steel()).plan(5.7, 6.35, 0.0, &oct(cabin, 0.35));
+    c.paint(rgb(0.10, 0.13, 0.15)).plan(6.3, 6.95, 0.0, &oct(grown(cabin, -0.18), 0.35));
+    c.paint(deep());
+    for (x, z) in oct(grown(cabin, -0.12), 0.35) {
+        c.rod(v(x, 6.3, z), v(x, 7.0, z), 0.07, 6);
+    }
+    c.glow().cuboid(v(5.0, 6.62, 0.0), v(1.6, 0.16, 1.92));
+    swept_roof(c, grown(cabin, 0.38), 7.0, 0.95, 0.25, 0.42);
+    horns(c, v(5.0, 8.35, 0.0), 0.42);
+    c.metal(rgb(0.3, 0.3, 0.3)).rod(v(5.0, 7.9, 0.0), v(5.0, 8.35, 0.0), 0.07, 6);
+    c.set(v(4.15, 6.4, 1.2), turn(-0.35, 0.35, 0.0), |c| {
+        c.paint(deep()).turned(
+            v(0.0, 0.12, -0.2),
+            Vec3::Z,
+            &[(0.0, 0.14), (0.1, 0.25), (0.42, 0.27), (0.42, 0.22)],
+            14,
+        );
+        c.glow().turned(v(0.0, 0.12, 0.17), Vec3::Z, &[(0.0, 0.23), (0.03, 0.15)], 14);
+    });
+    c.metal(rgb(0.22, 0.22, 0.22));
+    c.set(v(4.12, 0.0, 0.0), FLAT, |c| {
+        for s in [-0.22, 0.22] {
+            c.rod(v(-0.12, G, s), v(0.12, 5.6, s), 0.035, 5);
+        }
+        if !c.far {
+            for k in 0..14 {
+                let t = (k as f32 + 0.5) / 14.0;
+                let at = v(-0.12 + 0.24 * t, G + 5.28 * t, 0.0);
+                c.rod(at - Vec3::Z * 0.22, at + Vec3::Z * 0.22, 0.025, 4);
             }
         }
     });
-    for k in 0..3 {
-        let at = v(-5.4, G, 1.7 + k as f32 * 1.4);
-        c.matte(rgb(0.34, 0.24, 0.15)).rod(at, at + v(0.0, 1.8, 0.0), 0.07, 6);
-        c.rod(at + v(0.0, 1.35, -0.45), at + v(0.0, 1.35, 0.45), 0.05, 6);
-        c.matte(rgb(0.60, 0.50, 0.30)).lump(at + v(0.0, 1.1, 0.0), FLAT, v(0.45, 0.95, 0.55), 8);
-        c.lump(at + v(0.0, 1.8, 0.0), FLAT, v(0.32, 0.36, 0.32), 8);
+
+    // A low wall round the yard, posts along it, a taller pair with lamps at the way in.
+    let run = |c: &mut Clay, a: Vec3, b: Vec3| {
+        let (mid, d) = ((a + b) / 2.0, b - a);
+        c.set(mid, turn((-d.z).atan2(d.x), 0.0, 0.0), |c| {
+            c.bevel = 0.05;
+            c.stuff(Slot::Concrete, Vec3::splat(0.82), 0.25);
+            c.tapered(
+                G,
+                [-d.length() / 2.0, d.length() / 2.0, -0.2, 0.2],
+                G + 0.75,
+                [-d.length() / 2.0, d.length() / 2.0, -0.13, 0.13],
+            );
+            c.paint(steel()).cuboid(v(0.0, G + 0.8, 0.0), v(d.length() + 0.1, 0.12, 0.36));
+            let n = (d.length() / 1.5).round().max(1.0);
+            c.paint(deep());
+            for k in 0..=n as i32 {
+                let x = (k as f32 / n - 0.5) * d.length();
+                c.tapered(G, [x - 0.19, x + 0.19, -0.27, 0.27], G + 1.05, [x - 0.14, x + 0.14, -0.2, 0.2]);
+            }
+        });
+    };
+    run(c, v(-5.95, 0.0, -0.3), v(-5.95, 0.0, 5.95));
+    run(c, v(-5.95, 0.0, 5.95), v(-1.9, 0.0, 5.95));
+    run(c, v(1.9, 0.0, 5.95), v(5.95, 0.0, 5.95));
+    run(c, v(5.95, 0.0, 5.95), v(5.95, 0.0, 1.5));
+    for s in [-1.0, 1.0] {
+        c.bevel = 0.06;
+        c.paint(steel()).tapered(
+            G,
+            [s * 1.7 - 0.36, s * 1.7 + 0.36, 5.55, 6.3],
+            G + 1.9,
+            [s * 1.7 - 0.27, s * 1.7 + 0.27, 5.65, 6.2],
+        );
+        c.paint(red()).cuboid(v(s * 1.7, G + 1.35, 5.925), v(0.68, 0.2, 0.7));
+        c.paint(deep()).cuboid(v(s * 1.7, G + 1.98, 5.925), v(0.78, 0.18, 0.78));
+        c.glow().cuboid(v(s * 1.7, G + 2.17, 5.925), v(0.3, 0.22, 0.3));
+        c.paint(deep()).tapered(
+            G + 2.27,
+            [s * 1.7 - 0.3, s * 1.7 + 0.3, 5.625, 6.225],
+            G + 2.48,
+            [s * 1.7 - 0.06, s * 1.7 + 0.06, 5.86, 5.98],
+        );
     }
-    c.stuff(Slot::Concrete, Vec3::splat(0.85), 0.2).cuboid(v(5.2, G + 0.8, 3.2), v(0.35, 1.6, 2.6));
-    c.matte(rgb(0.45, 0.36, 0.2)).rod(v(5.0, G + 1.6, 3.2), v(4.6, G, 3.2), 0.05, 5);
-    bags(c, v(-3.0, G, 6.0), 4, 31);
-    bags(c, v(1.9, G, 6.0), 4, 37);
-    flag(c, v(4.6, G, 5.7), 6.0);
-    crate_(c, v(5.6, G, 0.9), 0.1, 0.9, rgb(0.29, 0.33, 0.22));
+
+    // Drill marks in rows before the door.
+    c.set(v(0.0, G + 0.04, 3.4), FLAT, |c| {
+        c.paint(bone());
+        for r in 0..3 {
+            for k in 0..5 {
+                let (x, z) = (-1.6 + k as f32 * 0.8, -0.9 + r as f32 * 0.95);
+                c.mark(&[(x - 0.12, z - 0.12), (x + 0.12, z - 0.12), (x + 0.12, z + 0.12), (x - 0.12, z + 0.12)]);
+            }
+        }
+        for x in [-2.35, 2.35] {
+            c.mark(&[(x - 0.06, -1.5), (x + 0.06, -1.5), (x + 0.06, 2.1), (x - 0.06, 2.1)]);
+        }
+    });
+    // Obstacles down the left: a plank wall with ropes, a beam on trestles, a frame with a net.
+    let timber = rgb(0.40, 0.29, 0.18);
+    c.set(v(-4.15, G, 1.0), FLAT, |c| {
+        for k in 0..6 {
+            c.matte(timber * (0.85 + 0.25 * scatter(40 + k)));
+            c.cuboid(v(0.0, 0.2 + k as f32 * 0.32, 0.0), v(2.0, 0.29, 0.12));
+        }
+        c.matte(timber * 0.7);
+        for x in [-0.9, 0.9] {
+            c.cuboid(v(x, 1.05, -0.1), v(0.16, 2.1, 0.14));
+            c.rod(v(x, 1.7, -0.12), v(x, 0.0, -0.85), 0.06, 5);
+        }
+        c.matte(rgb(0.66, 0.58, 0.42));
+        for x in [-0.45, 0.4] {
+            c.wire(&[v(x, 1.98, -0.1), v(x, 2.02, 0.09), v(x + 0.03, 1.1, 0.12), v(x, 0.05, 0.16)], 0.035, 5);
+        }
+    });
+    c.set(v(-4.15, G, 2.45), FLAT, |c| {
+        c.matte(timber).cuboid(v(0.0, 0.72, 0.0), v(2.3, 0.16, 0.2));
+        c.matte(timber * 0.7);
+        for x in [-0.85, 0.85] {
+            for z in [-0.35, 0.35] {
+                c.rod(v(x, 0.7, 0.0), v(x, 0.0, z), 0.055, 5);
+            }
+        }
+    });
+    c.set(v(-4.15, G, 4.1), FLAT, |c| {
+        c.metal(rgb(0.32, 0.31, 0.29));
+        for x in [-1.05, 1.05] {
+            c.wire(&[v(x, 0.0, -0.75), v(x, 1.75, 0.0), v(x, 0.0, 0.75)], 0.06, 6);
+        }
+        c.rod(v(-1.15, 1.75, 0.0), v(1.15, 1.75, 0.0), 0.07, 6);
+        c.matte(rgb(0.60, 0.53, 0.38));
+        for s in [-1.0, 1.0] {
+            for k in 1..6 {
+                let t = k as f32 / 6.0;
+                c.rod(v(-1.05, 1.75 * t, s * 0.75 * (1.0 - t)), v(1.05, 1.75 * t, s * 0.75 * (1.0 - t)), 0.028, 4);
+            }
+            for k in 0..7 {
+                let x = -0.9 + k as f32 * 0.3;
+                c.rod(v(x, 1.75, 0.0), v(x, 0.1, s * 0.7), 0.028, 4);
+            }
+        }
+    });
+    // Down the right: straw men to stab at, a rack of rifles, stores, the flag.
+    for k in 0..3 {
+        let at = v(5.05, G, 2.1 + k as f32 * 1.05);
+        c.matte(timber * 0.8).rod(at, at + v(0.0, 1.75, 0.0), 0.07, 6);
+        c.rod(at + v(0.0, 1.32, -0.42), at + v(0.0, 1.32, 0.42), 0.05, 6);
+        c.matte(rgb(0.60, 0.50, 0.30));
+        let ring = |y: f32, x: f32, z: f32| (at + v(-0.02, y, 0.0), Vec3::X * x, Vec3::Z * z);
+        c.skin(
+            &[
+                ring(0.62, 0.1, 0.13),
+                ring(0.72, 0.17, 0.2),
+                ring(1.0, 0.15, 0.19),
+                ring(1.3, 0.18, 0.27),
+                ring(1.42, 0.08, 0.1),
+            ],
+            9,
+            2.4,
+            |_, _| 1.0,
+        );
+        c.lump(at + v(0.0, 1.62, 0.0), FLAT, v(0.3, 0.36, 0.3), 8);
+        c.matte(red()).turned(at + v(-0.02, 1.02, 0.0), Vec3::Y, &[(0.0, 0.2), (0.09, 0.2)], 9);
+    }
+    c.set(v(3.3, G, 1.25), turn(0.0, 0.0, 0.0), |c| {
+        c.matte(timber * 0.8);
+        c.cuboid(v(0.0, 0.12, 0.0), v(1.5, 0.12, 0.45));
+        c.cuboid(v(0.0, 0.85, -0.12), v(1.5, 0.1, 0.1));
+        for x in [-0.72, 0.72] {
+            c.cuboid(v(x, 0.5, -0.12), v(0.1, 1.0, 0.12));
+        }
+        c.metal(rgb(0.12, 0.12, 0.12));
+        for k in 0..5 {
+            let x = -0.52 + k as f32 * 0.26;
+            c.rod(v(x, 0.15, 0.12), v(x, 1.3, -0.14), 0.035, 5);
+            c.cuboid(v(x, 0.62, 0.02), v(0.05, 0.42, 0.14));
+        }
+    });
+    crate_(c, v(5.3, G, 5.2), 0.1, 0.8, rgb(0.29, 0.33, 0.22));
+    crate_(c, v(4.4, G, 5.3), -0.15, 0.65, rgb(0.29, 0.33, 0.22));
+    bags(c, v(-3.3, G, 6.35), 4, 31);
+    bags(c, v(2.3, G, 6.35), 4, 37);
+    flag(c, v(2.85, G, 5.35), 5.2);
     done(finish())
 }
 

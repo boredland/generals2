@@ -117,7 +117,23 @@ struct Counts {
 }
 
 #[derive(Resource, Clone, Default)]
-struct Frames(Arc<Counts>);
+pub struct Frames(Arc<Counts>);
+
+impl Frames {
+    /// How many of the latest frames in a row were drawn whole.
+    pub fn complete(&self) -> u32 {
+        self.0.complete.load(Ordering::SeqCst)
+    }
+}
+
+/// Has `app`'s renderer keep count of the frames it draws.
+pub fn count(app: &mut App) -> Frames {
+    let frames = Frames::default();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(frames.clone()).add_systems(Render, count_frames.in_set(RenderSystems::Cleanup));
+    }
+    frames
+}
 
 /// After the frame's draws: the pipeline cache queued what wasn't ready (`process_queue`, just
 /// before the draws) and left the rest out of them.
@@ -134,13 +150,10 @@ pub struct ThumbsPlugin;
 
 impl Plugin for ThumbsPlugin {
     fn build(&self, app: &mut App) {
-        let frames = Frames::default();
+        let frames = count(app);
         app.init_resource::<Thumbs>()
-            .insert_resource(frames.clone())
+            .insert_resource(frames)
             .add_systems(Update, (reset.run_if(crate::menu::scene_start), shoot).chain().after(crate::view::ViewSet));
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.insert_resource(frames).add_systems(Render, count_frames.in_set(RenderSystems::Cleanup));
-        }
     }
 }
 

@@ -134,20 +134,461 @@ fn eu_kit(c: &mut Clay) {
     c.lump(v(0.0, 2.36, 0.17), FLAT, v(0.33, 0.16, 0.18), 9);
 }
 
-/// The recon trooper: plates, a closed helmet and a short boxy rifle.
+/// A body part drawn along `path`, each point with its half width across `side` and its half
+/// depth, smoothed between them; `loose` cloth creases by that share.
+fn limb(c: &mut Clay, side: Vec3, path: &[(Vec3, f32, f32)], sides: usize, full: f32, loose: f32) {
+    const STEPS: usize = 3;
+    let last = path.len() - 1;
+    let point = |k: usize| Vec4::new(path[k].0.x, path[k].0.y, path[k].0.z, path[k].1);
+    let mut line = Vec::new();
+    for k in 0..last {
+        let (a, b, d, e) = (point(k.saturating_sub(1)), point(k), point(k + 1), point((k + 2).min(last)));
+        for s in 0..STEPS + usize::from(k + 1 == last) {
+            let t = s as f32 / STEPS as f32;
+            let p = (b * 2.0
+                + (d - a) * t
+                + (a * 2.0 - b * 5.0 + d * 4.0 - e) * t * t
+                + (b * 3.0 - a - d * 3.0 + e) * t * t * t)
+                / 2.0;
+            line.push((p.truncate(), p.w, path[k].2 + (path[k + 1].2 - path[k].2) * t));
+        }
+    }
+    let rings: Vec<_> = (0..line.len())
+        .map(|k| {
+            let dir = (line[(k + 1).min(line.len() - 1)].0 - line[k.saturating_sub(1)].0).normalize();
+            let x = (side - dir * side.dot(dir)).normalize();
+            (line[k].0, x * line[k].1, dir.cross(x) * line[k].2)
+        })
+        .collect();
+    c.skin(&rings, sides, full, |along, a| {
+        // Creases run round the limb at a slant and cross each other.
+        1.0 + loose * (0.6 * (2.0 * a + 2.1 * along).sin() + 0.5 * (a * 3.0 - 1.35 * along + 1.0).sin())
+    });
+}
+
+/// Level rings `(y, z, half width, half depth)` about the middle: trunk, collar, helmet.
+fn rounds(c: &mut Clay, rings: &[(f32, f32, f32, f32)], sides: usize, full: f32, loose: f32) {
+    let rings: Vec<_> = rings.iter().map(|&(y, z, w, d)| (v(0.0, y, z), Vec3::X * w, Vec3::Z * d)).collect();
+    c.skin(&rings, sides, full, |along, a| 1.0 + loose * ((2.0 * a + 1.9 * along).sin() + (3.0 * a - along).cos()));
+}
+
+/// `f` in a frame whose ground lies against something: `y` out of it, `x` to its side, `-z` up.
+fn against(c: &mut Clay, at: Vec3, yaw: f32, back: f32, f: impl FnOnce(&mut Clay)) {
+    c.set(at, turn(yaw, PI / 2.0 - back, 0.0), f);
+}
+
+/// The middle joint of a limb from `a` to `b` of two lengths, bent towards `pole`.
+fn joint(a: Vec3, b: Vec3, upper: f32, lower: f32, pole: Vec3) -> Vec3 {
+    let d = (b - a).length().min((upper + lower) * 0.995);
+    let dir = (b - a).normalize();
+    let along = (d * d + upper * upper - lower * lower) / (2.0 * d);
+    let out = (pole - dir * pole.dot(dir)).normalize();
+    a + dir * along + out * (upper * upper - along * along).max(0.0).sqrt()
+}
+
+/// One leg in a fighting stance, its foot at `foot`: baggy trousers bloused over a laced boot,
+/// a hard pad on the knee and a second plate on the shin.
+fn fighting_leg(c: &mut Clay, s: f32, foot: Vec3, cloth: Vec3, boot: Vec3, pad: Vec3) {
+    c.speck = 0.3;
+    c.moving(on(if s > 0.0 { Limb::LeftLeg } else { Limb::RightLeg }));
+    let hip = v(s * 0.165, HIP + 0.05, 0.0);
+    let ankle = foot + v(0.0, 0.2, -0.05);
+    let knee = joint(hip, ankle, 0.555, 0.55, v(s * 0.25, 0.0, 1.0));
+    c.matte(cloth);
+    let mid = |a: Vec3, b: Vec3, t: f32| a.lerp(b, t);
+    limb(
+        c,
+        Vec3::X,
+        &[
+            (hip, 0.165, 0.19),
+            (mid(hip, knee, 0.4), 0.158, 0.178),
+            (mid(hip, knee, 0.8), 0.128, 0.142),
+            (knee, 0.118, 0.13),
+            (mid(knee, ankle, 0.3) - Vec3::Z * 0.02, 0.122, 0.142),
+            (mid(knee, ankle, 0.72), 0.124, 0.136),
+            (mid(knee, ankle, 0.84), 0.085, 0.095),
+        ],
+        12,
+        2.2,
+        0.05,
+    );
+    // Boots: a shaft, laces, a shaped foot on a thick sole.
+    c.matte(boot);
+    c.turned(foot + v(0.0, 0.15, -0.05), Vec3::Y, &[(0.0, 0.105), (0.12, 0.1), (0.22, 0.112), (0.24, 0.09)], 10);
+    c.set(foot, turn(s * 0.2, 0.0, 0.0), |c| {
+        let ring = |z: f32, y: f32, w: f32, h: f32| (v(0.0, y, z), Vec3::X * w, Vec3::Y * h);
+        c.skin(
+            &[
+                ring(-0.17, 0.11, 0.05, 0.06),
+                ring(-0.14, 0.125, 0.088, 0.09),
+                ring(-0.02, 0.14, 0.092, 0.105),
+                ring(0.12, 0.105, 0.105, 0.075),
+                ring(0.24, 0.085, 0.1, 0.055),
+                ring(0.3, 0.075, 0.06, 0.035),
+            ],
+            10,
+            2.6,
+            |_, _| 1.0,
+        );
+        c.matte(boot * 0.55);
+        c.plan(
+            0.0,
+            0.05,
+            0.0,
+            &[
+                (-0.07, -0.18),
+                (0.07, -0.18),
+                (0.1, -0.05),
+                (0.115, 0.14),
+                (0.07, 0.31),
+                (-0.07, 0.31),
+                (-0.115, 0.14),
+                (-0.1, -0.05),
+            ],
+        );
+        for k in 0..3 {
+            c.cuboid(v(0.0, 0.225 - k as f32 * 0.028, 0.035 + k as f32 * 0.05), v(0.1, 0.02, 0.02));
+        }
+    });
+    let shin = (ankle - knee).normalize();
+    let tip = shin.z.atan2(-shin.y);
+    c.matte(boot);
+    limb(c, Vec3::X, &[(knee + Vec3::Y * 0.09, 0.132, 0.145), (knee + Vec3::Y * 0.05, 0.13, 0.145)], 10, 2.0, 0.0);
+    limb(c, Vec3::X, &[(knee - Vec3::Y * 0.1, 0.13, 0.145), (knee - Vec3::Y * 0.14, 0.13, 0.145)], 10, 2.0, 0.0);
+    c.matte(pad);
+    against(c, knee + v(s * 0.02, 0.0, 0.105), s * 0.15, 0.0, |c| {
+        c.bevel = 0.02;
+        c.plan(
+            0.0,
+            0.075,
+            0.035,
+            &[(-0.07, -0.15), (0.07, -0.15), (0.115, -0.04), (0.09, 0.11), (-0.09, 0.11), (-0.115, -0.04)],
+        );
+        c.matte(pad * 0.75).cuboid(v(0.0, 0.075, -0.02), v(0.1, 0.02, 0.1));
+    });
+    c.matte(pad);
+    against(c, mid(knee, ankle, 0.42) + v(0.0, 0.0, 0.1), s * 0.15, tip, |c| {
+        c.plan(0.0, 0.04, 0.025, &[(-0.08, -0.11), (0.08, -0.11), (0.055, 0.12), (-0.055, 0.12)]);
+    });
+}
+
+/// An arm to `hand` from `from`, bent down and out: a creased sleeve, an elbow pad, a glove
+/// whose fingers close on what it holds, turned by `grip`; in the colours of the three.
+fn fighting_arm(c: &mut Clay, s: f32, from: Vec3, hand: Vec3, grip: Quat, [cloth, glove, pad]: [Vec3; 3]) {
+    let elbow = joint(from, hand, 0.51, 0.5, v(s * 0.55, -1.0, -0.1));
+    let wrist = elbow.lerp(hand, 0.82);
+    c.matte(cloth);
+    limb(
+        c,
+        Vec3::Y,
+        &[
+            (from + v(-s * 0.05, 0.03, 0.0), 0.115, 0.125),
+            (from.lerp(elbow, 0.3), 0.108, 0.11),
+            (from.lerp(elbow, 0.75), 0.09, 0.093),
+            (elbow, 0.092, 0.095),
+            (elbow.lerp(wrist, 0.35), 0.092, 0.095),
+            (wrist, 0.066, 0.062),
+        ],
+        10,
+        2.0,
+        0.06,
+    );
+    let out = (elbow - (from + hand) / 2.0).normalize();
+    c.matte(pad).lump(elbow + out * 0.055, Quat::from_rotation_arc(Vec3::Y, out), v(0.17, 0.1, 0.19), 8);
+    c.matte(glove);
+    let dir = (hand - elbow).normalize();
+    c.turned(wrist - dir * 0.05, dir, &[(0.0, 0.074), (0.07, 0.078), (0.1, 0.06), (0.16, 0.055)], 9);
+    c.set(hand, grip, |c| {
+        c.lump(Vec3::ZERO, FLAT, v(0.115, 0.17, 0.14), 8);
+        for k in 0..4 {
+            let y = 0.06 - k as f32 * 0.04;
+            c.wire(&[v(-s * 0.03, y, 0.05), v(-s * 0.075, y, 0.055), v(-s * 0.085, y, 0.0)], 0.022, 5);
+        }
+        c.wire(&[v(s * 0.0, 0.05, -0.05), v(s * 0.05, 0.085, 0.02)], 0.026, 5);
+    });
+}
+
+/// The recon trooper: a plate carrier hung with pouches over grey fatigues, a cut-away helmet
+/// with night glasses folded up on it, a full pack with an aerial, a stubby rifle with a sight.
 pub(super) fn recon_trooper(c: &mut Clay) -> Finish {
-    eu_kit(c);
-    pack(c, eu::slate(), 0.52, 0.62, 0.24);
-    c.matte(eu::dark()).rod(v(0.2, 1.9, -0.4), v(0.24, 2.75, -0.46), 0.02, 5);
-    gun(c, eu::slate(), eu::dark(), |c| {
-        c.cuboid(v(0.0, 0.0, 0.42), v(0.11, 0.22, 0.80));
-        c.matte(eu::grey()).cuboid(v(0.0, 0.03, 0.55), v(0.125, 0.12, 0.42));
+    let cloth = rgb(0.47, 0.50, 0.50);
+    let (web, dark, pale) = (eu::slate() * 0.85, eu::dark(), eu::pale());
+    let pouch = rgb(0.36, 0.36, 0.31);
+    fighting_leg(c, 1.0, v(0.25, 0.0, 0.17), cloth, dark, pale);
+    c.matte(cloth * 0.9);
+    c.set(v(0.325, 0.98, 0.05), turn(0.1, 0.0, 0.07), |c| {
+        c.cuboid(Vec3::ZERO, v(0.07, 0.22, 0.2));
+        c.cuboid(v(0.012, 0.09, 0.0), v(0.07, 0.07, 0.215));
+    });
+    fighting_leg(c, -1.0, v(-0.27, 0.0, -0.17), cloth, dark, pale);
+    // A holster strapped to the right thigh.
+    c.matte(dark);
+    c.set(v(-0.335, 0.98, 0.02), turn(0.0, 0.06, -0.06), |c| {
+        c.slab(-0.04, 0.04, &[(-0.07, 0.12), (0.09, 0.12), (0.07, -0.02), (0.035, -0.17), (-0.045, -0.17)]);
+        c.cuboid(v(-0.01, 0.16, -0.06), v(0.05, 0.12, 0.07));
+    });
+
+    c.moving(on(Limb::Body));
+    c.matte(cloth);
+    rounds(
+        c,
+        &[
+            (1.04, 0.0, 0.14, 0.12),
+            (1.1, 0.0, 0.26, 0.2),
+            (1.22, 0.0, 0.295, 0.215),
+            (1.34, 0.0, 0.275, 0.2),
+            (1.44, 0.0, 0.265, 0.19),
+        ],
+        14,
+        2.3,
+        0.012,
+    );
+    c.matte(dark);
+    rounds(c, &[(1.31, 0.0, 0.298, 0.222), (1.385, 0.0, 0.292, 0.216)], 14, 2.4, 0.0);
+    c.cuboid(v(0.0, 1.348, 0.222), v(0.1, 0.07, 0.03));
+    // Pouches round the belt.
+    for (a, w) in [(1.25f32, 0.15), (-1.5, 0.13), (2.2, 0.17), (-2.3, 0.17)] {
+        c.set(v(a.sin() * 0.3, 1.27, a.cos() * 0.225), turn(a, 0.0, 0.0), |c| {
+            c.matte(pouch).cuboid(v(0.0, 0.0, 0.045), v(w, 0.17, 0.1));
+            c.matte(pouch * 0.7).cuboid(v(0.0, 0.06, 0.05), v(w + 0.015, 0.06, 0.115));
+        });
+    }
+
+    // The chest is turned into the shot, the left shoulder leading.
+    let chest = turn(-0.3, 0.0, 0.0);
+    c.set(Vec3::ZERO, chest, |c| {
+        c.matte(cloth);
+        rounds(
+            c,
+            &[
+                (1.38, 0.0, 0.265, 0.19),
+                (1.55, 0.0, 0.29, 0.2),
+                (1.74, 0.0, 0.34, 0.215),
+                (1.9, 0.0, 0.37, 0.205),
+                (2.0, -0.01, 0.31, 0.17),
+                (2.07, 0.0, 0.17, 0.13),
+                (2.12, 0.01, 0.125, 0.12),
+            ],
+            16,
+            2.4,
+            0.012,
+        );
+        // The carrier: a band round the ribs with its webbing, plates front and back.
+        c.matte(web);
+        rounds(c, &[(1.42, 0.0, 0.31, 0.225), (1.6, 0.0, 0.335, 0.24), (1.74, 0.0, 0.352, 0.24)], 16, 2.9, 0.0);
+        c.matte(web * 1.5);
+        for y in [1.47, 1.55, 1.63, 1.71] {
+            let w = 0.316 + (y - 1.42) * 0.13;
+            rounds(c, &[(y, 0.0, w, 0.24), (y + 0.028, 0.0, w, 0.24)], 16, 2.9, 0.0);
+        }
+        for back in [false, true] {
+            c.set(Vec3::ZERO, turn(if back { PI } else { 0.0 }, 0.0, 0.0), |c| {
+                against(c, v(0.0, 1.76, 0.195), 0.0, 0.08, |c| {
+                    c.bevel = 0.02;
+                    c.matte(web);
+                    c.plan(
+                        0.0,
+                        0.1,
+                        0.035,
+                        &[(-0.14, -0.23), (0.14, -0.23), (0.23, -0.08), (0.23, 0.2), (-0.23, 0.2), (-0.23, -0.08)],
+                    );
+                });
+            });
+        }
+        c.both(|c| {
+            c.matte(web);
+            let over = [
+                v(0.155, 1.93, 0.25),
+                v(0.18, 2.035, 0.15),
+                v(0.19, 2.065, 0.0),
+                v(0.18, 2.03, -0.15),
+                v(0.16, 1.93, -0.22),
+            ];
+            strap(c, &over, Vec3::X, 0.13, 0.045);
+        });
+        // Three magazines in front, a radio high on the left, a dressing on the right.
+        for (k, x) in [-0.155, 0.0, 0.155].into_iter().enumerate() {
+            c.set(v(x, 1.555, 0.335), turn(x * 0.9, 0.0, 0.0), |c| {
+                c.bevel = 0.015;
+                c.matte(pouch * [1.0, 1.08, 0.95][k]).cuboid(Vec3::ZERO, v(0.135, 0.2, 0.1));
+                c.matte(pouch * 0.72).cuboid(v(0.0, 0.07, 0.012), v(0.142, 0.075, 0.105));
+                c.matte(dark).cuboid(v(0.0, 0.12, 0.0), v(0.09, 0.07, 0.055));
+            });
+        }
+        c.matte(dark).cuboid(v(0.14, 1.78, 0.32), v(0.1, 0.19, 0.07));
+        c.rod(v(0.165, 1.86, 0.32), v(0.175, 2.06, 0.31), 0.012, 5);
+        c.matte(eu::orange()).cuboid(v(0.14, 1.815, 0.357), v(0.06, 0.035, 0.01));
+        c.matte(pouch).cuboid(v(-0.12, 1.76, 0.315), v(0.17, 0.13, 0.06));
+        c.matte(pouch * 0.72).cuboid(v(-0.12, 1.805, 0.32), v(0.176, 0.045, 0.066));
+
+        // Two lames over each shoulder, the owner's colour.
+        c.bevel = 0.025;
+        c.both(|c| {
+            c.team();
+            c.set(v(0.375, 2.025, 0.0), turn(0.0, 0.0, -0.5), |c| {
+                c.plan(
+                    -0.02,
+                    0.055,
+                    0.04,
+                    &[
+                        (-0.15, 0.1),
+                        (-0.09, 0.18),
+                        (0.13, 0.17),
+                        (0.17, 0.0),
+                        (0.13, -0.17),
+                        (-0.09, -0.18),
+                        (-0.15, -0.1),
+                    ],
+                );
+            });
+            c.set(v(0.5, 1.89, 0.0), turn(0.0, 0.0, -1.2), |c| {
+                c.plan(-0.02, 0.04, 0.03, &[(-0.1, 0.16), (0.1, 0.13), (0.13, 0.0), (0.1, -0.13), (-0.1, -0.16)]);
+            });
+        });
+
+        // The pack: a stuffed sack in a harness, side pockets, a mat rolled up beneath.
+        let sack = |c: &mut Clay, at: Vec3, w: f32, h: f32, d: f32| {
+            let ring = |t: f32, k: f32| (at + Vec3::Y * h * (t - 0.5), Vec3::X * w * k / 2.0, Vec3::Z * d * k / 2.0);
+            let rings =
+                [ring(0.0, 0.8), ring(0.06, 0.95), ring(0.3, 1.04), ring(0.6, 1.0), ring(0.9, 0.96), ring(1.0, 0.82)];
+            c.skin(&rings, 14, 4.0, |along, a| 1.0 + 0.015 * (3.0 * a + 2.0 * along).sin());
+        };
+        c.matte(pouch * 0.86);
+        sack(c, v(0.0, 1.73, -0.42), 0.5, 0.62, 0.27);
+        c.matte(pouch);
+        sack(c, v(0.0, 1.64, -0.57), 0.36, 0.34, 0.12);
+        c.both(|c| sack(c, v(0.29, 1.62, -0.42), 0.12, 0.34, 0.2));
+        c.team();
+        c.bevel = 0.03;
+        c.plan(2.0, 2.085, 0.05, &oct_(0.265, 0.155, 0.06, -0.42));
+        c.matte(dark);
+        for x in [-0.15, 0.15] {
+            let line = [v(x, 2.095, -0.28), v(x, 2.095, -0.55), v(x, 1.98, -0.585), v(x, 1.8, -0.585)];
+            strap(c, &line, Vec3::X, 0.035, 0.02);
+        }
+        c.matte(rgb(0.46, 0.43, 0.34));
+        c.turned(v(-0.29, 1.35, -0.44), Vec3::X, &[(0.0, 0.03), (0.0, 0.1), (0.58, 0.1), (0.58, 0.03)], 10);
+        c.matte(dark);
+        for x in [-0.17, 0.17] {
+            c.turned(v(x - 0.02, 1.35, -0.44), Vec3::X, &[(0.0, 0.108), (0.04, 0.108)], 10);
+        }
+        c.turned(
+            v(0.2, 1.95, -0.52),
+            v(0.05, 1.0, -0.12),
+            &[(0.0, 0.03), (0.22, 0.026), (0.24, 0.012), (0.95, 0.008)],
+            6,
+        );
+    });
+
+    // The head: face, wrap-round glasses, headset, and the helmet over it.
+    c.matte(cloth * 0.75);
+    rounds(c, &[(2.04, 0.0, 0.17, 0.15), (2.1, 0.01, 0.15, 0.14), (2.16, 0.02, 0.125, 0.12)], 12, 2.0, 0.05);
+    c.matte(skin(0));
+    rounds(
+        c,
+        &[
+            (2.1, 0.03, 0.085, 0.085),
+            (2.16, 0.06, 0.1, 0.12),
+            (2.2, 0.06, 0.12, 0.14),
+            (2.3, 0.05, 0.14, 0.155),
+            (2.45, 0.03, 0.14, 0.16),
+        ],
+        12,
+        2.2,
+        0.0,
+    );
+    c.lump(v(0.0, 2.275, 0.215), FLAT, v(0.05, 0.08, 0.06), 6);
+    c.matte(rgb(0.03, 0.045, 0.06));
+    rounds(c, &[(2.3, 0.05, 0.15, 0.172), (2.33, 0.05, 0.158, 0.182), (2.39, 0.05, 0.158, 0.18)], 14, 2.3, 0.0);
+    c.matte(pale);
+    let shell = [
+        (2.375, 0.01, 0.186, 0.214),
+        (2.4, 0.01, 0.196, 0.226),
+        (2.48, 0.0, 0.196, 0.226),
+        (2.56, 0.0, 0.172, 0.2),
+        (2.62, -0.005, 0.122, 0.146),
+        (2.65, -0.01, 0.058, 0.07),
+        (2.656, -0.01, 0.0, 0.0),
+    ];
+    rounds(c, &shell, 18, 2.15, 0.0);
+    // It comes lower behind.
+    rounds(c, &[(2.22, -0.06, 0.13, 0.12), (2.25, -0.06, 0.155, 0.145), (2.4, -0.045, 0.184, 0.17)], 14, 2.2, 0.0);
+    c.both(|c| {
+        c.matte(dark);
+        c.turned(v(0.13, 2.29, 0.02), Vec3::X, &[(0.0, 0.085), (0.05, 0.09), (0.075, 0.07), (0.08, 0.03)], 10);
+        c.cuboid(v(0.196, 2.42, 0.0), v(0.025, 0.045, 0.2));
+        c.wire(&[v(0.13, 2.26, 0.1), v(0.1, 2.12, 0.14)], 0.012, 4);
+        // Night glasses, tipped up out of the way.
+        c.turned(
+            v(0.05, 2.53, 0.21),
+            v(0.0, 0.75, 0.66),
+            &[(0.0, 0.034), (0.09, 0.034), (0.1, 0.044), (0.15, 0.046)],
+            9,
+        );
+    });
+    c.cuboid(v(0.0, 2.49, 0.225), v(0.11, 0.1, 0.045));
+    c.cuboid(v(0.0, 2.43, -0.235), v(0.13, 0.09, 0.05));
+    c.wire(&[v(-0.13, 2.25, 0.07), v(-0.13, 2.19, 0.19), v(-0.04, 2.18, 0.23)], 0.011, 4);
+    c.team();
+    // Along the crown, just off the shell.
+    let front = shell[2..].iter().map(|r| v(0.0, r.0 + 0.012, r.1 + r.3 + 0.012));
+    let behind = shell[2..6].iter().rev().map(|r| v(0.0, r.0 + 0.012, r.1 - r.3 - 0.012));
+    let crest: Vec<Vec3> = front.chain(behind).collect();
+    strap(c, &crest, Vec3::X, 0.11, 0.035);
+
+    // Arms and rifle.
+    c.moving(on(Limb::Arms(SHOULDER)));
+    let shoulder = |s: f32| chest * v(s * 0.385, 1.92, 0.0);
+    fighting_arm(c, -1.0, shoulder(-1.0), LINE + v(0.0, -0.13, 0.47), FLAT, [cloth, dark, pale]);
+    fighting_arm(c, 1.0, shoulder(1.0), LINE + v(0.03, -0.11, 0.86), turn(0.0, 0.0, 0.7), [cloth, dark, pale]);
+    c.set(LINE, FLAT, |c| {
+        c.bevel = 0.012;
+        c.matte(eu::grey() * 0.8);
+        c.slab(
+            -0.042,
+            0.042,
+            &[
+                (0.04, -0.13),
+                (0.3, -0.12),
+                (0.38, -0.065),
+                (0.66, -0.055),
+                (0.66, 0.05),
+                (0.5, 0.075),
+                (0.12, 0.065),
+                (0.04, 0.045),
+            ],
+        );
         c.matte(steel());
-        c.cuboid(v(0.0, -0.17, 0.28), v(0.08, 0.26, 0.14));
-        c.rod(v(0.0, 0.03, 0.8), v(0.0, 0.03, 1.32), 0.035, 7);
-        c.rod(v(0.0, 0.17, 0.32), v(0.0, 0.17, 0.62), 0.05, 7);
+        c.cuboid(v(0.0, -0.045, 0.025), v(0.075, 0.2, 0.035));
+        c.slab(-0.03, 0.03, &[(0.17, -0.1), (0.27, -0.1), (0.32, -0.34), (0.22, -0.36)]);
+        c.slab(-0.03, 0.03, &[(0.44, -0.05), (0.51, -0.05), (0.48, -0.22), (0.41, -0.22)]);
+        c.cuboid(v(0.0, 0.0, 0.82), v(0.085, 0.1, 0.34));
+        for z in [0.7, 0.78, 0.86, 0.94] {
+            c.cuboid(v(0.0, 0.0, z), v(0.1, 0.055, 0.045));
+        }
+        c.cuboid(v(0.0, 0.075, 0.6), v(0.035, 0.03, 0.76));
+        c.turned(
+            v(0.0, 0.01, 0.98),
+            Vec3::Z,
+            &[(0.0, 0.024), (0.24, 0.022), (0.245, 0.036), (0.38, 0.038), (0.38, 0.02)],
+            8,
+        );
+        c.cuboid(v(0.0, 0.11, 0.42), v(0.05, 0.05, 0.16));
+        c.turned(
+            v(0.0, 0.165, 0.28),
+            Vec3::Z,
+            &[(0.0, 0.042), (0.06, 0.034), (0.2, 0.034), (0.25, 0.052), (0.34, 0.052), (0.34, 0.04)],
+            10,
+        );
+        c.matte(rgb(0.10, 0.25, 0.32)).turned(v(0.0, 0.165, 0.605), Vec3::Z, &[(0.0, 0.04), (0.012, 0.02)], 8);
+        c.matte(dark).cuboid(v(0.065, 0.01, 0.9), v(0.04, 0.05, 0.11));
     });
     done(eu::finish())
+}
+
+/// The outline of a box `2w` by `2d` about `z`, its corners cut.
+fn oct_(w: f32, d: f32, cut: f32, z: f32) -> [(f32, f32); 8] {
+    super::yard::oct([-w, w, z - d, z + d], cut)
 }
 
 /// The rocket trooper: a square launcher with a sight, reloads in a rack on his back.

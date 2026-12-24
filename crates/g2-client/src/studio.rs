@@ -45,6 +45,7 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
     )
     .insert_resource(sheet.clone())
     .add_systems(Startup, (crate::view::setup_scene, crate::look::reflect, stand).chain());
+    let frames = crate::thumbs::count(&mut app);
     app.finish();
     app.cleanup();
     let mut apps = std::mem::take(app.sub_apps_mut());
@@ -68,7 +69,14 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
         device.wgpu_device().poll(PollType::Wait { submission_index: None, timeout: None }).expect("GPU poll failed");
     };
     frame(&mut apps);
-    frame(&mut apps);
+    // Shaders load in the background: on a busy machine two frames can go by with nothing drawn.
+    for _ in 0..600 {
+        frame(&mut apps);
+        if frames.complete() > 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     apps.main
         .world_mut()
         .spawn(Screenshot::image(target.as_image().unwrap().clone()))

@@ -271,3 +271,16 @@ pub(super) fn bricks(c: &mut Clay, seed: u32) {
         }
     });
 }
+
+/// A flat band laid along `path`, `w` wide in the direction of `wide` and `t` thick: straps,
+/// slings, mudguards, a stripe over a helmet.
+pub(super) fn strap(c: &mut Clay, path: &[Vec3], wide: Vec3, w: f32, t: f32) {
+    for s in path.windows(2) {
+        let along = (s[1] - s[0]).normalize();
+        let x = (wide - along * wide.dot(along)).normalize() * w / 2.0;
+        let up = along.cross(x).normalize() * t / 2.0;
+        // A little long, so that no gap opens at a bend.
+        let (a, b) = (s[0] - along * t * 0.3, s[1] + along * t * 0.3);
+        c.loft(&[a - x - up, a + x - up, a + x + up, a - x + up], &[b - x - up, b + x - up, b + x + up, b - x + up]);
+    }
+}
