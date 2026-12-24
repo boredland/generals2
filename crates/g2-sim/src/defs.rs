@@ -735,15 +735,29 @@ pub struct Economy {
     pub queue: usize,
     /// No supply center closer to a supply source than this, edge to edge.
     pub supply_border: Fx,
+    /// What each side usually starts with.
+    pub credits: i64,
 }
 
 impl Economy {
-    pub const OLD: Economy =
-        Economy { grid: false, head_start: true, single_dock: false, queue: 5, supply_border: Fx::ZERO };
+    pub const OLD: Economy = Economy {
+        grid: false,
+        head_start: true,
+        single_dock: false,
+        queue: 5,
+        supply_border: Fx::ZERO,
+        credits: 5_000,
+    };
     /// src: Zero Hour's `GameData` (`SupplyBuildBorder` 20 of its units) and its command bar's
     /// nine queue slots.
-    pub const ZERO_HOUR: Economy =
-        Economy { grid: true, head_start: false, single_dock: true, queue: 9, supply_border: Fx::from_int(5) };
+    pub const ZERO_HOUR: Economy = Economy {
+        grid: true,
+        head_start: false,
+        single_dock: true,
+        queue: 9,
+        supply_border: Fx::from_int(5),
+        credits: 10_000,
+    };
 }
 
 /// What a unit gains by rank, after the alpha's `RtsVeterancyComponentData`: three ranks at
@@ -964,6 +978,8 @@ pub struct ScienceId(pub u16);
 #[derive(Clone, Debug)]
 pub struct Science {
     pub name: &'static str,
+    /// What it brings, in a line for the player.
+    pub text: &'static str,
     /// `None`: every side's.
     pub faction: Option<Faction>,
     pub rank: u8,

@@ -40,7 +40,7 @@ fn basic(faction: Faction) -> &'static str {
 }
 
 fn general_key(faction: Faction, general: Option<GeneralId>) -> &'static str {
-    general.and_then(|g| alpha_general(g2_rules::rules().general(g).name)).unwrap_or_else(|| basic(faction))
+    general.and_then(|g| alpha_general(g2_rules::played().general(g).name)).unwrap_or_else(|| basic(faction))
 }
 
 /// The general's half-length portrait (`UserPortraits`), for the large tiles.
@@ -172,7 +172,7 @@ mod tests {
     fn every_general_has_an_alpha_portrait() {
         let Some(dir) = std::env::var_os("G2_ALPHA_DIR") else { return };
         let images = std::path::Path::new(&dir).join("UTFWinAssets/images");
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let generals = (0..rules.generals.len()).map(|i| GeneralId(i as u16));
         for (f, g) in generals.map(|g| (rules.general(g).faction, Some(g))).chain(Faction::ALL.map(|f| (f, None))) {
             let rel = portrait(f, g);

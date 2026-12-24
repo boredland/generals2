@@ -10,6 +10,8 @@
 //! tuned until the `Normal` AI in the player's seat wins every mission on Easy and Normal
 //! (`g2-maps/tests/campaign.rs`); the difficulty scales them from `Difficulty`.
 
+pub mod zero_hour;
+
 use g2_sim::TICKS_PER_SECOND as S;
 use g2_sim::defs::Faction::{Apa, Eu, Gla};
 use g2_sim::map::AiLevel::{Easy, Normal};

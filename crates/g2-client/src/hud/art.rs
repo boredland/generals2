@@ -71,6 +71,7 @@ pub(crate) enum Icon {
     Cloak,
     Recon,
     Upgrade,
+    Star,
     // The interface's own signs, plain where the silhouettes above carry an outline.
     Menu,
     Pause,
@@ -83,7 +84,7 @@ pub(crate) enum Icon {
     Cross,
 }
 
-const ICONS: [Icon; 28] = [
+const ICONS: [Icon; 29] = [
     Icon::Infantry,
     Icon::Vehicle,
     Icon::Aircraft,
@@ -103,6 +104,7 @@ const ICONS: [Icon; 28] = [
     Icon::Cloak,
     Icon::Recon,
     Icon::Upgrade,
+    Icon::Star,
     Icon::Menu,
     Icon::Pause,
     Icon::Bolt,
@@ -151,7 +153,10 @@ impl Icon {
             // An area power: a blast for one that hits the enemy, the cross for one that helps.
             PowerKind::Field(f) if f.damage > 0 || f.emp || f.enemies.iter().any(Option::is_some) => Icon::Barrage,
             PowerKind::Field(_) => Icon::Repair,
+            // One alone is a drone that looks about.
+            PowerKind::Ambush { count: 1, .. } => Icon::Recon,
             PowerKind::Ambush { .. } => Icon::Infantry,
+            PowerKind::Flyby { cargo: g2_sim::defs::Cargo::Unit(_), .. } => Icon::Infantry,
             PowerKind::Airstrike { .. } | PowerKind::Flyby { .. } | PowerKind::Gunship { .. } => Icon::Aircraft,
             PowerKind::Recon { .. } => Icon::Recon,
             PowerKind::Missiles { .. } | PowerKind::Shelling { .. } => Icon::Missile,
@@ -265,6 +270,14 @@ fn minus(a: f32, b: f32) -> f32 {
 fn shape(icon: Icon, p: Vec2) -> f32 {
     let v = Vec2::new;
     match icon {
+        Icon::Star => {
+            let tip = |k: usize| {
+                let (s, c) = (k as f32 * std::f32::consts::PI / 5.0).sin_cos();
+                let r = if k.is_multiple_of(2) { 27.0 } else { 11.5 };
+                v(32.0 + s * r, 33.0 - c * r)
+            };
+            poly(p, &std::array::from_fn::<_, 10, _>(tip))
+        }
         Icon::Infantry => union(&[
             circle(p, v(30.0, 13.0), 6.0),
             rect(p, v(30.0, 29.0), v(7.0, 10.0), 3.0),

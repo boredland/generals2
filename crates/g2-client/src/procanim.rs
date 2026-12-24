@@ -545,7 +545,7 @@ mod tests {
     /// than its shortest, and a howitzer's longest is the steep lob the footage shows.
     #[test]
     fn barrel_elevation_rises_with_range_within_limits() {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let mut guns = 0;
         for def in rules.defs.iter() {
             let Some(shell) = def.weapon_for(true).and_then(|w| w.shell.map(|s| (w, s))) else { continue };

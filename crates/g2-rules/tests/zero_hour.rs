@@ -18,12 +18,21 @@ fn def(name: &str) -> DefId {
 
 /// Crater Ridge with `forces`: `(seat, unit, x, y)`, the seats' command centers in far corners.
 fn scene(forces: &[(u8, &str, i64, i64)]) -> World {
+    scene_with(Goal::Survive { ticks: 3_600 * S }, "", forces)
+}
+
+/// The same with something else to do about `tagged`, whose tag is 7.
+fn scene_with(goal: Goal, tagged: &str, forces: &[(u8, &str, i64, i64)]) -> World {
     let base = zero_hour();
     let side = |faction| Side { faction, credits: 50_000, ai: None, general: None, builds: None };
     let mut all =
         vec![Force::new(0, def("EU Command Center"), 30, 370), Force::new(1, def("GLA Command Center"), 370, 30)];
-    all.extend(forces.iter().map(|&(seat, name, x, y)| Force::new(seat, def(name), x, y)));
-    let objectives = vec![Objective { text: "", goal: Goal::Survive { ticks: 3_600 * S } }];
+    all.extend(forces.iter().map(|&(seat, name, x, y)| {
+        let force = Force::new(seat, def(name), x, y);
+        if name == tagged { force.tagged(7) } else { force }
+    }));
+    let long = Goal::Survive { ticks: 3_600 * S };
+    let objectives = vec![Objective { text: "", goal }, Objective { text: "", goal: long }];
     let mission = Mission {
         key: "test",
         name: "Test",
@@ -618,6 +627,36 @@ fn riflemen_capture_a_building_once_they_know_how() {
     let mut w = scene(&[(0, "APA Commando", 200, 200), (1, "APA Gatling Turret", 230, 200)]);
     let (lotus, turret) = (the(&w, P0, "APA Commando"), the(&w, P1, "APA Gatling Turret"));
     assert_eq!(act(&mut w, lotus, 0, turret), Some(Reject::InvalidTarget));
+}
+
+/// In a mission a captured building is lost to its side: whoever had to destroy it has, whoever
+/// had to keep it has failed.
+#[test]
+fn a_captured_building_counts_as_lost() {
+    use g2_sim::mission::Status;
+    for (goal, seat, then) in
+        [(Goal::Destroy { tag: 7 }, 0, Status::Done), (Goal::Protect { tag: 7 }, 1, Status::Failed)]
+    {
+        let mut w = scene_with(
+            goal,
+            "GLA Barracks",
+            &[
+                (seat, "EU Barracks", 60, 300),
+                (seat, "EU Recon Trooper", 200 - beside(3), 200),
+                (1 - seat, "GLA Barracks", 200, 200),
+            ],
+        );
+        let me = PlayerId(seat);
+        let (own, man) = (the(&w, me, "EU Barracks"), the(&w, me, "EU Recon Trooper"));
+        let target = the(&w, PlayerId(1 - seat), "GLA Barracks");
+        w.submit(me, CommandKind::Research { producer: own, upgrade: g2_sim::defs::UpgradeId(1) });
+        run(&mut w, 31);
+        w.submit(me, CommandKind::Ability { units: vec![man], slot: 0, aim: Aim::Unit(target) });
+        run(&mut w, 20);
+        assert_eq!(w.mission().unwrap().objectives[0], Status::Active, "{goal:?}: too soon");
+        run(&mut w, 6);
+        assert_eq!(w.mission().unwrap().objectives[0], then, "{goal:?}");
+    }
 }
 
 /// Two who would get into one abandoned van in the same tick both fail, whichever was made

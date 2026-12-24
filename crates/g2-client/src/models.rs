@@ -342,7 +342,7 @@ fn squad(def: &Def) -> bool {
     def.armour == g2_sim::Armour::Infantry
         && !def.unique
         && def.weapon().is_some()
-        && g2_rules::rules().defs.iter().any(|d| std::ptr::eq(d, def))
+        && g2_rules::played().defs.iter().any(|d| std::ptr::eq(d, def))
 }
 
 /// `def`'s model, which is sculpted (`sculpt.rs`).
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn every_def_has_a_model_that_stays_inside_its_footprint() {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         for def in rules.defs.iter() {
             let parts = parts_for(def);
             assert!(!parts.is_empty(), "{} has no model", def.name);
@@ -386,7 +386,7 @@ mod tests {
     /// style choice.
     #[test]
     fn every_model_stays_inside_its_part_budget() {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         for def in rules.defs.iter() {
             let parts = parts_for(def);
             let cap = if def.is_building() { 120 } else { 30 };

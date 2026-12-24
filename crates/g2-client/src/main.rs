@@ -3,10 +3,11 @@
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
 //!             [--perks NAME,..] [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
-//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [...]
+//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
 //!             to a path holding {}, e.g. clip/{}.png); `--hover-slot N` shows the tooltip of
 //!             build-grid button N (from 0) as if hovered, for the `--select`ed building
+//!   g2-client --zero-hour [...]      play by Zero Hour's rules, a preview (docs/ZERO_HOUR.md)
 //!
 //! `--perks` slots perks of `--general`'s, by name, for you (the menu takes them from your
 //! profile): e.g. `--general "Mercury Red" --perks "Strike Team"` shows the power it adds.
@@ -63,6 +64,7 @@ mod settings;
 mod sim;
 mod site;
 mod sky;
+mod skyfall;
 mod studio;
 mod surface;
 mod terrain;
@@ -108,6 +110,8 @@ struct Args {
     frames: Option<u32>,
     /// Headless only: leave the HUD out of the frame.
     no_hud: bool,
+    /// Headless only: show the sheet generals' points are spent on.
+    points: bool,
     /// Def names for a model sheet (`studio.rs`) instead of a match.
     models: Vec<String>,
     /// The stages of construction to show them at, 0 to 1.
@@ -156,6 +160,7 @@ fn parse_args() -> Result<Args, String> {
         movie_frame: None,
         frames: None,
         no_hud: false,
+        points: false,
         models: Vec::new(),
         built: Vec::new(),
         pitch: 40.0,
@@ -215,6 +220,8 @@ fn parse_args() -> Result<Args, String> {
                     other => return Err(format!("--ai expects easy|normal|hard|onslaught, got {other:?}")),
                 }
             }
+            // Read before anything else (`platform::asks_for_zero_hour`).
+            "--zero-hour" => {}
             "--reveal" => a.reveal = true,
             "--menu" => {
                 a.menu = Some(match it.next().as_deref() {
@@ -278,6 +285,7 @@ fn parse_args() -> Result<Args, String> {
             "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
             "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
             "--far" => a.far = true,
+            "--points" => a.points = true,
             "--no-hud" => a.no_hud = true,
             "--fell-bridge" => {
                 a.fell_bridges.push(it.next().and_then(|v| v.parse().ok()).ok_or("--fell-bridge needs a bridge index")?)
@@ -302,7 +310,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--mission" => {
                 let v = it.next().ok_or("--mission needs a number or a key")?;
-                let rules = g2_rules::rules();
+                let rules = g2_rules::played();
                 let id = match v.parse::<usize>() {
                     Ok(n) if (1..=rules.missions.len()).contains(&n) => g2_sim::MissionId(n as u16 - 1),
                     _ => rules.find_mission(&v).ok_or_else(|| {
@@ -344,6 +352,9 @@ fn parse_args() -> Result<Args, String> {
 
 fn main() -> AppExit {
     platform::install();
+    if platform::asks_for_zero_hour() {
+        g2_rules::play_by(g2_rules::zero_hour());
+    }
     // A bad file in `G2_RULES_DIR` is reported here, before any window opens.
     if let Err(e) = g2_rules::try_rules() {
         eprintln!("bad rules file: {e}");
@@ -357,7 +368,7 @@ fn main() -> AppExit {
         }
     };
     let sim = match load_sim(&args) {
-        Ok(sim) => sim,
+        Ok(sim) => Sim { points_open: args.points, ..sim },
         Err(e) => {
             eprintln!("{e}");
             return AppExit::error();
@@ -452,7 +463,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
             map.spawns.len()
         ));
     }
-    let rules = g2_rules::rules();
+    let rules = g2_rules::played();
     let general = |i: usize| -> Result<Option<GeneralId>, String> {
         let Some(name) = &args.generals[i] else { return Ok(None) };
         let id = rules.find_general(name).ok_or_else(|| format!("unknown general {name:?}"))?;
@@ -464,7 +475,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
     };
     let player = |i: usize, ai: Option<g2_sim::AiLevel>| -> Result<PlayerSetup, String> {
         let general = general(i)?;
-        let mut perks = ai.map_or_else(Vec::new, |level| g2_sim::ai::ai_perks(g2_rules::rules(), general, level));
+        let mut perks = ai.map_or_else(Vec::new, |level| g2_sim::ai::ai_perks(g2_rules::played(), general, level));
         if i == 0 && !args.perks.is_empty() {
             let g = general.ok_or("--perks needs --general")?;
             perks = args
@@ -480,7 +491,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
         }
         Ok(PlayerSetup {
             faction: args.factions[i],
-            starting_credits: 5_000,
+            starting_credits: rules.economy.credits,
             ai,
             general,
             perks,
@@ -500,9 +511,17 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
         }
         for i in 2..teams.len() {
             let faction = g2_sim::Faction::ALL[(args.factions[1] as usize + i - 1) % g2_sim::Faction::ALL.len()];
-            let perks = g2_sim::ai::ai_perks(g2_rules::rules(), None, args.ai);
+            let perks = g2_sim::ai::ai_perks(g2_rules::played(), None, args.ai);
             let (ai, rank) = (Some(args.ai), g2_sim::ai::ai_rank(args.ai));
-            players.push(PlayerSetup { faction, starting_credits: 5_000, ai, general: None, perks, rank, team: 0 });
+            players.push(PlayerSetup {
+                faction,
+                starting_credits: rules.economy.credits,
+                ai,
+                general: None,
+                perks,
+                rank,
+                team: 0,
+            });
         }
         for (p, &team) in players.iter_mut().zip(teams) {
             p.team = team;
@@ -552,6 +571,7 @@ fn windowed(
         menu::MenuPlugin { blocking: false },
         terrain::TerrainPlugin,
         view::ViewPlugin,
+        skyfall::SkyfallPlugin,
         camera::CameraPlugin,
         input::InputPlugin,
         (hud::HudPlugin, thumbs::ThumbsPlugin),
@@ -715,6 +735,7 @@ mod headless {
             crate::menu::MenuPlugin { blocking: true },
             crate::terrain::TerrainPlugin,
             crate::view::ViewPlugin,
+            crate::skyfall::SkyfallPlugin,
             crate::hud::HudPlugin,
             crate::tooltip::TooltipPlugin,
             crate::alerts::AlertsPlugin,

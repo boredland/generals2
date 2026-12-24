@@ -561,7 +561,7 @@ impl Sounds {
                 s.effects.insert(cue, v);
             }
         }
-        for def in g2_rules::rules().defs {
+        for def in g2_rules::played().defs {
             let Some((folder, unit)) = voice_for(def.name) else { continue };
             for r in Response::ALL {
                 let v = read(cache.variations(&line(folder, unit, r)));
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn every_def_has_a_model_and_every_unit_a_voice() {
-        for def in g2_rules::rules().defs {
+        for def in g2_rules::played().defs {
             let civilian = def.role() == Some(g2_sim::BuildingRole::Civilian);
             if def.faction.is_none() && !civilian {
                 continue;
@@ -689,7 +689,7 @@ mod tests {
         if !cache.has("animations/index.txt") {
             return;
         }
-        for def in g2_rules::rules().defs.iter().filter(|d| model_for(d.name).is_some()) {
+        for def in g2_rules::played().defs.iter().filter(|d| model_for(d.name).is_some()) {
             let names: Vec<&str> = Action::ALL.iter().filter_map(|&a| clip_for(def.name, a)).collect();
             if names.is_empty() {
                 continue;
@@ -716,7 +716,7 @@ mod tests {
         let cache = Cache(PathBuf::from(dir));
         let bounds = cache.bounds();
         let civilian = |d: &&Def| d.role() == Some(g2_sim::BuildingRole::Civilian);
-        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some() || civilian(d)) {
+        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some() || civilian(d)) {
             assert!(cache.model(def, &bounds).is_some(), "{}: model missing from the import", def.name);
         }
         let s = Sounds::load(&cache);
@@ -725,7 +725,7 @@ mod tests {
         }
         // Lines the alpha itself never recorded: those units stay silent for that response.
         let alpha_lacks = [("APA Inferno Squad", Response::Select), ("GLA Shrapnel Tank", Response::Create)];
-        for def in g2_rules::rules().defs.iter().filter(|d| voice_for(d.name).is_some()) {
+        for def in g2_rules::played().defs.iter().filter(|d| voice_for(d.name).is_some()) {
             for r in Response::ALL {
                 if (r == Response::Attack && def.weapon().is_none()) || alpha_lacks.contains(&(def.name, r)) {
                     continue;
@@ -748,7 +748,7 @@ mod tests {
     /// they change, `G2_WRITE_WANTED=1 cargo test -p g2-client wanted` writes it again.
     #[test]
     fn the_wanted_list_is_what_the_game_uses() {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let mut lines = std::collections::BTreeSet::new();
         let mut want = |kind: &str, name: &str| {
             lines.insert(format!("{kind} {name}\n"));

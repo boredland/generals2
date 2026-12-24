@@ -548,7 +548,7 @@ impl Ctx<'_, '_, '_> {
 /// Every image the HUD and the menus name themselves, besides the layout's own.
 #[cfg(test)]
 pub fn images() -> std::collections::BTreeSet<String> {
-    let r = g2_rules::rules();
+    let r = g2_rules::played();
     let powers = (r.generals.iter().flat_map(|g| g.power.iter().chain(g.power_levels)))
         .chain(r.support.iter().map(|(_, p)| p))
         .chain(r.perks.iter().filter_map(|k| k.adds_power.as_ref()));
@@ -570,13 +570,13 @@ mod tests {
 
     #[test]
     fn every_def_with_a_faction_has_an_icon_and_portrait() {
-        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
+        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some()) {
             assert!(icon_for(def.name).is_some(), "{} has no alpha icon", def.name);
         }
-        for u in g2_rules::rules().upgrades {
+        for u in g2_rules::played().upgrades {
             assert!(upgrade_icon(u.name).is_some(), "{} has no alpha icon", u.name);
         }
-        let r = g2_rules::rules();
+        let r = g2_rules::played();
         let powers = r
             .generals
             .iter()
@@ -602,16 +602,16 @@ mod tests {
             assert!(layout.bottom_bar.find(name).is_some(), "{name}");
         }
         let exists = |rel: &str| cache.has(&format!("ui/images/{rel}.png"));
-        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
+        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some()) {
             let (icon, portrait) = icon_for(def.name).unwrap();
             assert!(exists(icon), "{}: {icon}", def.name);
             assert!(exists(portrait), "{}: {portrait}", def.name);
         }
-        for u in g2_rules::rules().upgrades {
+        for u in g2_rules::played().upgrades {
             let icon = upgrade_icon(u.name).unwrap();
             assert!(exists(icon), "{}: {icon}", u.name);
         }
-        let r = g2_rules::rules();
+        let r = g2_rules::played();
         let powers = r
             .generals
             .iter()

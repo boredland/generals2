@@ -139,7 +139,7 @@ fn load_clips(
     }
     clips.loaded = true;
     let Some(cache) = cache else { return };
-    for def in g2_rules::rules().defs {
+    for def in g2_rules::played().defs {
         let Some((file, list)) = cache.clips(def) else { continue };
         let mut graph = AnimationGraph::new();
         let mut assets = Vec::new();

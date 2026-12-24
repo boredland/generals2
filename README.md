@@ -229,6 +229,7 @@ Rust 1.99+.
 ```
 cargo test --workspace                               # unit, economy, determinism, golden replay
 cargo run -p g2-client --release                     # main menu: Training, Missions, Skirmish, Onslaught, Online, Load game, Replays, Generals, Options...
+cargo run -p g2-client --release -- --zero-hour      # play by Zero Hour's rules, still being balanced (docs/ZERO_HOUR.md); in the browser: ?rules=zero-hour
 cargo run -p g2-client --release -- --mission 2      # a mission of the campaign (1-8 or its key, e.g. dust-line; --difficulty easy|normal|hard); --spectate lets the Normal AI play it
 cargo run -p g2-client --release -- --faction gla --enemy apa --seed 4   # any match flag skips the menu
 cargo run -p g2-client --release -- --spectate       # AI vs AI

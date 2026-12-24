@@ -194,7 +194,7 @@ pub(super) fn rebuild(
     // the campaign page's picked mission's, or the network game's as offered.
     let shown = match ui.screen {
         Screen::Setup => Some(ui.config.map.clone()),
-        Screen::Missions => Some(g2_rules::rules().mission(ui.mission).map.to_owned()),
+        Screen::Missions => Some(g2_rules::played().mission(ui.mission).map.to_owned()),
         Screen::NetGame => net.offered_map(),
         _ => None,
     };
@@ -559,6 +559,8 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     let here = |a: &Act| match a {
         Act::ImportAlpha => crate::platform::WEB,
         Act::QuitGame => !crate::platform::WEB,
+        // Zero Hour's rules have no generals to choose yet.
+        Act::OpenGenerals => !g2_rules::played().generals.is_empty(),
         _ => true,
     };
     for (k, (name, act)) in rest.into_iter().filter(|(_, a)| here(a)).enumerate() {
@@ -570,6 +572,11 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
 
 fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
     header(c, kit, "Controls", Act::BackToMain);
+    let powers = if g2_rules::played().sciences.is_empty() {
+        ("G, F1–F6", "General's power, faction support powers, perk powers")
+    } else {
+        ("F1–F8, B", "Powers and superweapons; spend general's points")
+    };
     let touch = [
         ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
         ("Double tap", "Select every one of its kind on screen"),
@@ -599,7 +606,7 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Wheel, ] / [, .", "Zoom toward the cursor, zoom in / out, toggle closest view"),
         ("WASD, edge, middle drag", "Pan the battlefield; Q / E rotate"),
         ("T, R / F / C, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
-        ("G, F1–F6", "General's power, faction support powers, perk powers"),
+        powers,
         ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
         ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
     ];
@@ -666,7 +673,7 @@ fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
         let on = f.picked == Some(i);
         button(c, kit, "", Act::PickFile(i), Look::Row { on }, rect(74.0, y, 1206.0, y + 41.0), 12.0);
         let r = &e.replay_of;
-        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::rules().missions.get(id.0 as usize)?, d))) {
+        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::played().missions.get(id.0 as usize)?, d))) {
             Some((m, d)) => format!("{} ({})", m.name, d.name()),
             None => map_title(&r.map),
         };
@@ -803,7 +810,7 @@ fn setup(
         map_select(c, kit, ui, maps, preview, &ui.config.map, Act::MapPick);
         return;
     }
-    let rules = g2_rules::rules();
+    let rules = g2_rules::played();
     let onslaught = ui.config.slots.iter().any(|s| s.ai == Some(AiLevel::Onslaught));
     header(c, kit, if onslaught { "Onslaught" } else { "Skirmish" }, Act::BackToMain);
     card(c, kit, rect(64.0, 100.0, 836.0, 458.0));
@@ -834,6 +841,7 @@ fn setup(
                 p.rank
             )
         }
+        None if rules.generals.is_empty() => String::new(),
         None => "Pick a general under Side to earn experience and bring perks.".to_owned(),
     };
     label(c, kit, &yours, rect(88.0, 564.0, 812.0, 612.0), 15.0, MUTED, false);
@@ -1093,7 +1101,7 @@ fn net_game(
         let p = profile.progress(g);
         lines.push(format!(
             "You play {} at rank {} with {} perks slotted.",
-            g2_rules::rules().general(g).name,
+            g2_rules::played().general(g).name,
             p.rank,
             p.slotted.len()
         ));
@@ -1297,7 +1305,7 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
 /// The Generals page: one general's picture and progress on the left, the eight perks on the right,
 /// each with what it does, its rank and price, and the one thing it can do now.
 fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile) {
-    let rules = g2_rules::rules();
+    let rules = g2_rules::played();
     let g = ui.shown_general;
     let general = rules.general(g);
     let me = profile.progress(g);
@@ -1373,7 +1381,7 @@ fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile)
 /// The campaign: the missions down the left, the picked one's map, briefing and objectives beside
 /// them, and the difficulty to play it at. A mission opens once the one before it is won.
 fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile, preview: Option<Handle<Image>>) {
-    let rules = g2_rules::rules();
+    let rules = g2_rules::played();
     let picked = rules.mission(ui.mission);
     header(c, kit, "Missions", Act::BackToMain);
     let won = rules.missions.iter().filter(|m| profile.won(m.key)).count();

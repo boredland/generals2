@@ -18,6 +18,8 @@ use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
+mod zero_hour;
+
 /// Decisions every second, not every tick: cheaper and closer to a human's pace.
 const THINK_INTERVAL: u32 = TICKS_PER_SECOND;
 /// Idle combat units gather at the factory until there are this many, then attack together.
@@ -35,6 +37,15 @@ const BATTLE_RADIUS: Fx = Fx::from_int(60);
 const EXPAND_BY: u32 = 300 * TICKS_PER_SECOND;
 /// Constructors move home when an armed enemy comes this close.
 const DANGER_RADIUS: Fx = Fx::from_int(45);
+
+/// How many units it attacks with. By Zero Hour's rules the enemy has turrets and an economy
+/// that keeps growing, so waves grow too, by one a minute up to twice the size.
+fn wave(world: &World) -> usize {
+    if !world.rules.economy.grid {
+        return NORMAL_WAVE;
+    }
+    NORMAL_WAVE + 1 + (world.tick() / (60 * TICKS_PER_SECOND)).min(8) as usize
+}
 
 pub struct Ai {
     player: PlayerId,
@@ -86,6 +97,11 @@ pub fn strength(world: &World, e: &Entity) -> i64 {
         return 0;
     };
     let w = world.unit_weapon(e, w);
+    if w.kind.is_some() {
+        // Its own charge, or interference, is no fire to stand up to.
+        let damage = if w.suicidal || w.kind.is_some_and(|k| k.subdues()) { w.damage / 10 } else { w.damage };
+        return e.hp.max(0) as i64 * zero_hour::per_second(d, &w, damage);
+    }
     e.hp.max(0) as i64 * w.damage as i64 * TICKS_PER_SECOND as i64 / w.cooldown_ticks.max(1) as i64
 }
 
@@ -101,10 +117,15 @@ fn best_against(w: Weapon) -> usize {
 /// harvester carried the alpha's 190 a trip: three EU units waited at home from 7:00 on; a
 /// Hard 2v2 on Tournament Tundra, once units trained at the alpha's pace: five EU and eight
 /// APA units waited from 20:00 on).
-fn has_income(world: &World, mine: &[&Entity]) -> bool {
+fn has_income(world: &World, player: PlayerId, mine: &[&Entity]) -> bool {
     let rules = world.rules;
-    mine.iter().any(|e| matches!(rules.def(e.def).role(), Some(BuildingRole::OilDerrick { .. })))
-        || world.entities().any(|e| matches!(rules.def(e.def).class, Class::SupplyPile) && e.resource > 0)
+    if rules.economy.grid {
+        return zero_hour::earning(world, player, mine);
+    }
+    mine.iter().any(|e| {
+        let d = rules.def(e.def);
+        matches!(d.role(), Some(BuildingRole::OilDerrick { .. })) || d.income.is_some()
+    }) || world.entities().any(|e| matches!(rules.def(e.def).class, Class::SupplyPile) && e.resource > 0)
 }
 
 /// The fighting strength (`strength`, at full health, undeployed) of `faction`'s strongest
@@ -194,7 +215,7 @@ impl Ai {
         };
         match power.kind {
             PowerKind::Recon { .. } => None,
-            // Zero Hour's: its AI is to come (docs/ZERO_HOUR.md, step 6).
+            // Zero Hour's: `zero_hour::aim`.
             PowerKind::Shelling { .. }
             | PowerKind::Flyby { .. }
             | PowerKind::Beam { .. }
@@ -438,6 +459,12 @@ impl Ai {
             .map(|e| e.id);
         // Before the decisions below, so an order to build given this second replaces it.
         self.mend(world, &mine, idle_constructor, out);
+        if rules.economy.grid {
+            let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
+            let busy = self.manage(world, &mine, home, &fleeing, out);
+            self.fight(world, &mine, home, &busy, out);
+            return;
+        }
         let count =
             |role: fn(BuildingRole) -> bool| mine.iter().filter(|e| rules.def(e.def).role().is_some_and(role)).count();
 
@@ -722,26 +749,44 @@ impl Ai {
             out.push(CommandKind::Gather { units: idle, pile });
         }
 
-        // 5. Army: armed units (not base defences, which don't move). Units inside a garrison
-        // hold it; they aren't sent anywhere. A mission's scripted squads (patrols, guards,
-        // routed waves) follow their script instead.
+        // 5. Army.
+        let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
+        self.fight(world, &mine, home, &[], out);
+        if self.level != AiLevel::Easy {
+            // Last, so a hero's ability wins over an army order given it this second.
+            self.hero(world, &mine, saving, home, out);
+        }
+    }
+
+    /// The army: armed units (not base defences, which don't move) but for the `busy`. Units
+    /// inside a garrison hold it; they aren't sent anywhere. A mission's scripted squads
+    /// (patrols, guards, routed waves) follow their script instead, planes `Ai::planes`, and
+    /// whoever is at something with their hands finishes it.
+    fn fight(
+        &mut self,
+        world: &World,
+        mine: &[&Entity],
+        home: Option<Vec2>,
+        busy: &[EntityId],
+        out: &mut Vec<CommandKind>,
+    ) {
+        let rules = world.rules;
         let army: Vec<_> = mine
             .iter()
             .copied()
             .filter(|e| rules.def(e.def).is_unit() && rules.def(e.def).weapon().is_some() && e.inside.is_none())
             .filter(|e| !world.scripted(e.id))
             .filter(|e| e.decoy_until.is_none())
+            .filter(|e| rules.def(e.def).jet.is_none() && !busy.contains(&e.id))
+            .filter(|e| !(rules.economy.grid && matches!(e.order, Order::Cast { .. })))
             .collect();
-        let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
-        self.send_decoys(world, &mine, out);
+        self.send_decoys(world, mine, out);
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
         if self.level == AiLevel::Easy {
-            self.waves(world, &mine, &army, home, out);
+            self.waves(world, mine, &army, home, out);
         } else {
-            self.command_army(world, &mine, &army, home, out);
-            // Last, so a hero's ability wins over an army order given it this second.
-            self.hero(world, &mine, saving, home, out);
+            self.command_army(world, mine, &army, home, out);
         }
     }
 
@@ -920,7 +965,7 @@ impl Ai {
         }
         let idle: Vec<EntityId> = army.iter().filter(|e| e.order == Order::Idle).map(|e| e.id).collect();
         if world.tick() >= self.pace.first_attack
-            && (idle.len() >= WAVE || (!has_income(world, mine) && !idle.is_empty()))
+            && (idle.len() >= WAVE || (!has_income(world, me, mine) && !idle.is_empty()))
             && let Some(home) = home
             && let Some(target) = self.enemy_base(world, home)
         {
@@ -1109,8 +1154,8 @@ impl Ai {
         }
         let idle: Vec<&&Entity> = army.iter().filter(|e| e.order == Order::Idle).collect();
         let ready = sum(&mut idle.iter().copied());
-        let strong = idle.len() >= NORMAL_WAVE && ready * 2 >= self.enemy_seen * 3;
-        if (strong || (!has_income(world, mine) && !idle.is_empty()))
+        let strong = idle.len() >= wave(world) && ready * 2 >= self.enemy_seen * 3;
+        if (strong || (!has_income(world, me, mine) && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
             out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });
@@ -1371,7 +1416,7 @@ impl Ai {
                         })
                         .map(Aim::Point)
                 }
-                // Zero Hour's: its AI comes with step 6 of docs/ZERO_HOUR.md.
+                // Zero Hour's: `Ai::specialists`.
                 AbilityKind::Detonate | AbilityKind::Act { .. } | AbilityKind::Earn { .. } | AbilityKind::TouchOff => {
                     None
                 }

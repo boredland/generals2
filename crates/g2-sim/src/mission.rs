@@ -216,11 +216,11 @@ pub struct Objective {
 pub enum Goal {
     /// Seat `owner` has nothing of `what` left.
     DestroyAll { owner: u8, what: What },
-    /// The entity tagged `tag` is destroyed.
+    /// The entity tagged `tag` is destroyed, or captured.
     Destroy { tag: u8 },
     /// The match reaches `ticks`.
     Survive { ticks: u32 },
-    /// The entity tagged `tag` must live: its loss fails the mission. Done with the rest.
+    /// The entity tagged `tag` must live and stay its owner's: its loss fails the mission. Done with the rest.
     Protect { tag: u8 },
     /// A unit of the player's (the one tagged, if `tag` is set) stands in `area`.
     Reach { area: Area, tag: Option<u8> },
@@ -248,7 +248,7 @@ pub enum When {
     At(u32),
     /// A unit of seat `player` stands in `area`.
     Entered { player: u8, area: Area },
-    /// The entity tagged so is destroyed.
+    /// The entity tagged so is destroyed, or captured.
     Destroyed(u8),
     /// Objective `n` is done.
     Done(u8),
@@ -567,8 +567,15 @@ impl World {
         }
     }
 
+    /// Whether the entity tagged `tag` stands, still with the seat it was placed for: a building
+    /// captured is lost to its side as surely as one destroyed.
     fn alive(&self, run: &Run, tag: u8) -> bool {
-        run.tagged(tag).and_then(|id| self.entities.get(id)).is_some_and(|e| e.hp > 0)
+        let spawned = run.def.triggers.iter().flat_map(|t| t.then).flat_map(|a| match a {
+            Action::Spawn { forces, .. } => *forces,
+            _ => &[],
+        });
+        let owner = run.def.forces.iter().chain(spawned).find(|f| f.tag == Some(tag)).map(|f| PlayerId(f.owner));
+        run.tagged(tag).and_then(|id| self.entities.get(id)).is_some_and(|e| e.hp > 0 && e.owner == owner)
     }
 
     /// Whether a live unit of `player` (or the entity tagged `tag`) stands in `area`.

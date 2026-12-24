@@ -520,7 +520,9 @@ radius = 7
 speed = 25
 constructor = true
 experience = 0
-collector = { capacity = 75, load_time = 0.15, unload_time = 0.15 }
+# Times ours: Zero Hour's worker takes 0.15 s at either end, but first walks into the dock and
+# then out of it again, one worker at a time. Here it stops at the edge.
+collector = { capacity = 75, load_time = 1.2, unload_time = 0.8 }
 builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_tunnel", "gla_rocket_site", "gla_demo_trap", "gla_scud", "gla_cc"]
 
 [[unit]]

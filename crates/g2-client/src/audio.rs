@@ -547,6 +547,9 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
             Event::Sold { player, at, .. } if player == me => out.push((Cue::Cash, Some(at))),
             Event::Rejected { player, .. } if player == me => out.push((Cue::Refused, None)),
             Event::Promoted { player, at, .. } if player == me => out.push((Cue::Promoted, Some(at))),
+            Event::Ranked { player, .. } if player == me => out.push((Cue::Promoted, None)),
+            Event::Learnt { player, .. } if player == me => out.push((Cue::Ready, None)),
+            Event::Bounty { player, at, .. } if player == me => out.push((Cue::Cash, Some(at))),
             Event::Garrisoned { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
             _ => {}
         }
@@ -975,7 +978,7 @@ mod tests {
         app.world_mut().resource_mut::<Sim>().speed = 0;
         app.update();
         // Replace the (empty) bank: each (def, response) line is one sample of a distinct value.
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let mut voices = Voices::default();
         for (i, def) in rules.defs.iter().enumerate() {
             for (k, r) in Response::ALL.into_iter().enumerate() {
@@ -1128,7 +1131,7 @@ mod tests {
         let mut players = Sim::players([Faction::Eu, Faction::Gla], false);
         players[0].general = Some(g2_rules::generals::BULLDOG);
         let mut sim = Sim::new(crater_ridge(), None, 3, players);
-        for _ in 0..g2_rules::rules().general(g2_rules::generals::BULLDOG).power.unwrap().first_ticks {
+        for _ in 0..g2_rules::played().general(g2_rules::generals::BULLDOG).power.unwrap().first_ticks {
             sim.world.step();
         }
         sim.speed = 0;

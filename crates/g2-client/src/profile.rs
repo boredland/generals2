@@ -258,7 +258,7 @@ mod tests {
     use g2_rules::perks::*;
 
     fn rules() -> &'static Rules {
-        g2_rules::rules()
+        g2_rules::played()
     }
 
     /// A fresh general has rank 1 and one slot; buying needs the rank and, for a second tier,

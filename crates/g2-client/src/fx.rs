@@ -114,11 +114,15 @@ impl Look {
                 let name = world.power_in(player, slot).map_or("", |p| p.name);
                 let missile = matches!(
                     world.power_in(player, slot).map(|p| p.kind),
-                    Some(g2_sim::defs::PowerKind::Missiles { .. })
+                    // Shells from the edge of the map are no missiles; what a superweapon sends is.
+                    Some(
+                        g2_sim::defs::PowerKind::Missiles { .. }
+                            | g2_sim::defs::PowerKind::Shelling { shells: ..=9, .. }
+                    )
                 );
                 Look::Strike {
                     toxic: name.contains("Toxin") || name.contains("Scud"),
-                    nuke: name.contains("Neutron") || name.contains("Plasma"),
+                    nuke: ["Neutron", "Plasma", "Nuclear"].iter().any(|n| name.contains(n)),
                     missile,
                 }
             }
@@ -2331,7 +2335,7 @@ mod tests {
     use super::*;
 
     fn def(name: &str) -> &'static g2_sim::Def {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         rules.def(rules.find(name).unwrap_or_else(|| panic!("no {name}")))
     }
 

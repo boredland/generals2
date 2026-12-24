@@ -378,7 +378,7 @@ const ASK_EVERY: Duration = Duration::from_secs(4);
 
 /// This build as the server lists it: only games of the same build can be joined.
 fn build() -> String {
-    format!("{:x}-{PROTOCOL}", build_id(g2_rules::rules()))
+    format!("{:x}-{PROTOCOL}", build_id(g2_rules::played()))
 }
 
 /// Where a browser keeps the player's name between visits.
@@ -497,7 +497,7 @@ impl Pick {
     fn player(&self, team: u8) -> PlayerSetup {
         PlayerSetup {
             faction: self.faction,
-            starting_credits: 5_000,
+            starting_credits: g2_rules::played().economy.credits,
             ai: None,
             general: self.general,
             perks: self.perks.clone(),
@@ -638,7 +638,7 @@ impl Host {
         }
         let setup = self.setup();
         crate::net::check_shape(&setup)?;
-        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::rules()), setup });
+        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::played()), setup });
         self.starting = true;
         Ok(())
     }
@@ -647,7 +647,7 @@ impl Host {
         if self.here {
             self.link.send(&Message::Lobby {
                 protocol: PROTOCOL,
-                build: build_id(g2_rules::rules()),
+                build: build_id(g2_rules::played()),
                 setup: self.setup(),
                 revision: self.revision,
                 name: self.name.clone(),
@@ -672,7 +672,7 @@ impl Host {
                 Ok(Some(Heard::Message(Message::Seat(mut s)))) => {
                     s.name = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
                     let before = self.seat.replace(s.clone());
-                    if let Err(e) = self.setup().check(&self.map, g2_rules::rules()) {
+                    if let Err(e) = self.setup().check(&self.map, g2_rules::played()) {
                         // A seat this build can't play (a mod's general): the old one stays.
                         self.seat = before;
                         self.log.push(format!("{} picked a seat this game can't use: {e}", s.name));
@@ -681,7 +681,7 @@ impl Host {
                     }
                 }
                 Ok(Some(Heard::Message(Message::Join { protocol, build }))) if self.starting => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
                         self.lose("the other player runs a different game version".into());
                         return Polled::Changed;
                     }
@@ -782,7 +782,7 @@ impl Guest {
                 Ok(Some(Heard::Gone(why))) => return Polled::Failed(why.replace("the other player", "the host")),
                 Ok(Some(Heard::Code(_))) => {}
                 Ok(Some(Heard::Message(Message::Lobby { protocol, build, setup, revision, name }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
                     if let Err(e) = crate::net::check_shape(&setup) {
@@ -792,7 +792,7 @@ impl Guest {
                     changed = true;
                 }
                 Ok(Some(Heard::Message(Message::Hello { protocol, build, setup }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
                     let link = std::mem::replace(&mut self.link, Link::closed());

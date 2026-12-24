@@ -56,8 +56,17 @@ pub const ABILITY_LABELS: [&str; g2_sim::defs::MAX_ABILITIES] = ["R", "F", "C"];
 
 /// The key that arms each power slot: room for a general's power, a faction's three support
 /// powers and the perk powers after them.
-pub const POWER_KEYS: [KeyCode; 7] =
-    [KeyCode::KeyG, KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6];
+pub const POWER_KEYS: [KeyCode; 9] = [
+    KeyCode::KeyG,
+    KeyCode::F1,
+    KeyCode::F2,
+    KeyCode::F3,
+    KeyCode::F4,
+    KeyCode::F5,
+    KeyCode::F6,
+    KeyCode::F7,
+    KeyCode::F8,
+];
 
 /// The left button's drag start, whether the right button went down over the world, and the
 /// last left click (where and when), for telling a double click.
@@ -251,10 +260,14 @@ pub(crate) fn keyboard(
         sim.order(CommandKind::Surrender);
     }
     for (slot, key) in POWER_KEYS.into_iter().enumerate() {
-        if keys.just_pressed(key) && sim.power_wait(slot as u8) == Some(0) {
+        if keys.just_pressed(key) && sim.can_aim(slot as u8) {
             aim.0 = Some(slot as u8);
             placing.0 = None;
         }
+    }
+    // B: generals' points.
+    if keys.just_pressed(KeyCode::KeyB) && !sim.world.rules.sciences.is_empty() {
+        sim.points_open = !sim.points_open;
     }
     let rules = sim.world.rules;
     // T: deployable units in the selection set up, or pack up if every one is already set up.
@@ -391,6 +404,17 @@ fn hud_click(
     let inside = |node: &ComputedNode, tf: &bevy::ui::UiGlobalTransform, vis: &InheritedVisibility| {
         vis.get() && node.contains_point(*tf, point / node.inverse_scale_factor())
     };
+    // The points sheet lies over everything else.
+    let pressed: Vec<HudButton> =
+        hud.hud_buttons.iter().filter(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| *b).collect();
+    if !right && let Some(HudButton::Learn(science)) = pressed.iter().find(|b| matches!(b, HudButton::Learn(_))) {
+        sim.order(CommandKind::BuyScience { science: *science });
+        return true;
+    }
+    if !right && pressed.contains(&HudButton::Points) {
+        sim.points_open = !sim.points_open;
+        return true;
+    }
     if let Some(cell) = hud.buttons.iter().find(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| b.0) {
         if right {
             cancel_slot(sim, sel, cell);
@@ -402,7 +426,7 @@ fn hud_click(
     if let Some(&b) = hud.hud_buttons.iter().find(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| b) {
         match b {
             HudButton::Speed(s) if !right && sim.online.is_none() => sim.speed = s,
-            HudButton::Power(slot) if !right && sim.power_wait(slot) == Some(0) => {
+            HudButton::Power(slot) if !right && sim.can_aim(slot) => {
                 aim.0 = Some(slot);
                 placing.0 = None;
             }
@@ -438,6 +462,10 @@ fn hud_click(
 fn press_slot(sim: &mut Sim, sel: &Selection, placing: &mut Placement, i: usize) {
     use crate::hud::Slot;
     let Some(&slot) = crate::hud::build_menu(sim, sel).get(i).and_then(Option::as_ref) else { return };
+    // Its button says what is missing.
+    if matches!(slot, Slot::Def(d) if crate::hud::locked(&sim.world, sim.local, d).is_some()) {
+        return;
+    }
     match (slot, selected_constructor(sim, sel), selected_building(sim, sel)) {
         (Slot::Def(def), Some(_), _) => placing.0 = Some(def),
         (Slot::Def(def), None, Some(producer)) => sim.order(CommandKind::Train { producer, def }),
@@ -955,7 +983,7 @@ mod tests {
             world.run_system_once(keyboard).unwrap();
             world.resource::<PowerAim>().0
         };
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let bulldog = g2_rules::generals::BULLDOG;
         let ready = rules.general(bulldog).power.unwrap().first_ticks;
         assert_eq!(armed(Some(bulldog), &[], KeyCode::KeyG, ready - 30), None, "still charging");

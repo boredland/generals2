@@ -82,11 +82,23 @@ In the order they are to be built. The old game stays online until step 6 is don
    Left out so far: the upgrades that make the bombs bigger, a power's harm to its own side,
    several superweapons of a kind with a timer each (they share one, and a second only stands in
    for a lost first), what the EU's satellites and the APA's network center see, and workers
-   clearing mines. There are no buttons, marks or effects for any of this yet, and the AI doesn't
-   use it: that is step 6.
-6. **AI, training, missions, menus and effects** for all of that, with balance measured as before. `models::squad`
-   draws the played rules' infantry in threes, `sculpt::STAND_INS` lends their units other models, and
-   `sculpt/spare.rs` holds what only they have; all three go when these rules are played.
+   clearing mines.
+6. **AI, training, missions, menus and effects** for all of that (being done). The game plays by these
+   rules on request: `--zero-hour`, or `?rules=zero-hour` in the web address. What is there:
+   - The AI (`g2-sim/src/ai/zero_hour.rs`) builds, expands, trains what works against its enemy, spends
+     points, and uses powers, superweapons, planes and specialists. Of 54 matches between levels Hard
+     won 38 against Normal and Normal 49 against Easy. As Hard against Normal
+     the GLA won 16 of its 18, the APA 12 and the EU 10: evening out the sides is still to do.
+   - Its own training course and the eight missions, which the Normal AI wins in the player's seat on
+     Easy and Normal (`g2-maps/tests/zero_hour_campaign.rs`).
+   - The points sheet (B), powers with their timers, every side's superweapon counted down at the top,
+     a new aim for a beam or gunship at work, what a grayed button waits for, and the powers' effects.
+   - Menus without generals and perks.
+
+   Still to do: the balance of the sides, the preview played by people, and then the switch: these rules
+   become the only ones and the older ones go. `models::squad` draws the played rules' infantry in
+   threes, `sculpt::STAND_INS` lends their units other models, and `sculpt/spare.rs` holds what only
+   they have; all three go with them.
 7. **The nine other generals.**
 
 ## Roster

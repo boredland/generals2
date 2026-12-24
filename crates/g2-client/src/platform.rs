@@ -31,6 +31,11 @@ mod imp {
 
     pub fn install() {}
 
+    /// Whether Zero Hour's rules are to be played (`docs/ZERO_HOUR.md`), as a preview.
+    pub fn asks_for_zero_hour() -> bool {
+        std::env::args().any(|a| a == "--zero-hour")
+    }
+
     /// Only a page asks (`touch.rs`, screens without a keyboard).
     pub fn ask(_question: &str, _now: &str) -> Option<String> {
         None
@@ -118,6 +123,16 @@ mod imp {
         if let Ok(f) = js_sys::Reflect::get(&w, &f.into()).and_then(|f| f.dyn_into::<js_sys::Function>()) {
             let _ = f.call1(&w, &arg.into());
         }
+    }
+
+    /// Whether the page's address asks for Zero Hour's rules (`docs/ZERO_HOUR.md`), as a preview:
+    /// `?rules=zero-hour`.
+    pub fn asks_for_zero_hour() -> bool {
+        let asked = || {
+            let query = web_sys::UrlSearchParams::new_with_str(&web_sys::window()?.location().search().ok()?).ok()?;
+            query.get("rules")
+        };
+        asked().is_some_and(|r| r == "zero-hour")
     }
 
     /// The code in the page's address, if a host's link opened it. Only once: the address

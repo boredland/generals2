@@ -1,0 +1,878 @@
+//! How the AI plays by Zero Hour's rules (`Economy::grid`): its base, its economy, what it
+//! trains, what its general's points buy and what it does with them. How its army fights is
+//! the same as ever (`Ai::waves`, `Ai::command_army`).
+
+use super::{Ai, find_spot, find_spot_toward, near_base, other_starts, stand_off, strength};
+use crate::command::{Aim, CommandKind};
+use crate::defs::{
+    AbilityKind, Act, BuildingRole, Cargo, Class, Def, DefId, Power, PowerKind, Rules, ScienceId, Weapon,
+};
+use crate::entity::{Entity, EntityId, FlightPhase, Order};
+use crate::fixed::{Fx, Vec2};
+use crate::map::AiLevel;
+use crate::world::{TICKS_PER_SECOND, World};
+
+/// Credits it keeps when it buys what it could do without.
+const RESERVE: i64 = 2_000;
+/// A supply pile this close to a supply center, edge to edge, is that center's.
+const SUPPLY_REACH: Fx = Fx::from_int(60);
+
+/// Damage a second at `damage` a shot, clip and spin counted; a plane's clip is filled at home.
+pub(super) fn per_second(d: &Def, w: &Weapon, damage: i32) -> i64 {
+    let second = TICKS_PER_SECOND as i64;
+    let trip = if d.jet.is_some() { 20 * second } else { 0 };
+    let spin = w.spin.map_or(100, |s| s.steps[1].1 as i64);
+    let (shots, ticks) = match w.clip {
+        Some(c) => (c.shots as i64, w.cooldown_ticks as i64 * (c.shots as i64 - 1) + c.reload_ticks as i64 + trip),
+        None => (1, w.cooldown_ticks as i64 + trip),
+    };
+    damage as i64 * shots * second * spin / 100 / ticks.max(1)
+}
+
+/// The weapons `d` fights with: not a marker or a jammer, nor its own charge.
+fn guns(d: &Def) -> impl Iterator<Item = Weapon> {
+    let main = d.weapon().or(d.deploy.map(|p| p.weapon));
+    main.into_iter().chain(d.second).filter(|w| !w.suicidal && w.mark.is_none() && !w.kind.is_some_and(|k| k.subdues()))
+}
+
+/// The damage a second `a` does to `b` with its better gun.
+fn hurts(a: &Def, b: &Def) -> i64 {
+    guns(a).filter(|w| w.harms(b)).map(|w| per_second(a, &w, w.damage_to(b))).max().unwrap_or(0)
+}
+
+/// What a unit is worth against `foes` (each with how many), for its price: how fast it kills
+/// them times how long it lasts, the two over what so many credits buy (Lanchester's square
+/// law), a longer reach counting for more. Its root, so the best doesn't crowd out all others.
+fn worth(rules: &Rules, unit: DefId, foes: &[(DefId, i64)]) -> i64 {
+    let u = rules.def(unit);
+    let all: i64 = foes.iter().map(|f| f.1).sum::<i64>().max(1);
+    let kills: i64 =
+        foes.iter().map(|&(f, n)| n * hurts(u, rules.def(f)) * 100_000 / rules.def(f).hp.max(1) as i64).sum::<i64>()
+            / all;
+    let taken = foes.iter().map(|&(f, n)| n * hurts(rules.def(f), u)).sum::<i64>() / all;
+    let hp = u.hp as i64;
+    // Nobody lasts forever.
+    let lasts = hp * 100 / taken.max(hp / 60).max(1);
+    let reach = guns(u).map(|w| w.range.floor_int()).max().unwrap_or(0).min(90) + 12;
+    let price = (u.cost.credits / u.batch.max(1) as i64).max(50);
+    (kills * lasts / price * reach / price).max(0).isqrt()
+}
+
+/// What it must have to spare before a building goes ahead of the army it is meant to follow:
+/// enough to keep every factory at work for a minute as well.
+const ARMY_FIRST: i64 = 6_000;
+
+/// The fighters it wants per supply center before it takes another pile while the old ones
+/// still pay.
+const GUARDS: usize = 2;
+
+/// No collector is trained at a supply center with an armed enemy this close.
+const RAIDED: Fx = Fx::from_int(40);
+
+/// What the AI wants next, and what it must have left to pay for it.
+struct Plan {
+    want: Option<DefId>,
+    /// Where, if it is a supply center for a new pile.
+    pile: Option<Vec2>,
+    /// It comes before the army.
+    first: bool,
+}
+
+/// Everything one second's decisions look at.
+struct Look<'a> {
+    world: &'a World,
+    mine: &'a [&'a Entity],
+    home: Vec2,
+    army: usize,
+}
+
+impl Look<'_> {
+    fn def(&self, id: DefId) -> &Def {
+        self.world.rules.def(id)
+    }
+
+    /// Ours of a kind, foundations included.
+    fn count(&self, pred: impl Fn(&Def) -> bool) -> usize {
+        self.mine.iter().filter(|e| pred(self.def(e.def))).count()
+    }
+
+    fn queued(&self, def: DefId) -> usize {
+        self.mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit() == Some(def)).count()
+    }
+
+    fn owned(&self, def: DefId) -> usize {
+        self.mine.iter().filter(|e| e.def == def).count() + self.queued(def)
+    }
+
+    /// What the grid would have to spare once every foundation stands.
+    fn spare_power(&self) -> i32 {
+        self.mine
+            .iter()
+            .map(|e| match self.def(e.def).class {
+                Class::Building { power, .. } => power,
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+/// Whether a pile with something left lies in reach of supply center `c`.
+fn supplied(world: &World, c: &Entity) -> bool {
+    let radius = world.rules.def(c.def).radius;
+    world.entities().any(|p| {
+        matches!(world.rules.def(p.def).class, Class::SupplyPile)
+            && p.resource > 0
+            && p.pos.distance(c.pos) - radius <= SUPPLY_REACH
+    })
+}
+
+/// Whether money still comes in: something that earns by itself, a collector, or a supply
+/// center at a pile and the price of a collector for it.
+pub(super) fn earning(world: &World, player: crate::entity::PlayerId, mine: &[&Entity]) -> bool {
+    let rules = world.rules;
+    mine.iter().any(|e| {
+        let d = rules.def(e.def);
+        let collector = d.produces.iter().map(|&u| rules.def(u)).find(|u| u.collector().is_some());
+        d.collector().is_some()
+            || d.income.is_some()
+            || collector
+                .is_some_and(|u| is_supply(d) && world.player(player).credits >= u.cost.credits && supplied(world, e))
+    })
+}
+
+fn is_supply(d: &Def) -> bool {
+    matches!(d.role(), Some(BuildingRole::SupplyCenter { .. }))
+}
+
+/// How many collectors keep a supply center busy: big loads need few, small ones many.
+fn crew(d: &Def) -> u32 {
+    match d.collector().map_or(0, |c| c.capacity) {
+        ..=100 => 7,
+        101..=400 => 3,
+        _ => 2,
+    }
+}
+
+impl Ai {
+    /// Its base, economy, training, points and powers for this second. `fleeing` constructors
+    /// are left alone. Returns the fighters who have something better to do than march.
+    pub(super) fn manage(
+        &self,
+        world: &World,
+        mine: &[&Entity],
+        home: Option<Vec2>,
+        fleeing: &[EntityId],
+        out: &mut Vec<CommandKind>,
+    ) -> Vec<EntityId> {
+        let Some(home) = home else { return Vec::new() };
+        let armed = |d: DefId| world.rules.def(d).is_unit() && world.rules.def(d).weapon().is_some();
+        let army = mine.iter().filter(|e| armed(e.def)).count()
+            + mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit().is_some_and(armed)).count();
+        let look = Look { world, mine, home, army };
+        self.learn(&look, out);
+        self.call_powers(&look, out);
+        let (mut credits, busy) = self.build(&look, fleeing, out);
+        self.staff(&look, &mut credits, out);
+        self.sell_up(&look, out);
+        self.train(&look, credits, out);
+        let at_it = self.specialists(&look, out);
+        self.planes(&look, out);
+        // Idle collectors back to work.
+        let idle: Vec<EntityId> = mine
+            .iter()
+            .filter(|e| world.rules.def(e.def).collector().is_some() && e.order == Order::Idle)
+            .filter(|e| !fleeing.contains(&e.id) && !busy.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
+        if let Some(pile) = idle.first().and_then(|&i| world.nearest_pile(world.entity(i)?.pos))
+            && mine.iter().any(|e| e.is_complete() && is_supply(world.rules.def(e.def)))
+        {
+            out.push(CommandKind::Gather { units: idle, pile });
+        }
+        at_it
+    }
+
+    /// Spends a general's point: on what hits the enemy first, then on what makes one of those
+    /// better, then on units and money.
+    fn learn(&self, look: &Look, out: &mut Vec<CommandKind>) {
+        let (world, me) = (look.world, self.player);
+        if world.player(me).points == 0 {
+            return;
+        }
+        let rules = world.rules;
+        let value = |s: ScienceId| {
+            let brings = rules.support.iter().filter(|(f, _)| *f == world.player(me).faction).map(|(_, p)| p);
+            let power = brings
+                .filter_map(|p| {
+                    if p.science == Some(s) {
+                        return Some(match p.kind {
+                            PowerKind::Shelling { .. } | PowerKind::Gunship { .. } => 9,
+                            PowerKind::Flyby { cargo: Cargo::Bomb(_), .. } => 9,
+                            PowerKind::Flyby { cargo: Cargo::Unit(_), .. } | PowerKind::Ambush { count: 2.., .. } => 7,
+                            PowerKind::Flyby { cargo: Cargo::Field(_), .. } => 6,
+                            PowerKind::CashHack { .. } => 5,
+                            PowerKind::Field(_) => 3,
+                            PowerKind::Scramble { .. } | PowerKind::Flyby { .. } => 2,
+                            // Its tunnel, its drone: nothing it knows what to do with.
+                            _ => 0,
+                        });
+                    }
+                    p.levels.iter().any(|l| l.0 == s).then_some(4)
+                })
+                .max();
+            let trains = rules.defs.iter().any(|d| d.science == Some(s) && d.is_unit());
+            power.unwrap_or(if trains || rules.science(s).bounty > 0 { 5 } else { 1 })
+        };
+        let best = (0..rules.sciences.len() as u16)
+            .map(ScienceId)
+            .filter(|&s| world.can_buy(me, s).is_ok())
+            .max_by_key(|&s| (value(s), std::cmp::Reverse(s)));
+        if let Some(science) = best {
+            out.push(CommandKind::BuyScience { science });
+        }
+    }
+
+    /// Places the next building and finishes what stands about unfinished. Returns the credits
+    /// left for units, and the constructors it gave something to do.
+    fn build(&self, look: &Look, fleeing: &[EntityId], out: &mut Vec<CommandKind>) -> (i64, Vec<EntityId>) {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let mut busy: Vec<EntityId> = Vec::new();
+        let credits = world.player(me).credits;
+        // Whoever is free, else one gathering with empty hands: a worker does both.
+        let builder = |near: Vec2, busy: &[EntityId]| {
+            look.mine
+                .iter()
+                .filter(|e| rules.def(e.def).is_constructor() && e.inside.is_none() && !e.stunned())
+                .filter(|e| !fleeing.contains(&e.id) && !busy.contains(&e.id))
+                .filter_map(|e| {
+                    let rank = match e.order {
+                        Order::Idle | Order::Repair { .. } => 0,
+                        Order::Gather { .. } if e.cargo == 0 => 1,
+                        Order::Gather { .. } => 2,
+                        _ => return None,
+                    };
+                    Some((rank, e.pos.distance(near), e.id))
+                })
+                .min()
+                .map(|b| b.2)
+        };
+        for site in look.mine.iter().filter(|e| !e.is_complete()) {
+            let tended = look.mine.iter().any(|e| e.order == (Order::Construct { site: site.id }));
+            if !tended && let Some(b) = builder(site.pos, &busy) {
+                out.push(CommandKind::Construct { units: vec![b], site: site.id });
+                busy.push(b);
+            }
+        }
+        let plan = self.plan(look);
+        let Some(def) = plan.want else { return (credits, busy) };
+        let price = world.cost_for(me, def).credits;
+        if credits < price {
+            return (if plan.first { 0 } else { credits }, busy);
+        }
+        let d = rules.def(def);
+        let front = other_starts(world, me, look.home).into_iter().min_by_key(|&s| (s.distance(look.home), s.x, s.y));
+        let pos = match (plan.pile, d.role()) {
+            (Some(pile), _) => find_spot_toward(world, def, pile, look.home),
+            (None, Some(BuildingRole::SupplyCenter { .. })) => {
+                let pile = world.nearest_pile(look.home).and_then(|p| world.entity(p)).map_or(look.home, |p| p.pos);
+                find_spot_toward(world, def, look.home, pile)
+            }
+            (None, Some(BuildingRole::Defense)) => find_spot_toward(
+                world,
+                def,
+                look.home,
+                front.map_or(look.home, |f| look.home.step_toward(f, Fx::from_int(40))),
+            ),
+            _ => find_spot(world, def, look.home),
+        };
+        if let Some(pos) = pos
+            && let Some(b) = builder(pos, &busy)
+        {
+            out.push(CommandKind::Build { builder: b, def, pos });
+            busy.push(b);
+            return (credits - price, busy);
+        }
+        (if plan.first { credits - price } else { credits }, busy)
+    }
+
+    /// The next building: the core base first, then, as the army grows, defences, technology,
+    /// more money and a superweapon.
+    fn plan(&self, look: &Look) -> Plan {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let none = Plan { want: None, pile: None, first: false };
+        let Some(maker) = look.mine.iter().find(|e| rules.def(e.def).is_constructor()).map(|e| e.def) else {
+            return none;
+        };
+        let offers = world.offers_of(me, maker);
+        let find = |pred: &dyn Fn(&Def) -> bool| offers.iter().copied().find(|&b| pred(rules.def(b)));
+        let have = |b: DefId| look.count(|d| std::ptr::eq(d, rules.def(b)));
+        let role = |r: BuildingRole| move |d: &Def| d.role() == Some(r);
+        let price = |b: Option<DefId>| b.map_or(0, |b| rules.def(b).cost.credits);
+        let easy = self.level == AiLevel::Easy;
+        let hard = self.level == AiLevel::Hard;
+        let credits = world.player(me).credits;
+
+        let mut factories: Vec<DefId> =
+            offers.iter().copied().filter(|&b| rules.def(b).role() == Some(BuildingRole::Factory)).collect();
+        factories.sort_by_key(|&b| (rules.def(b).hangar.is_some(), rules.def(b).cost.credits));
+        let airfield = factories.iter().copied().find(|&b| rules.def(b).hangar.is_some());
+        let ground: Vec<DefId> = factories.iter().copied().filter(|&b| Some(b) != airfield).collect();
+        // A tech building is one that others wait for; the rest of the labs bring money.
+        let needed = |b: DefId| offers.iter().any(|&o| rules.def(o).needs.iter().any(|g| g.contains(&b)));
+        let labs = |money: bool| {
+            offers.iter().copied().find(|&b| {
+                let d = rules.def(b);
+                let earns = d.income.is_some() || d.garrison.is_some_and(|g| g.earn.is_some());
+                d.role() == Some(BuildingRole::Lab) && earns == money && (money || needed(b))
+            })
+        };
+        let gun = |air: bool| {
+            offers.iter().copied().find(|&b| {
+                let d = rules.def(b);
+                let hits = |a| d.weapon().into_iter().chain(d.second).any(|w| w.targets.hits(a));
+                d.role() == Some(BuildingRole::Defense) && hits(air) && d.blast.is_none()
+            })
+        };
+        // What it wants, how many of it, and from how big an army on.
+        let mut goals: Vec<(Option<DefId>, usize, usize)> = vec![(find(&is_supply), 1, 0)];
+        goals.extend(ground.iter().map(|&f| (Some(f), 1, 0)));
+        goals.push((find(&role(BuildingRole::CommandCenter)), 1, 0));
+        if easy {
+            goals.push((gun(true), 1, 6));
+            goals.push((labs(false), 1, 9));
+        } else {
+            goals.extend([
+                (gun(true), 1, 5),
+                (labs(false), 1, 7),
+                (airfield, 1, 9),
+                (labs(true), 1, 11),
+                (find(&role(BuildingRole::Superweapon)), 1, 13),
+                (gun(true), 3, 15),
+                (gun(false), 2, 17),
+                (labs(true), 3, 19),
+            ]);
+        }
+        if hard || (!easy && self.pace.extra_factories) {
+            goals.push((ground.last().copied(), 2, 12));
+            goals.push((ground.last().copied(), 3, 24));
+        }
+        let core = 2 + ground.len();
+        // A new pile, once home's runs low or its time has come.
+        let center = find(&is_supply);
+        let paying = look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && supplied(world, c)).count();
+        let pile = (look.count(is_supply) > 0 && paying < 4).then(|| self.new_pile(look)).flatten();
+        if let Some(pile) = pile
+            && look.count(is_supply) > 0
+            && ground.iter().all(|&f| have(f) > 0)
+            && let Some(want) = center
+        {
+            return Plan { want: Some(want), pile: Some(pile), first: true };
+        }
+        for (i, &(goal, n, army)) in goals.iter().enumerate() {
+            let Some(goal) = goal.filter(|&g| have(g) < n && !(rules.def(g).unique && have(g) > 0)) else { continue };
+            if i >= core && look.army < army && credits < price(Some(goal)) + ARMY_FIRST {
+                continue;
+            }
+            // What it needs first; nothing while that is on its way.
+            let mut want = goal;
+            let mut waits = false;
+            while let Some(group) =
+                rules.def(want).needs.iter().find(|g| !look.mine.iter().any(|e| e.is_complete() && g.contains(&e.def)))
+            {
+                if look.mine.iter().any(|e| group.contains(&e.def)) {
+                    waits = true;
+                    break;
+                }
+                want = group[0];
+            }
+            if waits || rules.def(want).science.is_some_and(|_| !world.unlocked(me, want)) {
+                continue;
+            }
+            let Class::Building { power, .. } = rules.def(want).class else { continue };
+            if power < 0
+                && look.spare_power() + power < 0
+                && let Some(plant) = find(&role(BuildingRole::PowerPlant))
+            {
+                // One already on its way will do.
+                want = plant;
+            }
+            return Plan { want: Some(want), pile: None, first: i < core || look.army >= army };
+        }
+        // Short of power for whatever reason (a plant lost).
+        if world.player(me).power_supply < world.player(me).power_drain && look.spare_power() < 0 {
+            return Plan { want: find(&role(BuildingRole::PowerPlant)), pile: None, first: true };
+        }
+        none
+    }
+
+    /// The nearest pile worth a supply center that nobody on its side has one at, once those it
+    /// has run low; `Normal` and `Hard` also as time goes by.
+    fn new_pile(&self, look: &Look) -> Option<Vec2> {
+        let (world, rules) = (look.world, look.world.rules);
+        let near = |c: &Entity, p: Vec2| c.pos.distance(p) - rules.def(c.def).radius <= SUPPLY_REACH;
+        let piles = || world.entities().filter(|e| matches!(rules.def(e.def).class, Class::SupplyPile));
+        let left: i64 = look
+            .mine
+            .iter()
+            .filter(|c| is_supply(rules.def(c.def)))
+            .map(|c| piles().filter(|p| near(c, p.pos)).map(|p| p.resource).sum::<i64>())
+            .sum();
+        let centers = look.count(is_supply) as u32;
+        let every = if self.level == AiLevel::Hard { 120 } else { 240 };
+        let by_time = self.level != AiLevel::Easy && world.tick() >= centers * every * TICKS_PER_SECOND;
+        // Another while those it has still pay comes when they are at work and guarded: one more
+        // to lose is no use to who can't hold the last.
+        let settled = || {
+            look.army >= GUARDS * centers as usize
+                && look
+                    .mine
+                    .iter()
+                    .filter(|c| is_supply(rules.def(c.def)))
+                    .all(|c| c.is_complete() && world.depot_load(c.id) > 0)
+        };
+        if left >= 4_000 && !(by_time && settled()) {
+            return None;
+        }
+        piles()
+            // It has to pay for the center several times over, with what lies beside it.
+            .filter(|p| {
+                let beside = piles().filter(|q| q.pos.distance(p.pos) <= SUPPLY_REACH);
+                p.resource >= 3_000 && beside.map(|q| q.resource).sum::<i64>() >= 7_000
+            })
+            .filter(|p| {
+                !world.entities().any(|c| {
+                    c.owner.is_some_and(|o| world.allied(self.player, o))
+                        && is_supply(rules.def(c.def))
+                        && near(c, p.pos)
+                })
+            })
+            // Not under the enemy's nose.
+            .filter(|p| {
+                !world
+                    .vision(self.player)
+                    .memory
+                    .values()
+                    .any(|s| world.hostile(self.player, Some(s.owner)) && s.pos.distance(p.pos) < Fx::from_int(75))
+            })
+            .min_by_key(|p| (p.pos.distance(look.home), p.id))
+            .map(|p| p.pos)
+    }
+
+    /// Constructors and collectors.
+    fn staff(&self, look: &Look, credits: &mut i64, out: &mut Vec<CommandKind>) {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let mut train = |producer: &Entity, def: DefId| {
+            let price = world.cost_for(me, def).credits;
+            // The first constructor and whoever earns come before everything saved for.
+            let last = !look.mine.iter().any(|e| rules.def(e.def).is_constructor());
+            let collects = rules.def(def).collector().is_some();
+            let purse = if last || collects { world.player(me).credits } else { *credits };
+            if purse >= price {
+                *credits = (*credits - price).max(0);
+                out.push(CommandKind::Train { producer: producer.id, def });
+            }
+        };
+        let wanted = if self.level == AiLevel::Easy { 1 } else { 2 };
+        let builders = look.mine.iter().map(|e| &e.def).chain(look.mine.iter().flat_map(|e| &e.queue).filter_map(
+            |p| match &p.item {
+                crate::entity::Product::Unit(d) => Some(d),
+                _ => None,
+            },
+        ));
+        let builders = builders.filter(|&&d| rules.def(d).is_constructor()).count();
+        if builders < wanted
+            && let Some(maker) = look.mine.iter().find(|e| {
+                e.is_complete() && e.queue.is_empty() && rules.def(e.def).role() == Some(BuildingRole::CommandCenter)
+            })
+            && let Some(&def) = rules.def(maker.def).produces.iter().find(|&&u| rules.def(u).is_constructor())
+        {
+            train(maker, def);
+        }
+        // Those whose center is gone find work at another before more are trained.
+        let collects = |d: DefId| rules.def(d).collector().is_some();
+        let hands = look.mine.iter().filter(|e| collects(e.def)).count()
+            + look.mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit().is_some_and(collects)).count();
+        let paying = look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && c.is_complete() && supplied(world, c));
+        let paying = paying.count();
+        for center in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
+            let d = rules.def(center.def);
+            if !is_supply(d) {
+                continue;
+            }
+            let Some(&collector) = d.produces.iter().find(|&&u| rules.def(u).collector().is_some()) else { continue };
+            // Workers build as well as they gather.
+            let both = if rules.def(collector).is_constructor() { wanted } else { 0 };
+            if hands >= crew(rules.def(collector)) as usize * paying + both {
+                continue;
+            }
+            // Not into the guns that just shot the last one.
+            let raided = world.entities().any(|e| {
+                world.hostile(me, e.owner)
+                    && e.pos.distance(center.pos) <= RAIDED
+                    && strength(world, e) > 0
+                    && world.sees(me, e)
+            });
+            if supplied(world, center) && !raided && world.depot_load(center.id) < crew(rules.def(collector)) {
+                train(center, collector);
+            }
+        }
+    }
+
+    /// Broke, with nobody left to earn: sells the dearest building it can do without, to start
+    /// over from what that pays.
+    fn sell_up(&self, look: &Look, out: &mut Vec<CommandKind>) {
+        let (world, rules) = (look.world, look.world.rules);
+        // What the mission is about isn't for sale.
+        let named = |e: &Entity| world.mission().is_some_and(|m| m.tags.iter().any(|t| t.1 == e.id));
+        let centers = || look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && c.is_complete());
+        let earns = |d: &Def| d.collector().is_some() || d.income.is_some();
+        let coming = |e: &Entity| e.queue.iter().filter_map(|p| p.unit()).any(|u| rules.def(u).collector().is_some());
+        if look.mine.iter().any(|e| earns(rules.def(e.def)) || coming(e)) {
+            return;
+        }
+        // What starting over takes: a collector, and the center for it if none stands.
+        let price = |ds: &mut dyn Iterator<Item = &Def>| ds.map(|d| d.cost.credits).min().unwrap_or(0);
+        let faction = Some(world.player(self.player).faction);
+        let ours = || rules.defs.iter().filter(|d| d.faction == faction);
+        let mut need = price(&mut ours().filter(|d| d.collector().is_some()));
+        if !centers().any(|c| supplied(world, c)) {
+            need += price(&mut ours().filter(|d| is_supply(d)));
+        }
+        if world.player(self.player).credits >= need {
+            return;
+        }
+        let spare = look.mine.iter().filter(|e| {
+            // The last center stays, for what needs one; one at an empty pile is spare.
+            let kept = match rules.def(e.def).role() {
+                Some(BuildingRole::CommandCenter) => true,
+                Some(BuildingRole::SupplyCenter { .. }) => supplied(world, e) || centers().count() < 2,
+                _ => false,
+            };
+            !kept && !named(e) && world.sale_price(e.id).is_some()
+        });
+        if let Some(b) = spare.max_by_key(|e| (world.sale_price(e.id), std::cmp::Reverse(e.id))) {
+            out.push(CommandKind::Sell { building: b.id });
+        }
+    }
+
+    /// The enemies it arms against: what each of them can train from the start, and, for all
+    /// but `Easy`, what it sees of them now, counting for more.
+    fn foes(&self, look: &Look) -> Vec<(DefId, i64)> {
+        let (world, rules) = (look.world, look.world.rules);
+        let mut foes: Vec<(DefId, i64)> = Vec::new();
+        let mut add = |d: DefId, n: i64| match foes.iter_mut().find(|f| f.0 == d) {
+            Some(f) => f.1 += n,
+            None => foes.push((d, n)),
+        };
+        for p in world
+            .players()
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| !p.defeated && world.hostile(self.player, Some(crate::entity::PlayerId(*i as u8))))
+        {
+            for (b, d) in rules.defs.iter().enumerate() {
+                if d.faction != Some(p.1.faction) || d.role() != Some(BuildingRole::Factory) || d.hangar.is_some() {
+                    continue;
+                }
+                add(DefId(b as u16), 1);
+                for &u in d.produces {
+                    let ud = rules.def(u);
+                    if ud.needs.is_empty() && ud.science.is_none() && ud.weapon().is_some() {
+                        add(u, 1);
+                    }
+                }
+            }
+        }
+        if self.level != AiLevel::Easy {
+            for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
+                if strength(world, e) > 0 {
+                    add(e.def, 3);
+                }
+            }
+        }
+        foes
+    }
+
+    /// Keeps every factory at work: each trains, of the units it can, the one it has fewest of
+    /// for what it is worth (`worth`). Upgrades and specialists come out of a surplus.
+    fn train(&self, look: &Look, credits: i64, out: &mut Vec<CommandKind>) {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let foes = self.foes(look);
+        let mut credits = credits;
+        let mut army = look.army;
+        // An army is dearer than under the older rules, whose limits would hardly be felt.
+        let cap = self.pace.army_cap(world.tick()).saturating_mul(5) / 8;
+        let mut planes = look.count(|d| d.flies() && d.weapon().is_some());
+        let mut chosen: Vec<DefId> = Vec::new();
+        for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
+            let fd = rules.def(f.def);
+            if fd.role() != Some(BuildingRole::Factory) {
+                continue;
+            }
+            if self.level != AiLevel::Easy
+                && credits >= RESERVE
+                && let Some(&upgrade) = fd.researches.iter().find(|&&u| !world.researched_or_queued(me, u))
+                && credits >= rules.upgrade(upgrade).cost.credits + RESERVE
+            {
+                credits -= rules.upgrade(upgrade).cost.credits;
+                out.push(CommandKind::Research { producer: f.id, upgrade });
+                continue;
+            }
+            let offers: Vec<DefId> = world
+                .offers_of(me, f.def)
+                .into_iter()
+                .filter(|&u| world.unlocked(me, u) && world.has_needs(me, u))
+                .filter(|&u| !rules.def(u).unique || !(world.has_or_trains(me, u) || chosen.contains(&u)))
+                .filter(|&u| rules.def(u).jet.is_none() || world.stand_to_spare(f.id))
+                .filter(|&u| rules.def(u).armed_by.is_none_or(|g| world.player(me).upgrades.contains(&g)))
+                .collect();
+            // One of each who fights with their hands.
+            let special = offers.iter().copied().find(|&u| {
+                let d = rules.def(u);
+                let earns = d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Earn { .. }));
+                let most = if earns { 4 } else { 1 };
+                self.level != AiLevel::Easy
+                    && d.weapon().is_none()
+                    && !d.abilities.is_empty()
+                    && look.owned(u) + chosen.iter().filter(|&&c| c == u).count() < most
+                    && credits >= world.cost_for(me, u).credits + RESERVE
+            });
+            let fights = || {
+                offers
+                    .iter()
+                    .copied()
+                    .filter(|&u| guns(rules.def(u)).next().is_some())
+                    .map(|u| {
+                        let n = look.owned(u) + chosen.iter().filter(|&&c| c == u).count();
+                        (worth(rules, u, &foes) * 1_000 / (n as i64 + 1), std::cmp::Reverse(u))
+                    })
+                    .max()
+                    .map(|b| b.1.0)
+            };
+            let pick = special.or_else(|| {
+                let room = army < cap && (fd.hangar.is_none() || planes * 3 <= army);
+                room.then(fights).flatten()
+            });
+            let Some(unit) = pick else { continue };
+            let price = world.cost_for(me, unit).credits;
+            if credits >= price {
+                credits -= price;
+                chosen.push(unit);
+                army += rules.def(unit).weapon().is_some() as usize;
+                planes += rules.def(unit).flies() as usize;
+                out.push(CommandKind::Train { producer: f.id, def: unit });
+            }
+        }
+    }
+
+    /// Units that do something with their hands (`Act`): money and vehicles stolen, buildings
+    /// taken, stopped and blown up; and hackers, who earn at home.
+    fn specialists(&self, look: &Look, out: &mut Vec<CommandKind>) -> Vec<EntityId> {
+        let mut sent = Vec::new();
+        if self.level == AiLevel::Easy {
+            return sent;
+        }
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let tick = world.tick();
+        let mut taken: Vec<EntityId> = look
+            .mine
+            .iter()
+            .filter_map(|e| match e.order {
+                Order::Cast { aim: Aim::Unit(t), .. } => Some(t),
+                _ => None,
+            })
+            .collect();
+        let known: Vec<&Entity> =
+            world.entities().filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.attackable(me, e.id)).collect();
+        let guarded = |p: Vec2| {
+            known.iter().any(|e| {
+                let d = rules.def(e.def);
+                d.weapon().is_some() && e.is_complete() && world.sees(me, e) && e.pos.distance(p) < Fx::from_int(45)
+            })
+        };
+        for u in look.mine.iter().filter(|e| e.inside.is_none() && !e.stunned() && e.hp > 0) {
+            let d = rules.def(u.def);
+            if d.abilities.is_empty() || !matches!(u.order, Order::Idle | Order::AttackMove { .. }) {
+                continue;
+            }
+            for (slot, a) in d.abilities.iter().enumerate() {
+                if u.ability_at[slot] > tick || a.needs.is_some_and(|n| !world.player(me).upgrades.contains(&n)) {
+                    continue;
+                }
+                let slot = slot as u8;
+                let order = match a.kind {
+                    AbilityKind::Earn { .. } => {
+                        let office = look.mine.iter().find(|b| {
+                            b.is_complete()
+                                && rules.def(b.def).garrison.is_some_and(|g| g.earn.is_some())
+                                && world.garrison_room(me, b.id).is_some_and(|r| r > 0)
+                        });
+                        Some(match office {
+                            Some(b) => CommandKind::Garrison { units: vec![u.id], container: b.id },
+                            None => CommandKind::Ability { units: vec![u.id], slot, aim: Aim::Here },
+                        })
+                    }
+                    AbilityKind::Act { act, .. } => {
+                        // How far it goes for it: those with a gun take what they pass.
+                        let far = if d.weapon().is_some() { Fx::from_int(40) } else { Fx::from_int(1_000) };
+                        let target = known
+                            .iter()
+                            .filter(|t| world.can_do(act, t.id) && !taken.contains(&t.id))
+                            .filter(|t| t.pos.distance(u.pos) <= far)
+                            .filter(|t| match act {
+                                Act::Capture => !guarded(t.pos),
+                                Act::Charge { .. } => rules.def(t.def).is_building(),
+                                Act::Disable { vehicle: true, .. } | Act::Hijack | Act::Unman => {
+                                    rules.def(t.def).cost.credits >= 800
+                                }
+                                _ => true,
+                            })
+                            .max_by_key(|t| {
+                                let near = t.pos.distance(u.pos).floor_int() / 50;
+                                (rules.def(t.def).cost.credits / 500 - near, std::cmp::Reverse(t.id))
+                            });
+                        target.map(|t| {
+                            taken.push(t.id);
+                            CommandKind::Ability { units: vec![u.id], slot, aim: Aim::Unit(t.id) }
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(order) = order {
+                    out.push(order);
+                    sent.push(u.id);
+                    break;
+                }
+            }
+        }
+        sent
+    }
+
+    /// Planes wait on their stands for a target worth the trip: an intruder at once, else, two
+    /// of them together, what is dearest of all it knows of the enemy.
+    fn planes(&self, look: &Look, out: &mut Vec<CommandKind>) {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let tick = world.tick();
+        let ready: Vec<&&Entity> = look
+            .mine
+            .iter()
+            .filter(|e| e.order == Order::Idle)
+            .filter(|e| matches!(e.flight.map(|f| f.phase), Some(FlightPhase::Parked { loaded }) if loaded <= tick))
+            .collect();
+        if ready.is_empty() {
+            return;
+        }
+        let reach = |t: &Entity| ready.iter().filter(|p| hurts(rules.def(p.def), rules.def(t.def)) > 0).count();
+        let known = || {
+            world
+                .entities()
+                .filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.attackable(me, e.id))
+                .filter(|e| reach(e) > 0)
+        };
+        let dear = |e: &&Entity| (rules.def(e.def).cost.credits, std::cmp::Reverse(e.id));
+        let intruder = known()
+            .filter(|e| rules.def(e.def).is_unit() && strength(world, e) > 0 && near_base(world, look.mine, e.pos))
+            .max_by_key(dear);
+        let far = || {
+            (ready.len() >= 2 && tick >= self.pace.first_attack)
+                .then(|| known().filter(|e| rules.def(e.def).is_building() || strength(world, e) > 0).max_by_key(dear))
+                .flatten()
+        };
+        if let Some(target) = intruder.or_else(far) {
+            out.push(CommandKind::Attack { units: ready.iter().map(|e| e.id).collect(), target: target.id });
+        }
+    }
+
+    /// Uses one ready power, if there is something worth it.
+    fn call_powers(&self, look: &Look, out: &mut Vec<CommandKind>) {
+        let (world, me) = (look.world, self.player);
+        if world.tick() < self.pace.first_attack {
+            return;
+        }
+        for (slot, power) in world.powers_of(me).into_iter().enumerate() {
+            let slot = slot as u8;
+            if let Some(p) = power.filter(|_| world.power_wait(me, slot) == Some(0))
+                && let Some(at) = self.aim(look, &p)
+            {
+                out.push(CommandKind::Power { slot, at });
+                return;
+            }
+        }
+    }
+
+    /// Where `power` pays most, if it pays at all.
+    fn aim(&self, look: &Look, power: &Power) -> Option<Vec2> {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let vision = world.vision(me);
+        // What it knows of the enemy: units in sight, buildings also from memory; where, and
+        // the price of each.
+        let units: Vec<(Vec2, i64)> = world
+            .entities()
+            .filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.sees(me, e))
+            .filter(|e| rules.def(e.def).is_unit() && !world.aloft(e))
+            .map(|e| (e.pos, rules.def(e.def).cost.credits))
+            .collect();
+        let buildings: Vec<(Vec2, i64)> = vision
+            .memory
+            .values()
+            .filter(|s| world.hostile(me, Some(s.owner)))
+            .map(|s| (s.pos, rules.def(s.def).cost.credits))
+            .collect();
+        let best = |things: &[(Vec2, i64)], radius: Fx, least: i64| {
+            things
+                .iter()
+                .filter(|t| world.map.contains(t.0) && (power.blind || vision.is_explored(t.0)))
+                .map(|&(p, _)| (things.iter().filter(|t| t.0.distance(p) <= radius).map(|t| t.1).sum::<i64>(), p))
+                .filter(|b| b.0 >= least)
+                .max_by_key(|&(w, p)| (w, p.x, p.y))
+                .map(|b| b.1)
+        };
+        let all: Vec<(Vec2, i64)> = units.iter().chain(&buildings).copied().collect();
+        let front = other_starts(world, me, look.home).into_iter().min_by_key(|&s| (s.distance(look.home), s.x, s.y));
+        // Beside the enemy building with the fewest guns around it, for those who land there.
+        let landing = || {
+            let (at, _) = buildings.iter().min_by_key(|b| {
+                let guns = |p: Vec2| units.iter().filter(|u| u.0.distance(p) < Fx::from_int(40)).count();
+                (guns(b.0), std::cmp::Reverse(b.1), b.0.x, b.0.y)
+            })?;
+            let p = stand_off(*at, Fx::from_int(18), look.home);
+            (world.map.walkable(p) && !world.map.terrain_within(p, Fx::from_int(2)) && vision.is_explored(p))
+                .then_some(p)
+        };
+        // Easy lets most chances go by.
+        let least = if self.level == AiLevel::Easy { 4_000 } else { 2_000 };
+        let weapon = power.requires.is_some_and(|r| rules.def(r).role() == Some(BuildingRole::Superweapon));
+        match power.kind {
+            PowerKind::Shelling { spread, blast, .. } => {
+                let reach = spread.max(blast.radius).max(blast.outer.map_or(Fx::ZERO, |o| o.radius));
+                best(if weapon { &buildings } else { &all }, reach, if weapon { 1 } else { least })
+            }
+            PowerKind::Beam { length, .. } => best(&buildings, length, 1),
+            PowerKind::Gunship { area, .. } => best(&all, area, least),
+            PowerKind::Flyby { cargo: Cargo::Bomb(b), spacing, count, .. } => {
+                let run = spacing * Fx::from_int(count as i64) / Fx::from_int(3);
+                best(&all, b.radius.max(b.cloud_radius).max(run), least)
+            }
+            PowerKind::Flyby { cargo: Cargo::Field(f), .. } => best(&units, f.radius, least),
+            PowerKind::Flyby { cargo: Cargo::Unit(_), .. } => landing(),
+            PowerKind::Ambush { def, .. } if rules.def(def).weapon().is_some() => landing(),
+            // The drone looks at what an attack would head for.
+            PowerKind::Ambush { .. } => best(&buildings, Fx::from_int(50), 1).or(front),
+            PowerKind::Flyby { cargo: Cargo::Mines { .. }, .. } => front
+                .map(|f| look.home.step_toward(f, Fx::from_int(65)))
+                .filter(|&p| vision.is_explored(p) && !near_base(world, look.mine, p)),
+            PowerKind::CashHack { .. } => world
+                .entities()
+                .filter(|e| world.hostile(me, e.owner) && e.hp > 0 && is_supply(rules.def(e.def)) && world.sees(me, e))
+                .min_by_key(|e| e.id)
+                .map(|e| e.pos),
+            PowerKind::Scramble { radius } => {
+                let ours: Vec<(Vec2, i64)> =
+                    look.mine.iter().filter(|e| strength(world, e) > 0 && !e.scrambled).map(|e| (e.pos, 1)).collect();
+                best(&ours, radius, 6)
+            }
+            PowerKind::Field(f) => self.field_target(world, look.mine, f),
+            _ => None,
+        }
+    }
+}

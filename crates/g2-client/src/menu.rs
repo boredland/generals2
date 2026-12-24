@@ -245,7 +245,7 @@ impl Default for SkirmishConfig {
                 Slot { faction: Faction::Eu, general: None, ai: None, team: 0 },
                 Slot { faction: Faction::Gla, general: None, ai: Some(AiLevel::Normal), team: 0 },
             ],
-            credits: 5_000,
+            credits: g2_rules::played().economy.credits,
             fog: true,
             seed: 1,
         }
@@ -282,7 +282,7 @@ impl SkirmishConfig {
                 ai: s.ai,
                 general: s.general,
                 perks: match s.ai {
-                    Some(level) => ai_perks(g2_rules::rules(), s.general, level),
+                    Some(level) => ai_perks(g2_rules::played(), s.general, level),
                     None if i == 0 && s.general.is_some() => perks.to_vec(),
                     None => Vec::new(),
                 },
@@ -462,7 +462,7 @@ impl Plugin for MenuPlugin {
             });
         }
         if !app.world().contains_resource::<Profile>() {
-            app.insert_resource(Profile::load(Profile::default_path(), g2_rules::rules()));
+            app.insert_resource(Profile::load(Profile::default_path(), g2_rules::played()));
         }
         if !app.world().contains_resource::<Settings>() {
             app.insert_resource(Settings::load(Settings::default_path()));
@@ -623,7 +623,7 @@ fn apply_one(world: &mut World, act: Act) {
         // and never a silent resume of the frozen one.
         Act::StartMission => {
             let (id, difficulty) = (world.resource::<Ui>().mission, world.resource::<Ui>().difficulty);
-            let unlocked = world.resource::<Profile>().unlocked(g2_rules::rules(), id.0 as usize);
+            let unlocked = world.resource::<Profile>().unlocked(g2_rules::played(), id.0 as usize);
             if !unlocked {
                 return;
             }
@@ -843,14 +843,14 @@ fn apply_one(world: &mut World, act: Act) {
                 }
             }
             Act::CycleShownGeneral(d) => {
-                let n = g2_rules::rules().generals.len() as i32;
+                let n = g2_rules::played().generals.len() as i32;
                 let mut ui = world.resource_mut::<Ui>();
                 ui.shown_general = GeneralId((ui.shown_general.0 as i32 + d).rem_euclid(n) as u16);
                 ui.refused = None;
             }
             Act::Promote | Act::BuyPerk(_) | Act::SlotPerk(_) | Act::UnslotPerk(_) => {
                 let g = world.resource::<Ui>().shown_general;
-                let rules = g2_rules::rules();
+                let rules = g2_rules::played();
                 let mut profile = world.resource_mut::<Profile>();
                 let done = match act {
                     Act::Promote => profile.promote(g),
@@ -878,7 +878,7 @@ fn apply_one(world: &mut World, act: Act) {
             // leads on to the next one.
             Act::OpenMissions => {
                 world.resource_mut::<Sim>().speed = 0;
-                let rules = g2_rules::rules();
+                let rules = g2_rules::played();
                 let profile = world.resource::<Profile>();
                 let next = rules.missions.iter().position(|m| !profile.won(m.key)).unwrap_or(0);
                 let mut ui = world.resource_mut::<Ui>();
@@ -1033,12 +1033,12 @@ fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profi
         && !profile.won_at(run.def.key, run.difficulty)
     {
         profile.win(run.def.key, run.difficulty);
-        profile.save(g2_rules::rules());
+        profile.save(g2_rules::played());
     }
     let Some(g) = sim.world.player(sim.local).general else { return };
     let xp = match_experience(sim.world.won(sim.local), sim.world.stats(sim.local).kills);
     profile.earn(g, xp);
-    profile.save(g2_rules::rules());
+    profile.save(g2_rules::played());
     ui.earned = Some((g, xp));
 }
 
@@ -1069,7 +1069,7 @@ const SEEDS: u64 = 10;
 /// A side cell's list: each faction, then its generals; `now` is
 /// lit, and `act` is what picking a side does.
 fn side_choices(now: (Faction, Option<GeneralId>), act: impl Fn(Faction, Option<GeneralId>) -> Act) -> Vec<Choice> {
-    let rules = g2_rules::rules();
+    let rules = g2_rules::played();
     let mut out = Vec::new();
     for f in Faction::ALL {
         out.push((faction_name(f).to_owned(), act(f, None), now == (f, None)));
@@ -1173,7 +1173,7 @@ fn team_name(team: u8) -> String {
 /// A side as the menus name it: the faction, or the general with its faction's tag.
 fn side_name(faction: Faction, general: Option<GeneralId>) -> String {
     match general {
-        Some(g) => format!("{} {}", faction_tag(faction), g2_rules::rules().general(g).name),
+        Some(g) => format!("{} {}", faction_tag(faction), g2_rules::played().general(g).name),
         None => faction_name(faction).to_owned(),
     }
 }
@@ -1290,7 +1290,7 @@ mod tests {
         act(&mut app, Act::OpenSetup);
         assert_eq!(screen(&app), Screen::Setup);
         let first_gla =
-            g2_rules::rules().generals.iter().position(|g| g.faction == Faction::Gla).map(|i| GeneralId(i as u16));
+            g2_rules::played().generals.iter().position(|g| g.faction == Faction::Gla).map(|i| GeneralId(i as u16));
         act(&mut app, Act::SetSide(1, Faction::Gla, first_gla));
         act(&mut app, Act::SetCredits(10_000));
         act(&mut app, Act::Start);
@@ -1375,7 +1375,7 @@ mod tests {
     /// current side lit, as Zero Hour's list.
     #[test]
     fn the_side_list_groups_generals_under_their_faction() {
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         let list = side_choices((Faction::Apa, None), |f, g| Act::SetSide(0, f, g));
         let mut faction = None;
         for (label, act, on) in &list {
@@ -1517,7 +1517,7 @@ mod tests {
         assert_eq!(screen(&app), Screen::Generals);
         assert_eq!(app.world().resource::<Ui>().shown_general, BULLDOG);
         act(&mut app, Act::CycleShownGeneral(-1));
-        let last = GeneralId(g2_rules::rules().generals.len() as u16 - 1);
+        let last = GeneralId(g2_rules::played().generals.len() as u16 - 1);
         assert_eq!(app.world().resource::<Ui>().shown_general, last, "wraps around");
         act(&mut app, Act::CycleShownGeneral(JUNKYARD.0 as i32 + 1));
         assert_eq!(app.world().resource::<Ui>().shown_general, JUNKYARD);
@@ -1528,7 +1528,7 @@ mod tests {
         act(&mut app, Act::Promote);
         assert_eq!(app.world().resource::<Ui>().refused, None);
         let p = app.world().resource::<Profile>().progress(JUNKYARD);
-        let price = g2_rules::rules().perk(JY_DISCIPLINE).price;
+        let price = g2_rules::played().perk(JY_DISCIPLINE).price;
         assert_eq!((p.rank, p.xp, p.slotted), (2, 2_000 - price - promotion_cost(1), vec![JY_DISCIPLINE]));
     }
 
@@ -1542,8 +1542,8 @@ mod tests {
         {
             let mut profile = app.world_mut().resource_mut::<Profile>();
             profile.earn(BULLDOG, 1_000);
-            profile.buy(g2_rules::rules(), BULLDOG, BD_INSOURCED).unwrap_err();
-            profile.buy(g2_rules::rules(), BULLDOG, BD_PROTECTOR_I).unwrap();
+            profile.buy(g2_rules::played(), BULLDOG, BD_INSOURCED).unwrap_err();
+            profile.buy(g2_rules::played(), BULLDOG, BD_PROTECTOR_I).unwrap();
             profile.slot(BULLDOG, BD_PROTECTOR_I).unwrap();
         }
         let xp = app.world().resource::<Profile>().progress(BULLDOG).xp;
@@ -1553,7 +1553,7 @@ mod tests {
         let w = &app.world().resource::<Sim>().world;
         assert_eq!(w.player(PlayerId(0)).perks, vec![BD_PROTECTOR_I]);
         assert_eq!(w.player(PlayerId(1)).general, Some(JUNKYARD));
-        assert_eq!(w.player(PlayerId(1)).perks, ai_perks(g2_rules::rules(), Some(JUNKYARD), AiLevel::Normal));
+        assert_eq!(w.player(PlayerId(1)).perks, ai_perks(g2_rules::played(), Some(JUNKYARD), AiLevel::Normal));
         assert!(!w.player(PlayerId(1)).perks.is_empty());
         act(&mut app, Act::Surrender);
         for _ in 0..8 {
@@ -1702,7 +1702,7 @@ mod tests {
     #[test]
     fn missions_start_and_a_win_opens_the_next() {
         let (mut app, _) = app();
-        let rules = g2_rules::rules();
+        let rules = g2_rules::played();
         act(&mut app, Act::OpenMissions);
         assert_eq!(screen(&app), Screen::Missions);
         act(&mut app, Act::PickMission(1));

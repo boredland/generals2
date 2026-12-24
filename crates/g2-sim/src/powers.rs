@@ -137,6 +137,16 @@ impl World {
         all.find(|e| e.hp > 0).map(|e| (e.id, e.pos))
     }
 
+    /// Whether `player`'s power in `slot` is at work and would take a new aim: using it again
+    /// sends the beam, or turns the gunship's guns, to another spot.
+    pub fn redirects(&self, player: PlayerId, slot: u8) -> bool {
+        self.beams.iter().any(|b| (b.owner, b.slot) == (player, slot))
+            || self
+                .entities
+                .iter()
+                .any(|e| e.owner == Some(player) && matches!(e.order, Order::Orbit { slot: s, .. } if s == slot))
+    }
+
     /// Whether `player`'s power in `slot` is at work and takes a new aim (a beam, a gunship); if
     /// so it has `at` from now on.
     pub(crate) fn redirect(&mut self, player: PlayerId, slot: u8, at: Vec2) -> bool {

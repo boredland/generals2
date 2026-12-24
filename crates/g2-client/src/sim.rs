@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use g2_maps::MapFile;
-use g2_rules::rules;
+use g2_rules::played as rules;
 use g2_sim::{CommandKind, MapDef, MatchSetup, PlayerId, PlayerSetup, TICKS_PER_SECOND, World};
 
 #[derive(Resource)]
@@ -38,6 +38,8 @@ pub struct Sim {
     pub playback: Option<Playback>,
     /// The building whose Sell button was pressed once; a second press sells it.
     pub selling: Option<g2_sim::EntityId>,
+    /// The sheet generals' points are spent on is open.
+    pub points_open: bool,
 }
 
 /// The replay behind a match being watched.
@@ -93,6 +95,7 @@ impl Sim {
             online: None,
             playback: None,
             selling: None,
+            points_open: false,
         }
     }
 
@@ -114,6 +117,12 @@ impl Sim {
     /// Ticks until the local player can use `slot` (0: now); `None` for an empty slot.
     pub fn power_wait(&self, slot: u8) -> Option<u32> {
         self.world.power_wait(self.local, slot)
+    }
+
+    /// Whether the local player can aim the power in `slot` now: it is ready, or at work and
+    /// goes where it is sent.
+    pub fn can_aim(&self, slot: u8) -> bool {
+        self.power_wait(slot) == Some(0) || self.world.redirects(self.local, slot)
     }
 
     /// Whether the local player sees `e` right now: own entities always, neutral resources once

@@ -109,7 +109,9 @@
   // The game's Invite button: the link that opens this page in the hosted game, handed to the
   // device's share sheet, the clipboard, or a dialog to copy it from.
   window.invite = async (code) => {
-    const url = `${location.origin}${location.pathname}?join=${code}`;
+    // A friend has to play by the same rules.
+    const rules = new URLSearchParams(location.search).get('rules');
+    const url = `${location.origin}${location.pathname}?join=${code}${rules === 'zero-hour' ? '&rules=zero-hour' : ''}`;
     try {
       if (touch && navigator.share) return await navigator.share({ title: 'Half Past Zero', text: `Join my game (${code})`, url });
       await navigator.clipboard.writeText(url);

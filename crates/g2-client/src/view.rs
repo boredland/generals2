@@ -80,7 +80,7 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 /// deploy. UVs in metres for the part's size, so the surface maps keep their scale.
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
-    for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
+    for def in g2_rules::played().defs.iter().filter(|d| d.deploy.is_some()) {
         for p in models::outriggers(def.radius.to_f32()) {
             let key = crate::surface::key(&p);
             out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
@@ -661,7 +661,7 @@ fn alpha_models(
 ) -> BTreeMap<&'static str, (Handle<WorldAsset>, Vec3)> {
     let bounds = cache.bounds();
     let mut out = BTreeMap::new();
-    for def in g2_rules::rules().defs {
+    for def in g2_rules::played().defs {
         let Some((path, (lo, hi))) = cache.model(def, &bounds) else { continue };
         let centre = (lo + hi) / 2.0;
         let offset = Vec3::new(-centre.x, 0.0, -centre.z);

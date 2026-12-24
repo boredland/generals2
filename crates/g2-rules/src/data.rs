@@ -134,7 +134,8 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
     let mut def_list = keyed(list(buildings, d_buildings, "building", &[])?)?;
     let first_unit = def_list.len();
     def_list.extend(keyed(list(units, d_units, "unit", &["ranks"])?)?);
-    let def_list = ordered(def_list, if old { crate::ids::KEYS } else { &[] }, "buildings.toml, units.toml")?;
+    let keys = if old { crate::ids::KEYS } else { crate::zero_hour_ids::KEYS };
+    let def_list = ordered(def_list, keys, "buildings.toml, units.toml")?;
     let upgrade_list = ordered(
         keyed(list(upgrades, d_upgrades, "upgrade", &[])?)?,
         if old { crate::upgrades::KEYS } else { &[] },
@@ -216,7 +217,7 @@ fn read(files: [File; 8], armour: Option<File>) -> Res<Rules> {
         support: leak(support),
         sciences: leak(sciences),
         ranks: leak(match_ranks),
-        missions: if old { &crate::missions::MISSIONS } else { &[] },
+        missions: if old { &crate::missions::MISSIONS } else { &crate::missions::zero_hour::MISSIONS },
     })
 }
 
@@ -963,6 +964,7 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
 fn science(mut t: Entry, ids: &Ids) -> Res<Science> {
     let s = Science {
         name: t.need("name", Val::str)?,
+        text: t.or("text", "", Val::str)?,
         faction: t.get("faction", Val::faction)?,
         rank: t.need("rank", Val::int)?,
         after: t.get("after", |v| v.science(ids))?,

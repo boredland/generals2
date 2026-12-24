@@ -363,13 +363,15 @@ fn the_orbital_cannon_burns_a_path() {
     assert_eq!(fire(&mut w, "Orbital Cannon", SPOT), None);
     run(&mut w, 4);
     let from = w.beams()[0].foot;
+    let slot = w.powers_of(P0).iter().position(|p| p.is_some_and(|p| p.name == "Orbital Cannon")).unwrap() as u8;
+    assert!(w.redirects(P0, slot) && !w.redirects(P1, slot));
     assert_eq!(fire(&mut w, "Orbital Cannon", (300, 200)), None);
     run(&mut w, 2);
     let gone = w.beams()[0].foot.distance(from);
     assert!(gone > Fx::from_int(9) && gone < Fx::from_int(13), "20 a second: {gone:?}");
     let site = the(&w, P0, "EU Orbital Cannon");
     order(&mut w, P0, CommandKind::Sell { building: site });
-    assert!(w.beams().is_empty());
+    assert!(w.beams().is_empty() && !w.redirects(P0, slot));
 }
 
 /// A superweapon doesn't charge while its side is short of power.

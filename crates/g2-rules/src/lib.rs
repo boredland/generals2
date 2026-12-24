@@ -112,6 +112,112 @@ pub mod ids {
     });
 }
 
+/// Stable ids into `zero_hour().defs`: loading puts each entry at its id here, as `ids` does for
+/// the older rules.
+pub mod zero_hour_ids {
+    use g2_sim::DefId;
+    keyed_ids!(DefId {
+        SUPPLY_PILE = 0,
+        OIL_WELL = 1,
+        EU_CC = 2,
+        EU_POWER = 3,
+        EU_SUPPLY = 4,
+        EU_BARRACKS = 5,
+        EU_FACTORY = 6,
+        EU_CANNON_TURRET = 7,
+        EU_TECH_LAB = 8,
+        EU_DROP_ZONE = 9,
+        EU_AIRFIELD = 10,
+        EU_ROCKET_TURRET = 11,
+        EU_ORBITAL_CANNON = 12,
+        APA_CC = 13,
+        APA_POWER = 14,
+        APA_SUPPLY = 15,
+        APA_BARRACKS = 16,
+        APA_FACTORY = 17,
+        APA_GATLING_TURRET = 18,
+        APA_TECH_LAB = 19,
+        APA_AIRFIELD = 20,
+        APA_TOWER = 21,
+        APA_NETWORK = 22,
+        APA_BUNKER = 23,
+        APA_SILO = 24,
+        GLA_CC = 25,
+        GLA_STASH = 26,
+        GLA_BARRACKS = 27,
+        GLA_FACTORY = 28,
+        GLA_TECH_LAB = 29,
+        GLA_BLACK_MARKET = 30,
+        GLA_TUNNEL = 31,
+        GLA_SNEAK_TUNNEL = 32,
+        GLA_ROCKET_SITE = 33,
+        GLA_DEMO_TRAP = 34,
+        GLA_SCUD = 35,
+        GLA_BUS_WRECK = 36,
+        EU_DOZER = 37,
+        EU_HARVESTER = 38,
+        EU_RANGER = 39,
+        EU_ROCKETS = 40,
+        EU_SNIPER = 41,
+        EU_COMMANDO = 42,
+        EU_FOX = 43,
+        EU_AEGIS = 44,
+        EU_HOWITZER = 45,
+        EU_APC = 46,
+        EU_LASER = 47,
+        EU_ASSAULT_APC = 48,
+        EU_RAILGUN = 49,
+        EU_SENTRY = 50,
+        APA_CRANE = 51,
+        APA_HARVESTER = 52,
+        APA_RED_GUARD = 53,
+        APA_TANK_HUNTER = 54,
+        APA_SABOTEUR = 55,
+        APA_COMMANDO = 56,
+        APA_WARLORD = 57,
+        APA_HEAVY_TANK = 58,
+        APA_GATLING = 59,
+        APA_DRAGON = 60,
+        APA_THUNDERFIST = 61,
+        APA_SHADOW = 62,
+        APA_TROOP_CARRIER = 63,
+        APA_LISTENING_POST = 64,
+        APA_SUNSTORM = 65,
+        GLA_WORKER = 66,
+        GLA_REBEL = 67,
+        GLA_RPG = 68,
+        GLA_TERRORIST = 69,
+        GLA_MOB = 70,
+        GLA_HIJACKER = 71,
+        GLA_SABOTEUR = 72,
+        GLA_AGENT = 73,
+        GLA_TECHNICAL = 74,
+        GLA_SCORPION = 75,
+        GLA_SHRAPNEL_TANK = 76,
+        GLA_ROCKET_BUGGY = 77,
+        GLA_MOBILE_CHEMIST = 78,
+        GLA_GUN_TRUCK = 79,
+        GLA_CYCLE = 80,
+        GLA_RADAR_VAN = 81,
+        GLA_BATTLE_BUS = 82,
+        GLA_BOMB_TRUCK = 83,
+        GLA_ARTILLERY = 84,
+        EU_LONGBOW = 85,
+        EU_FIGHTER = 86,
+        EU_STEALTH = 87,
+        EU_BOMBER = 88,
+        APA_FIGHTER = 89,
+        APA_TRANSPORT = 90,
+        EU_SPY_DRONE = 91,
+        EU_CARGO_PLANE = 92,
+        EU_STRIKE_JET = 93,
+        EU_GUNSHIP = 94,
+        APA_CARGO_PLANE = 95,
+        APA_BOMBER = 96,
+        GLA_CARGO_PLANE = 97,
+    });
+}
+
 /// Stable ids into `rules().upgrades`.
 pub mod upgrades {
     use g2_sim::defs::UpgradeId;
@@ -302,21 +408,37 @@ pub fn try_rules() -> Result<&'static Rules, &'static data::LoadError> {
     RULES.get_or_init(|| data::load(std::env::var_os("G2_RULES_DIR").as_deref().map(std::path::Path::new))).as_ref()
 }
 
-/// Zero Hour's rules (`docs/ZERO_HOUR.md`): being built, and not played by the game yet.
+/// Zero Hour's rules (`docs/ZERO_HOUR.md`): being built, and played only on request (`play_by`).
 pub fn zero_hour() -> &'static Rules {
     static ZERO_HOUR: OnceLock<Rules> = OnceLock::new();
     ZERO_HOUR.get_or_init(|| data::zero_hour().unwrap_or_else(|e| panic!("bad rules file: {e}")))
 }
 
-/// Original two-player test map: mirrored bases, four supply piles, four oil wells.
+static PLAYED: OnceLock<&'static Rules> = OnceLock::new();
+
+/// Chooses the rules matches are played by, before anything has asked for them (`played`).
+/// Whether it was in time.
+pub fn play_by(rules: &'static Rules) -> bool {
+    PLAYED.set(rules).is_ok()
+}
+
+/// The rules matches are played by: `rules`, unless `play_by` has chosen others.
+pub fn played() -> &'static Rules {
+    PLAYED.get_or_init(rules)
+}
+
+/// Original two-player test map: mirrored bases, four supply piles, four oil wells. Its piles
+/// are as deep as Zero Hour's own maps' when matches are played by those rules, whose prices
+/// are several times the older ones'.
 pub fn crater_ridge() -> MapDef {
     let v = Vec2::from_int;
+    let (near, middle) = if PLAYED.get().is_some_and(|r| r.economy.grid) { (30_000, 45_000) } else { (6000, 10000) };
     MapDef {
         name: "Crater Ridge".to_owned(),
         width: Fx::from_int(400),
         height: Fx::from_int(400),
         spawns: vec![v(80, 80), v(320, 320)],
-        supply_piles: vec![(v(130, 60), 6000), (v(270, 340), 6000), (v(200, 140), 10000), (v(200, 260), 10000)],
+        supply_piles: vec![(v(130, 60), near), (v(270, 340), near), (v(200, 140), middle), (v(200, 260), middle)],
         oil_wells: vec![(v(60, 150), 3000), (v(340, 250), 3000), (v(120, 280), 5000), (v(280, 120), 5000)],
         terrain: Vec::new(),
         decks: Vec::new(),

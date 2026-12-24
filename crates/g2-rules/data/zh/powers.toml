@@ -17,36 +17,42 @@ ranks = [[0, 1], [800, 1], [1500, 1], [2500, 1], [5000, 3]]
 [[science]]
 id = "eu_laser"
 name = "Heavy Assault Laser"
+text = "Lets the war factory build the Heavy Assault Laser"
 faction = "eu"
 rank = 1
 
 [[science]]
 id = "eu_stealth"
 name = "Stealth Helicopter"
+text = "Lets the airfield build the Stealth Helicopter"
 faction = "eu"
 rank = 1
 
 [[science]]
 id = "eu_spy_drone"
 name = "Spy Drone"
+text = "An unseen drone that watches any spot"
 faction = "eu"
 rank = 1
 
 [[science]]
 id = "eu_sniper"
 name = "Sniper"
+text = "Lets the barracks train the Sniper"
 faction = "eu"
 rank = 3
 
 [[science]]
 id = "eu_paradrop_1"
 name = "Paradrop 1"
+text = "5 Recon Troopers by parachute"
 faction = "eu"
 rank = 3
 
 [[science]]
 id = "eu_paradrop_2"
 name = "Paradrop 2"
+text = "10 Recon Troopers by parachute"
 faction = "eu"
 rank = 3
 after = "eu_paradrop_1"
@@ -54,6 +60,7 @@ after = "eu_paradrop_1"
 [[science]]
 id = "eu_paradrop_3"
 name = "Paradrop 3"
+text = "20 Recon Troopers from two planes"
 faction = "eu"
 rank = 3
 after = "eu_paradrop_2"
@@ -61,12 +68,14 @@ after = "eu_paradrop_2"
 [[science]]
 id = "eu_strike_1"
 name = "Missile Strike 1"
+text = "One jet with heavy missiles"
 faction = "eu"
 rank = 3
 
 [[science]]
 id = "eu_strike_2"
 name = "Missile Strike 2"
+text = "Two jets with heavy missiles"
 faction = "eu"
 rank = 3
 after = "eu_strike_1"
@@ -74,6 +83,7 @@ after = "eu_strike_1"
 [[science]]
 id = "eu_strike_3"
 name = "Missile Strike 3"
+text = "Three jets with heavy missiles"
 faction = "eu"
 rank = 3
 after = "eu_strike_2"
@@ -81,18 +91,21 @@ after = "eu_strike_2"
 [[science]]
 id = "eu_fuel_air_bomb"
 name = "Fuel Air Bomb"
+text = "One bomb that levels a block"
 faction = "eu"
 rank = 5
 
 [[science]]
 id = "eu_leaflets"
 name = "Leaflet Drop"
+text = "Enemies there stop fighting for 20 seconds"
 faction = "eu"
 rank = 5
 
 [[science]]
 id = "eu_gunship"
 name = "Gunship"
+text = "Circles for 15 seconds and fires at will"
 faction = "eu"
 rank = 5
 
@@ -263,6 +276,7 @@ speed = 20
 [[science]]
 id = "apa_red_guard"
 name = "Red Guard Training"
+text = "Red Guards start as veterans"
 faction = "apa"
 rank = 1
 trains = ["apa_red_guard"]
@@ -270,6 +284,7 @@ trains = ["apa_red_guard"]
 [[science]]
 id = "apa_artillery"
 name = "Artillery Training"
+text = "Thunderfists and Sunstorms start as veterans"
 faction = "apa"
 rank = 1
 trains = ["apa_thunderfist", "apa_sunstorm"]
@@ -277,30 +292,35 @@ trains = ["apa_thunderfist", "apa_sunstorm"]
 [[science]]
 id = "apa_sunstorm"
 name = "Sunstorm"
+text = "Lets the war factory build the Sunstorm"
 faction = "apa"
 rank = 1
 
 [[science]]
 id = "apa_mines"
 name = "Cluster Mines"
+text = "A field of hidden mines from the air"
 faction = "apa"
 rank = 3
 
 [[science]]
 id = "apa_carpet"
 name = "Carpet Bombing"
+text = "A line of bombs across the target"
 faction = "apa"
 rank = 3
 
 [[science]]
 id = "apa_barrage_1"
 name = "Artillery Barrage 1"
+text = "12 shells on one spot"
 faction = "apa"
 rank = 3
 
 [[science]]
 id = "apa_barrage_2"
 name = "Artillery Barrage 2"
+text = "24 shells on one spot"
 faction = "apa"
 rank = 3
 after = "apa_barrage_1"
@@ -308,6 +328,7 @@ after = "apa_barrage_1"
 [[science]]
 id = "apa_barrage_3"
 name = "Artillery Barrage 3"
+text = "36 shells on one spot"
 faction = "apa"
 rank = 3
 after = "apa_barrage_2"
@@ -315,12 +336,14 @@ after = "apa_barrage_2"
 [[science]]
 id = "apa_cash_hack_1"
 name = "Cash Hack 1"
+text = "Steals $1,000 at an enemy supply center"
 faction = "apa"
 rank = 3
 
 [[science]]
 id = "apa_cash_hack_2"
 name = "Cash Hack 2"
+text = "Steals $2,000 at an enemy supply center"
 faction = "apa"
 rank = 3
 after = "apa_cash_hack_1"
@@ -328,6 +351,7 @@ after = "apa_cash_hack_1"
 [[science]]
 id = "apa_cash_hack_3"
 name = "Cash Hack 3"
+text = "Steals $4,000 at an enemy supply center"
 faction = "apa"
 rank = 3
 after = "apa_cash_hack_2"
@@ -335,12 +359,14 @@ after = "apa_cash_hack_2"
 [[science]]
 id = "apa_frenzy_1"
 name = "Frenzy 1"
+text = "Units there do 10% more damage"
 faction = "apa"
 rank = 3
 
 [[science]]
 id = "apa_frenzy_2"
 name = "Frenzy 2"
+text = "Units there do 20% more damage"
 faction = "apa"
 rank = 3
 after = "apa_frenzy_1"
@@ -348,6 +374,7 @@ after = "apa_frenzy_1"
 [[science]]
 id = "apa_frenzy_3"
 name = "Frenzy 3"
+text = "Units there do 30% more damage"
 faction = "apa"
 rank = 3
 after = "apa_frenzy_2"
@@ -355,6 +382,7 @@ after = "apa_frenzy_2"
 [[science]]
 id = "apa_emp"
 name = "Pulse Bomb"
+text = "Shuts down vehicles and buildings for 30 seconds"
 faction = "apa"
 rank = 5
 
@@ -512,18 +540,21 @@ blast = { damage = 3500, kind = "explosion", radius = 60, outer = { damage = 300
 [[science]]
 id = "gla_artillery"
 name = "Rocket Artillery"
+text = "Lets the war factory build Rocket Artillery"
 faction = "gla"
 rank = 1
 
 [[science]]
 id = "gla_shrapnel_tank"
 name = "Shrapnel Tank"
+text = "Lets the war factory build the Shrapnel Tank"
 faction = "gla"
 rank = 1
 
 [[science]]
 id = "gla_technical"
 name = "Technical Training"
+text = "Technicals start as veterans"
 faction = "gla"
 rank = 1
 trains = ["gla_technical"]
@@ -531,18 +562,21 @@ trains = ["gla_technical"]
 [[science]]
 id = "gla_hijacker"
 name = "Hijacker"
+text = "Lets the barracks train the Hijacker"
 faction = "gla"
 rank = 3
 
 [[science]]
 id = "gla_ambush_1"
 name = "Rebel Ambush 1"
+text = "4 Rebels appear anywhere you have seen"
 faction = "gla"
 rank = 3
 
 [[science]]
 id = "gla_ambush_2"
 name = "Rebel Ambush 2"
+text = "8 Rebels appear anywhere you have seen"
 faction = "gla"
 rank = 3
 after = "gla_ambush_1"
@@ -550,6 +584,7 @@ after = "gla_ambush_1"
 [[science]]
 id = "gla_ambush_3"
 name = "Rebel Ambush 3"
+text = "16 Rebels appear anywhere you have seen"
 faction = "gla"
 rank = 3
 after = "gla_ambush_2"
@@ -557,6 +592,7 @@ after = "gla_ambush_2"
 [[science]]
 id = "gla_bounty_1"
 name = "Cash Bounty 1"
+text = "5% of the cost of all you destroy"
 faction = "gla"
 rank = 3
 bounty = 5
@@ -564,6 +600,7 @@ bounty = 5
 [[science]]
 id = "gla_bounty_2"
 name = "Cash Bounty 2"
+text = "10% of the cost of all you destroy"
 faction = "gla"
 rank = 3
 after = "gla_bounty_1"
@@ -572,6 +609,7 @@ bounty = 10
 [[science]]
 id = "gla_bounty_3"
 name = "Cash Bounty 3"
+text = "20% of the cost of all you destroy"
 faction = "gla"
 rank = 3
 after = "gla_bounty_2"
@@ -580,18 +618,21 @@ bounty = 20
 [[science]]
 id = "gla_anthrax"
 name = "Toxin Bomb"
+text = "A bomb that leaves poison behind"
 faction = "gla"
 rank = 5
 
 [[science]]
 id = "gla_sneak_attack"
 name = "Sneak Attack"
+text = "A tunnel opens anywhere you have seen"
 faction = "gla"
 rank = 5
 
 [[science]]
 id = "gla_scrambler"
 name = "GPS Scrambler"
+text = "Hides the units there for good"
 faction = "gla"
 rank = 5
 
@@ -692,16 +733,19 @@ blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150,
 [[science]]
 id = "repair_1"
 name = "Emergency Repair 1"
+text = "Mends vehicles there by 100"
 rank = 3
 
 [[science]]
 id = "repair_2"
 name = "Emergency Repair 2"
+text = "Mends vehicles there by 200"
 rank = 3
 after = "repair_1"
 
 [[science]]
 id = "repair_3"
 name = "Emergency Repair 3"
+text = "Mends vehicles there by 300"
 rank = 3
 after = "repair_2"

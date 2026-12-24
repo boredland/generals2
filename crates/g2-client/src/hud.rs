@@ -18,6 +18,7 @@
 //! zones around a smaller minimap, and cells as big as a fingertip.
 
 mod art;
+mod points;
 
 use bevy::color::Mix;
 use bevy::prelude::*;
@@ -38,7 +39,7 @@ pub(crate) use art::{HudArt, Icon};
 pub(crate) const TEAL: Color = Color::srgb(0.18, 0.78, 0.86);
 const MINIMAP: f32 = 196.0;
 /// The keys that arm each power slot (`input::POWER_KEYS`), as the tiles label them.
-const POWER_LABELS: [&str; crate::input::POWER_KEYS.len()] = ["G", "F1", "F2", "F3", "F4", "F5", "F6"];
+const POWER_LABELS: [&str; crate::input::POWER_KEYS.len()] = ["G", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"];
 
 #[derive(Component)]
 pub(crate) enum Field {
@@ -111,6 +112,10 @@ pub(crate) enum HudButton {
     Menu,
     Speed(u32),
     Power(u8),
+    /// Opens and closes the sheet generals' points are spent on.
+    Points,
+    /// Spends one there.
+    Learn(g2_sim::defs::ScienceId),
 }
 
 /// The speeds the HUD's speed buttons offer, as the +/- keys step them; 0 pauses.
@@ -176,12 +181,15 @@ fn hud_buttons(
 #[allow(clippy::type_complexity)]
 fn hud_button_faces(
     sim: Res<Sim>,
-    mut buttons: Query<(&HudButton, &RelativeCursorPosition, &Children, &mut BackgroundColor), Without<PowerTile>>,
+    mut buttons: Query<
+        (&HudButton, &RelativeCursorPosition, &Children, &mut BackgroundColor),
+        (Without<PowerTile>, Without<points::PointsTile>),
+    >,
     mut ink: Query<&mut TextColor>,
     mut signs: Query<&mut ImageNode, Without<HudButton>>,
 ) {
     for (b, cursor, children, mut fill) in &mut buttons {
-        if matches!(b, HudButton::Power(_)) {
+        if matches!(b, HudButton::Power(_) | HudButton::Learn(_)) {
             continue;
         }
         let on = matches!(*b, HudButton::Speed(s) if s == sim.speed);
@@ -246,7 +254,9 @@ impl Plugin for HudPlugin {
             .init_resource::<HudScale>()
             .add_systems(
                 Update,
-                spawn.run_if(crate::menu::scene_start.or_eager(resized_in_match)).after(crate::menu::MenuSet),
+                spawn
+                    .run_if(crate::menu::scene_start.or_eager(resized_in_match).or_eager(other_powers))
+                    .after(crate::menu::MenuSet),
             )
             .add_systems(Update, (measure.before(crate::menu::MenuSet), selection_panel.after(spawn)))
             .add_systems(
@@ -254,7 +264,20 @@ impl Plugin for HudPlugin {
                 (update_fields, tags, minimap, overlays, popups, grid_icons, selection_portrait, alpha_power_icons)
                     .after(spawn),
             )
-            .add_systems(Update, (meters, grid_faces, power_tiles, portrait, hud_button_faces).after(spawn));
+            .add_systems(
+                Update,
+                (
+                    meters,
+                    grid_faces,
+                    power_tiles,
+                    portrait,
+                    hud_button_faces,
+                    points::figures,
+                    points::sheet,
+                    learn_faces,
+                )
+                    .after(spawn),
+            );
     }
 }
 
@@ -268,6 +291,24 @@ fn resized_in_match(
 ) -> bool {
     let changed = last.replace(*scale).is_some_and(|l| l != *scale);
     (resized.read().count() > 0 || changed) && !hud.is_empty()
+}
+
+/// The local player has other powers than the last time asked: rebuild the HUD with their tiles.
+fn other_powers(sim: Option<Res<Sim>>, hud: Query<(), With<HudRoot>>, mut last: Local<Vec<bool>>) -> bool {
+    let Some(sim) = sim else { return false };
+    let now: Vec<bool> = sim.powers().iter().map(Option::is_some).collect();
+    let changed = *last != now;
+    *last = now;
+    changed && !hud.is_empty()
+}
+
+/// Lights what can be bought under the cursor.
+fn learn_faces(mut cards: Query<(&HudButton, &RelativeCursorPosition, &mut BackgroundColor)>) {
+    for (b, cursor, mut fill) in &mut cards {
+        if matches!(b, HudButton::Learn(_)) {
+            fill.set_if_neq(BackgroundColor(ACCENT.with_alpha(if cursor.cursor_over() { 0.25 } else { 0.08 })));
+        }
+    }
 }
 
 /// Keeps `HudScale` at what the window and the HUD Size option ask for.
@@ -502,6 +543,13 @@ struct Sizes {
     pad: f32,
 }
 
+impl Sizes {
+    /// A phone's.
+    fn compact(&self) -> bool {
+        self.power < FULL.power
+    }
+}
+
 const FULL: Sizes = Sizes { minimap: MINIMAP, cell: (96.0, 60.0), power: 56.0, card: 226.0, margin: MARGIN, pad: 10.0 };
 /// A finger needs about 44 px each way.
 const SMALL: Sizes = Sizes { minimap: 108.0, cell: (88.0, 44.0), power: 46.0, card: 0.0, margin: 6.0, pad: 6.0 };
@@ -517,7 +565,6 @@ impl Sizes {
     }
 
     /// The selection's panel and its margin.
-    #[cfg(test)]
     fn right_plate(&self) -> f32 {
         let card = if self.card > 0.0 { self.card + self.pad } else { 0.0 };
         self.margin + 2.0 * self.pad + 2.0 + card + 3.0 * self.cell.0 + 2.0 * GAP
@@ -689,7 +736,7 @@ fn spawn(
             }
         });
     });
-    // Onslaught's wave countdown under the pill, and the status line (link, placement, pause,
+    // Onslaught's wave countdown or the superweapons' under the pill, and the status line (link, placement, pause,
     // speed) under that.
     for (top, field) in [(48.0, Field::Waves), (68.0, Field::Status)] {
         commands.spawn((root(), middle(top))).with_children(|s| {
@@ -749,16 +796,28 @@ fn spawn(
     let powers: Vec<(usize, g2_sim::defs::Power)> =
         sim.powers().into_iter().enumerate().filter_map(|(slot, p)| Some((slot, p?))).collect();
     let tray_left = sizes.left_plate() + 8.0;
-    let mut hint = abs(pen.px(tray_left + 4.0), auto(), auto(), pen.px(if compact { 74.0 } else { 122.0 }));
+    let points = points::any(world);
+    // As many side by side as fit beside the selection's panel, the rest in a row above.
+    let tile = if compact { sizes.power } else { 72.0 };
+    let row = ((screen.x / k - tray_left - sizes.right_plate() - 14.0 + 4.0) / (tile + 4.0)).floor().max(1.0);
+    let rows = ((powers.len() + usize::from(points)) as f32 / row).ceil().max(1.0);
+    let (tall, above) = if compact { (sizes.power + 4.0, 74.0) } else { (sizes.power + 26.0, 122.0) };
+    let mut hint = abs(pen.px(tray_left + 4.0), auto(), auto(), pen.px(above + (rows - 1.0) * tall));
     hint.width = pen.px(420.0);
     commands.spawn((root(), hint)).with_children(|h| {
         h.spawn((pen.text("", 15.0, WARN, true), shadow(), Field::Aim));
     });
-    if !powers.is_empty() {
+    if points || !powers.is_empty() {
         let mut tray = abs(pen.px(tray_left), auto(), auto(), pen.px(sizes.margin));
-        tray.column_gap = pen.px(4.0);
+        (tray.column_gap, tray.row_gap) = (pen.px(4.0), pen.px(4.0));
         tray.padding = UiRect::all(pen.px(6.0));
+        tray.flex_wrap = FlexWrap::WrapReverse;
+        tray.align_items = AlignItems::FlexStart;
+        tray.max_width = pen.px(row * (tile + 4.0) + 12.0);
         commands.spawn((root(), panel(tray), HudPanel)).with_children(|t| {
+            if points {
+                points::tile(t, &pen, &art);
+            }
             for (slot, p) in powers {
                 power_tile(t, &pen, &art, slot, &p);
             }
@@ -1205,7 +1264,10 @@ fn grid_faces(
     mut thumbs: Option<ResMut<crate::thumbs::Thumbs>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     forced: Option<Res<crate::tooltip::HoverSlot>>,
-    mut faces: Query<(&GridButton, &RelativeCursorPosition, &mut BackgroundColor, &mut BorderColor), Without<GridIcon>>,
+    mut faces: Query<
+        (&GridButton, &RelativeCursorPosition, &mut BackgroundColor, &mut BorderColor, &mut Node),
+        Without<GridIcon>,
+    >,
     mut glyphs: Query<(&GridGlyph, &mut ImageNode, &mut Visibility), Without<GridButton>>,
     mut counts: Query<(&GridCount, &mut Text)>,
 ) {
@@ -1218,11 +1280,19 @@ fn grid_faces(
     // An upgrade being researched here is paid for: its button stays lit, whatever the credits.
     let researching = |slot: Slot| matches!(slot, Slot::Upgrade(_)) && queue.iter().any(|p| slot.is(p.item));
     let usable = |i: usize| {
-        menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| researching(slot) || slot_cost(&sim, slot) <= credits)
+        menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| {
+            let open = !matches!(slot, Slot::Def(d) if locked(world, sim.local, d).is_some());
+            open && (researching(slot) || slot_cost(&sim, slot) <= credits)
+        })
     };
-    let mut states = [Face::Off; 9];
-    for (button, cursor, mut fill, mut edge) in &mut faces {
+    let mut states = [Face::Off; GRID_CELLS];
+    for (button, cursor, mut fill, mut edge, mut node) in &mut faces {
         let slot = menu.get(button.0).copied().flatten();
+        let shown = button.0 < GRID_ROWS_SHOWN || menu.len() > GRID_ROWS_SHOWN;
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
         // A headless shot's `--hover-slot` lights its button as the cursor would.
         let over = cursor.cursor_over() || forced.as_ref().is_some_and(|f| f.0 == button.0);
         let face = match slot {
@@ -1299,7 +1369,7 @@ fn power_tiles(
     for (tile, mut fill, mut edge) in &mut faces {
         let face = match wait(tile.0) {
             _ if aim == Some(tile.0) => Face::Pressed,
-            Some(0) => Face::Hover,
+            _ if sim.can_aim(tile.0) => Face::Hover,
             Some(_) => Face::Idle,
             None => Face::Off,
         };
@@ -1342,6 +1412,8 @@ fn power_tiles(
         let (want, c) = match wait(timer.0) {
             _ if aim == Some(timer.0) => ("Aim".to_owned(), WARN),
             Some(0) => ("Ready".to_owned(), ACCENT),
+            // At work, and it goes where it is sent.
+            Some(_) if sim.can_aim(timer.0) => ("Steer".to_owned(), ACCENT),
             Some(w) => {
                 let s = w.div_ceil(TICKS_PER_SECOND);
                 (format!("{}:{:02}", s / 60, s % 60), TEXT)
@@ -1417,7 +1489,7 @@ pub(crate) enum Slot {
     Def(g2_sim::DefId),
     Upgrade(g2_sim::defs::UpgradeId),
     Cancel,
-    /// Selling the building, always the grid's last cell; asks for a second click.
+    /// Selling the building, always the last cell of the grid's rows in use; asks for a second click.
     Sell,
 }
 
@@ -1479,14 +1551,42 @@ pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Option<Slot>> {
     let open = |u| queued_here(e, u) || !world.researched_or_queued(sim.local, u);
     menu.extend(d.researches.iter().filter(|&&u| open(u)).map(|&u| Some(Slot::Upgrade(u))));
     if ours && world.sale_price(e.id).is_some() {
-        menu.resize(menu.len().max(GRID_CELLS - 1), None);
+        let last = if menu.len() < GRID_ROWS_SHOWN { GRID_ROWS_SHOWN } else { GRID_CELLS } - 1;
+        menu.resize(menu.len().max(last), None);
         menu.push(Some(Slot::Sell));
     }
     menu
 }
 
-/// Cells in the build grid; the last is Sell's at a building.
-const GRID_CELLS: usize = 9;
+/// Cells in the build grid: three rows, and a fourth for a menu that needs it (Zero Hour's
+/// constructors and war factories).
+const GRID_CELLS: usize = 12;
+const GRID_ROWS_SHOWN: usize = 9;
+
+/// Why `player` can't have a `def` yet, whatever their money: in a word for its button, and in
+/// a sentence for its tooltip.
+pub(crate) fn locked(world: &g2_sim::World, player: g2_sim::PlayerId, def: g2_sim::DefId) -> Option<(String, String)> {
+    let rules = world.rules;
+    let d = rules.def(def);
+    if let Some(s) = d.science.filter(|_| !world.unlocked(player, def)) {
+        let s = rules.science(s);
+        return Some(("Points".into(), format!("Takes a general's point: {} (B)", s.name)));
+    }
+    let short = |b: g2_sim::DefId| {
+        let name = rules.def(b).name;
+        name.split_once(' ').map_or(name, |(_, rest)| rest)
+    };
+    let standing = |b: &g2_sim::DefId| {
+        world.entities().any(|e| e.owner == Some(player) && e.def == *b && e.is_complete() && e.hp > 0)
+    };
+    let group = d.needs.iter().find(|g| !g.iter().any(standing));
+    if let Some(group) = group {
+        let a = |n: &str| format!("{} {n}", if n.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" });
+        let names: Vec<String> = group.iter().map(|&b| a(short(b))).collect();
+        return Some((short(group[0]).into(), format!("Needs {} first", names.join(" or "))));
+    }
+    (d.unique && world.has_or_trains(player, def)).then(|| ("Only one".into(), "Only one of it at a time".into()))
+}
 
 /// Whether `upgrade` is in `building`'s own production queue.
 pub(crate) fn queued_here(building: &g2_sim::Entity, upgrade: g2_sim::defs::UpgradeId) -> bool {
@@ -1532,6 +1632,30 @@ fn onslaught_status(world: &g2_sim::World) -> Option<String> {
         Some((k, at)) => format!("Wave {}/{WAVES} in {}", k + 1, clock(at - world.tick())),
         None => "Last wave: hold out".into(),
     })
+}
+
+/// Every side's superweapon and how long until it can fire, as Zero Hour shows them to all:
+/// "APA Nuclear Silo 4:12  ·  EU Orbital Cannon ready". `None` while nobody has one.
+fn superweapons(world: &g2_sim::World) -> Option<String> {
+    let rules = world.rules;
+    let mut lines = Vec::new();
+    for i in 0..world.players().len() {
+        let p = g2_sim::PlayerId(i as u8);
+        for (slot, power) in world.powers_of(p).into_iter().enumerate() {
+            let Some(def) = power.and_then(|p| p.requires).map(|d| rules.def(d)) else { continue };
+            if !rules.economy.grid || def.role() != Some(g2_sim::BuildingRole::Superweapon) {
+                continue;
+            }
+            // `None` without a finished one.
+            if let Some(wait) = world.power_wait(p, slot as u8).filter(|_| !world.player(p).defeated) {
+                lines.push(match wait {
+                    0 => format!("{} ready", def.name),
+                    t => format!("{} {}", def.name, clock(t)),
+                });
+            }
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("  ·  "))
 }
 
 /// The line shown while the selection's special shot or an aimed ability is armed:
@@ -1616,7 +1740,7 @@ fn update_fields(
                     None => String::new(),
                 }
             }
-            Field::Waves => t.0 = onslaught_status(world).unwrap_or_default(),
+            Field::Waves => t.0 = onslaught_status(world).or_else(|| superweapons(world)).unwrap_or_default(),
             Field::Status => {
                 // The end screen and the Esc pause menu announce themselves; Space pauses
                 // with no menu, so that one needs its label here. A network problem comes
@@ -1645,7 +1769,9 @@ fn update_fields(
             Field::SelInfo => {
                 t.0 = focus.map_or(String::new(), |e| {
                     let d = rules.def(e.def);
-                    let mut s = format!("{}/{}", e.hp, world.max_hp(e));
+                    // A last sliver still counts as one.
+                    let shown = |hp: i32| (hp + rules.hp_scale - 1) / rules.hp_scale;
+                    let mut s = format!("{}/{}", shown(e.hp), shown(world.max_hp(e)));
                     if d.veterancy.is_some() {
                         s += &format!("  ·  {}", rank_label(world.rank(e)));
                     }
@@ -1738,6 +1864,11 @@ fn update_fields(
                 if matches!(slot, Some(Slot::Cancel | Slot::Sell)) {
                     t.0 = refund(&sim, &sel).map_or(String::new(), |c| format!("+${}", thousands(c)));
                     color.set_if_neq(TextColor(GOOD));
+                } else if let Some(Slot::Def(d)) = slot
+                    && let Some((word, _)) = locked(world, sim.local, d)
+                {
+                    t.0 = word;
+                    color.set_if_neq(TextColor(FAINT));
                 } else {
                     let cost = slot.map(|slot| slot_cost(&sim, slot));
                     t.0 = cost.map_or(String::new(), |c| format!("${}", thousands(c)));
@@ -2083,16 +2214,63 @@ mod tests {
     /// whichever general the player has.
     #[test]
     fn sell_always_has_the_last_cell_to_itself() {
-        let rules = g2_rules::rules();
-        for (i, d) in rules.defs.iter().enumerate().filter(|(_, d)| d.is_building()) {
-            let maker = g2_sim::DefId(i as u16);
-            let generals =
-                std::iter::once(None).chain((0..rules.generals.len()).map(|g| Some(g2_sim::defs::GeneralId(g as u16))));
-            for general in generals {
-                let entries = rules.offers_for(general, maker).len() + d.researches.len();
-                assert!(entries < super::GRID_CELLS, "{}: {entries} entries", d.name);
+        for rules in [g2_rules::rules(), g2_rules::zero_hour()] {
+            for (i, d) in rules.defs.iter().enumerate() {
+                let maker = g2_sim::DefId(i as u16);
+                let generals = std::iter::once(None)
+                    .chain((0..rules.generals.len()).map(|g| Some(g2_sim::defs::GeneralId(g as u16))));
+                for general in generals {
+                    let offers = rules.offers_for(general, maker).len();
+                    // A constructor has nothing to sell.
+                    let entries = offers + if d.is_building() { d.researches.len() + 1 } else { 0 };
+                    assert!(entries <= super::GRID_CELLS, "{}: {entries} entries", d.name);
+                }
             }
         }
+    }
+
+    /// Both sides' superweapons are counted down for everyone to see, and only finished ones.
+    #[test]
+    fn every_superweapon_is_counted_down() {
+        use g2_rules::zero_hour_ids::*;
+        use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
+        use g2_sim::{Faction, Rules, World};
+        static SIDES: [Side; 2] = [
+            Side { faction: Faction::Eu, credits: 0, ai: None, general: None, builds: None },
+            Side { faction: Faction::Gla, credits: 0, ai: None, general: None, builds: None },
+        ];
+        static ALONE: [Force; 2] = [Force::new(0, EU_CC, 60, 60), Force::new(1, GLA_CC, 340, 340)];
+        static ARMED: [Force; 7] = [
+            Force::new(0, EU_CC, 60, 60),
+            Force::new(1, GLA_CC, 340, 340),
+            Force::new(0, EU_POWER, 60, 100),
+            Force::new(0, EU_POWER, 60, 120),
+            Force::new(0, EU_POWER, 60, 140),
+            Force::new(0, EU_ORBITAL_CANNON, 100, 60),
+            Force::new(1, GLA_SCUD, 340, 300),
+        ];
+        static GOAL: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000_000 } }];
+        let start = |forces: &'static [Force]| {
+            let m = Mission {
+                key: "test",
+                name: "Test",
+                map: "Crater Ridge",
+                briefing: "",
+                sides: &SIDES,
+                forces,
+                objectives: &GOAL,
+                triggers: &[],
+            };
+            let rules: &'static Rules = Box::leak(Box::new(Rules {
+                missions: Box::leak(vec![m].into_boxed_slice()),
+                ..*g2_rules::zero_hour()
+            }));
+            let setup = rules.missions[0].setup(rules, g2_rules::crater_ridge(), 1, None);
+            World::with_mission(&setup, rules, MissionId(0), Difficulty::Normal)
+        };
+        assert_eq!(super::superweapons(&start(&ALONE)), None);
+        let line = super::superweapons(&start(&ARMED)).unwrap();
+        assert_eq!(line, "EU Orbital Cannon 4:00  ·  GLA Scud Storm 5:00");
     }
 
     /// An upgrade being researched keeps its build-grid button at the building researching

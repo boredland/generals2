@@ -149,7 +149,7 @@ impl Link {
 }
 
 pub fn accept(link: &Link) {
-    link.send(&Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::rules()) });
+    link.send(&Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::played()) });
 }
 
 /// The team host and joiner share in co-op; the waves play alone (team 0).
@@ -171,7 +171,7 @@ pub fn waves(faction: Faction) -> PlayerSetup {
         starting_credits: 5_000,
         ai: Some(level),
         general: None,
-        perks: g2_sim::ai::ai_perks(g2_rules::rules(), None, level),
+        perks: g2_sim::ai::ai_perks(g2_rules::played(), None, level),
         rank: g2_sim::ai::ai_rank(level),
         team: 0,
     }
@@ -216,7 +216,7 @@ pub fn check_shape(setup: &Replay) -> Result<(), String> {
 /// this build knows, of a shape two machines can play.
 pub fn match_sim(setup: &Replay, me: PlayerId) -> Result<crate::sim::Sim, String> {
     let (map, source) = resolve_map(&setup.map)?;
-    setup.check(&map, g2_rules::rules())?;
+    setup.check(&map, g2_rules::played())?;
     check_shape(setup)?;
     let mut sim = crate::sim::Sim::new(map, source, setup.seed, setup.players.clone());
     sim.local = me;
@@ -500,7 +500,7 @@ mod tests {
         assert!(log.iter().any(|c| c.player == PlayerId(0)) && log.iter().any(|c| c.player == PlayerId(1)));
         let replay = a.world.replay(&a.setup);
         assert_eq!(
-            g2_sim::verify_replay(&replay, g2_rules::crater_ridge(), g2_rules::rules()),
+            g2_sim::verify_replay(&replay, g2_rules::crater_ridge(), g2_rules::played()),
             Ok(a.world.state_hash())
         );
     }
@@ -651,7 +651,10 @@ mod tests {
         let replays: Vec<g2_sim::Replay> =
             paths.iter().map(|p| g2_sim::Replay::decode(&std::fs::read(p).expect("replay saved")).unwrap()).collect();
         for r in &replays {
-            assert!(g2_sim::verify_replay(r, g2_rules::crater_ridge(), g2_rules::rules()).is_ok(), "stagger {stagger}");
+            assert!(
+                g2_sim::verify_replay(r, g2_rules::crater_ridge(), g2_rules::played()).is_ok(),
+                "stagger {stagger}"
+            );
         }
         let n = replays[0].length_ticks.min(replays[1].length_ticks);
         // The host quits after 400 frames of 16 ms: about 190 ticks of play.
