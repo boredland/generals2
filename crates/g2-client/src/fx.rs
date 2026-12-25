@@ -155,6 +155,13 @@ pub fn gust(t: f32) -> f32 {
     (0.5 + 0.32 * (t * 0.23).sin() + 0.22 * (t * 0.61 + 1.3).sin()).clamp(0.0, 1.0)
 }
 
+/// How much wind has blown by `t` seconds into the match: `gust` summed over time (its clamp
+/// left out, which trims the peaks by 0.04 at most). What moves at the wind's speed takes its
+/// place from this; `t * gust(t)` would race ever faster as the match wears on.
+pub fn blown(t: f32) -> f32 {
+    0.5 * t - 0.32 / 0.23 * (t * 0.23).cos() - 0.22 / 0.61 * (t * 0.61 + 1.3).cos()
+}
+
 /// Downward pull of the shells' drawn arcs, world units per second squared. The sim flies a
 /// shell at its weapon's speed across the ground (`Shell::speed`), so a longer shot is longer
 /// in the air and, under a constant pull, climbs higher and leaves the barrel steeper, as a
