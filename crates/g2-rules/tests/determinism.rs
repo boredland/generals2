@@ -14,11 +14,9 @@ fn setup(seed: u64, ai: [bool; 2], factions: [Faction; 2]) -> MatchSetup {
             .zip(ai)
             .map(|(&faction, ai)| PlayerSetup {
                 faction,
-                starting_credits: 5_000,
+                starting_credits: 10_000,
                 ai: ai.then_some(g2_sim::AiLevel::Easy),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: 0,
             })
             .collect(),
@@ -35,16 +33,16 @@ fn scripted_match(seed: u64, ticks: u32) -> (World, Replay) {
         match w.tick() {
             10 => {
                 let builder = mine(EU_DOZER).unwrap();
-                w.submit(me, CommandKind::Build { builder, def: EU_SUPPLY, pos: Vec2::from_int(110, 80) });
+                w.submit(me, CommandKind::Build { builder, def: EU_POWER, pos: Vec2::from_int(140, 90) });
             }
             1_000 => {
-                let producer = mine(EU_SUPPLY).unwrap();
-                w.submit(me, CommandKind::Train { producer, def: EU_HARVESTER });
-                w.submit(me, CommandKind::Train { producer, def: EU_HARVESTER });
+                let producer = mine(EU_CC).unwrap();
+                w.submit(me, CommandKind::Train { producer, def: EU_DOZER });
+                w.submit(me, CommandKind::Train { producer, def: EU_DOZER });
             }
             2_500 => {
                 let builder = mine(EU_DOZER).unwrap();
-                w.submit(me, CommandKind::Build { builder, def: EU_DERRICK, pos: Vec2::from_int(60, 150) });
+                w.submit(me, CommandKind::Build { builder, def: EU_BARRACKS, pos: Vec2::from_int(60, 150) });
             }
             _ => {}
         }
@@ -182,23 +180,19 @@ fn ai_matches_end_with_a_winner_and_replay_exactly() {
     }
 }
 
-/// The opponent is passive: since combat, an AI opponent can end the match before five
-/// minutes, and this measures one AI's economy, not who wins.
+/// The opponent is passive: this measures one AI's economy, not who wins.
 #[test]
 fn ai_builds_an_economy() {
     for f in Faction::ALL {
         let s = setup(5, [true, false], [f, Faction::Eu]);
         let (w, _) = record(World::new(&s, rules()), &s, 30 * 300, |_| {});
-        let collectors =
-            w.entities().filter(|e| e.owner == Some(PlayerId(0)) && rules().def(e.def).collector().is_some()).count();
+        let own = |what: fn(&g2_sim::Def) -> bool| {
+            w.entities().filter(|e| e.owner == Some(PlayerId(0)) && what(rules().def(e.def))).count()
+        };
+        let collectors = own(|d| d.collector().is_some());
         assert!(collectors >= 2, "{f:?}: {collectors} collectors after 5 min");
-        let start = |pos| s.map.oil_wells.iter().find(|&&(p, _)| p == pos).map_or(0, |&(_, r)| r);
-        let pumping = w.entities().any(|e| {
-            e.owner == Some(PlayerId(0))
-                && e.is_complete()
-                && e.on_well.and_then(|wl| w.entity(wl)).is_some_and(|wl| wl.resource < start(wl.pos))
-        });
-        assert!(pumping, "{f:?}: no derrick has drawn on its well after 5 min");
+        assert!(own(|d| d.role() == Some(g2_sim::BuildingRole::SupplyCenter)) >= 1, "{f:?}");
+        assert!(w.stats(PlayerId(0)).earned > 0, "{f:?} earned nothing");
     }
 }
 

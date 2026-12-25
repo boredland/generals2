@@ -10,7 +10,9 @@
 
 mod clutter;
 mod marks;
+mod plants;
 mod shapes;
+mod water;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -21,9 +23,11 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use g2_maps::MapFile;
 
 use crate::sim::{Sim, to_world};
+use plants::{Kind, Prop};
 use shapes::{Clutter, Prims};
 
 type GroundMaterial = ExtendedMaterial<StandardMaterial, marks::GroundMarks>;
+type WaterMaterial = ExtendedMaterial<StandardMaterial, water::Ripples>;
 
 /// Vertex spacing in world units. Imported maps are larger, so they use a coarser grid; the
 /// source height map has one sample per 10/6 world units anyway.
@@ -39,7 +43,8 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "terrain/ground.wesl");
-        app.add_plugins(MaterialPlugin::<GroundMaterial>::default())
+        bevy::asset::embedded_asset!(app, "terrain/water.wesl");
+        app.add_plugins((MaterialPlugin::<GroundMaterial>::default(), MaterialPlugin::<WaterMaterial>::default()))
             .add_systems(Update, spawn_terrain.run_if(crate::menu::scene_start).after(crate::menu::MenuSet))
             .add_systems(Update, (clear_under_buildings, hide_clutter, update_fog, show_bridges).after(spawn_terrain));
     }
@@ -553,10 +558,16 @@ impl<'a> Layout<'a> {
             let k = ((0.9 - x) / 0.4).clamp(0.0, 1.0);
             c = c.lerp(compacted * (0.94 + fine * 0.12), k * 0.8);
         }
-        // Water: wet dark shore and deep blue-green beds; the surface is a separate mesh.
-        if let Some(depth) = self.water_depth(p) {
-            let bed = Vec3::new(0.18, 0.20, 0.16);
-            c = c.lerp(bed, (depth / 3.0 + 0.4).clamp(0.0, 1.0));
+        // Water: a sandy bank, wet and dark at the edge, and a dim bed; the surface is a
+        // separate mesh.
+        if let Some(deep) = self.shore(p) {
+            let bank = ((deep + 1.3 + (fine - 0.5) * 1.2) / 0.9).clamp(0.0, 1.0);
+            let wet = ((deep + 0.45) / 0.4).clamp(0.0, 1.0);
+            // Under snow the bank is frozen mud and shingle.
+            let cold = self.ground_mix(p).map_or(0.0, |m| m[Ground::Snow as usize]);
+            let sand = sand.lerp(Vec3::new(0.60, 0.59, 0.57), cold);
+            c = c.lerp(sand * 0.94, bank * 0.6).lerp(sand * Vec3::new(0.56, 0.52, 0.46), wet * 0.85);
+            c = c.lerp(Vec3::new(0.18, 0.20, 0.16), (deep / 3.0).clamp(0.0, 0.9));
         }
         // Ridges go dark and rocky.
         let b = self.border(p);
@@ -578,21 +589,44 @@ impl<'a> Layout<'a> {
             && self.slope(p) < 0.5
     }
 
-    /// Depth below the nearest water surface, if `p` is inside a water polygon.
-    fn water_depth(&self, p: Vec2) -> Option<f32> {
+    /// Whether `w` covers `p` if the ground there is low enough: inside its outline or just past it.
+    fn wets(&self, w: &g2_maps::Water, p: Vec2) -> bool {
+        let Some(file) = self.source else { return false };
+        let (x, y) = file.to_sage(p.x, p.y);
+        inside(&w.outline, x, y)
+            || water::beside(&w.outline, Vec2::new(x, y), water::SPILL * g2_maps::SAGE_PER_WORLD as f32)
+    }
+
+    /// How far the ground at `p` lies below the water of the area it is in, negative above it.
+    /// Maps draw their water areas generously, many as one rectangle under the whole map that
+    /// comes to the surface only in the hollows.
+    fn shore(&self, p: Vec2) -> Option<f32> {
         let file = self.source?;
-        let (sx, sy) = file.to_sage(p.x, p.y);
-        file.water.iter().find(|w| inside(&w.outline, sx, sy)).map(|w| {
-            let surface = (w.z - file.base_height) / g2_maps::SAGE_PER_WORLD as f32;
-            (surface - self.height(p)).max(0.0)
-        })
+        let z = file.water.iter().filter(|w| self.wets(w, p)).map(|w| w.z).reduce(f32::max)?;
+        Some((z - file.base_height) / g2_maps::SAGE_PER_WORLD as f32 - self.height(p))
+    }
+
+    /// Depth of the water at `p`, if it is under water.
+    fn water_depth(&self, p: Vec2) -> Option<f32> {
+        self.shore(p).filter(|&d| d > 0.0)
+    }
+
+    /// How thickly grass grows at `p`, 0 to 1.
+    fn lushness(&self, p: Vec2) -> f32 {
+        let patchy = ((fbm(p.x * 0.04, p.y * 0.04, 3, 41) - 0.3) * 2.2).clamp(0.15, 1.0);
+        patchy
+            * match self.ground_mix(p) {
+                None => 0.75,
+                Some([grass, dirt, sand, ..]) => grass * 0.85 + dirt * 0.35 + sand * 0.12,
+            }
     }
 }
 
 /// Whether world `(x, z)` lies under one of an imported map's water surfaces.
 pub(crate) fn over_water(file: &MapFile, x: f32, z: f32) -> bool {
     let (sx, sy) = file.to_sage(x, z);
-    file.water.iter().any(|w| inside(&w.outline, sx, sy))
+    let ground = file.ground_y(x, z) * g2_maps::SAGE_PER_WORLD as f32 + file.base_height;
+    file.water.iter().any(|w| w.z > ground && inside(&w.outline, sx, sy))
 }
 
 /// Even-odd point-in-polygon test.
@@ -740,29 +774,8 @@ pub(crate) fn mip_chain(image: &mut Image) {
     image.data = Some(data);
     image.texture_descriptor.mip_level_count = levels;
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Prop {
-    Acacia,
-    Bush,
-    Palm,
-    Rock,
-}
-
-impl Prop {
-    /// How far from its trunk (per unit of scale) clutter keeps: past the bush's lumps, or
-    /// clear of a tree's trunk and the low ends of a palm's fronds.
-    fn clearance(self) -> f32 {
-        match self {
-            Prop::Acacia => 1.5,
-            Prop::Bush => 1.8,
-            Prop::Palm => 2.0,
-            Prop::Rock => 2.4,
-        }
-    }
-}
-
 /// Scenery placement. Imported maps keep the original positions of every tree, bush and rock
-/// (drawn as our own shapes); the built-in map uses a deterministic jittered-grid scatter.
+/// (drawn as our own shapes, species by species); the built-in map uses a deterministic jittered-grid scatter.
 fn scatter(layout: &Layout) -> Vec<(Prop, Vec2, f32, f32)> {
     if let Some(file) = layout.source {
         return imported_scenery(layout, file);
@@ -779,11 +792,11 @@ fn scatter(layout: &Layout) -> Vec<(Prop, Vec2, f32, f32)> {
             let density = fbm(p.x * 0.015, p.y * 0.015, 3, 77);
             let roll = r(2);
             let kind = if roll < (density - 0.42).max(0.0) * 0.45 + 0.012 {
-                Prop::Acacia
+                Prop::new(Kind::Acacia)
             } else if roll < (density - 0.30).max(0.0) * 0.9 + 0.03 {
-                Prop::Bush
+                Prop::new(Kind::Bush)
             } else if roll > 0.985 {
-                Prop::Rock
+                Prop::new(Kind::Rock)
             } else {
                 continue;
             };
@@ -807,8 +820,11 @@ fn scatter(layout: &Layout) -> Vec<(Prop, Vec2, f32, f32)> {
             let palms = if r(4) < 0.4 { 1 + (r(5) * 2.0) as u32 } else { 0 };
             for m in 0..palms + 2 + (r(6) * 2.0) as u32 {
                 let p = centre + Vec2::from_angle(r(10 + m) * std::f32::consts::TAU) * r(20 + m) * 3.5;
-                let (kind, scale) =
-                    if m < palms { (Prop::Palm, 0.8 + r(30 + m) * 0.3) } else { (Prop::Bush, 0.6 + r(30 + m) * 0.45) };
+                let (kind, scale) = if m < palms {
+                    (Prop::new(Kind::Palm), 0.8 + r(30 + m) * 0.3)
+                } else {
+                    (Prop::new(Kind::Bush), 0.6 + r(30 + m) * 0.45)
+                };
                 if layout.is_clear(p, 2.0) && out.iter().all(|&(_, q, _, _)| q.distance(p) > 1.8) {
                     out.push((kind, p, scale, r(40 + m) * std::f32::consts::TAU));
                 }
@@ -822,17 +838,7 @@ fn imported_scenery(layout: &Layout, file: &MapFile) -> Vec<(Prop, Vec2, f32, f3
     let mut out = Vec::new();
     for (k, o) in file.objects.iter().enumerate() {
         let template = o.name.rsplit('/').next().unwrap_or(&o.name).to_ascii_lowercase();
-        let kind = if template.starts_with("treepalm") {
-            Prop::Palm
-        } else if template.starts_with("tree") || template.starts_with("cinetree") {
-            Prop::Acacia
-        } else if template.starts_with("bush") {
-            Prop::Bush
-        } else if template.starts_with("rock") {
-            Prop::Rock
-        } else {
-            continue;
-        };
+        let Some((kind, size)) = Prop::of_template(&template) else { continue };
         let p = Vec2::from(file.to_world(o.x, o.y));
         // The original map already keeps scenery off roads and slopes; only bases and
         // resources (our footprints differ) and the outer ridge need clearing.
@@ -841,7 +847,7 @@ fn imported_scenery(layout: &Layout, file: &MapFile) -> Vec<(Prop, Vec2, f32, f3
             && layout.water_depth(p).is_none();
         if clear {
             let r = |n: u32| hash(k as i32, 0, 950 + n);
-            out.push((kind, p, 0.75 + r(0) * 0.6, -o.angle));
+            out.push((kind, p, (0.75 + r(0) * 0.6) * size, -o.angle));
         }
     }
     out
@@ -852,15 +858,19 @@ fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut ground_materials: ResMut<Assets<GroundMaterial>>,
+    mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     sim: Res<Sim>,
 ) {
     let layout = Layout::from_sim(&sim);
     let props = scatter(&layout);
-    let trees = props.iter().map(|&(kind, p, scale, _)| (p, kind.clearance() * scale)).collect();
-    let items = clutter::place(&layout, trees);
+    let trees: Vec<_> = props.iter().map(|&(prop, p, scale, _)| (p, prop.kind.clearance() * scale)).collect();
+    let mut items = clutter::place(&layout, trees.clone());
     let wrecks: Vec<Vec2> = items.iter().filter(|i| i.kind == Clutter::Wreck).map(|i| i.at).collect();
-    let marks = images.add(marks::paint(&layout, &wrecks).image());
+    let marks = marks::paint(&layout, &wrecks);
+    // Nothing grows on burnt ground.
+    items.extend(clutter::growth(&layout, &trees).into_iter().filter(|i| marks.at(i.at).2 < 0.15));
+    let marks = images.add(marks.image());
     let ground = ground_materials.add(GroundMaterial {
         base: StandardMaterial {
             // Detail is stored at /1.3 to fit 8 bits; scale back so it averages out near 1.
@@ -893,85 +903,67 @@ fn spawn_terrain(
         spawn_bridges(&mut commands, &mut meshes, &mut materials, file);
         // Opaque: blended water would be sorted against the blended fog sheet per mesh, and
         // draw over it wherever its centre lies nearer the camera.
-        let water = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.16, 0.30, 0.32),
-            perceptual_roughness: 0.08,
-            reflectance: 0.6,
-            ..default()
+        let water = water_materials.add(WaterMaterial {
+            base: StandardMaterial { perceptual_roughness: 0.13, reflectance: 0.4, ..default() },
+            extension: water::Ripples::new(&mut images),
         });
         for w in &file.water {
-            if let Some(mesh) = water_mesh(file, w) {
-                commands.spawn((crate::menu::MatchEntity, Mesh3d(meshes.add(mesh)), MeshMaterial3d(water.clone())));
+            if let Some(mesh) = water::mesh(&layout, w) {
+                commands.spawn((
+                    crate::menu::MatchEntity,
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(water.clone()),
+                    bevy::light::NotShadowCaster,
+                ));
             }
         }
     }
 
-    // Trees, bushes and clutter carry their colours per vertex, under one white material each.
-    let painted = |m: &mut Assets<StandardMaterial>, roughness: f32| {
-        m.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: roughness, ..default() })
-    };
-    let foliage = painted(&mut materials, 0.9);
-    let junk = painted(&mut materials, 0.8);
-    let stone = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.30, 0.27, 0.23),
+    // Everything that grows and lies about carries its colours per vertex, under one white
+    // material. Leaves are single sheets, seen from both sides.
+    let foliage = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
         perceptual_roughness: 0.9,
+        reflectance: 0.25,
+        cull_mode: None,
         ..default()
     });
-    let rock = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
     let prims = Prims::new();
     // A handful of prebuilt shapes per kind, each one mesh, so a map's thousands of trees
-    // draw a few meshes many times (an acacia was 16 meshes before).
-    let mut variants = |build: fn(&Prims, u32) -> Mesh, n: u32| -> Vec<Handle<Mesh>> {
-        (0..n).map(|v| meshes.add(build(&prims, v))).collect()
+    // draw a few meshes many times.
+    let mut built: std::collections::BTreeMap<(Kind, bool), Vec<Handle<Mesh>>> = Default::default();
+    let mut shapes = |prop: Prop, r: f32| {
+        let n = prop.kind.variants();
+        let set = built
+            .entry((prop.kind, prop.snow))
+            .or_insert_with(|| (0..n).map(|v| meshes.add(prop.mesh(&prims, v))).collect());
+        set[(r * n as f32) as usize % set.len()].clone()
     };
-    let acacias = variants(shapes::acacia, 8);
-    let bushes = variants(shapes::bush, 6);
-    let palms = variants(shapes::palm, 6);
-
-    for (kind, p, scale, yaw) in props {
-        let base = Vec3::new(p.x, layout.height(p), p.y);
+    for (prop, p, scale, yaw) in props {
         // Per-tree variant from its position, so neighbours differ.
-        let r = hash(p.x as i32, p.y as i32, 1300);
-        let pick = |set: &[Handle<Mesh>]| set[(r * set.len() as f32) as usize % set.len()].clone();
-        let (mesh, material, radius, tf) = match kind {
-            // Reach of the farthest crown lump: limb tip (~1.7) + spread (~1.9) + lump radius
-            // (~1.1), all × scale. Buildings clear props by this radius.
-            Prop::Acacia => (pick(&acacias), &foliage, 4.7, Transform::from_translation(base)),
-            Prop::Bush => (pick(&bushes), &foliage, 1.8, Transform::from_translation(base)),
-            // A frond's length plus the trunk's bend.
-            Prop::Palm => (pick(&palms), &foliage, 4.5, Transform::from_translation(base)),
-            Prop::Rock => (
-                rock.clone(),
-                &stone,
-                2.4,
-                Transform::from_translation(base + Vec3::Y * 0.3).with_scale(Vec3::new(2.4, 1.2, 1.8)),
-            ),
-        };
+        let mesh = shapes(prop, hash((p.x * 8.0) as i32, (p.y * 8.0) as i32, 1300));
         commands.spawn((
             crate::menu::MatchEntity,
-            Scenery { at: p, radius: radius * scale },
+            Scenery { at: p, radius: prop.kind.reach() * scale },
             Mesh3d(mesh),
-            MeshMaterial3d(material.clone()),
-            Transform { rotation: Quat::from_rotation_y(yaw), scale: tf.scale * scale, ..tf },
+            MeshMaterial3d(foliage.clone()),
+            Transform::from_xyz(p.x, layout.height(p), p.y)
+                .with_rotation(Quat::from_rotation_y(yaw))
+                .with_scale(Vec3::splat(scale)),
         ));
     }
-    for (shape, runs) in clutter::chunks(&layout, &prims, &items) {
-        let indices = shape.indices.clone();
-        let mesh = meshes.add(shape.mesh());
-        let shown = vec![true; runs.len()];
-        commands.spawn((
-            crate::menu::MatchEntity,
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(junk.clone()),
-            ClutterChunk { mesh, indices, items: runs, shown },
-        ));
-    }
-    // Boulders along the ridges: dark rocky rims at the map edges.
+    // Broken rock along the map's edges: heaps with gaps between them, big ones up the slope,
+    // sunk in it and tipped with it.
     let (w, h) = (layout.width, layout.height);
     let perimeter = 2.0 * (w + h);
-    let count = (perimeter / 7.0) as i32;
-    for k in 0..count {
-        let t = k as f32 / count as f32 * perimeter;
+    let snow = layout.ground_mix(Vec2::new(w, h) / 2.0).is_some_and(|m| m[Ground::Snow as usize] > 0.5);
+    for k in 0..(perimeter / 3.2) as i32 {
+        let r = |n: i32| hash(k, n, 1700);
+        let t = k as f32 * 3.2 + r(0) * 3.0;
+        let heap = fbm(t * 0.045, 0.5, 3, 1701);
+        if r(3) > (heap - 0.38) * 4.0 {
+            continue;
+        }
         let (edge_p, outward) = if t < w {
             (Vec2::new(t, 0.0), Vec2::NEG_Y)
         } else if t < w + h {
@@ -981,15 +973,26 @@ fn spawn_terrain(
         } else {
             (Vec2::new(0.0, perimeter - t), Vec2::NEG_X)
         };
-        let p = edge_p + outward * (4.0 + hash(k, 0, 1700) * 14.0);
-        let s = 2.0 + hash(k, 1, 1700) * 4.5;
+        let out = 2.0 + r(1) * 17.0;
+        let p = edge_p + outward * out;
+        let s = 0.5 + r(2).powi(3) * 2.6 + out * 0.045;
+        let tip = Quat::from_euler(EulerRot::YXZ, r(4) * std::f32::consts::TAU, (r(5) - 0.5) * 0.7, (r(6) - 0.5) * 0.7);
         commands.spawn((
             crate::menu::MatchEntity,
-            Mesh3d(rock.clone()),
-            MeshMaterial3d(stone.clone()),
-            Transform::from_translation(Vec3::new(p.x, layout.height(p) + s * 0.25, p.y))
-                .with_rotation(Quat::from_rotation_y(hash(k, 2, 1700) * std::f32::consts::TAU))
-                .with_scale(Vec3::new(s * 1.3, s * 0.7, s)),
+            Mesh3d(shapes(Prop { kind: Kind::Rock, snow }, r(7))),
+            MeshMaterial3d(foliage.clone()),
+            Transform::from_xyz(p.x, layout.height(p) - s * 0.25, p.y).with_rotation(tip).with_scale(Vec3::splat(s)),
+        ));
+    }
+    for (shape, runs) in clutter::chunks(&layout, &prims, &items) {
+        let indices = shape.indices.clone();
+        let mesh = meshes.add(shape.mesh());
+        let shown = vec![true; runs.len()];
+        commands.spawn((
+            crate::menu::MatchEntity,
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(foliage.clone()),
+            ClutterChunk { mesh, indices, items: runs, shown },
         ));
     }
 }
@@ -1016,6 +1019,13 @@ fn spawn_bridges(
         perceptual_roughness: 0.9,
         ..default()
     });
+    let plain = |c: [f32; 3]| StandardMaterial {
+        base_color: Color::srgb(c[0], c[1], c[2]),
+        perceptual_roughness: 0.95,
+        ..default()
+    };
+    let asphalt = materials.add(plain([0.17, 0.165, 0.16]));
+    let paint = materials.add(plain([0.62, 0.58, 0.46]));
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let scaffolding = materials.add(StandardMaterial {
         base_color: Color::srgb(0.62, 0.48, 0.26),
@@ -1063,6 +1073,37 @@ fn spawn_bridges(
                             0.7,
                         )),
                     ));
+                }
+                // A worn road down the middle with its line, joints across it, posts along the rails.
+                let whole = len + 2.0 * reach;
+                let top = thick / 2.0;
+                let mut bar = |m: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
+                    c.spawn((
+                        Mesh3d(cube.clone()),
+                        MeshMaterial3d(m.clone()),
+                        Transform::from_translation(at).with_scale(size),
+                    ));
+                };
+                let road = (width - 3.6).max(width * 0.6);
+                bar(&asphalt, Vec3::new(0.0, top, 0.0), Vec3::new(whole - 0.4, 0.08, road));
+                for side in [-1.0, 1.0] {
+                    let z = side * (road / 2.0 - 0.45);
+                    bar(&paint, Vec3::new(0.0, top + 0.03, z), Vec3::new(whole - 1.2, 0.06, 0.16));
+                }
+                let along = |n: i32, k: i32| whole * ((k as f32 + 0.5) / n as f32 - 0.5);
+                let dashes = (whole / 5.0).round().max(1.0) as i32;
+                for k in 0..dashes {
+                    bar(&paint, Vec3::new(along(dashes, k), top + 0.03, 0.0), Vec3::new(2.4, 0.06, 0.2));
+                }
+                let joints = (whole / 12.0).round().max(1.0) as i32;
+                for k in 0..joints {
+                    let x = along(joints, k);
+                    bar(&rail, Vec3::new(x, top + 0.035, 0.0), Vec3::new(0.3, 0.07, width - 1.0));
+                    for side in [-1.0, 1.0] {
+                        let z = side * (width / 2.0 - 0.35);
+                        bar(&deck, Vec3::new(x, top + 0.75, z), Vec3::new(0.9, 1.5, 0.95));
+                        bar(&deck, Vec3::new(x, -0.55, z), Vec3::new(0.7, 1.0, 0.8));
+                    }
                 }
             });
         // Piers every ~12 units, from the deck down to the ground below (bed or bank).
@@ -1201,60 +1242,6 @@ fn show_bridges(sim: Res<Sim>, mut parts: Query<(&BridgePart, &mut Visibility)>)
             *vis = want;
         }
     }
-}
-
-/// Flat water surface over a polygon, clipped to the playable area (fan from the centroid; the
-/// retail water areas are close enough to convex for this, and the ground under any overhang is
-/// dark bed colour).
-fn water_mesh(file: &MapFile, w: &g2_maps::Water) -> Option<Mesh> {
-    let y = (w.z - file.base_height) / g2_maps::SAGE_PER_WORLD as f32;
-    let pts: Vec<Vec2> = w.outline.iter().map(|&(x, z)| Vec2::from(file.to_world(x, z))).collect();
-    let pts = clip_to_rect(&pts, Vec2::ZERO, Vec2::from(file.world_size()));
-    if pts.len() < 3 {
-        return None;
-    }
-    let centre = pts.iter().copied().sum::<Vec2>() / pts.len() as f32;
-    let mut positions = vec![[centre.x, y, centre.y]];
-    positions.extend(pts.iter().map(|p| [p.x, y, p.y]));
-    let n = pts.len() as u32;
-    let mut indices = Vec::with_capacity(pts.len() * 3);
-    for i in 0..n {
-        let (a, b) = (1 + i, 1 + (i + 1) % n);
-        // Both windings, so the surface shows whatever direction the outline runs.
-        indices.extend_from_slice(&[0, a, b, 0, b, a]);
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_indices(Indices::U32(indices));
-    Some(mesh)
-}
-
-/// Sutherland–Hodgman clip of a polygon against an axis-aligned rectangle.
-fn clip_to_rect(poly: &[Vec2], lo: Vec2, hi: Vec2) -> Vec<Vec2> {
-    // Each edge: (inside test, intersection of segment a→b with the edge line).
-    type Edge<'f> = (&'f dyn Fn(Vec2) -> bool, &'f dyn Fn(Vec2, Vec2) -> Vec2);
-    let edges: [Edge; 4] = [
-        (&|p| p.x >= lo.x, &|a, b| a.lerp(b, (lo.x - a.x) / (b.x - a.x))),
-        (&|p| p.x <= hi.x, &|a, b| a.lerp(b, (hi.x - a.x) / (b.x - a.x))),
-        (&|p| p.y >= lo.y, &|a, b| a.lerp(b, (lo.y - a.y) / (b.y - a.y))),
-        (&|p| p.y <= hi.y, &|a, b| a.lerp(b, (hi.y - a.y) / (b.y - a.y))),
-    ];
-    let mut out = poly.to_vec();
-    for (inside, cross) in edges {
-        let input = std::mem::take(&mut out);
-        for (i, &b) in input.iter().enumerate() {
-            let a = input[(i + input.len() - 1) % input.len()];
-            match (inside(a), inside(b)) {
-                (true, true) => out.push(b),
-                (true, false) => out.push(cross(a, b)),
-                (false, true) => out.extend([cross(a, b), b]),
-                (false, false) => {}
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1507,17 +1494,78 @@ mod tests {
     #[test]
     fn water_surfaces_stay_inside_the_map() {
         let sim = imported("gen:Golden Oasis");
+        let layout = Layout::from_sim(&sim);
         let file = sim.source.as_ref().unwrap();
         assert!(!file.water.is_empty());
         let (w, h) = file.world_size();
         for water in &file.water {
-            let Some(mesh) = water_mesh(file, water) else { continue };
+            let Some(mesh) = water::mesh(&layout, water) else { continue };
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
                 panic!("no positions")
             };
             for p in pos {
                 assert!((-0.01..=w + 0.01).contains(&p[0]) && (-0.01..=h + 0.01).contains(&p[2]), "{p:?}");
+            }
+        }
+    }
+
+    /// Many maps have one water area under all of them that surfaces only in the hollows. Ground
+    /// above it is dry: it keeps its trees and isn't painted as a lake bed, and no lake is drawn
+    /// where none can be seen.
+    #[test]
+    fn ground_above_a_water_area_is_dry_land() {
+        let sim = imported("zh:Golden Oasis");
+        let layout = Layout::from_sim(&sim);
+        let props = scatter(&layout);
+        let above = |p: Vec2| layout.shore(p).is_some_and(|d| d < -1.5);
+        let dry = props.iter().filter(|(_, p, _, _)| above(*p)).count();
+        assert!(dry > 20, "{dry} trees on dry land over a water area");
+        assert!(props.iter().all(|(_, p, _, _)| layout.water_depth(*p).is_none()));
+        for w in &sim.source.as_ref().unwrap().water {
+            let Some(mesh) = water::mesh(&layout, w) else { continue };
+            let Some(bevy::mesh::VertexAttributeValues::Float32x4(depth)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("no depths")
+            };
+            let deepest = depth.iter().map(|d| d[0]).fold(f32::MIN, f32::max);
+            println!("deepest {deepest}");
+            assert!(deepest > 0.3, "a lake {deepest} deep");
+        }
+    }
+
+    /// A forest is thousands of trees, so none may cost more than the lumps they replaced.
+    #[test]
+    fn plants_and_rocks_stay_cheap() {
+        let prims = Prims::new();
+        let kinds = [
+            Kind::Acacia,
+            Kind::Broadleaf,
+            Kind::Autumn,
+            Kind::Blossom,
+            Kind::Birch,
+            Kind::Willow,
+            Kind::Conifer,
+            Kind::Bamboo,
+            Kind::Palm,
+            Kind::Stump,
+            Kind::Bush,
+            Kind::Rock,
+        ];
+        for kind in kinds {
+            for (v, snow) in (0..kind.variants()).flat_map(|v| [(v, false), (v, true)]) {
+                let mesh = Prop { kind, snow }.mesh(&prims, v);
+                let n = mesh.indices().unwrap().len() / 3;
+                if v == 0 && !snow {
+                    println!("{kind:?}: {n} triangles");
+                }
+                assert!((30..1700).contains(&n), "{kind:?} {v}: {n} triangles");
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("no positions")
+                };
+                let far = at.iter().map(|p| Vec2::new(p[0], p[2]).length()).fold(0.0, f32::max);
+                assert!(far.is_finite() && far < kind.reach() * 1.35, "{kind:?} {v} reaches {far}");
             }
         }
     }
@@ -1531,7 +1579,7 @@ mod tests {
         for sim in [built_in(), imported("zh:Tournament Desert"), imported("zh:Red Rock")] {
             let layout = Layout::from_sim(&sim);
             let props = scatter(&layout);
-            let trees: Vec<(Vec2, f32)> = props.iter().map(|&(k, p, s, _)| (p, k.clearance() * s)).collect();
+            let trees: Vec<(Vec2, f32)> = props.iter().map(|&(k, p, s, _)| (p, k.kind.clearance() * s)).collect();
             let items = clutter::place(&layout, trees.clone());
             let name = &sim.world.map.name;
             assert!(items.len() > 80, "{name}: {} items", items.len());
@@ -1564,7 +1612,7 @@ mod tests {
         let build = |sim: &Sim| {
             let layout = Layout::from_sim(sim);
             let props = scatter(&layout);
-            let trees = props.iter().map(|&(k, p, s, _)| (p, k.clearance() * s)).collect();
+            let trees = props.iter().map(|&(k, p, s, _)| (p, k.kind.clearance() * s)).collect();
             let items = clutter::place(&layout, trees);
             let marks = marks::paint(&layout, &[]).image().data.unwrap();
             (props, items, marks)
@@ -1616,7 +1664,7 @@ mod tests {
         for (k, p) in [at, at + Vec2::splat(200.0)].into_iter().enumerate() {
             let start = shape.indices.len();
             let place = bevy::math::Affine3A::from_translation(Vec3::new(p.x, 0.0, p.y));
-            shapes::clutter(&prims, &mut shape, Clutter::Crates(2), place, k as u32);
+            shapes::clutter(&prims, &mut shape, Clutter::Crates(2), place, k as u32, Vec3::ONE);
             items.push((p, Clutter::Crates(2).radius(), start..shape.indices.len()));
         }
         let (all, far) = (shape.indices.len(), items[1].2.len());

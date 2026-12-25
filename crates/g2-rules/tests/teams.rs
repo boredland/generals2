@@ -2,8 +2,11 @@
 //! Onslaught's waves come at two allied defenders from a start of their own. Through public
 //! commands and the match setup only.
 
+mod common;
+
 use g2_rules::ids::*;
 use g2_rules::{crater_ridge, rules};
+use g2_sim::mission::Force;
 use g2_sim::onslaught::{WAVES, wave_tick};
 use g2_sim::world::Event;
 use g2_sim::{
@@ -16,7 +19,7 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 
 fn player(faction: Faction, ai: Option<AiLevel>, team: u8) -> PlayerSetup {
-    PlayerSetup { faction, starting_credits: 100_000, ai, general: None, perks: Vec::new(), rank: 1, team }
+    PlayerSetup { faction, starting_credits: 100_000, ai, general: None, team }
 }
 
 /// Crater Ridge with a third start in its free north-west corner, for two allies and an enemy.
@@ -49,45 +52,6 @@ fn order(w: &mut World, player: PlayerId, kind: CommandKind) -> Vec<g2_sim::Reje
     out
 }
 
-/// Builds `factory` with `player`'s starting constructor at `at`, then trains `unit`.
-fn train(
-    w: &mut World,
-    player: PlayerId,
-    ctor: g2_sim::DefId,
-    factory: g2_sim::DefId,
-    at: Vec2,
-    unit: g2_sim::DefId,
-) -> EntityId {
-    let builder = first(w, player, ctor).unwrap();
-    assert_eq!(order(w, player, CommandKind::Build { builder, def: factory, pos: at }), vec![]);
-    for _ in 0..30 * 120 {
-        if first(w, player, factory).is_some_and(|f| w.entity(f).unwrap().is_complete()) {
-            break;
-        }
-        w.step();
-    }
-    let f = first(w, player, factory).expect("factory placed");
-    assert_eq!(order(w, player, CommandKind::Train { producer: f, def: unit }), vec![]);
-    for _ in 0..30 * 90 {
-        if let Some(u) = first(w, player, unit) {
-            return u;
-        }
-        w.step();
-    }
-    panic!("{} never trained", rules().def(unit).name);
-}
-
-fn walk(w: &mut World, player: PlayerId, unit: EntityId, at: Vec2) {
-    assert_eq!(order(w, player, CommandKind::Move { units: vec![unit], target: at }), vec![]);
-    for _ in 0..30 * 120 {
-        if w.entity(unit).unwrap().order == Order::Idle {
-            return;
-        }
-        w.step();
-    }
-    panic!("never arrived");
-}
-
 /// Team 0 is alone: two players of no team are enemies, as every match before teams.
 #[test]
 fn team_zero_plays_alone() {
@@ -101,35 +65,36 @@ fn team_zero_plays_alone() {
     assert!(w.allied(P0, P1) && w.allied(P1, P0) && !w.allied(P0, P2) && !w.allied(P2, P1));
 }
 
+/// GLA and EU allied on team 1 against the APA, with `forces`.
+fn staged(forces: &[Force]) -> World {
+    let mut all = vec![Force::new(0, GLA_CC, 60, 60), Force::new(1, EU_CC, 60, 340), Force::new(2, APA_CC, 340, 340)];
+    all.extend_from_slice(forces);
+    common::stage_on(three_starts(), &[Faction::Gla, Faction::Eu, Faction::Apa], &[1, 1, 0], all).w
+}
+
 /// An ally's units can't be ordered attacked, and a guard never fires at them: an EU tank
-/// parked beside a GLA dozer sits idle; an APA crane rolling up beside them is shot.
+/// parked beside a GLA worker sits idle; an APA crane rolling up beside them is shot.
 #[test]
 fn allies_never_shoot_each_other() {
-    let mut w = World::new(&allies(), rules());
-    let tank = train(&mut w, P1, EU_DOZER, EU_FACTORY, Vec2::from_int(290, 290), EU_AEGIS);
-    let worker = first(&w, P0, GLA_WORKER).unwrap();
-    let spot = Vec2::from_int(200, 200);
-    walk(&mut w, P0, worker, spot);
-    walk(&mut w, P1, tank, spot + Vec2::from_int(8, 0));
-    assert_eq!(
-        order(&mut w, P1, CommandKind::Attack { units: vec![tank], target: worker }),
-        vec![g2_sim::Reject::CannotAttack],
-        "an ally is no target"
-    );
+    let mut w = staged(&[
+        Force::new(1, EU_AEGIS, 208, 200),
+        Force::new(0, GLA_WORKER, 200, 200),
+        Force::new(2, APA_CRANE, 260, 200),
+    ]);
+    let (tank, worker) = (first(&w, P1, EU_AEGIS).unwrap(), first(&w, P0, GLA_WORKER).unwrap());
+    let refused = order(&mut w, P1, CommandKind::Attack { units: vec![tank], target: worker });
+    assert_eq!(refused, vec![g2_sim::Reject::CannotAttack], "an ally is no target");
+    let hit = |w: &World, id| w.events().iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == id));
     for _ in 0..30 * 5 {
         w.step();
-        assert!(!w.events().iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == worker)));
+        assert!(!hit(&w, worker));
     }
     let crane = first(&w, P2, APA_CRANE).unwrap();
-    w.submit(P2, CommandKind::Move { units: vec![crane], target: spot + Vec2::from_int(0, 10) });
-    let mut shot = false;
-    for _ in 0..30 * 60 {
+    w.submit(P2, CommandKind::Move { units: vec![crane], target: Vec2::from_int(200, 215) });
+    let shot = (0..30 * 60).any(|_| {
         w.step();
-        shot |= w.events().iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == crane));
-        if shot {
-            break;
-        }
-    }
+        hit(&w, crane)
+    });
     assert!(shot, "the enemy's crane is shot on sight");
 }
 
@@ -137,13 +102,15 @@ fn allies_never_shoot_each_other() {
 /// gun shells an APA crane with the EU ally's dozer touching it.
 #[test]
 fn splash_spares_allies() {
-    let mut w = World::new(&allies(), rules());
-    let gun = train(&mut w, P0, GLA_WORKER, GLA_FACTORY, Vec2::from_int(110, 110), GLA_TOXIN_ARTILLERY);
+    let gun = GLA_ARTILLERY;
+    let blast = rules().def(gun).weapon().unwrap().shell.unwrap().radius;
+    let mut w = staged(&[
+        Force::new(0, gun, 140, 200),
+        Force::new(0, GLA_RADAR_VAN, 170, 170),
+        Force::new(2, APA_CRANE, 200, 200),
+        Force::new(1, EU_DOZER, 200, 208),
+    ]);
     let (crane, dozer) = (first(&w, P2, APA_CRANE).unwrap(), first(&w, P1, EU_DOZER).unwrap());
-    walk(&mut w, P2, crane, Vec2::from_int(195, 200));
-    walk(&mut w, P1, dozer, Vec2::from_int(195, 207));
-    w.submit(P0, CommandKind::Move { units: vec![gun], target: Vec2::from_int(150, 202) });
-    let blast = rules().def(GLA_TOXIN_ARTILLERY).weapon().unwrap().shell.unwrap().radius;
     for _ in 0..30 * 60 {
         w.step();
         let Some(&Event::Landed { at, .. }) = w.events().iter().find(|e| matches!(e, Event::Landed { .. })) else {

@@ -183,8 +183,7 @@ impl Marks {
         image
     }
 
-    /// Shade, dirt and scorch at world `p`, for tests.
-    #[cfg(test)]
+    /// Shade, dirt and scorch at world `p`.
     pub fn at(&self, p: Vec2) -> (f32, f32, f32) {
         let (i, j) = ((p.x * PER_UNIT) as usize, (p.y * PER_UNIT) as usize);
         let n = j.min(self.h - 1) * self.w + i.min(self.w - 1);

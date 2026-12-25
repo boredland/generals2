@@ -14,7 +14,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::shapes::{self, Clutter, Prims, Shape};
-use super::{BASE_SITE, Layout, MapFile, RESOURCE_SITE, ROAD_HALF_WIDTH, hash};
+use super::{BASE_SITE, Layout, MapFile, RESOURCE_SITE, ROAD_HALF_WIDTH, fbm, hash};
 
 /// One piece of junk on the ground.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -232,6 +232,41 @@ fn imported(placer: &mut Placer, file: &MapFile) {
     }
 }
 
+/// Grass over the open ground, thick where the ground is green, and reeds along the shores.
+/// Units walk through it, so unlike the junk it may stand at a base's edge.
+pub(super) fn growth(layout: &Layout, trees: &[(Vec2, f32)]) -> Vec<Item> {
+    const STEP: f32 = 4.2;
+    let mut out = Vec::new();
+    for j in 0..(layout.height / STEP) as i32 {
+        for i in 0..(layout.width / STEP) as i32 {
+            let r = |k: u32| hash(i, j, layout.seed.wrapping_add(4300 + k));
+            let at = Vec2::new(i as f32 + r(0), j as f32 + r(1)) * STEP;
+            let item = |kind| Item { kind, at, yaw: r(3) * TAU, seed: (j * 4096 + i) as u32 };
+            if let Some(depth) = layout.shore(at).filter(|d| (-1.6..0.7).contains(d)) {
+                // Reeds stand together, in long runs.
+                if (-0.25..0.35).contains(&depth)
+                    && fbm(at.x * 0.03, at.y * 0.03, 2, 79) > 0.47
+                    && layout.road(at) > ROAD_HALF_WIDTH
+                {
+                    out.push(item(Clutter::Reeds));
+                }
+                continue;
+            }
+            if r(2) < layout.lushness(at)
+                && layout.pads.iter().all(|&(c, r)| c.distance(at) > r)
+                && layout.road(at) > ROAD_HALF_WIDTH + 1.0
+                && layout.border(at) < 0.05
+                && layout.water_depth(at).is_none()
+                && layout.slope(at) < 0.5
+                && trees.iter().all(|&(c, t)| c.distance(at) > t)
+            {
+                out.push(item(Clutter::Grass));
+            }
+        }
+    }
+    out
+}
+
 /// World units per clutter chunk side: each chunk's junk is one mesh.
 const CHUNK: f32 = 48.0;
 
@@ -253,7 +288,8 @@ pub(super) fn chunks(layout: &Layout, prims: &Prims, items: &[Item]) -> Vec<(Sha
             let mut runs = Vec::with_capacity(group.len());
             for item in group {
                 let start = shape.indices.len();
-                shapes::clutter(prims, &mut shape, item.kind, item.place(layout), item.seed);
+                let ground = Vec4::from(layout.color(item.at)).truncate();
+                shapes::clutter(prims, &mut shape, item.kind, item.place(layout), item.seed, ground);
                 runs.push((item.at, item.kind.radius(), start..shape.indices.len()));
             }
             (shape, runs)

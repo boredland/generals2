@@ -1,15 +1,12 @@
-//! Open RTS, the client.
+//! Half Past Zero, the client.
 //!
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
-//!             [--perks NAME,..] [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
+//!             [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
-//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [...]
+//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
 //!             to a path holding {}, e.g. clip/{}.png); `--hover-slot N` shows the tooltip of
 //!             build-grid button N (from 0) as if hovered, for the `--select`ed building
-//!
-//! `--perks` slots perks of `--general`'s, by name, for you (the menu takes them from your
-//! profile): e.g. `--general "Mercury Red" --perks "Strike Team"` shows the power it adds.
 //!
 //! `--mission N|KEY` plays a mission of the campaign (1-8, or its key, e.g. `first-light`) on
 //! its own map and forces instead of a skirmish, at `--difficulty easy|normal|hard` (Normal by
@@ -18,7 +15,7 @@
 //! mode: no base, waves on a schedule, and you win by outlasting the last one.
 //! `--map` takes "Crater Ridge" (built in, the default) or `<gen|zh>:<name>` for an original
 //! Generals / Zero Hour map (`g2-tools maps` lists them). `--general` picks a general of your
-//! faction (Bulldog, Taskmaster, Junkyard); without one you play the plain faction. `--spectate`
+//! faction; without one you play the plain faction. `--spectate`
 //! lets the AI play your side too (AI vs AI). `--reveal` draws the whole map without your fog
 //! of war (the sim's fog still applies to both sides). `--fell-bridge N` brings the map's
 //! bridge N down before the match (for screenshots). `--record` saves the match as a replay
@@ -29,7 +26,7 @@
 //! flags; built natively it is a development tool: tests, headless renders, trying a match.
 //! Network matches (`lobby.rs`) need the multiplayer server, so they are played in the browser.
 //!
-//! With an imported 2013 alpha (2013 ALPHA in the main menu; natively `g2-tools alpha DIR
+//! With a decoded 2013 alpha (native builds only, a development aid: `g2-tools alpha DIR
 //! import`, found in `$G2_ALPHA_CACHE` or `~/.local/share/generals2/alpha`), the client draws its
 //! models and plays its sounds, voices and menu music (`alpha.rs`); the match itself is the same either way.
 
@@ -39,6 +36,7 @@ mod alpha_hud;
 mod audio;
 mod birds;
 mod camera;
+mod dossier;
 mod feedback;
 mod front;
 mod fx;
@@ -57,17 +55,24 @@ mod procanim;
 mod profile;
 mod rig;
 mod saves;
+mod sculpt;
 mod select;
 mod settings;
 mod sim;
+mod site;
+mod sky;
+mod skyfall;
+mod studio;
 mod surface;
 mod terrain;
+mod theme;
 mod thumbs;
 mod tooltip;
 mod touch;
 mod training;
 mod utfwin;
 mod view;
+mod voice;
 mod wire;
 
 use bevy::prelude::*;
@@ -79,9 +84,6 @@ struct Args {
     map: String,
     factions: [Faction; 2],
     generals: [Option<String>; 2],
-    /// The local player's slotted perks, by name, from `--general`'s list (headless shots of
-    /// what a perk adds; a played match takes them from the profile).
-    perks: Vec<String>,
     seed: u64,
     spectate: bool,
     /// Level of every AI player in the match.
@@ -103,6 +105,15 @@ struct Args {
     frames: Option<u32>,
     /// Headless only: leave the HUD out of the frame.
     no_hud: bool,
+    /// Headless only: show the sheet generals' points are spent on.
+    points: bool,
+    /// Def names for a model sheet (`studio.rs`) instead of a match.
+    models: Vec<String>,
+    /// The stages of construction to show them at, 0 to 1.
+    built: Vec<f32>,
+    pitch: f32,
+    zoom: f32,
+    far: bool,
     /// Headless only: the battlefield camera the views use (else Close, whatever the player
     /// saved, so shots are the same on every machine), and whether to zoom in as far as the
     /// wheel goes (`--camera closest`: half of Close, where infantry poses can be read).
@@ -131,7 +142,6 @@ fn parse_args() -> Result<Args, String> {
         map: "Crater Ridge".to_owned(),
         factions: [Faction::Eu, Faction::Gla],
         generals: [None, None],
-        perks: Vec::new(),
         seed: 1,
         spectate: false,
         ai: g2_sim::AiLevel::Normal,
@@ -144,6 +154,12 @@ fn parse_args() -> Result<Args, String> {
         movie_frame: None,
         frames: None,
         no_hud: false,
+        points: false,
+        models: Vec::new(),
+        built: Vec::new(),
+        pitch: 40.0,
+        zoom: 1.0,
+        far: false,
         battlefield: settings::Battlefield::Close,
         closest: false,
         screenshot: None,
@@ -184,9 +200,6 @@ fn parse_args() -> Result<Args, String> {
             "--enemy" => a.factions[1] = faction(it.next())?,
             "--general" => a.generals[0] = Some(it.next().ok_or("--general needs a name")?),
             "--enemy-general" => a.generals[1] = Some(it.next().ok_or("--enemy-general needs a name")?),
-            "--perks" => {
-                a.perks = it.next().ok_or("--perks needs names")?.split(',').map(|s| s.trim().to_owned()).collect()
-            }
             "--seed" => a.seed = it.next().and_then(|v| v.parse().ok()).ok_or("--seed needs a number")?,
             "--spectate" => a.spectate = true,
             "--ai" => {
@@ -248,6 +261,20 @@ fn parse_args() -> Result<Args, String> {
                 a.movie_frame =
                     Some(it.next().and_then(|v| v.parse().ok()).ok_or("--movie-frame needs a frame number")?)
             }
+            "--models" => {
+                let names = it.next().ok_or("--models needs def names, separated by commas")?;
+                a.models = names.split(',').map(|n| n.trim().to_string()).collect();
+            }
+            "--built" => {
+                let v = it.next().ok_or("--built needs shares of the work, separated by commas")?;
+                let share =
+                    |s: &str| s.trim().parse().map_err(|_| format!("--built needs numbers from 0 to 1, got {v:?}"));
+                a.built = v.split(',').map(share).collect::<Result<_, _>>()?;
+            }
+            "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
+            "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
+            "--far" => a.far = true,
+            "--points" => a.points = true,
             "--no-hud" => a.no_hud = true,
             "--fell-bridge" => {
                 a.fell_bridges.push(it.next().and_then(|v| v.parse().ok()).ok_or("--fell-bridge needs a bridge index")?)
@@ -327,13 +354,24 @@ fn main() -> AppExit {
         }
     };
     let sim = match load_sim(&args) {
-        Ok(sim) => sim,
+        Ok(sim) => Sim { points_open: args.points, ..sim },
         Err(e) => {
             eprintln!("{e}");
             return AppExit::error();
         }
     };
     match args.screenshot {
+        Some(path) if !args.models.is_empty() => studio::run(
+            studio::Sheet {
+                models: args.models,
+                size: args.size,
+                pitch: args.pitch,
+                zoom: args.zoom,
+                far: args.far,
+                built: args.built,
+            },
+            path,
+        ),
         Some(path) => {
             let mut ui = menu::Ui {
                 screen: args.menu.unwrap_or(menu::Screen::Match),
@@ -343,6 +381,10 @@ fn main() -> AppExit {
                 in_mission: args.mission.is_some(),
                 ..default()
             };
+            // The Generals page opens at the general the flags name.
+            if let Some(g) = sim.setup.players.first().and_then(|p| p.general) {
+                ui.shown_general = g;
+            }
             // The skirmish page shows the match the flags set up, the local seat as the player's.
             if args.mission.is_none() {
                 ui.config.map = args.map.clone();
@@ -423,27 +465,11 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
     };
     let player = |i: usize, ai: Option<g2_sim::AiLevel>| -> Result<PlayerSetup, String> {
         let general = general(i)?;
-        let mut perks = ai.map_or_else(Vec::new, |level| g2_sim::ai::ai_perks(g2_rules::rules(), general, level));
-        if i == 0 && !args.perks.is_empty() {
-            let g = general.ok_or("--perks needs --general")?;
-            perks = args
-                .perks
-                .iter()
-                .map(|name| {
-                    let own = rules.general(g).perks.iter().copied();
-                    own.into_iter()
-                        .find(|&k| rules.perk(k).name.eq_ignore_ascii_case(name))
-                        .ok_or_else(|| format!("{} has no perk {name:?}", rules.general(g).name))
-                })
-                .collect::<Result<_, String>>()?;
-        }
         Ok(PlayerSetup {
             faction: args.factions[i],
-            starting_credits: 5_000,
+            starting_credits: g2_sim::defs::START_CREDITS,
             ai,
             general,
-            perks,
-            rank: ai.map_or(1, g2_sim::ai::ai_rank),
             team: 0,
         })
     };
@@ -459,9 +485,13 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
         }
         for i in 2..teams.len() {
             let faction = g2_sim::Faction::ALL[(args.factions[1] as usize + i - 1) % g2_sim::Faction::ALL.len()];
-            let perks = g2_sim::ai::ai_perks(g2_rules::rules(), None, args.ai);
-            let (ai, rank) = (Some(args.ai), g2_sim::ai::ai_rank(args.ai));
-            players.push(PlayerSetup { faction, starting_credits: 5_000, ai, general: None, perks, rank, team: 0 });
+            players.push(PlayerSetup {
+                faction,
+                starting_credits: g2_sim::defs::START_CREDITS,
+                ai: Some(args.ai),
+                general: None,
+                team: 0,
+            });
         }
         for (p, &team) in players.iter_mut().zip(teams) {
             p.team = team;
@@ -495,7 +525,7 @@ fn windowed(
     alpha::register(&mut app);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Open RTS".into(),
+            title: "Half Past Zero".into(),
             // In a browser the game fills the page's canvas.
             canvas: Some("#game".into()),
             fit_canvas_to_parent: true,
@@ -511,6 +541,7 @@ fn windowed(
         menu::MenuPlugin { blocking: false },
         terrain::TerrainPlugin,
         view::ViewPlugin,
+        skyfall::SkyfallPlugin,
         camera::CameraPlugin,
         input::InputPlugin,
         (hud::HudPlugin, thumbs::ThumbsPlugin),
@@ -542,7 +573,6 @@ mod headless {
     use bevy::asset::RenderAssetUsages;
     use bevy::camera::RenderTarget;
     use bevy::prelude::*;
-    use bevy::render::RenderPlugin;
     use bevy::render::render_resource::{PollType, TextureFormat};
     use bevy::render::renderer::RenderDevice;
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -653,12 +683,14 @@ mod headless {
             let p = |v: g2_sim::Vec2| Vec2::new(v.x.to_f32(), v.y.to_f32());
             ends.iter().fold(Vec2::ZERO, |s, &(from, at)| s + (p(from) + p(at)) / 2.0) / n
         });
+        // A menu page hides the HUD, so its pictures needn't be taken; the Generals page has its own.
+        let pictures = matches!(ui.screen, crate::menu::Screen::Match | crate::menu::Screen::Generals);
         let mut app = App::new();
         crate::alpha::register(&mut app);
         app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
-                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+                .set(crate::look::offscreen())
                 .disable::<WinitPlugin>()
                 // A screenshot needs no sound device.
                 .disable::<bevy::audio::AudioPlugin>(),
@@ -673,7 +705,8 @@ mod headless {
             crate::menu::MenuPlugin { blocking: true },
             crate::terrain::TerrainPlugin,
             crate::view::ViewPlugin,
-            (crate::hud::HudPlugin, crate::thumbs::ThumbsPlugin),
+            crate::skyfall::SkyfallPlugin,
+            crate::hud::HudPlugin,
             crate::tooltip::TooltipPlugin,
             crate::alerts::AlertsPlugin,
             (crate::mission_hud::MissionHudPlugin, crate::training::TrainingPlugin),
@@ -687,6 +720,9 @@ mod headless {
         .insert_resource(crate::hud::HeadlessScreen(Vec2::new(size.0 as f32, size.1 as f32)))
         .add_systems(Update, crate::camera::fit_view)
         .init_resource::<crate::input::Placement>();
+        if pictures {
+            app.add_plugins(crate::thumbs::ThumbsPlugin);
+        }
         let selected = select.as_deref().and_then(|name| {
             let world = &app.world().resource::<Sim>().world;
             let me = app.world().resource::<Sim>().local;

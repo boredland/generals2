@@ -1,81 +1,38 @@
-# Named weapons, shared by several units (`weapon = "rifles"`); a unit with a weapon of its
-# own writes it in place. Fields and units: docs/RULES.md. The bonus is extra damage per
-# armour class, the way the archived cards state it ("40 (Bonus: 30 vs. Light)").
+# Weapons more than one unit or building fires; a weapon of one unit's own stands with the unit.
 #
-# Infantry rifles, machine guns and rockets take `structure_percent = 50`: Zero Hour's
-# `StructureArmor` (Armor.ini) takes `SMALL_ARMS` and `INFANTRY_MISSILE` at 50%, tank guns
-# (`ARMOR_PIERCING`) and explosives at 100%. Measured before, a squad force did about three
-# times Zero Hour's damage per credit to a building (a $1,200 rifle force razed an 800 hp
-# barracks in 6 s; Zero Hour's Rangers, 18 s). The alpha's buildings carry `ArmorRating 6`,
-# but how a rating cuts damage isn't archived, so the rule is Zero Hour's.
+# In every file of this folder distances are Zero Hour's (four of its units make one of the
+# sim's), times are seconds, rounded up to a whole tick as it does, and hit points and damage
+# may have decimals.
+#
+# src: Zero Hour 1.04's figures, read one by one with scripts/zh-figures.py (docs/ZERO_HOUR.md).
+#
+# `missile`: a point defence (a unit's `guard`) can shoot it down; every weapon whose kind is a
+# missile's can be. `mark`: it does no harm but lights its target up for others.
+#
+# Not modelled: shells that scatter against infantry, the wait before a first shot, and blasts
+# that hurt their own side (these spare it).
 
-# src: Red Guard (APA basic infantry): 13 (+2 vs. infantry), cooldown 0.9, range 25. Recon
-# squad and Rabble squad have no weapon card; they reuse it as a placeholder.
-[rifles]
-damage = 13
-bonus = { infantry = 2 }
-range = 25
-cooldown = 0.9
-structure_percent = 50
+# The EU's and the GLA's rifles: bursts of three.
+[burst_rifle]
+damage = 5
+kind = "small_arms"
+range = 100
+cooldown = 0.1
+clip = { shots = 3, reload = 0.7 }
 
-# src: Warlord tank: 40 (bonus 30 vs. Light), cooldown 1.50, range 35. Placeholder for Aegis.
-[tank_gun]
+# Every side's rocket infantry.
+[infantry_rocket]
 damage = 40
-bonus = { light = 30 }
-range = 35
-cooldown = 1.5
-
-# src: Thunderfist undeployed cannon 40 (+30 vs. light units), cooldown 1.65, range 30.
-[thunderfist_cannon]
-damage = 40
-bonus = { light = 30 }
-range = 30
-cooldown = 1.6
-
-# src: Thunderfist deployed howitzer 100 (+30 vs. light units, +100 vs. garrisoned buildings),
-# cooldown 4, range 65. Blast radius 6, shell speed 40/s and minimum range 20: placeholders,
-# after the way Zero Hour's artillery (Inferno cannon: radius 15, minimum range 50 of 300) is
-# shaped.
-[howitzer]
-damage = 100
-bonus = { light = 30 }
-range = 65
-cooldown = 4
-shell = { radius = 6, speed = 40, min_range = 20 }
-garrison_bonus = 100
-
-# Placeholder: GLA Toxin Artillery's "tri-artillery cannon" has no numbers on its card, and
-# its toxin damage over time is not modelled. A lighter, faster-firing shell than the howitzer.
-[toxin_shell]
-damage = 45
-bonus = { infantry = 15 }
-range = 55
-cooldown = 2.5
-shell = { radius = 8, speed = 40, min_range = 15 }
-
-# Placeholder: the EU has no artillery card in the archive (only the general Salvo's artillery
-# strike). A mid-weight shell between the other two. Its damage, 40 (70 before), is tuned by
-# measurement: Easy against Easy and Normal against Normal, every pairing from both starts on
-# Crater Ridge and the 32 imported 2-player maps (the "33 maps" below), with every other
-# change of the balance pass in, the EU won 91 of 132 and 94 of 128 at 70, 63 and 74 at 40.
-# Range 65 (60 before), the Thunderfist howitzer's: after heroes, with the EU harvester's
-# 4 s load, Normal lost 11 of 20 guns on Crater Ridge against Easy at 60 (the artillery
-# test's bound is half), 9 of 19 at 65; 63 lost 11 of 18.
-[eu_shell]
-damage = 40
-bonus = { light = 20, structure = 40 }
-range = 65
-cooldown = 3
-shell = { radius = 6, speed = 45, min_range = 18 }
-
-# Placeholder: the rocket squads' cards say "anti-armor" but give no weapon numbers. A heavy
-# rocket every 2 s with a little more than a rifle's reach: per credit it does about twice a
-# rifle squad's damage to tanks and two thirds of it to infantry.
-[rockets]
-damage = 45
-bonus = { light = 10, heavy = 75, structure = 10 }
-range = 30
-cooldown = 2
+kind = "infantry_missile"
+splash = 5
+range = 175
+cooldown = 1
 targets = "both"
-air_range = 40
-structure_percent = 50
+
+# The main battle tanks' gun.
+[tank_gun]
+damage = 60
+kind = "armour_piercing"
+splash = 5
+range = 150
+cooldown = 2

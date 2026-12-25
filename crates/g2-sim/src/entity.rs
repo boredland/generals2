@@ -46,11 +46,6 @@ pub enum Order {
     Garrison {
         container: EntityId,
     },
-    /// Close on `target` and fire the unit's special shot (`Def::special`) at it once, then
-    /// stop.
-    Special {
-        target: EntityId,
-    },
     /// Walk within reach of `aim` and use ability `slot` (`Def::abilities`, one aimed at a
     /// point or an enemy) there, then stop. A target lost, or the ability spent meanwhile,
     /// drops the order.
@@ -59,12 +54,20 @@ pub enum Order {
         aim: crate::command::Aim,
     },
     /// A support power's jet: flies straight to `aim`, does its power slot `slot`'s work there
-    /// (an airstrike's bombs), then flies on to `exit` and leaves the map. Takes no orders.
+    /// (lets go of its load), then flies on to `exit` and leaves the map. Takes no orders.
     Sortie {
         aim: Vec2,
         exit: Vec2,
         slot: u8,
         dropped: bool,
+    },
+    /// A support power's gunship: to its circle around `at`, round it until the tick `until` (0:
+    /// not there yet), firing at those nearest `aim`, then off the map. Takes no orders.
+    Orbit {
+        at: Vec2,
+        aim: Vec2,
+        slot: u8,
+        until: u32,
     },
     /// Walk to the building `target` and work there: a constructor mends it while it is
     /// damaged; any other unit is mended itself (`World::repairs_at`). Idle once done.
@@ -99,8 +102,8 @@ pub enum Product {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Production {
     pub item: Product,
-    /// Progress in "full-speed ticks"; unpowered buildings add half a tick per tick.
-    pub progress_halves: u32,
+    /// Ticks of work done.
+    pub progress: u32,
 }
 
 impl Production {
@@ -126,20 +129,23 @@ pub struct Entity {
     /// For buildings under construction: completed build ticks. `None` once finished.
     pub construction: Option<u32>,
     pub queue: Vec<Production>,
-    /// Supply pile credits left / oil well reserve left.
+    /// Supply pile: credits left.
     pub resource: i64,
-    /// Oil derrick: the well it sits on.
-    pub on_well: Option<EntityId>,
-    /// Supply center the collector is bound to (counts against that center's cap).
+    /// Supply center the collector works for.
     pub home: Option<EntityId>,
     pub powered: bool,
-    /// Oil derrick: ticks into the current second of income.
+    /// A building that earns: ticks since it last paid.
     pub income_ticks: u32,
     /// Armed units: ticks until the weapon can fire again.
     pub cooldown: u32,
+    /// Shots fired from the current clip (`Weapon::clip`).
+    pub clip_spent: u32,
+    /// Shots fired in a row (`Weapon::spin`), and the tick they are forgotten.
+    pub streak: u32,
+    pub streak_until: u32,
     /// Deployable units (`Def::deploy`): set up for the main gun, or between modes.
     pub deploy: DeployState,
-    /// Tick this entity last took damage; repair upgrades wait for a quiet spell after it.
+    /// Tick this entity last took damage; repairs wait for a quiet spell after it.
     pub last_hit: Option<u32>,
     /// Experience from kills; sets its rank (`World::rank`).
     pub experience: u32,
@@ -148,10 +154,8 @@ pub struct Entity {
     pub inside: Option<EntityId>,
     /// Stealthy units: the tick until which firing keeps them revealed. `None` when not set.
     pub revealed_until: Option<u32>,
-    /// Hidden as a stealth unit by a cloaking power until this tick (or until it fires).
-    pub cloaked_until: Option<u32>,
-    /// Units with a `Def::special`: the tick from which it can fire again (0: ready).
-    pub special_at: u32,
+    /// Made a stealth unit for good (`PowerKind::Scramble`).
+    pub scrambled: bool,
     /// Per entry of `Def::abilities`: the tick from which it can be used again (0: ready).
     pub ability_at: [u32; crate::defs::MAX_ABILITIES],
     /// Production buildings: where the units it trains walk once out (`SetRally`). `None`
@@ -166,10 +170,44 @@ pub struct Entity {
     /// lowering entry per kind, in `(kind, raising)` order. Every entry is active: an entry
     /// is dropped as the tick it ends on begins (`World::step`).
     pub statuses: Vec<Status>,
-    /// A hologram (the Misdirection power's): a copy of a real unit of its def that takes
-    /// orders and fires, dealing no damage, until the tick it vanishes, or until it is hit.
-    /// `None` for every real entity.
-    pub decoy_until: Option<u32>,
+    /// Interference taken and not yet worn off (`World::subdue`).
+    pub subdued: i32,
+    /// The tick from which its point defence can fire again (`Def::guard`).
+    pub guard_at: u32,
+    /// When what it is busy with (`Order::Cast` of an ability that takes time) is done; 0 while
+    /// it isn't at it yet.
+    pub busy_until: u32,
+    /// The tick from which its second weapon has a full magazine again (`Def::second_leads`).
+    pub second_at: u32,
+    /// Planes (`Def::jet`): their airfield and what they are doing about it.
+    pub flight: Option<Flight>,
+}
+
+/// A plane's stand and where it is between it and the air.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Flight {
+    /// The airfield that keeps a stand for it; `None` while there is none with room.
+    pub field: Option<EntityId>,
+    pub stand: u8,
+    pub phase: FlightPhase,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FlightPhase {
+    /// On its stand, loaded from the tick `loaded` on.
+    Parked { loaded: u32 },
+    /// About to leave its stand, at the tick `at`.
+    Leaving { at: u32 },
+    /// In the air, without anything to do since the tick `idle` (0: it has something to do).
+    Aloft { idle: u32 },
+    /// On its way to its stand.
+    Landing,
+}
+
+impl Flight {
+    pub fn aloft(&self) -> bool {
+        matches!(self.phase, FlightPhase::Aloft { .. } | FlightPhase::Landing)
+    }
 }
 
 /// One timed change on an entity: `percent` of normal for its `kind` (`Stun` ignores it),
@@ -182,7 +220,7 @@ pub struct Status {
 }
 
 impl Status {
-    /// Above normal (a buff to speed, damage or sight; more damage taken for toughness).
+    /// Above normal (a buff).
     pub fn raises(&self) -> bool {
         self.percent > 100
     }
@@ -221,12 +259,39 @@ pub struct Route {
 }
 
 impl Entity {
+    /// The rate of fire `w` has spun up to by `tick`, in percent of normal.
+    pub fn spun(&self, w: &crate::defs::Weapon, tick: u32) -> i32 {
+        let Some(spin) = w.spin.filter(|_| tick < self.streak_until) else { return 100 };
+        spin.steps.iter().rev().find(|s| self.streak >= s.0).map_or(100, |s| s.1)
+    }
+
+    /// Counts a shot of `w`, fired at `tick`, against its clip and streak; the ticks until the
+    /// next.
+    pub fn shot(&mut self, w: crate::defs::Weapon, tick: u32) -> u32 {
+        if let Some(spin) = w.spin {
+            let row = if tick < self.streak_until { self.streak } else { 0 };
+            self.streak = (row + 1).min(spin.steps[1].0);
+            self.streak_until = tick + w.cooldown_ticks + spin.coast_ticks;
+        }
+        let Some(clip) = w.clip else { return w.cooldown_ticks };
+        self.clip_spent += 1;
+        if self.clip_spent < clip.shots {
+            return w.cooldown_ticks;
+        }
+        // A plane's is filled on its stand (`World::fly`).
+        if self.flight.is_some() {
+            return w.cooldown_ticks;
+        }
+        self.clip_spent = 0;
+        clip.reload_ticks
+    }
+
     pub fn is_complete(&self) -> bool {
         self.construction.is_none()
     }
 
     /// `kind`'s statuses multiplied together, in percent: 100 with none. A raising and a
-    /// lowering one (Nitro on a unit under Faulty Construction) both count.
+    /// lowering one both count.
     pub fn status_percent(&self, kind: StatusKind) -> i32 {
         self.statuses.iter().filter(|s| s.kind == kind).fold(100, |p, s| p * s.percent / 100)
     }
@@ -369,24 +434,29 @@ mod tests {
             construction: None,
             queue: Vec::new(),
             resource: 0,
-            on_well: None,
             home: None,
             powered: false,
             income_ticks: 0,
             cooldown: 0,
+            clip_spent: 0,
+            streak: 0,
+            streak_until: 0,
             deploy: DeployState::Packed,
             last_hit: None,
             experience: 0,
             inside: None,
             revealed_until: None,
-            cloaked_until: None,
-            special_at: 0,
+            scrambled: false,
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,
             route: Route::default(),
             vel: Vec2::ZERO,
             statuses: Vec::new(),
-            decoy_until: None,
+            subdued: 0,
+            guard_at: 0,
+            busy_until: 0,
+            second_at: 0,
+            flight: None,
         }
     }
 
@@ -412,21 +482,21 @@ mod tests {
     fn statuses_refresh_and_the_strongest_wins() {
         let mut e = blank(EntityId { index: 0, generation: 0 });
         let fx = |kind, percent, ticks| StatusEffect { kind, percent, ticks };
-        e.add_status(fx(StatusKind::Speed, 150, 30), 0);
-        e.add_status(fx(StatusKind::Speed, 130, 90), 0);
-        assert_eq!(e.statuses, vec![Status { kind: StatusKind::Speed, percent: 150, until: 30 }], "weaker ignored");
-        e.add_status(fx(StatusKind::Speed, 150, 60), 10);
+        e.add_status(fx(StatusKind::Rate, 150, 30), 0);
+        e.add_status(fx(StatusKind::Rate, 130, 90), 0);
+        assert_eq!(e.statuses, vec![Status { kind: StatusKind::Rate, percent: 150, until: 30 }], "weaker ignored");
+        e.add_status(fx(StatusKind::Rate, 150, 60), 10);
         assert_eq!(e.statuses[0].until, 70, "equal refreshes");
-        e.add_status(fx(StatusKind::Speed, 150, 10), 20);
+        e.add_status(fx(StatusKind::Rate, 150, 10), 20);
         assert_eq!(e.statuses[0].until, 70, "a refresh never shortens");
-        e.add_status(fx(StatusKind::Speed, 200, 5), 20);
-        assert_eq!(e.statuses[0], Status { kind: StatusKind::Speed, percent: 200, until: 25 }, "stronger replaces");
-        e.add_status(fx(StatusKind::Speed, 50, 100), 20);
-        e.add_status(fx(StatusKind::Toughness, 70, 100), 20);
+        e.add_status(fx(StatusKind::Rate, 200, 5), 20);
+        assert_eq!(e.statuses[0], Status { kind: StatusKind::Rate, percent: 200, until: 25 }, "stronger replaces");
+        e.add_status(fx(StatusKind::Rate, 50, 100), 20);
+        e.add_status(fx(StatusKind::Damage, 70, 100), 20);
         let keys: Vec<_> = e.statuses.iter().map(|s| (s.kind, s.percent)).collect();
-        assert_eq!(keys, vec![(StatusKind::Toughness, 70), (StatusKind::Speed, 50), (StatusKind::Speed, 200)]);
-        assert_eq!(e.status_percent(StatusKind::Speed), 100, "half of double");
-        assert_eq!(e.status_percent(StatusKind::Damage), 100);
+        assert_eq!(keys, vec![(StatusKind::Damage, 70), (StatusKind::Rate, 50), (StatusKind::Rate, 200)]);
+        assert_eq!(e.status_percent(StatusKind::Rate), 100, "half of double");
+        assert_eq!(e.status_percent(StatusKind::Marked), 100);
         assert!(!e.stunned());
         e.add_status(fx(StatusKind::Stun, 0, 5), 20);
         assert!(e.stunned());

@@ -1,6 +1,6 @@
-//! Scenery shapes merged into vertex-coloured meshes: a tree is one mesh (a few prebuilt
-//! variants, so the many trees of a map instance a handful of meshes), and the clutter of a
-//! patch of ground is one mesh. All drawn with one plain white material each.
+//! Scenery shapes merged into vertex-coloured meshes: a tree is one mesh (`plants.rs`: a few
+//! prebuilt variants, so the many trees of a map instance a handful of meshes), and the clutter
+//! of a patch of ground is one mesh. All drawn with one plain white material each.
 //!
 //! Sizes come from the retail objects' geometry in GeneralsGamePatch2's INI (`Object/Faction/
 //! Civilian/Prop`, SAGE units / 6): a `Barrel` is a cylinder of radius 0.5 and height 1.0, a
@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use super::hash;
 
 /// A unit primitive's triangles, copied into merged shapes.
-struct Prim {
+pub(super) struct Prim {
     pos: Vec<Vec3>,
     nrm: Vec<Vec3>,
     idx: Vec<u32>,
@@ -33,15 +33,22 @@ impl Prim {
             idx: mesh.indices().expect("indexed").iter().map(|i| i as u32).collect(),
         }
     }
+
+    pub fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.idx.as_chunks::<3>().0.iter().map(|t| t.map(|i| self.pos[i as usize]))
+    }
 }
 
 /// The unit primitives every shape is built from: a 1×1×1 cube and a cylinder (radius 0.5,
-/// height 1) centred on the origin, spheres of radius 1, and a tyre-like torus lying flat.
+/// height 1) centred on the origin, a cone of the same size, spheres of radius 1, and a tyre-like torus lying flat.
 pub(super) struct Prims {
     cube: Prim,
-    cylinder: Prim,
+    pub cylinder: Prim,
+    pub cone: Prim,
+    pub ball: Prim,
     lump: Prim,
-    pebble: Prim,
+    pub blob: Prim,
+    pub pebble: Prim,
     torus: Prim,
 }
 
@@ -50,6 +57,9 @@ impl Prims {
         Prims {
             cube: Prim::of(Cuboid::new(1.0, 1.0, 1.0).mesh().build()),
             cylinder: Prim::of(Cylinder::new(0.5, 1.0).mesh().resolution(10).build()),
+            cone: Prim::of(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(8).build()),
+            ball: Prim::of(Sphere::new(1.0).mesh().ico(3).expect("small subdivision")),
+            blob: Prim::of(Sphere::new(1.0).mesh().ico(1).expect("small subdivision")),
             lump: Prim::of(Sphere::new(1.0).mesh().ico(2).expect("small subdivision")),
             pebble: Prim::of(Sphere::new(1.0).mesh().ico(0).expect("small subdivision")),
             torus: Prim::of(Torus::new(0.35, 1.0).mesh().minor_resolution(6).major_resolution(12).build()),
@@ -67,7 +77,7 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    fn add(&mut self, prim: &Prim, tf: Affine3A, color: [f32; 4]) {
+    pub fn add(&mut self, prim: &Prim, tf: Affine3A, color: [f32; 4]) {
         let base = self.positions.len() as u32;
         let normal = Mat3::from(tf.matrix3).inverse().transpose();
         for (&p, &n) in prim.pos.iter().zip(&prim.nrm) {
@@ -79,7 +89,7 @@ impl Shape {
     }
 
     /// A cylinder of `radius` from `a` to `b`.
-    fn rod(&mut self, prims: &Prims, place: Affine3A, a: Vec3, b: Vec3, radius: f32, color: [f32; 4]) {
+    pub fn rod(&mut self, prims: &Prims, place: Affine3A, a: Vec3, b: Vec3, radius: f32, color: [f32; 4]) {
         let d = b - a;
         let tf = Affine3A::from_scale_rotation_translation(
             Vec3::new(radius * 2.0, d.length(), radius * 2.0),
@@ -89,29 +99,33 @@ impl Shape {
         self.add(&prims.cylinder, place * tf, color);
     }
 
-    /// A two-sided leaf blade along `line`, `widths` across at each point, flat along `side`.
-    fn blade(&mut self, line: &[Vec3], widths: &[f32], side: Vec3, color: [f32; 4]) {
-        for flip in [false, true] {
-            let base = self.positions.len() as u32;
-            for (i, (&p, &w)) in line.iter().zip(widths).enumerate() {
-                let along = line[(i + 1).min(line.len() - 1)] - line[i.saturating_sub(1)];
-                let n = side.cross(along).normalize_or(Vec3::Y);
-                let n = if flip { -n } else { n };
-                for q in [p - side * w, p + side * w] {
-                    self.positions.push(q.into());
-                    self.normals.push(n.into());
-                    self.colors.push(color);
-                }
-            }
-            for i in 0..line.len() as u32 - 1 {
-                let (r0, l0, r1, l1) = (base + 2 * i, base + 2 * i + 1, base + 2 * i + 2, base + 2 * i + 3);
-                if flip {
-                    self.indices.extend_from_slice(&[r0, r1, l0, l0, r1, l1]);
-                } else {
-                    self.indices.extend_from_slice(&[r0, l0, r1, l0, l1, r1]);
-                }
-            }
+    /// `prim` with each vertex moved and coloured by `f`, then set by `tf`.
+    pub fn warped(&mut self, prim: &Prim, tf: Affine3A, f: impl Fn(Vec3) -> (Vec3, [f32; 4])) {
+        let base = self.positions.len() as u32;
+        let normal = Mat3::from(tf.matrix3).inverse().transpose();
+        for (&p, &n) in prim.pos.iter().zip(&prim.nrm) {
+            let (q, color) = f(p);
+            self.positions.push(tf.transform_point3(q).into());
+            self.normals.push((normal * n).normalize_or_zero().into());
+            self.colors.push(color);
         }
+        self.indices.extend(prim.idx.iter().map(|i| i + base));
+    }
+
+    pub fn tri(&mut self, p: [Vec3; 3], n: [Vec3; 3], c: [[f32; 4]; 3]) {
+        let base = self.positions.len() as u32;
+        self.positions.extend(p.map(<[f32; 3]>::from));
+        self.normals.extend(n.map(<[f32; 3]>::from));
+        self.colors.extend(c);
+        self.indices.extend([base, base + 1, base + 2]);
+    }
+
+    pub fn quad(&mut self, p: [Vec3; 4], n: [Vec3; 4], c: [[f32; 4]; 4]) {
+        let base = self.positions.len() as u32;
+        self.positions.extend(p.map(<[f32; 3]>::from));
+        self.normals.extend(n.map(<[f32; 3]>::from));
+        self.colors.extend(c);
+        self.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
     }
 
     pub fn mesh(self) -> Mesh {
@@ -125,117 +139,12 @@ impl Shape {
 }
 
 /// An sRGB colour as a linear vertex colour.
-fn lin(r: f32, g: f32, b: f32) -> [f32; 4] {
+pub(super) fn lin(r: f32, g: f32, b: f32) -> [f32; 4] {
     Color::srgb(r, g, b).to_linear().to_f32_array()
 }
 
-fn at(scale: Vec3, rot: Quat, pos: Vec3) -> Affine3A {
+pub(super) fn at(scale: Vec3, rot: Quat, pos: Vec3) -> Affine3A {
     Affine3A::from_scale_rotation_translation(scale, rot, pos)
-}
-
-const CANOPY: (f32, f32, f32) = (0.20, 0.24, 0.09);
-const CANOPY_DARK: (f32, f32, f32) = (0.13, 0.16, 0.07);
-const CANOPY_DRY: (f32, f32, f32) = (0.30, 0.28, 0.12);
-const BARK: (f32, f32, f32) = (0.22, 0.17, 0.12);
-
-fn rgb(c: (f32, f32, f32)) -> [f32; 4] {
-    lin(c.0, c.1, c.2)
-}
-
-/// Acacia `variant`, about 5 tall: a slender trunk forking into two leaning limbs, under flat
-/// crowns of small lit and shaded lumps (a broken, leafy edge instead of a solid plate).
-pub(super) fn acacia(prims: &Prims, variant: u32) -> Mesh {
-    let r = |k: u32| hash(variant as i32, 7, 1300 + k);
-    let mut s = Shape::default();
-    let h = 4.4 + r(90) * 1.2;
-    let lean = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * 0.5;
-    let fork = Vec3::Y * h * 0.55 + lean * h * 0.3;
-    let one = Affine3A::IDENTITY;
-    s.rod(prims, one, Vec3::ZERO, fork, 0.25, rgb(BARK));
-    let tips = [Vec3::new(1.6, h, 0.6), Vec3::new(-1.3, h * 0.92, -0.9)];
-    for tip in tips {
-        s.rod(prims, one, fork, tip + lean, 0.15, rgb(BARK));
-    }
-    let crowns = [(tips[0] + lean, 2.4), (tips[1] + lean, 2.0)];
-    for (c, (centre, spread)) in crowns.into_iter().enumerate() {
-        for k in 0..6u32 {
-            let n = c as u32 * 16 + k;
-            let a = k as f32 / 6.0 * TAU + r(10 + n);
-            let d = if k == 0 { 0.0 } else { spread * (0.45 + r(30 + n) * 0.35) };
-            let off = Vec3::new(a.cos() * d, (r(50 + n) - 0.5) * 0.5, a.sin() * d);
-            let size = 1.1 + r(70 + n) * 0.6;
-            let colour = [CANOPY, CANOPY_DARK, CANOPY_DRY][((k + c as u32) % 3) as usize];
-            s.add(&prims.lump, at(Vec3::new(size, size * 0.32, size), Quat::IDENTITY, centre + off), rgb(colour));
-        }
-    }
-    s.mesh()
-}
-
-/// Bush `variant`: a low clump of three lumps, about 1.8 across.
-pub(super) fn bush(prims: &Prims, variant: u32) -> Mesh {
-    let r = |k: u32| hash(variant as i32, 9, 1400 + k);
-    let mut s = Shape::default();
-    for k in 0..3 {
-        let colour = match k {
-            1 => CANOPY,
-            2 if r(20) < 0.4 => CANOPY_DRY,
-            _ => CANOPY_DARK,
-        };
-        let off = Vec3::new(r(k * 2) - 0.5, 0.0, r(k * 2 + 1) - 0.5) * 1.8;
-        let size = 0.7 + r(10 + k) * 0.6;
-        s.add(
-            &prims.lump,
-            at(Vec3::new(1.1, 0.75, 1.0) * size, Quat::IDENTITY, off + Vec3::Y * 0.45 * size),
-            rgb(colour),
-        );
-    }
-    s.mesh()
-}
-
-/// Palm `variant`: a ringed trunk curving up 6-8, a crown of drooping fronds about 3.5 long
-/// with a few dead ones hanging under it. What the footage's desert roadsides have.
-pub(super) fn palm(prims: &Prims, variant: u32) -> Mesh {
-    let r = |k: u32| hash(variant as i32, 11, 1500 + k);
-    let mut s = Shape::default();
-    let one = Affine3A::IDENTITY;
-    let h = 6.0 + r(0) * 2.0;
-    let bend = Vec3::new(0.6 + r(1) * 1.2, 0.0, (r(2) - 0.5) * 0.6);
-    let trunk = |t: f32| Vec3::Y * h * t + bend * t * t;
-    const SEGMENTS: u32 = 6;
-    for k in 0..SEGMENTS {
-        let (t0, t1) = (k as f32 / SEGMENTS as f32, (k + 1) as f32 / SEGMENTS as f32);
-        let colour = if k % 2 == 0 { lin(0.36, 0.30, 0.22) } else { lin(0.29, 0.24, 0.18) };
-        s.rod(prims, one, trunk(t0), trunk(t1), 0.3 - 0.12 * t0, colour);
-    }
-    let top = trunk(1.0);
-    for k in 0..3 {
-        let a = k as f32 / 3.0 * TAU;
-        let nut = top + Vec3::new(a.cos() * 0.25, -0.25, a.sin() * 0.25);
-        s.add(&prims.pebble, at(Vec3::splat(0.2), Quat::IDENTITY, nut), lin(0.25, 0.20, 0.10));
-    }
-    let fronds = 8 + (r(3) * 3.0) as u32;
-    // Living fronds arch out and droop at the tips; three dead ones hang under the crown.
-    let living = [lin(0.24, 0.30, 0.10), lin(0.16, 0.22, 0.08), lin(0.34, 0.33, 0.14)];
-    for f in 0..fronds + 3 {
-        let dead = f >= fronds;
-        let a = f as f32 / fronds as f32 * TAU + r(10 + f) * 0.5;
-        let (dir, side) = (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin(), 0.0, a.cos()));
-        let (len, lift, droop) = if dead {
-            (1.8 + r(30 + f) * 0.6, -0.6, 0.6)
-        } else {
-            let lift = 0.5 + r(50 + f) * 0.4;
-            (3.0 + r(30 + f) * 1.0, lift, lift + 0.4 + r(70 + f) * 0.3)
-        };
-        let colour = if dead { lin(0.42, 0.34, 0.20) } else { living[(f % 3) as usize] };
-        let line: Vec<Vec3> = (0..6)
-            .map(|i| {
-                let u = i as f32 / 5.0;
-                top + dir * len * u + Vec3::Y * len * (lift * u - droop * u * u)
-            })
-            .collect();
-        s.blade(&line, &[0.08, 0.42, 0.5, 0.4, 0.25, 0.04], side, colour);
-    }
-    s.mesh()
 }
 
 /// Small junk lying about, after the props of the footage's bases and roadsides.
@@ -259,6 +168,10 @@ pub(super) enum Clutter {
     Car,
     /// A burnt-out civilian car, wheels missing.
     Wreck,
+    /// A patch of grass tufts.
+    Grass,
+    /// A stand of reeds at the water's edge.
+    Reeds,
 }
 
 /// Fence panel length (see the module doc).
@@ -282,7 +195,8 @@ impl Clutter {
             Clutter::Pole => 1.0,
             Clutter::Tyres(_) => 0.9,
             Clutter::Rubble => 1.6,
-            Clutter::Car | Clutter::Wreck => 2.0,
+            Clutter::Car | Clutter::Wreck | Clutter::Grass => 2.0,
+            Clutter::Reeds => 1.5,
         }
     }
 
@@ -317,12 +231,14 @@ impl Clutter {
 }
 
 /// Appends `kind` to `s`, placed by `place` (origin on the ground, local X along its length);
-/// `seed` varies colours and arrangement.
-pub(super) fn clutter(prims: &Prims, s: &mut Shape, kind: Clutter, place: Affine3A, seed: u32) {
+/// `seed` varies colours and arrangement, and grass takes after the (linear) colour of the `ground`.
+pub(super) fn clutter(prims: &Prims, s: &mut Shape, kind: Clutter, place: Affine3A, seed: u32, ground: Vec3) {
     let r = |k: u32| hash(seed as i32, k as i32, 2100);
     let pick = |k: u32, colours: &[[f32; 4]]| colours[(r(k) * colours.len() as f32) as usize % colours.len()];
     let tilt = |k: u32, amount: f32| Quat::from_euler(EulerRot::YXZ, r(k) * TAU, (r(k + 1) - 0.5) * amount, 0.0);
     match kind {
+        Clutter::Grass => super::plants::tufts(s, place, seed, ground),
+        Clutter::Reeds => super::plants::reeds(s, prims, place, seed),
         Clutter::Crates(n) => {
             let woods = [lin(0.46, 0.37, 0.25), lin(0.36, 0.36, 0.23), lin(0.52, 0.45, 0.33), lin(0.40, 0.33, 0.24)];
             let spots = [Vec3::ZERO, Vec3::new(1.1, 0.0, (r(9) - 0.5) * 0.4), Vec3::new(0.1, 1.0, 0.05)];

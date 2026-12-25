@@ -19,11 +19,9 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
         let players: Vec<PlayerSetup> = (0..4)
             .map(|i| PlayerSetup {
                 faction: Faction::ALL[(i + rot) % Faction::ALL.len()],
-                starting_credits: 5_000,
+                starting_credits: 10_000,
                 ai: Some(AiLevel::Hard),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: [1, 1, 2, 2][i],
             })
             .collect();

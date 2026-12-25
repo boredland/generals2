@@ -38,6 +38,8 @@ pub struct Sim {
     pub playback: Option<Playback>,
     /// The building whose Sell button was pressed once; a second press sells it.
     pub selling: Option<g2_sim::EntityId>,
+    /// The sheet generals' points are spent on is open.
+    pub points_open: bool,
 }
 
 /// The replay behind a match being watched.
@@ -69,7 +71,7 @@ impl Sim {
             Some(file) => file.to_map_def(m.map),
             None => g2_maps::resolve(m.map)?,
         };
-        Ok(Sim::start(m.setup(rules(), map, seed, player), source, Some((id, difficulty))))
+        Ok(Sim::start(m.setup(map, seed, player), source, Some((id, difficulty))))
     }
 
     pub(crate) fn start(
@@ -93,6 +95,7 @@ impl Sim {
             online: None,
             playback: None,
             selling: None,
+            points_open: false,
         }
     }
 
@@ -106,7 +109,7 @@ impl Sim {
         crate::models::TEAM_PALETTE[self.teams[player.0 as usize]]
     }
 
-    /// The local player's powers by slot, as their perks tune them (`World::powers_of`).
+    /// The local player's powers by slot (`World::powers_of`).
     pub fn powers(&self) -> Vec<Option<g2_sim::defs::Power>> {
         self.world.powers_of(self.local)
     }
@@ -114,6 +117,12 @@ impl Sim {
     /// Ticks until the local player can use `slot` (0: now); `None` for an empty slot.
     pub fn power_wait(&self, slot: u8) -> Option<u32> {
         self.world.power_wait(self.local, slot)
+    }
+
+    /// Whether the local player can aim the power in `slot` now: it is ready, or at work and
+    /// goes where it is sent.
+    pub fn can_aim(&self, slot: u8) -> bool {
+        self.power_wait(slot) == Some(0) || self.world.redirects(self.local, slot)
     }
 
     /// Whether the local player sees `e` right now: own entities always, neutral resources once
@@ -174,8 +183,6 @@ impl Sim {
                 starting_credits: 5_000,
                 ai: spectate.then_some(g2_sim::AiLevel::Easy),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: 0,
             },
             PlayerSetup {
@@ -183,8 +190,6 @@ impl Sim {
                 starting_credits: 5_000,
                 ai: Some(g2_sim::AiLevel::Easy),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: 0,
             },
         ]
@@ -280,9 +285,7 @@ impl Fire {
         let tick = world.tick();
         for e in world.events() {
             match *e {
-                Event::Hit { shooter, at, splash: false, .. }
-                | Event::Fired { shooter, at, .. }
-                | Event::SpecialFired { shooter, at, .. } => {
+                Event::Hit { shooter, at, splash: false, .. } | Event::Fired { shooter, at, .. } => {
                     self.0.insert(shooter, (tick, at));
                 }
                 _ => {}
@@ -414,30 +417,21 @@ fn step_sim(
 }
 
 /// Turns the last step's combat events into `Shot`s for the view. A shell's blast is drawn at
-/// its landing, so its hits get no tracer of their own. A special shot's hit is drawn as the
-/// special (a particle accelerator's beam), not as the shooter's gun; a unit turning into a
-/// bunker throws up dust where it digs in.
+/// its landing, so its hits get no tracer of their own. A bus that ends as a wreck throws up dust
+/// where it comes to rest.
 pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
     let tick = world.tick();
-    let specials: Vec<(g2_sim::EntityId, g2_sim::EntityId)> = world
-        .events()
-        .iter()
-        .filter_map(|e| match *e {
-            g2_sim::world::Event::SpecialFired { shooter, target, .. } => Some((shooter, target)),
-            _ => None,
-        })
-        .collect();
     for e in world.events() {
         match *e {
-            g2_sim::world::Event::Hit { shooter, target, at, killed, splash, target_def, .. } => {
+            g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
-                let look = if specials.contains(&(shooter, target)) {
-                    Some(crate::fx::Look::Beam { rail: true })
+                let look = if s.is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some()) {
+                    Some(crate::fx::Look::Ray { jam: false })
                 } else {
                     s.map(|s| crate::fx::Look::of_unit(world, s))
                 };
-                let flies = |e: Option<&g2_sim::Entity>| e.is_some_and(|e| world.rules.def(e.def).flies());
+                let flies = |e: Option<&g2_sim::Entity>| e.is_some_and(|e| world.aloft(e));
                 let target_flies = world.entity(target).map_or(world.rules.def(target_def).flies(), |t| flies(Some(t)));
                 hits.0.push(Shot::Hit {
                     from,
@@ -459,22 +453,36 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
             g2_sim::world::Event::Landed { at, radius, source } => {
                 hits.0.push(Shot::Blast { at, radius, look: crate::fx::Look::of_shell(world, source) })
             }
+            // A round through a driver's window; the vehicle itself takes no harm.
+            g2_sim::world::Event::Done { unit, at, act: g2_sim::defs::Act::Unman, .. } => {
+                if let Some(s) = world.entity(unit) {
+                    hits.0.push(Shot::Hit {
+                        from: s.pos,
+                        at,
+                        killed: false,
+                        tracer: true,
+                        target: None,
+                        look: Some(crate::fx::Look::of_unit(world, s)),
+                        air: (false, false),
+                    });
+                }
+            }
+            // A point defence's laser meets the missile short of what it was meant for.
+            g2_sim::world::Event::Intercepted { from, at, .. } => hits.0.push(Shot::Hit {
+                from,
+                at,
+                killed: false,
+                tracer: true,
+                target: None,
+                look: Some(crate::fx::Look::Beam { rail: false }),
+                air: (false, false),
+            }),
             g2_sim::world::Event::Transformed { at, .. } => hits.0.push(Shot::DigIn { at }),
             g2_sim::world::Event::FieldLanded { at, radius, hostile, .. } => {
                 hits.0.push(Shot::Field { at, radius, hostile })
             }
-            // A rally (a hero's status shared with the units around it) pulses over its reach
-            // as a buffing power does; the statuses then show on each unit (`fx::status_cues`).
-            g2_sim::world::Event::AbilityUsed { def, slot, at, .. } => {
-                if let Some(g2_sim::defs::AbilityKind::Boost { radius, .. }) =
-                    world.rules.def(def).abilities.get(slot as usize).map(|a| a.kind)
-                    && radius > g2_sim::Fx::ZERO
-                {
-                    hits.0.push(Shot::Field { at, radius, hostile: false })
-                }
-            }
             g2_sim::world::Event::BridgeHit { from, at, damage, .. } => {
-                let look = crate::fx::Look::Cannon { heavy: damage >= 80 };
+                let look = crate::fx::Look::Cannon { heavy: damage >= 80 * g2_sim::defs::HP_SCALE };
                 hits.0.push(Shot::Hit {
                     from,
                     at,

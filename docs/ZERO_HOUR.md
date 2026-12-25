@@ -1,0 +1,287 @@
+# Zero Hour's gameplay, Generals 2's look
+
+Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
+Generals 2. **Status: all seven steps are written**: damage, economy, every unit and building of the
+three sides, aircraft, generals' powers, AI and missions, and the nine generals. The rules after the 2013
+alpha that the game had before are gone. What each step still leaves out is listed with it.
+
+Decided:
+
+- Zero Hour's rules replace the old ones. Perks and the fourteen generals went; missions and AI were
+  reworked for the new units.
+- The sides stay EU, APA and GLA, playing as the USA, China and the GLA, with Generals 2's names.
+- The three sides come first, complete. Zero Hour's nine other generals stand on top of them, under names of our own.
+
+## Where the figures come from
+
+`scripts/zh-figures.py` reads prices, hit points, ranges and the like from the original 1.04 files,
+which the history of `vendor/superhackers/GeneralsGamePatch2` holds. **Those files are EA's**, usable
+under EA's modding guidelines (`TERMS.md` there: non-commercial, revocable), not under the GPL. So
+they are read, never copied: this repository gets our own tables with single figures and `src:`
+comments, and no text, names of its assets, art or sound.
+
+The look is this game's own: every unit and building has its own model. The browser's import of the
+2013 alpha is gone; a native build can still read a decoded copy, to compare.
+
+## What the rules need
+
+In the order they were built.
+
+1. **Damage and weapons (done).** Damage types against armour tables (percent per type) in place of four
+   armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
+   minimum ranges;
+   veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%).
+   Left out so far: shells that scatter against infantry, the wait before a first shot, and blasts
+   that hurt their own side.
+2. **Economy and tech tree (done).** What a building or unit needs before it can be built; power as
+   one grid a side: short of it, building and training slow to the share supplied (50 to 80%) and
+   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them;
+   a supply center brings its first collector; $10,000, a command center and one constructor to
+   start; nine queue slots; Red Guards in pairs; income from drop zones and black markets; selling
+   at 50%. Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
+   Left out so far: the drop zone's plane, which pays straight in, and the APA plant's overcharge.
+3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
+   transports, stealth and detection, salvage crates, GLA holes that rebuild a building, demo traps.
+   Done so far: every ground unit and every building, each with a model of its own. With the
+   vehicles came beams that stop a
+   vehicle or a building without harming it, point defences that shoot missiles down, a second
+   weapon, marked targets that draw faster fire, fields that heal or kill around a unit, craters
+   that burn on, units that hide while they stand, carriers that come manned, and a wreck that
+   keeps its riders.
+   Left out so far, of the vehicles: the EU APC's hose for toxins, the troop carrier's order to
+   storm a target, the EU Railgun Tank clearing a garrisoned building, the bomb truck's disguise
+   and its better bombs, the artillery's toxin warhead, the radar van's scan, and the drones that
+   follow an EU vehicle.
+   With the agents came what is done by hand (`Act`): capturing (by riflemen too, once researched),
+   disabling, stealing money and vehicles, sabotage, charges, and vehicles left without a crew,
+   which any infantry may take.
+   Left out so far, of the soldiers: the EU Commando's knife, the trooper's flash bangs, the sniper
+   crawling, hacked income rising with rank, the mob's rocks and bottles (its pistols do the damage
+   of all ten) and its thinning out to look at, the terrorist's car bomb, and a saboteur setting
+   back a superweapon. Charges and people at work aren't marked on the screen yet.
+   With the buildings came garrisons that take one kind of unit and earn by it (the APA's network
+   center), loudspeakers that mend and speed up fire, a tunnel with its own gun and crew, rocket
+   defences, a bunker to build, demo traps that hide until an enemy is near, and a blast from a
+   destroyed silo.
+   Left out so far, of the buildings: EU rocket turrets helping each other out and doing less harm
+   to aircraft, the men of a rocket site killed one by one, vehicles in tunnels, men in the GLA's
+   palace, the network center's satellite hacks, the EU tech lab's battle plans and its gun, and a
+   demo trap's blast reaching its own side.
+4. **Aircraft** that take off from an airfield, fly their load and return to rearm: done, six of
+   them. A plane needs a stand on an airfield to be built, goes home when its load is spent, and
+   is mended and rearmed there.
+   Left out so far: taxiing to the runway, the Longbow's rocket pods, and the APA Air Transport's
+   passengers and add-ons.
+5. **Generals' points and powers (done).** Five ranks a match from kills (800, 1,500, 2,500 and 5,000
+   points), one point each and three at the fifth. A point buys a science: a unit, training that
+   makes a unit come out a veteran, a power or a better one, a bounty on kills. All of it is in
+   `powers.toml`, with the three superweapons and their timers (orbital cannon 4:00, nuclear missile
+   6:00, Scud storm 5:00), which only run while the side has power enough. The planes that bring a
+   power's load can be shot down before they let go of it; the orbital cannon's beam and the EU's
+   gunship take a new aim while they are at work.
+   Left out so far: the upgrades that make the bombs bigger, a power's harm to its own side,
+   several superweapons of a kind with a timer each (they share one, and a second only stands in
+   for a lost first), what the EU's satellites and the APA's network center see, and workers
+   clearing mines.
+6. **AI, training, missions, menus and effects (done).** The AI (`g2-sim/src/ai.rs`, `ai/`) builds,
+   expands, trains what works against its enemy, spends points, and uses powers, superweapons, planes and
+   specialists. A training course and eight missions, which the Normal AI wins in the player's seat on
+   Easy and Normal (`g2-maps/tests/campaign.rs`). The points sheet (B), powers with their timers, every side's
+   superweapon counted down at the top, what a grayed button waits for, and the powers' effects.
+7. **The nine other generals (done).** `generals.toml` holds what each changes of their side; the
+   Generals page works its text out from that. What is theirs alone has a model of its own.
+
+   | Side | Ours | Zero Hour's | Own versions |
+   |---|---|---|---|
+   | EU | Zenith | Superweapon | Pulse Turret |
+   | EU | Prism | Laser | Laser Tank, Laser Turret |
+   | EU | Skyhammer | Air Force | Storm Fighter |
+   | APA | Iron Tide | Tank | Colossus Tank |
+   | APA | Ten Thousand | Infantry | Minigunner, Assault Carrier, Stronghold |
+   | APA | Critical Mass | Nuke | Breeder Reactor, Fission Tank |
+   | GLA | Green Wind | Toxin | Toxin Rebel, Toxin Tank |
+   | GLA | Mirage | Stealth | Phantom |
+   | GLA | Short Fuse | Demolition | Blast Trap |
+
+   With them came units that draw power and hold their fire without it, units that are veterans from the
+   factory, pulses that stop a vehicle, poison and fallout left on the ground by a shot, stealth and parting
+   blasts that a player researches, and vehicles hacked from afar.
+   Left out so far: the campaign against them one after the other (Zero Hour's Generals' Challenge), upgrades
+   that only make one general's bombs or mines better, the width of the Pulse Turret's pulse, and the
+   disguises Mirage's vehicles take.
+
+## Balance
+
+With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
+its games, the EU 25% and the APA 27%. With three figures of our own, each side against each other from
+both starts of all 33 two-player maps (198 matches a level):
+
+| | APA | EU | GLA | APA-EU | APA-GLA | EU-GLA |
+|---|---|---|---|---|---|---|
+| Hard | 46% | 58% | 44% | 29-32 | 29-35 | 41-22 |
+| Normal | 43% | 50% | 55% | 32-29 | 21-40 | 31-26 |
+
+Still uneven: the EU against the GLA at Hard, the APA against the GLA at Normal. A weaker Howitzer only
+moves it from the one to the other. The figures:
+
+| Figure | Zero Hour | Ours |
+|---|---|---|
+| GLA Gun Truck, damage a shot at the ground | 10 | 7 |
+| GLA Rocket Artillery, damage of a rocket | 300 | 200 |
+
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
+load makes its income fit. The roster below keeps Zero Hour's figures.
+
+The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
+won-lost, the rest undecided; a share may be off by 14 points either way):
+
+| Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
+|---|---|---|---|---|---|---|---|---|
+| 26-21 | 20-26 | 29-17 | 28-20 | 31-14 | 29-19 | 29-17 | 28-20 | 29-19 |
+
+With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
+marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,
+cheaper vehicles for Mirage and Short Fuse, a cheaper Laser Tank for Prism, and a parting blast for
+Short Fuse that does twice as much. Skyhammer won 43
+of 48: without a tank the AI bought twice as many Howitzers, which shot away three times their price, and its
+Storm Fighters four times theirs. Now its Howitzer costs 1,800, its planes are a little cheaper than the side's
+instead of a lot, the Storm Fighter fires the side's four missiles, its free Carpet Bombing drops five bombs, and the
+Missile Strike waits for rank 3 as everyone's.
+`g2-tools generals` measures it again (`--general NAME` for one).
+
+The AI plays differently too, whichever side it has:
+- Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare
+  the money for a superweapon. Nor does a side facing the stronger army save for one.
+- It looks for the enemy at the starts first, not at every supply pile round its own base.
+- An army that has stopped growing attacks instead of waiting for more.
+- Hard's first wave waits four minutes, as Normal's does. Normal's and Easy's armies are limited by
+  price, and that limit grows faster the longer the match lasts, so a bigger economy pays.
+
+Measure it again after any change to a figure or to the AI; `G2_RULES_DIR` tries figures without
+building (docs/RULES.md):
+`EVERY=2 cargo test --release -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
+These are the AI's games. People may play the sides differently, which is what the preview is for.
+
+## Roster
+
+Costs in credits, times in seconds, distances in Zero Hour's units; a weapon is damage, type, range and
+delay between shots. Written by `scripts/zh-figures.py roster`. "-" has no fitting model in the alpha.
+The first weapon is the one a unit starts with; upgrades and secondary weapons aren't listed.
+
+### EU (USA): units
+
+| Ours | Zero Hour's | Cost | Time | Hit points | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|
+| EU Bulldozer | Dozer | 1000 | 5 | 250 |  |  | eu_constructionunit |
+| EU Harvester | Chinook | 1200 | 10 | 300 |  | EU Supply Center | eu_harvester |
+| EU Recon Trooper | Ranger | 225 | 5 | 180 | 5 small arms at 100, 100 ms, 3 then 700 ms | EU Barracks | eu_riflesoldier |
+| EU Rocket Trooper | MissileDefender | 300 | 5 | 100 | 40 infantry missile at 175, 1000 ms | EU Barracks | eu_rocketsoldier |
+| EU Sniper | Pathfinder | 600 | 10 | 120 | 100 sniper at 300, 2000 ms | EU Barracks, a general's point | eu_elitesnipersoldier |
+| EU Commando | ColonelBurton | 1500 | 20 | 200 | 40 small arms at 125, 100 ms, 3 then 500 ms | EU Barracks, EU Tech Lab | eu_commando |
+| EU Fox LRV | Humvee | 700 | 10 | 240 | 10 comanche vulcan at 150, 200 ms | EU War Factory | eu_lightreconvehicle |
+| EU APC | Medic | 600 | 10 | 240 | 100 hazard cleanup at 100, 40 ms, 30 then 40 ms | EU War Factory | eu_apc |
+| EU Aegis Tank | Crusader | 900 | 10 | 480 | 60 armor piercing at 150, 2000 ms | EU War Factory | eu_mediumcannontank |
+| EU Heavy Assault Laser | Paladin | 1100 | 12 | 500 | 60 armor piercing at 150, 2000 ms | EU War Factory, a general's point | eu_heavylasertank |
+| EU Assault APC | Avenger | 2000 | 10 | 300 | 200 status at 200, 200 ms | EU War Factory | eu_apcassault |
+| EU Railgun Tank | Microwave | 800 | 10 | 480 | 50 subdual building at 200, 100 ms | EU War Factory, EU Tech Lab | eu_heavyrailguntank |
+| EU Howitzer | Tomahawk | 1200 | 20 | 180 | 150 explosion at 350, 1 ms, 1 then 7000 ms | EU War Factory, EU Tech Lab | eu_mediumrocketvehicle |
+| EU Sentry Drone | SentryDrone | 800 | 10 | 300 |  | EU War Factory | - |
+| EU Spy Drone | ScoutDrone | 100 | 5 | 100 |  |  | eu_spydrone |
+| EU Longbow | Comanche | 1500 | 20 | 220 | 6 comanche vulcan at 200, 100 ms | EU Airfield | eu_lightrockethelo |
+| EU Fighter | Raptor | 1400 | 20 | 160 | 100 jet missiles at 320, 150 ms, 4 then 8000 ms | EU Airfield | - |
+| EU Stealth Helicopter | StealthFighter | 1600 | 25 | 120 | 100 stealthjet missiles at 220, 200 ms, 2 then 8000 ms | EU Airfield, a general's point | eu_lightstealthhelo |
+| EU Bomber | Aurora | 2500 | 30 | 80 | 400 aurora bomb at 300, - ms, 1 then 5000 ms | EU Airfield, EU Tech Lab | eu_airbomber |
+
+### EU (USA): buildings
+
+| Ours | Zero Hour's | Cost | Time | Hit points | Power | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|---|
+| EU Command Center | CommandCenter | 2000 | 45 | 5000 | 0 |  |  | es_commandcenter |
+| EU Power Plant | PowerPlant | 800 | 10 | 800 | 5 |  |  | es_powerplant |
+| EU Supply Center | SupplyCenter | 2000 | 10 | 2000 | -1 |  | EU Power Plant | es_supplycenter |
+| EU Barracks | Barracks | 600 | 10 | 1000 | 0 |  |  | es_barracks |
+| EU War Factory | WarFactory | 2000 | 15 | 2000 | -1 |  | EU Supply Center | es_warfactory |
+| EU Airfield | Airfield | 1000 | 30 | 1500 | -1 |  | EU Supply Center | es_airfield |
+| EU Tech Lab | StrategyCenter | 2500 | 60 | 1500 | -2 | 200 explosion at 400, 7000 ms | EU War Factory or EU Airfield | es_techstructurea |
+| EU Supply Drop Zone | SupplyDropZone | 2500 | 45 | 1000 | -4 |  | EU Tech Lab | es_techstructureb |
+| EU Rocket Turret | PatriotBattery | 1000 | 25 | 1000 | -3 | 30 explosion at 225, 250 ms, 4 then 2000 ms | EU Power Plant | es_basedefenserocket |
+| EU Cannon Turret | FireBase | 1000 | 25 | 1000 | 0 | 75 explosion at 275, 2000 ms | EU Power Plant | es_basedefensecannon |
+| EU Orbital Cannon | ParticleCannonUplink | 5000 | 60 | 4000 | -10 |  | EU Tech Lab | es_orbitalcannon |
+
+### APA (China): units
+
+| Ours | Zero Hour's | Cost | Time | Hit points | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|
+| APA Crane | Dozer | 1000 | 5 | 250 |  |  | au_constructionunit |
+| APA Harvester | SupplyTruck | 600 | 10 | 300 |  | APA Supply Center | au_harvester |
+| APA Red Guard | Redguard | 300 | 10 | 120 | 15 small arms at 100, 1000 ms | APA Barracks | au_riflesoldier |
+| APA Tank Hunter | TankHunter | 300 | 5 | 100 | 40 infantry missile at 175, 1000 ms | APA Barracks | au_rocketsoldier |
+| APA Saboteur | Hacker | 625 | 20 | 100 |  | APA Barracks, APA Tech Lab | au_saboteur |
+| APA Commando | BlackLotus | 1500 | 20 | 200 |  | APA Barracks, APA Tech Lab | au_commando |
+| APA Warlord Tank | BattleMaster | 800 | 10 | 400 | 60 armor piercing at 150, 2000 ms | APA War Factory | au_mediumcannontank |
+| APA Heavy Tank | Overlord | 2000 | 20 | 1100 | 80 armor piercing at 175, 300 ms, 2 then 2000 ms | APA War Factory, APA Tech Lab | au_heavycannontank |
+| APA Gatling Tank | Gattling | 800 | 10 | 300 | 15 gattling at 150, 400 ms | APA War Factory | au_mediumguntank |
+| APA Dragon Tank | Dragon | 800 | 10 | 280 | 10 flame at 75, 40 ms, 30 then 40 ms | APA War Factory | au_mediumflametank |
+| APA Shadow Tank | ECM | 800 | 10 | 300 | 24 subdual vehicle at 200, 100 ms | APA War Factory, APA Tech Lab | au_mediumstealthtank |
+| APA Troop Carrier | TroopCrawler | 1400 | 15 | 240 | 1e-05 deploy at 175, 1000 ms | APA War Factory | au_lightreconvehicle |
+| APA Listening Post | ListeningOutpost | 800 | 15 | 240 | 0.1 small arms at 90, 1000 ms | APA War Factory | - |
+| APA Thunderfist | InfernoCannon | 900 | 15 | 120 | 30 explosion at 300, 4000 ms | APA War Factory, APA Tech Lab | au_heavycannonartillery |
+| APA Sunstorm | NukeLauncher | 1600 | 20 | 240 | 400 explosion at 350, 10000 ms | APA War Factory, APA Tech Lab, a general's point | au_heavynukeartillery |
+| APA Fighter | MIG | 1200 | 10 | 160 | 75 jet missiles at 320, 300 ms, 2 then 8000 ms | APA Airfield | au_airfighter |
+| APA Air Transport | Helix | 1500 | 20 | 300 | 6 comanche vulcan at 115, 100 ms | APA Airfield | au_airtransport |
+
+### APA (China): buildings
+
+| Ours | Zero Hour's | Cost | Time | Hit points | Power | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|---|
+| APA Command Center | CommandCenter | 2000 | 45 | 5000 | 0 |  |  | as_commandcenter |
+| APA Power Plant | PowerPlant | 1000 | 10 | 1500 | 10 |  |  | as_powerplant |
+| APA Supply Center | SupplyCenter | 1500 | 10 | 2000 | -1 |  | APA Power Plant | as_supplycenter |
+| APA Barracks | Barracks | 500 | 10 | 1000 | 0 |  |  | as_barracks |
+| APA War Factory | WarFactory | 2000 | 15 | 2000 | -1 |  | APA Supply Center | as_warfactory |
+| APA Airfield | Airfield | 1000 | 30 | 1500 | -1 |  | APA Supply Center | as_airfield |
+| APA Tech Lab | PropagandaCenter | 2000 | 45 | 1000 | -2 |  | APA War Factory | as_techstructurea |
+| APA Propaganda Tower | SpeakerTower | 500 | 10 | 300 | -1 |  | APA Tech Lab | as_propagandatower |
+| APA Network Center | InternetCenter | 2500 | 30 | 2500 | 0 |  | APA War Factory | as_warfactoryadvanced |
+| APA Bunker | Bunker | 400 | 5 | 1000 | 0 |  | APA Barracks | as_bunker |
+| APA Gatling Turret | GattlingCannon | 1200 | 25 | 1000 | -3 | 10 gattling at 225, 250 ms | APA Power Plant | as_basedefensegun |
+| APA Nuclear Silo | NuclearMissileLauncher | 5000 | 60 | 4000 | -10 |  | APA Tech Lab | as_nuclearsilo |
+
+### GLA: units
+
+| Ours | Zero Hour's | Cost | Time | Hit points | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|
+| GLA Worker | Worker | 200 | 3 | 100 |  |  | gu_constructionunit |
+| GLA Rebel | Rebel | 150 | 5 | 120 | 5 small arms at 100, 100 ms, 3 then 700 ms | GLA Barracks | gu_rebelsoldier |
+| GLA RPG Trooper | TunnelDefender | 300 | 5 | 100 | 40 infantry missile at 175, 1000 ms |  | gu_rocketsoldier |
+| GLA Terrorist | Terrorist | 200 | 5 | 120 | 999999 explosion at 1, 0 ms, 1 then 0 ms | GLA Barracks | gu_terrorsoldier |
+| GLA Angry Mob | AngryMob | 800 | 15 | 99999 | 0.001 unresistable at 90, 99999 ms | GLA Barracks, GLA Tech Lab | gu_angrymob |
+| GLA Hijacker | Hijacker | 400 | 10 | 100 |  | GLA Barracks, GLA Tech Lab, a general's point | - |
+| GLA Saboteur | Saboteur | 800 | 15 | 120 |  | GLA War Factory | - |
+| GLA Agent | JarmenKell | 1500 | 20 | 200 | 180 sniper at 225, 1000 ms | GLA Barracks, GLA Tech Lab | gu_commando |
+| GLA Technical | Technical | 500 | 5 | 180 | 10 gattling at 150, 200 ms | GLA War Factory | gu_lightreconvehicle |
+| GLA Scorpion Tank | Scorpion | 600 | 7 | 370 | 20 armor piercing at 150, 1000 ms | GLA War Factory | gu_mediumcannontank |
+| GLA Shrapnel Tank | Marauder | 800 | 10 | 500 | 60 armor piercing at 170, 2000 ms | GLA War Factory, a general's point | gu_heavyshrapneltank |
+| GLA Gun Truck | QuadCannon | 700 | 6 | 300 | 10 small arms at 150, 100 ms | GLA War Factory | gu_mediumcannontruck |
+| GLA Rocket Buggy | RocketBuggy | 900 | 10 | 120 | 20 explosion at 300, 200 ms, 6 then 6000 ms | GLA War Factory, GLA Tech Lab | gu_lightrocketvehicle |
+| GLA Mobile Chemist | ToxinTruck | 600 | 5 | 240 | 10 poison at 100, 40 ms, 30 then 40 ms | GLA War Factory | gu_lightchemicalvehicle |
+| GLA Radar Van | RadarVan | 500 | 10 | 200 |  | GLA War Factory | gu_lightcastervehicle |
+| GLA Combat Cycle | CombatBike | 500 | 4 | 100 | 8 small arms at 150, 100 ms, 6 then 700 ms | GLA War Factory | - |
+| GLA Battle Bus | BattleBus | 1000 | 15 | 400 |  | GLA War Factory, GLA Tech Lab | gu_battlebus |
+| GLA Bomb Truck | BombTruck | 1200 | 15 | 220 | 999999 explosion at 1, 0 ms, 1 then 0 ms | GLA War Factory, GLA Tech Lab | gu_lightbombvehicle |
+| GLA Rocket Artillery | ScudLauncher | 1200 | 15 | 180 | 300 explosion at 350, 1 ms, 1 then 10000 ms | GLA War Factory, GLA Tech Lab, a general's point | gu_heavyrocketartillery |
+
+### GLA: buildings
+
+| Ours | Zero Hour's | Cost | Time | Hit points | Power | First weapon | Needs | Alpha model |
+|---|---|---|---|---|---|---|---|---|
+| GLA Command Center | CommandCenter | 2000 | 45 | 5000 | 0 |  |  | gs_commandcenter |
+| GLA Supply Stash | SupplyStash | 1500 | 10 | 2000 | 0 |  |  | gs_supplycenter |
+| GLA Barracks | Barracks | 500 | 10 | 1000 | 0 |  |  | gs_barracks |
+| GLA War Factory | ArmsDealer | 2500 | 15 | 2000 | 0 |  | GLA Supply Stash | gs_warfactory |
+| GLA Tunnel Network | TunnelNetwork | 800 | 15 | 1000 | 0 | 15 small arms at 175, 250 ms | GLA Barracks | gs_tunnelnetwork |
+| GLA Rocket Site | StingerSite | 900 | 15 | 1000 | 0 |  | GLA Barracks | gs_basedefenserocket |
+| GLA Demo Trap | DemoTrap | 400 | 5 | 100 | 0 | -  at -, - ms | GLA War Factory | - |
+| GLA Tech Lab | Palace | 2500 | 45 | 3000 | 0 |  | GLA War Factory | gs_techstructurea |
+| GLA Black Market | BlackMarket | 2500 | 30 | 1000 | 0 |  | GLA Tech Lab | gs_techstructureb |
+| GLA Scud Storm | ScudStorm | 5000 | 60 | 4000 | 0 | 0 explosion at 999999, Min:100 ms, 9 then 10000 ms | GLA Tech Lab | gs_scudstorm |

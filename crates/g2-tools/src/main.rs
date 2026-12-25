@@ -21,6 +21,7 @@ use std::time::Instant;
 
 use g2_maps::resolve;
 use g2_rules::rules;
+use g2_sim::defs::START_CREDITS;
 use g2_sim::{
     AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, Replay, TICKS_PER_SECOND, World, record, verify_replay,
 };
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
+const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--general NAME] [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
 
 fn level(s: &str) -> Result<AiLevel, String> {
     match s.to_ascii_lowercase().as_str() {
@@ -100,15 +101,7 @@ fn ai_setup(args: &[String]) -> Result<MatchSetup, String> {
                     Some(id)
                 }
             };
-            Ok(PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: Some(ai),
-                general,
-                perks: g2_sim::ai::ai_perks(rules(), general, ai),
-                rank: g2_sim::ai::ai_rank(ai),
-                team: 0,
-            })
+            Ok(PlayerSetup { faction, starting_credits: START_CREDITS, ai: Some(ai), general, team: 0 })
         })
         .collect::<Result<Vec<_>, String>>()?;
     let map = resolve(&flag(args, "--map", "Crater Ridge".to_owned())?)?;
@@ -148,11 +141,9 @@ fn survey(args: &[String]) -> Result<(), String> {
                     let players = slots
                         .map(|(faction, l)| PlayerSetup {
                             faction,
-                            starting_credits: 5_000,
+                            starting_credits: START_CREDITS,
                             ai: Some(l),
                             general: None,
-                            perks: Vec::new(),
-                            rank: 1,
                             team: 0,
                         })
                         .to_vec();
@@ -190,36 +181,35 @@ fn survey(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Every general against no general, Normal against Normal at rank 3 (where the AI plays), on
+/// Every general against no general, Hard against Hard, on
 /// `--map` (repeatable; default the three survey maps): the general's side against each
-/// faction, from both starts. Prints each general's wins and losses, then the totals.
+/// faction, from both starts; `--general NAME` for just one. Prints each general's wins and losses, then the totals.
 fn generals(args: &[String]) -> Result<(), String> {
     let mut names = Vec::new();
+    let mut only = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--map" => names.push(it.next().ok_or("--map needs a name")?.clone()),
+            "--general" => only = Some(it.next().ok_or("--general needs a name")?.clone()),
             _ => return Err(USAGE.to_owned()),
         }
     }
     if names.is_empty() {
         names = ["Crater Ridge", "zh:Tournament Desert", "gen:Alpine Assault"].map(str::to_owned).to_vec();
     }
-    let maps = names.iter().map(|n| resolve(n)).collect::<Result<Vec<_>, _>>()?;
-    let rank = g2_sim::ai::ai_rank(AiLevel::Hard);
-    let (mut with, mut without, mut undecided) = (0, 0, 0);
-    for (i, g) in rules().generals.iter().enumerate() {
-        let (mut won, mut lost) = (0, 0);
-        for map in &maps {
+    let maps = &names.iter().map(|n| resolve(n)).collect::<Result<Vec<_>, _>>()?;
+    // Won, lost and undecided.
+    let play = |i: usize, g: &g2_sim::General| {
+        let mut score = [0; 3];
+        for map in maps {
             for enemy in Faction::ALL {
                 for swap in [false, true] {
                     let player = |faction, general| PlayerSetup {
                         faction,
-                        starting_credits: 5_000,
+                        starting_credits: START_CREDITS,
                         ai: Some(AiLevel::Hard),
                         general,
-                        perks: g2_sim::ai::ai_perks(rules(), general, AiLevel::Hard),
-                        rank: if general.is_some() { rank } else { 1 },
                         team: 0,
                     };
                     let mut players =
@@ -228,23 +218,37 @@ fn generals(args: &[String]) -> Result<(), String> {
                         players.swap(0, 1);
                     }
                     let mut w = World::new(&MatchSetup { map: map.clone(), seed: 1, players }, rules());
-                    while w.winner().is_none() && w.tick() < 20 * 60 * TICKS_PER_SECOND {
+                    while w.winner().is_none() && w.tick() < 30 * 60 * TICKS_PER_SECOND {
                         w.step();
                     }
-                    match w.winner() {
+                    score[match w.winner() {
                         // The general's side is slot 0 unless swapped.
-                        Some(p) if (p.0 == 0) != swap => won += 1,
-                        Some(_) => lost += 1,
-                        None => undecided += 1,
-                    }
+                        Some(p) if (p.0 == 0) != swap => 0,
+                        Some(_) => 1,
+                        None => 2,
+                    }] += 1;
                 }
             }
         }
-        println!("{:<13} {:<22} {won}-{lost}", g.name, g.faction.name());
-        with += won;
-        without += lost;
+        score
+    };
+    let picked: Vec<_> =
+        rules().generals.iter().enumerate().filter(|(_, g)| only.as_ref().is_none_or(|o| g.name == *o)).collect();
+    if picked.is_empty() {
+        return Err("no general of that name".to_owned());
     }
-    println!("with a general {with}, without {without}, undecided {undecided}");
+    let scores: Vec<[u32; 3]> = std::thread::scope(|s| {
+        let runs: Vec<_> = picked.iter().map(|&(i, g)| s.spawn(move || play(i, g))).collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let mut total = [0; 3];
+    for (g, score) in picked.iter().map(|p| p.1).zip(scores) {
+        println!("{:<13} {:<22} {}-{}, {} undecided", g.name, g.faction.name(), score[0], score[1], score[2]);
+        for (t, s) in total.iter_mut().zip(score) {
+            *t += s;
+        }
+    }
+    println!("with a general {}, without {}, undecided {}", total[0], total[1], total[2]);
     Ok(())
 }
 
@@ -490,20 +494,16 @@ fn artillery(args: &[String]) -> Result<(), String> {
                 let mut players = vec![
                     PlayerSetup {
                         faction: fa,
-                        starting_credits: 5_000,
+                        starting_credits: START_CREDITS,
                         ai: Some(probed),
                         general: None,
-                        perks: Vec::new(),
-                        rank: 1,
                         team: 0,
                     },
                     PlayerSetup {
                         faction: fb,
-                        starting_credits: 5_000,
+                        starting_credits: START_CREDITS,
                         ai: Some(AiLevel::Easy),
                         general: None,
-                        perks: Vec::new(),
-                        rank: 1,
                         team: 0,
                     },
                 ];
@@ -690,7 +690,7 @@ fn contact(d: f64, ra: f64, rb: f64) -> (bool, bool, bool) {
 fn movement_scenes() {
     use g2_rules::ids::*;
     use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
-    let (tank, inf) = (EU_AEGIS, EU_RECON);
+    let (tank, inf) = (EU_AEGIS, EU_RANGER);
     let scene = |name, statics, idle, groups| Scene { name, statics, idle, groups };
     let scenes = vec![
         scene("open, 5 infantry", vec![], vec![], vec![(inf, (110, 200), 5, (270, 200))]),
@@ -778,7 +778,7 @@ fn movement_scenes() {
         };
         let r: &'static g2_sim::Rules =
             Box::leak(Box::new(g2_sim::Rules { missions: Box::leak(vec![mission].into_boxed_slice()), ..*base }));
-        let setup = r.missions[0].setup(r, g2_rules::crater_ridge(), 1, None);
+        let setup = r.missions[0].setup(g2_rules::crater_ridge(), 1, None);
         let mut w = World::with_mission(&setup, r, MissionId(0), Difficulty::Normal);
         w.step();
         let units: Vec<_> =
@@ -936,11 +936,9 @@ fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
             for swap in [false, true] {
                 let player = |faction| PlayerSetup {
                     faction,
-                    starting_credits: 5_000,
+                    starting_credits: START_CREDITS,
                     ai: Some(AiLevel::Hard),
                     general: None,
-                    perks: Vec::new(),
-                    rank: 1,
                     team: 0,
                 };
                 let mut players = vec![player(fa), player(fb)];

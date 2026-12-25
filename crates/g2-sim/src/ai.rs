@@ -1,40 +1,41 @@
 //! Built-in opponent. It runs inside the simulation and only issues ordinary commands, so a
 //! replay of an AI match reproduces exactly without recording AI decisions separately.
 //!
-//! Both levels run the same economy and base layout. `Easy` (the original AI) sends its army
-//! in waves of five, defends with the units at home, fires a ready strike at a group of three
-//! or more enemies it sees and pulls a constructor that is being hit back home. `Normal`
-//! judges the battle first: it keeps an estimate of the enemy army it has seen, attacks only
-//! with an army that outweighs it, pulls units out of a fight they are losing, calls the
-//! field army home when the base is attacked by more than its guards can hold, keeps its
-//! guns at the far end of their band, routes constructors home around enemies, builds more
-//! factories when credits pile up and opens a second supply center when the base's piles run
-//! low.
+//! How it runs its base, its economy, its training and its powers is in `base`; how its army
+//! fights is here. `Easy` sends its army in waves of five and defends with the units at home. The
+//! others judge the battle first: they keep an estimate of the enemy army they have seen, attack
+//! only with an army that outweighs it, pull units out of a fight they are losing, call the
+//! field army home when the base is attacked by more than its guards can hold, keep their
+//! guns at the far end of their band and route constructors home around enemies.
 
 use crate::command::CommandKind;
-use crate::defs::{Armour, BuildingRole, Class, DefId, GeneralId, PerkId, Power, PowerKind, Rules, Weapon};
+use crate::defs::{BuildingRole, Class};
 use crate::entity::{DeployState, Entity, EntityId, Order, PlayerId};
 use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
+mod base;
+
 /// Decisions every second, not every tick: cheaper and closer to a human's pace.
 const THINK_INTERVAL: u32 = TICKS_PER_SECOND;
 /// Idle combat units gather at the factory until there are this many, then attack together.
 const WAVE: usize = 5;
-/// Normal's first waves are bigger: around the alpha's larger buildings a wave of five met
-/// defenders it couldn't beat.
+/// Normal's first waves are bigger: a wave of five met defenders it couldn't beat.
 const NORMAL_WAVE: usize = 7;
 /// Enemy units this close to the edge of one of our buildings trigger the whole army's
 /// defence; the zone grows with the buildings themselves.
 const DEFEND_RADIUS: Fx = Fx::from_int(40);
 /// A wave's own fight: enemies this close to its centre count against it.
 const BATTLE_RADIUS: Fx = Fx::from_int(60);
-/// Normal opens its second supply center by this tick even with its home pile still full: an
-/// economy that waits for the pile to run dry falls behind the Onslaught's later waves.
-const EXPAND_BY: u32 = 300 * TICKS_PER_SECOND;
 /// Constructors move home when an armed enemy comes this close.
 const DANGER_RADIUS: Fx = Fx::from_int(45);
+
+/// How many units it attacks with. The enemy has turrets and an economy that keeps growing, so
+/// waves grow too, by one a minute up to twice the size.
+fn wave(world: &World) -> usize {
+    NORMAL_WAVE + 1 + (world.tick() / (60 * TICKS_PER_SECOND)).min(8) as usize
+}
 
 pub struct Ai {
     player: PlayerId,
@@ -47,30 +48,6 @@ pub struct Ai {
     enemy_seen: i64,
     /// No new wave before this tick: set by a retreat, so the army regroups first.
     regroup_until: u32,
-}
-
-/// The general rank an AI plays at: `Easy` at 1, like a new player; `Normal` and `Hard` at 3,
-/// matching the perks they slot (`ai_perks`), so their power is at its second level.
-pub fn ai_rank(level: AiLevel) -> u8 {
-    if level == AiLevel::Easy { 1 } else { 3 }
-}
-
-/// What an AI general slots: `Easy` plays without perks; `Normal`, `Hard` and `Onslaught` slot
-/// as a rank 3 player would, the first three of the general's perks open by rank 3 whose lower
-/// tier is also slotted.
-pub fn ai_perks(rules: &Rules, general: Option<GeneralId>, level: AiLevel) -> Vec<PerkId> {
-    let Some(g) = general else { return Vec::new() };
-    if level == AiLevel::Easy {
-        return Vec::new();
-    }
-    let mut out: Vec<PerkId> = Vec::new();
-    for &k in rules.general(g).perks {
-        let p = rules.perk(k);
-        if out.len() < 3 && p.rank <= 3 && p.requires.is_none_or(|r| out.contains(&r)) {
-            out.push(k);
-        }
-    }
-    out
 }
 
 /// What a unit adds to a fight: hit points times damage per second, so a fresh tank counts
@@ -86,45 +63,9 @@ pub fn strength(world: &World, e: &Entity) -> i64 {
         return 0;
     };
     let w = world.unit_weapon(e, w);
-    e.hp.max(0) as i64 * w.damage as i64 * TICKS_PER_SECOND as i64 / w.cooldown_ticks.max(1) as i64
-}
-
-/// The armour class (index into `Weapon::bonus`) a weapon is strongest against; a weapon with
-/// no bonus against any unit armour is a general-purpose one (`usize::MAX`).
-fn best_against(w: Weapon) -> usize {
-    (0..3).filter(|&a| w.bonus[a] > 0).max_by_key(|&a| (w.bonus[a], std::cmp::Reverse(a))).unwrap_or(usize::MAX)
-}
-
-/// Whether the player can still earn: a derrick of theirs, or a supply pile with credits left
-/// anywhere. Without income an army can't grow to a wave any more, so it goes as it is, or a
-/// match between two spent bases never ends (Easy APA against EU on Crater Ridge, once the EU
-/// harvester carried the alpha's 190 a trip: three EU units waited at home from 7:00 on; a
-/// Hard 2v2 on Tournament Tundra, once units trained at the alpha's pace: five EU and eight
-/// APA units waited from 20:00 on).
-fn has_income(world: &World, mine: &[&Entity]) -> bool {
-    let rules = world.rules;
-    mine.iter().any(|e| matches!(rules.def(e.def).role(), Some(BuildingRole::OilDerrick { .. })))
-        || world.entities().any(|e| matches!(rules.def(e.def).class, Class::SupplyPile) && e.resource > 0)
-}
-
-/// The fighting strength (`strength`, at full health, undeployed) of `faction`'s strongest
-/// standard unit: the bar a strike's target must clear. Fixed by the rules, not the general:
-/// an elite general's unit (a railgun tank) would set the bar out of reach of its own
-/// general's strike.
-fn strongest_unit(world: &World, faction: crate::defs::Faction) -> i64 {
-    world
-        .rules
-        .defs
-        .iter()
-        .filter(|d| d.faction == Some(faction) && d.is_building())
-        .flat_map(|b| b.produces.iter().map(|&u| world.rules.def(u)))
-        .filter(|d| d.is_unit())
-        .filter_map(|d| {
-            d.weapon_for(false)
-                .map(|w| d.hp as i64 * w.damage as i64 * TICKS_PER_SECOND as i64 / w.cooldown_ticks.max(1) as i64)
-        })
-        .max()
-        .unwrap_or(1)
+    // Its own charge, or interference, is no fire to stand up to.
+    let damage = if w.suicidal || w.kind.subdues() { w.damage / 10 } else { w.damage };
+    e.hp.max(0) as i64 * base::per_second(d, &w, damage)
 }
 
 impl Ai {
@@ -156,186 +97,10 @@ impl Ai {
         }
     }
 
-    /// The armour most of the visible enemy army (by combat strength) wears, if any is seen.
-    fn enemy_armour(&self, world: &World) -> Option<Armour> {
-        let mut by = [0i64; 3];
-        for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
-            let a = world.rules.def(e.def).armour;
-            if a != Armour::Structure {
-                by[a as usize] += strength(world, e);
-            }
-        }
-        let (i, &s) = by.iter().enumerate().max_by_key(|&(i, &s)| (s, std::cmp::Reverse(i)))?;
-        (s > 0).then_some([Armour::Infantry, Armour::Light, Armour::Heavy][i])
-    }
-
-    /// Whether any visible enemy unit flies.
-    fn enemy_air(&self, world: &World) -> bool {
-        world.entities().any(|e| {
-            world.hostile(self.player, e.owner) && world.rules.def(e.def).flies() && world.sees(self.player, e)
-        })
-    }
-
-    /// Where to use `power` now, if it is worth it: a barrage, an airstrike or a toxin bomb on
-    /// the visible enemy army's strongest spot; an area power (`field_target`) where it does
-    /// most; an ambush beside the nearest visible enemy building, else in front of our own
-    /// base; a superweapon on the remembered enemy base; the general's own cloak over our
-    /// largest group of combat units out in the field. Never a recon: flown over the enemy
-    /// start, its early look sent Normal's waves at
-    /// the base too soon (Normal won 36 of 54 against Easy with it, 40 without, and lost 12 of
-    /// 15 field guns instead of under two thirds). Never the faction's cloak (the GLA's GPS
-    /// Scrambler, `slot` above 0): a wide cover for a base, which Normal has no plan for.
-    fn power_target(&self, world: &World, mine: &[&Entity], slot: u8, power: Power) -> Option<Vec2> {
-        let player = world.player(self.player);
-        let vision = world.vision(self.player);
-        // The best of `points` by the sum of `weight` within `r` of each.
-        let best = |points: &[Vec2], weight: &dyn Fn(Vec2) -> i64| {
-            points.iter().map(|&p| (weight(p), p)).filter(|&(w, _)| w > 0).max_by_key(|&(w, p)| (w, p.x, p.y))
-        };
-        match power.kind {
-            PowerKind::Recon { .. } => None,
-            PowerKind::Cloak { .. } if slot > 0 => None,
-            // A cloak over our largest group of combat units out in the field (at least three,
-            // away from home), so they close in unseen.
-            PowerKind::Cloak { radius, .. } => {
-                let home =
-                    mine.iter().find(|e| world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter))?.pos;
-                let field: Vec<&&Entity> = mine
-                    .iter()
-                    .filter(|e| {
-                        let d = world.rules.def(e.def);
-                        d.is_unit()
-                            && d.weapon().is_some()
-                            && e.inside.is_none()
-                            && e.pos.distance(home) > Fx::from_int(80)
-                    })
-                    .collect();
-                let points: Vec<Vec2> = field.iter().map(|e| e.pos).collect();
-                let weight = |p: Vec2| field.iter().filter(|e| e.pos.distance(p) <= radius).count() as i64;
-                best(&points, &weight).filter(|&(w, _)| w >= 3).map(|(_, p)| p)
-            }
-            // Misdirection: in an attack, over our largest group of combat units out in the
-            // field (at least three, away from home) with an armed enemy within 60, so the
-            // holograms draw the enemy's first shots.
-            PowerKind::Decoys { radius, .. } => {
-                let home =
-                    mine.iter().find(|e| world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter))?.pos;
-                let field: Vec<&&Entity> = mine
-                    .iter()
-                    .filter(|e| {
-                        let d = world.rules.def(e.def);
-                        d.is_unit()
-                            && d.weapon().is_some()
-                            && !d.flies()
-                            && e.inside.is_none()
-                            && e.decoy_until.is_none()
-                            && e.pos.distance(home) > Fx::from_int(80)
-                    })
-                    .collect();
-                let armed: Vec<Vec2> = world
-                    .entities()
-                    .filter(|e| {
-                        world.hostile(self.player, e.owner) && strength(world, e) > 0 && world.sees(self.player, e)
-                    })
-                    .map(|e| e.pos)
-                    .collect();
-                let points: Vec<Vec2> = field.iter().map(|e| e.pos).collect();
-                let weight = |p: Vec2| {
-                    let near = field.iter().filter(|e| e.pos.distance(p) <= radius).count() as i64;
-                    let fight = armed.iter().any(|q| q.distance(p) <= Fx::from_int(60));
-                    if fight { near } else { 0 }
-                };
-                best(&points, &weight).filter(|&(w, _)| w >= 3).map(|(_, p)| p)
-            }
-            // The superweapon: on the enemy base, at the remembered building with the most
-            // building hit points around it within the cloud.
-            PowerKind::Missiles { cloud_radius, .. } if power.requires.is_some() => {
-                let seen: Vec<(Vec2, i64)> = vision
-                    .memory
-                    .values()
-                    .filter(|s| world.hostile(self.player, Some(s.owner)))
-                    .map(|s| (s.pos, world.rules.def(s.def).hp as i64))
-                    .collect();
-                let points: Vec<Vec2> = seen.iter().map(|&(p, _)| p).collect();
-                let weight =
-                    |p: Vec2| seen.iter().filter(|&&(q, _)| q.distance(p) <= cloud_radius).map(|&(_, hp)| hp).sum();
-                best(&points, &weight).map(|(_, p)| p)
-            }
-            PowerKind::Barrage { radius, shells, .. }
-            | PowerKind::Airstrike { radius, bombs: shells, .. }
-            | PowerKind::Missiles { radius, missiles: shells, .. } => {
-                let enemies: Vec<&Entity> = world
-                    .entities()
-                    .filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e))
-                    .collect();
-                let points: Vec<Vec2> = enemies.iter().map(|e| e.pos).collect();
-                // A pattern of shells covers about three radii; a single blast just its own.
-                let reach = if shells > 1 { radius * Fx::from_int(3) } else { radius };
-                let weight =
-                    |p: Vec2| enemies.iter().filter(|e| e.pos.distance(p) <= reach).map(|e| strength(world, e)).sum();
-                // Worth a barrage: at least two of our faction's strongest standard units' worth
-                // of enemy fighting strength in the blast area (`strongest_unit`).
-                let tank = strongest_unit(world, player.faction);
-                best(&points, &weight).filter(|&(w, _)| w >= 2 * tank).map(|(_, p)| p)
-            }
-            PowerKind::Field(f) => self.field_target(world, mine, f),
-            PowerKind::Ambush { .. } => {
-                let home =
-                    mine.iter().find(|e| world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter))?.pos;
-                let target = world
-                    .entities()
-                    .filter(|e| {
-                        world.hostile(self.player, e.owner)
-                            && world.rules.def(e.def).is_building()
-                            && world.sees(self.player, e)
-                    })
-                    .min_by_key(|e| (e.pos.distance(home), e.id))
-                    .map(|e| {
-                        let delta = home - e.pos;
-                        let gap = world.rules.def(e.def).radius + Fx::from_int(10);
-                        e.pos + delta.scale(gap / delta.length().max(Fx::from_int(1)))
-                    });
-                target
-                    .or_else(|| {
-                        let toward = other_starts(world, self.player, home)
-                            .into_iter()
-                            .max_by_key(|&s| (s.distance(home), s.x, s.y))?;
-                        let delta = toward - home;
-                        Some(home + delta.scale(Fx::from_int(25) / delta.length().max(Fx::from_int(1))))
-                    })
-                    .filter(|&p| world.map.walkable(p) && vision.is_explored(p))
-            }
-            // Sabotage: in support of an assault, on the visible enemy building with the most of
-            // our combat units within 40 (at least three), one the charge destroys first.
-            PowerKind::Sabotage { damage } => {
-                let army: Vec<Vec2> = mine
-                    .iter()
-                    .filter(|e| world.rules.def(e.def).is_unit() && world.rules.def(e.def).weapon().is_some())
-                    .map(|e| e.pos)
-                    .collect();
-                world
-                    .entities()
-                    .filter(|e| {
-                        world.hostile(self.player, e.owner)
-                            && world.rules.def(e.def).is_building()
-                            && world.sees(self.player, e)
-                    })
-                    .map(|e| (army.iter().filter(|&&p| p.distance(e.pos) <= Fx::from_int(40)).count(), e))
-                    .filter(|&(near, _)| near >= 3)
-                    .max_by_key(|&(near, e)| (e.hp <= damage, near, std::cmp::Reverse(e.id)))
-                    .map(|(_, e)| e.pos)
-            }
-        }
-    }
-
-    /// `Normal`'s use of an area power (`defs::Field`), all in one place. A hostile one (damage
-    /// or a debuff: Thunderclap, Faulty Construction) on the visible enemy unit with the most
-    /// enemy fighting strength it would touch within its radius, at least two of our faction's
-    /// strongest standard units' worth (the barrage's bar), counting only vehicles for one that
-    /// touches only vehicles. One for our own side (Bulwark, Supply Drop) over our combat
-    /// units in a fight: the spot with the most of them within its radius, at least three, with
-    /// an armed enemy unit within 40 of that spot; a healing one also once 600 hit points are
-    /// missing there.
+    /// Where an area power for our own side (`defs::Field`) does most: over our combat units in a
+    /// fight, the spot with the most of them within its radius, at least three, with an armed
+    /// enemy unit within 40 of that spot; a healing one also once a good part of a tank's hit
+    /// points is missing there.
     fn field_target(&self, world: &World, mine: &[&Entity], f: crate::defs::Field) -> Option<Vec2> {
         let best = |points: &[Vec2], weight: &dyn Fn(Vec2) -> i64| {
             points.iter().map(|&p| (weight(p), p)).filter(|&(w, _)| w > 0).max_by_key(|&(w, p)| (w, p.x, p.y))
@@ -345,15 +110,6 @@ impl Ai {
             .filter(|e| world.hostile(self.player, e.owner) && e.hp > 0 && world.sees(self.player, e))
             .filter(|e| world.rules.def(e.def).is_unit() && !world.rules.def(e.def).flies())
             .collect();
-        if f.damage > 0 || f.enemies.iter().any(Option::is_some) {
-            let touched: Vec<&&Entity> =
-                enemies.iter().filter(|e| !f.vehicles || world.rules.def(e.def).armour != Armour::Infantry).collect();
-            let points: Vec<Vec2> = touched.iter().map(|e| e.pos).collect();
-            let weight =
-                |p: Vec2| touched.iter().filter(|e| e.pos.distance(p) <= f.radius).map(|e| strength(world, e)).sum();
-            let bar = 2 * strongest_unit(world, world.player(self.player).faction);
-            return best(&points, &weight).filter(|&(w, _)| w >= bar).map(|(_, p)| p);
-        }
         let army: Vec<&&Entity> = mine
             .iter()
             .filter(|e| world.rules.def(e.def).is_unit() && world.rules.def(e.def).weapon().is_some())
@@ -370,39 +126,6 @@ impl Ai {
             if n >= 3 && (fight(p) || (f.hp > 0 && hurt(p) >= 600)) { n } else { 0 }
         };
         best(&points, &weight).map(|(_, p)| p)
-    }
-
-    /// `Easy`'s simpler use of powers: only the ones that hit (a barrage, an airstrike, a
-    /// missile strike), on the visible enemy unit or building with the most visible enemies,
-    /// by count, within the blast area, at least three. No weighing of strength and no recon,
-    /// repair, ambush or cloak (so never the GLA's GPS Scrambler). Measured, Normal against
-    /// Easy on all 86 skirmish maps: 1,392 to 151 (1,397 to 147 without); aiming only at armed
-    /// units or waiting for five changed no more than 3 matches.
-    fn easy_power_target(&self, world: &World, power: Power) -> Option<Vec2> {
-        let reach = match power.kind {
-            PowerKind::Barrage { radius, shells, .. }
-            | PowerKind::Airstrike { radius, bombs: shells, .. }
-            | PowerKind::Missiles { radius, missiles: shells, .. } => {
-                if shells > 1 {
-                    radius * Fx::from_int(3)
-                } else {
-                    radius
-                }
-            }
-            _ => return None,
-        };
-        let enemies: Vec<Vec2> = world
-            .entities()
-            .filter(|e| world.hostile(self.player, e.owner) && e.hp > 0 && world.sees(self.player, e))
-            .map(|e| e.pos)
-            .collect();
-        let count = |p: Vec2| enemies.iter().filter(|q| q.distance(p) <= reach).count();
-        enemies
-            .iter()
-            .map(|&p| (count(p), p))
-            .filter(|&(n, _)| n >= 3)
-            .max_by_key(|&(n, p)| (n, p.x, p.y))
-            .map(|(_, p)| p)
     }
 
     pub(crate) fn think(&mut self, world: &World, out: &mut Vec<CommandKind>) {
@@ -430,310 +153,38 @@ impl Ai {
             .map(|e| e.id);
         // Before the decisions below, so an order to build given this second replaces it.
         self.mend(world, &mine, idle_constructor, out);
-        let count =
-            |role: fn(BuildingRole) -> bool| mine.iter().filter(|e| rules.def(e.def).role().is_some_and(role)).count();
+        let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
+        let busy = self.manage(world, &mine, home, &fleeing, out);
+        self.fight(world, &mine, home, &busy, out);
+    }
 
-        // Before anything that may return early: ready powers are used at once, one a think,
-        // once its pace lets it attack at all.
-        let attacking = world.tick() >= self.pace.first_attack;
-        let ready = world.powers_of(me).into_iter().enumerate().filter_map(|(slot, p)| {
-            let p = p.filter(|_| attacking && world.power_wait(me, slot as u8) == Some(0))?;
-            Some((slot as u8, p))
-        });
-        for (slot, p) in ready {
-            let at = if self.level == AiLevel::Easy {
-                self.easy_power_target(world, p)
-            } else {
-                self.power_target(world, &mine, slot, p)
-            };
-            if let Some(at) = at {
-                out.push(CommandKind::Power { slot, at });
-                break;
-            }
-        }
-        // 0. Never be left without a constructor: one lost (or never built) is retrained, and
-        //    until it is queued the army waits, so its credits can't keep the rebuild away.
-        let constructors = mine.iter().filter(|e| rules.def(e.def).is_constructor()).count()
-            + mine
-                .iter()
-                .flat_map(|e| &e.queue)
-                .filter(|p| p.unit().is_some_and(|d| rules.def(d).is_constructor()))
-                .count();
-        let rebuild = mine.iter().filter(|e| e.is_complete()).find_map(|e| {
-            rules.def(e.def).produces.iter().find(|&&u| rules.def(u).is_constructor()).map(|&u| (e.id, u))
-        });
-        // Once a stealth unit has hit it, Normal (whose factories all stand) also holds back the
-        // army until its detector is placed, so its credits can't keep the turret away.
-        let needs_detector = self.level.judges()
-            && world.player(me).hit_by_stealth
-            && !mine.iter().any(|e| rules.def(e.def).role() == Some(BuildingRole::Defense))
-            && mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Factory)).count() >= 2;
-        let saving = (constructors == 0 && rebuild.is_some()) || needs_detector;
-        if constructors == 0
-            && let Some((producer, def)) = rebuild
-            && world.player(me).credits >= rules.def(def).cost.credits
-        {
-            out.push(CommandKind::Train { producer, def });
-        }
-
-        // 1. Finish any abandoned foundation first.
-        if let (Some(builder), Some(site)) = (idle_constructor, mine.iter().find(|e| e.construction.is_some())) {
-            out.push(CommandKind::Construct { units: vec![builder], site: site.id });
-            return;
-        }
-
-        // 2. Base layout: supply center, power (if the faction uses it), one oil derrick, a
-        //    barracks and a war factory; then derricks on any other free well.
-        // A player whose command center is gone rebuilds around its constructor, so a lost
-        // base is replaced rather than left standing forever as idle constructors.
-        let anchor = cc.map(|c| c.pos).or_else(|| idle_constructor.and_then(|b| world.entity(b)).map(|e| e.pos));
-        if let (Some(builder), Some(base)) = (idle_constructor, anchor) {
-            // What this builder places for us, with our general's defences.
-            let builds = world.offers_of(me, world.entity(builder).unwrap().def);
-            let find = |pred: fn(&crate::defs::Def) -> bool| builds.iter().copied().find(|&b| pred(rules.def(b)));
-            let derrick = find(|d| matches!(d.role(), Some(BuildingRole::OilDerrick { .. })));
-            let derricks = count(|r| matches!(r, BuildingRole::OilDerrick { .. }));
-            // Barracks first: the faction's factory producing the cheaper unit. Factories that
-            // train only aircraft (airfields) aren't part of the core base.
-            let air_only = |b: crate::defs::DefId| {
-                let p = rules.def(b).produces;
-                !p.is_empty() && p.iter().all(|&u| rules.def(u).flies())
-            };
-            let factories: Vec<_> = {
-                let mut f: Vec<_> = builds
-                    .iter()
-                    .copied()
-                    .filter(|&b| rules.def(b).role() == Some(BuildingRole::Factory) && !air_only(b))
-                    .collect();
-                f.sort_by_key(|&b| rules.def(b).produces.first().map_or(0, |&u| rules.def(u).cost.credits));
-                f
-            };
-            // Normal: one airfield, once credits pile up with the core factories standing.
-            let airfield = builds.iter().copied().filter(|&b| air_only(b)).find(|&b| !mine.iter().any(|e| e.def == b));
-            // Normal: one superweapon, last of all, from a surplus well above its price.
-            let superweapon = builds
-                .iter()
-                .copied()
-                .find(|&b| rules.def(b).role() == Some(BuildingRole::Superweapon))
-                .filter(|&b| !mine.iter().any(|e| e.def == b))
-                .filter(|&b| world.player(me).credits >= rules.def(b).cost.credits + 2_000);
-            let missing_factory = factories.iter().copied().find(|&f| !mine.iter().any(|e| e.def == f));
-            let depots: Vec<&&Entity> = mine
-                .iter()
-                .filter(|e| matches!(rules.def(e.def).role(), Some(BuildingRole::SupplyCenter { .. })))
-                .collect();
-            let supply = find(|d| matches!(d.role(), Some(BuildingRole::SupplyCenter { .. })));
-            let smart = self.level != AiLevel::Easy;
-            // Normal: expand to the nearest pile with no supply center of our side close by (an
-            // ally's pile is theirs), once the base's own pile (within 88 of the command
-            // center's edge) is nearly spent, or by `EXPAND_BY`; add a factory when credits pile up.
-            let home_reach = Fx::from_int(88) + cc.map_or(Fx::ZERO, |c| rules.def(c.def).radius);
-            let expansion = || {
-                let near_ours = |p: Vec2| {
-                    world.entities().any(|d| {
-                        d.owner.is_some_and(|o| world.allied(me, o))
-                            && matches!(rules.def(d.def).role(), Some(BuildingRole::SupplyCenter { .. }))
-                            && d.pos.distance(p) <= Fx::from_int(60)
-                    })
-                };
-                let spent = world.tick() >= EXPAND_BY
-                    || world
-                        .nearest_pile(base)
-                        .and_then(|p| world.entity(p))
-                        .is_none_or(|p| p.resource < 2_000 || p.pos.distance(base) > home_reach);
-                spent
-                    .then(|| {
-                        world
-                            .entities()
-                            .filter(|e| matches!(rules.def(e.def).class, Class::SupplyPile) && e.resource >= 2_000)
-                            .filter(|e| !near_ours(e.pos))
-                            .min_by_key(|e| (e.pos.distance(base), e.id))
-                            .map(|e| e.pos)
-                    })
-                    .flatten()
-            };
-            let expand_to = if smart && depots.len() < 3 { expansion() } else { None };
-            let rich = self.pace.extra_factories
-                && world.player(me).credits >= 3_000
-                && mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Factory)).count() < 4;
-            // Normal: each tech building once, cheapest first, once credits pile up with every
-            // factory it wants already standing (its army comes first).
-            let lab = {
-                let mut labs: Vec<_> =
-                    builds.iter().copied().filter(|&b| rules.def(b).role() == Some(BuildingRole::Lab)).collect();
-                labs.sort_by_key(|&b| rules.def(b).cost.credits);
-                labs.into_iter().find(|&l| !mine.iter().any(|e| e.def == l))
-            };
-            // Normal: one base defence, its only detector: as soon as its factories stand once
-            // a stealth unit has hit it, else after its tech buildings (earlier, it cost wins).
-            let turret = builds
-                .iter()
-                .copied()
-                .find(|&b| rules.def(b).role() == Some(BuildingRole::Defense))
-                .filter(|&b| !mine.iter().any(|e| e.def == b));
-            let want = if depots.is_empty() {
-                supply
-            } else if world.player(me).faction.uses_power() && count(|r| r == BuildingRole::PowerPlant) == 0 {
-                find(|d| d.role() == Some(BuildingRole::PowerPlant))
-            } else if derricks == 0 && derrick.is_some_and(|d| self.free_well(world, d, base).is_some()) {
-                derrick
-            } else if let Some(f) = missing_factory {
-                Some(f)
-            } else if expand_to.is_some() {
-                supply
-            } else if smart && world.player(me).hit_by_stealth && turret.is_some() {
-                turret
-            } else if smart && rich {
-                factories.last().copied()
-            } else if smart && lab.is_some() && world.player(me).credits >= 3_000 {
-                lab
-            } else if smart && turret.is_some() && world.player(me).credits >= 3_000 {
-                turret
-            } else if smart && airfield.is_some() && world.player(me).credits >= 3_000 {
-                airfield
-            } else if smart && superweapon.is_some() {
-                superweapon
-            } else {
-                derrick
-            };
-            if let Some(def) = want
-                && world.player(me).credits >= rules.def(def).cost.credits
-            {
-                let pos = if Some(def) == derrick {
-                    self.free_well(world, def, base)
-                } else if matches!(rules.def(def).role(), Some(BuildingRole::SupplyCenter { .. })) {
-                    match expand_to.filter(|_| !depots.is_empty()) {
-                        // Beside the new pile, toward home.
-                        Some(pile) => find_spot_toward(world, def, pile, base),
-                        // Toward the nearest pile: shorter trips, and the same layout from every
-                        // start (the spiral's fixed ring order favours one corner of the map).
-                        None => {
-                            let toward = world.nearest_pile(base).and_then(|p| world.entity(p)).map_or(base, |p| p.pos);
-                            find_spot_toward(world, def, base, toward)
-                        }
-                    }
-                } else {
-                    find_spot(world, def, base)
-                };
-                if let Some(pos) = pos {
-                    out.push(CommandKind::Build { builder, def, pos });
-                    return;
-                }
-            }
-        }
-
-        // 3. Fill every supply center up to its collector cap, while any pile has supplies left:
-        //    once the last is spent, collectors go idle and leave their center, which then looks
-        //    short of collectors, and every credit from oil went into new ones (Easy APA against
-        //    EU on Crater Ridge had 18 and no army at 15:00, and neither side ever won).
-        let piles_left =
-            world.entities().any(|e| matches!(rules.def(e.def).class, Class::SupplyPile) && e.resource > 0);
-        for depot in mine.iter().filter(|e| piles_left && e.is_complete()) {
-            let d = rules.def(depot.def);
-            let Some(BuildingRole::SupplyCenter { collector_cap }) = d.role() else { continue };
-            let Some(&collector) = d.produces.iter().find(|&&u| rules.def(u).collector().is_some()) else { continue };
-            if world.depot_load(depot.id) < collector_cap
-                && world.player(me).credits >= rules.def(collector).cost.credits
-            {
-                out.push(CommandKind::Train { producer: depot.id, def: collector });
-            }
-        }
-
-        // 3b. Keep every factory training (one at a time, so collectors come first). A factory
-        // trains the unit this AI owns fewest of, its first (the line unit) weighted double, so
-        // a barracks trains two rifle squads per rocket squad and a war factory two tanks per
-        // artillery piece and per light vehicle. `Normal` then counters what it has seen: while
-        // an enemy aircraft is in sight, a unit that fires at aircraft counts as owned only half
-        // as much and wins ties; otherwise so does a unit whose weapon is strongest against the
-        // armour most of the visible enemy army wears.
-        let owned = |def| {
-            mine.iter().filter(|e| e.def == def).count()
-                + mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit() == Some(def)).count()
-        };
-        let smart = self.level != AiLevel::Easy;
-        let air = smart && self.enemy_air(world);
-        let counter = (smart && !air).then(|| self.enemy_armour(world)).flatten();
-        let counters = |u: DefId| {
-            rules.def(u).weapon().is_some_and(|w| {
-                if air { w.targets.hits(true) } else { counter.is_some_and(|a| best_against(w) == a as usize) }
-            })
-        };
-        // A slower pace caps the armed units it owns or trains by the time played.
-        let armed = |d: DefId| rules.def(d).is_unit() && rules.def(d).weapon().is_some();
-        let mut army_size = mine.iter().filter(|e| armed(e.def)).count()
-            + mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit().is_some_and(armed)).count();
-        let cap = self.pace.army_cap(world.tick());
-        for f in mine.iter().filter(|e| !saving && e.is_complete() && e.queue.is_empty()) {
-            if rules.def(f.def).role() != Some(BuildingRole::Factory) || army_size >= cap {
-                continue;
-            }
-            let produces = world.offers_of(me, f.def);
-            let pick = produces
-                .iter()
-                .enumerate()
-                .min_by_key(|&(i, &u)| {
-                    let weight = if i == 0 { 2 } else { 4 };
-                    let counter = counters(u);
-                    let weight = if counter { weight / 2 } else { weight };
-                    (owned(u) * weight, !counter, i)
-                })
-                .map(|(_, &u)| u);
-            if let Some(unit) = pick
-                && world.player(me).credits >= rules.def(unit).cost.credits
-            {
-                out.push(CommandKind::Train { producer: f.id, def: unit });
-                army_size += 1;
-            }
-        }
-
-        // 3c. Normal and Hard: research what its buildings offer, in table order, one at a time
-        // and only from credits beyond a reserve, so the army it trains above keeps coming.
-        if self.level.judges() && !saving {
-            let busy = mine.iter().any(|e| e.queue.iter().any(|p| p.unit().is_none()));
-            let offer = mine.iter().filter(|e| e.is_complete()).find_map(|b| {
-                let u = rules.def(b.def).researches.iter().copied().find(|&u| !world.researched_or_queued(me, u))?;
-                Some((b.id, u))
-            });
-            if let Some((producer, upgrade)) = offer
-                && !busy
-                && world.player(me).credits >= rules.upgrade(upgrade).cost.credits + 2_000
-            {
-                out.push(CommandKind::Research { producer, upgrade });
-            }
-        }
-
-        // 4. Put idle collectors back to work (not a GLA worker just sent away from danger).
-        let idle: Vec<EntityId> = mine
-            .iter()
-            .filter(|e| rules.def(e.def).collector().is_some() && e.order == Order::Idle && !fleeing.contains(&e.id))
-            .map(|e| e.id)
-            .collect();
-        if let (Some(&first), false) = (idle.first(), idle.is_empty())
-            && let Some(pile) = world.nearest_pile(world.entity(first).unwrap().pos)
-        {
-            out.push(CommandKind::Gather { units: idle, pile });
-        }
-
-        // 5. Army: armed units (not base defences, which don't move). Units inside a garrison
-        // hold it; they aren't sent anywhere. A mission's scripted squads (patrols, guards,
-        // routed waves) follow their script instead.
+    /// The army: armed units (not base defences, which don't move) but for the `busy`. Units
+    /// inside a garrison hold it; they aren't sent anywhere. A mission's scripted squads
+    /// (patrols, guards, routed waves) follow their script instead, planes `Ai::planes`, and
+    /// whoever is at something with their hands finishes it.
+    fn fight(
+        &mut self,
+        world: &World,
+        mine: &[&Entity],
+        home: Option<Vec2>,
+        busy: &[EntityId],
+        out: &mut Vec<CommandKind>,
+    ) {
+        let rules = world.rules;
         let army: Vec<_> = mine
             .iter()
             .copied()
             .filter(|e| rules.def(e.def).is_unit() && rules.def(e.def).weapon().is_some() && e.inside.is_none())
             .filter(|e| !world.scripted(e.id))
-            .filter(|e| e.decoy_until.is_none())
+            .filter(|e| rules.def(e.def).jet.is_none() && !busy.contains(&e.id))
+            .filter(|e| !matches!(e.order, Order::Cast { .. }))
             .collect();
-        let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
-        self.send_decoys(world, &mine, out);
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
         if self.level == AiLevel::Easy {
-            self.waves(world, &mine, &army, home, out);
+            self.waves(world, mine, &army, home, out);
         } else {
-            self.command_army(world, &mine, &army, home, out);
-            // Last, so a hero's ability wins over an army order given it this second.
-            self.hero(world, &mine, saving, home, out);
+            self.command_army(world, mine, &army, home, out);
         }
     }
 
@@ -773,13 +224,15 @@ impl Ai {
         for g in army {
             let d = rules.def(g.def);
             let Some(w) = d.weapon_for(d.deploy.is_some()) else { continue };
-            let Some(shell) = w.shell else { continue };
+            if w.shell.is_none() {
+                continue;
+            }
             let gap = |e: &Entity| e.pos.distance(g.pos) - rules.def(e.def).radius;
             let Some(near) = armed.iter().map(|e| gap(e)).min() else { continue };
             let nearest = armed.iter().filter(|e| gap(e) == near).min_by_key(|e| e.id).unwrap();
             let moving = matches!(g.order, Order::Move { .. });
-            let middle = (shell.min_range + w.range) / Fx::from_int(2);
-            let order = if near < shell.min_range + Fx::from_int(5) {
+            let middle = (w.min_range + w.range) / Fx::from_int(2);
+            let order = if near < w.min_range + Fx::from_int(5) {
                 if d.deploy.is_some() {
                     (g.deploy == DeployState::Deployed)
                         .then(|| CommandKind::Deploy { units: vec![g.id], deployed: false })
@@ -912,7 +365,7 @@ impl Ai {
         }
         let idle: Vec<EntityId> = army.iter().filter(|e| e.order == Order::Idle).map(|e| e.id).collect();
         if world.tick() >= self.pace.first_attack
-            && (idle.len() >= WAVE || (!has_income(world, mine) && !idle.is_empty()))
+            && (idle.len() >= WAVE || (!base::earning(world, me, mine) && !idle.is_empty()))
             && let Some(home) = home
             && let Some(target) = self.enemy_base(world, home)
         {
@@ -979,6 +432,17 @@ impl Ai {
         }
     }
 
+    /// When its first wave may leave. `Hard` waits as long as `Normal` does, in a mission too: the
+    /// few units it had sent ahead before were lost for nothing, to an enemy whose army comes later
+    /// but whose turrets stand.
+    fn first_attack(&self) -> u32 {
+        if self.level == AiLevel::Hard {
+            self.pace.first_attack.max(AiLevel::Normal.pace().first_attack)
+        } else {
+            self.pace.first_attack
+        }
+    }
+
     /// `Normal`: weigh the fight before every move. Strength is `strength` summed; the army
     /// attacks once it is half again as strong as the enemy army seen lately (and at least a
     /// wave), a unit whose own fight goes worse than one to two falls back with the units
@@ -1004,25 +468,7 @@ impl Ai {
         let near_base = |p: Vec2| near_base(world, mine, p);
         let at_home = |e: &&Entity| near_base(e.pos);
 
-        // Special shots (the Shadow Tank's Particle Accelerator): every unit with one ready
-        // fires it at the strongest enemy it sees within reach (units first, as a gun picks;
-        // ties by id), wherever it is. A unit already firing one is left alone.
-        for u in mine.iter().filter(|e| e.inside.is_none() && !matches!(e.order, Order::Special { .. })) {
-            let Some(sp) = rules.def(u.def).special.filter(|_| u.special_at <= world.tick()) else { continue };
-            let target = enemies
-                .iter()
-                .filter(|t| {
-                    let d = rules.def(t.def);
-                    sp.weapon.range_vs(d.flies()).is_some_and(|r| t.pos.distance(u.pos) - d.radius <= r)
-                })
-                .max_by_key(|t| {
-                    (rules.def(t.def).is_unit(), strength(world, t).max(t.hp as i64), std::cmp::Reverse(t.id))
-                });
-            if let Some(t) = target {
-                out.push(CommandKind::Special { units: vec![u.id], target: t.id });
-            }
-        }
-        self.use_abilities(world, mine, &enemies, home, out);
+        self.use_charges(world, mine, &enemies, out);
 
         // Defence: armed intruders near the base. Guards at home fight them; if the intruders
         // outweigh the guards, every wave comes home too.
@@ -1095,90 +541,53 @@ impl Ai {
 
         // New wave: every idle armed unit, at home or left in the field by an earlier wave,
         // once it outweighs the enemy army seen lately by half, the army isn't regrouping and
-        // its pace lets it attack; or, with no income left, whatever is idle (`has_income`).
-        if world.tick() < self.regroup_until.max(self.pace.first_attack) {
+        // its pace lets it attack; or, with no income left, whatever is idle (`base::earning`).
+        if world.tick() < self.regroup_until.max(self.first_attack()) {
             return;
         }
         let idle: Vec<&&Entity> = army.iter().filter(|e| e.order == Order::Idle).collect();
         let ready = sum(&mut idle.iter().copied());
-        let strong = idle.len() >= NORMAL_WAVE && ready * 2 >= self.enemy_seen * 3;
-        if (strong || (!has_income(world, mine) && !idle.is_empty()))
+        // An army that isn't growing (its side saves up, or can't pay) gains nothing by waiting.
+        let growing =
+            mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit()).any(|u| rules.def(u).weapon().is_some());
+        let size = if growing { wave(world) } else { NORMAL_WAVE };
+        let strong = idle.len() >= size && ready * 2 >= self.enemy_seen * 3;
+        if (strong || (!base::earning(world, me, mine) && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
             out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });
         }
     }
 
-    /// `Normal`'s unit abilities, all in one place. Nitro (a speed boost): to close on a target
-    /// beyond its gun's reach by more than 5, or to get away when falling back home with an
-    /// armed enemy within 30. Radar Pulse (a sight boost): in a fight. A self-destruct: a unit
-    /// whose own weapon is its charge (the Bomb Truck) blows up beside an enemy building or two
-    /// enemy units its blast would reach; any other (the Dragon Tank) once down to a quarter
-    /// of its hit points with an enemy in reach.
-    fn use_abilities(
-        &self,
-        world: &World,
-        mine: &[&Entity],
-        enemies: &[&Entity],
-        home: Vec2,
-        out: &mut Vec<CommandKind>,
-    ) {
-        use crate::defs::{AbilityKind, StatusKind};
+    /// Units that carry a charge of their own let it off: one whose weapon it is (the Bomb Truck)
+    /// beside an enemy building or two enemy units its blast would reach, any other once down to
+    /// a quarter of its hit points with an enemy in reach.
+    fn use_charges(&self, world: &World, mine: &[&Entity], enemies: &[&Entity], out: &mut Vec<CommandKind>) {
+        use crate::defs::AbilityKind;
         let rules = world.rules;
-        let mut ready = Vec::new();
-        for u in mine.iter().filter(|e| e.inside.is_none() && !e.stunned() && e.decoy_until.is_none()) {
+        for u in mine.iter().filter(|e| e.inside.is_none() && !e.stunned()) {
             let d = rules.def(u.def);
-            if d.unique {
+            let charge = d.abilities.iter().enumerate().find_map(|(slot, a)| match a.kind {
+                AbilityKind::Detonate { blast } => Some((slot, a.needs, blast.or(d.blast)?)),
+                _ => None,
+            });
+            let Some((slot, needs, b)) = charge else { continue };
+            if needs.is_some_and(|n| !world.player(self.player).upgrades.contains(&n)) {
                 continue;
             }
-            // The first ability only: every unit outside the heroes (`hero`) has one.
-            let Some(a) = d.abilities.first().filter(|_| u.ability_at[0] <= world.tick()) else { continue };
-            let engaged = match u.order {
-                Order::Attack { target } | Order::AttackMove { engaged: Some(target), .. } => world.entity(target),
-                _ => None,
-            };
-            let reach = |e: &Entity, r: Fx| e.pos.distance(u.pos) - rules.def(e.def).radius <= r;
-            let worth = match a.kind {
-                AbilityKind::Boost { statuses: [Some(s), _], .. } if s.kind == StatusKind::Speed => {
-                    let chasing = engaged.zip(d.weapon()).is_some_and(|(t, w)| !reach(t, w.range + Fx::from_int(5)));
-                    let fleeing = matches!(u.order, Order::Move { target, .. } if target == home)
-                        && enemies.iter().any(|e| rules.def(e.def).weapon().is_some() && reach(e, Fx::from_int(30)));
-                    chasing || fleeing
-                }
-                AbilityKind::Boost { .. } => engaged.is_some(),
-                AbilityKind::Detonate => d.blast.is_some_and(|b| {
-                    let near: Vec<&&Entity> =
-                        enemies.iter().filter(|e| !rules.def(e.def).flies() && reach(e, b.radius)).collect();
-                    if d.weapon().is_some_and(|w| w.suicidal) {
-                        near.iter().any(|e| rules.def(e.def).is_building()) || near.len() >= 2
-                    } else {
-                        !near.is_empty() && u.hp * 4 <= world.max_hp(u)
-                    }
-                }),
-                _ => false,
+            let near: Vec<&&Entity> = enemies
+                .iter()
+                .filter(|e| !rules.def(e.def).flies())
+                .filter(|e| e.pos.distance(u.pos) - rules.def(e.def).radius <= b.radius)
+                .collect();
+            let worth = if d.weapon().is_some_and(|w| w.suicidal) {
+                near.iter().any(|e| rules.def(e.def).is_building()) || near.len() >= 2
+            } else {
+                !near.is_empty() && u.hp * 4 <= world.max_hp(u)
             };
             if worth {
-                ready.push(u.id);
+                out.push(crate::ability::in_place(vec![u.id], slot as u8));
             }
-        }
-        if !ready.is_empty() {
-            out.push(crate::ability::in_place(ready, 0));
-        }
-    }
-
-    /// Our holograms (Misdirection's) are no army to weigh: once idle, each walks at the
-    /// nearest enemy it sees to draw its fire, else at the enemy base.
-    fn send_decoys(&self, world: &World, mine: &[&Entity], out: &mut Vec<CommandKind>) {
-        let idle: Vec<&&Entity> = mine.iter().filter(|e| e.decoy_until.is_some() && e.order == Order::Idle).collect();
-        let Some(first) = idle.first() else { return };
-        let target = world
-            .entities()
-            .filter(|e| world.hostile(self.player, e.owner) && e.hp > 0 && world.sees(self.player, e))
-            .min_by_key(|e| (e.pos.distance(first.pos), e.id))
-            .map(|e| e.pos)
-            .or_else(|| self.enemy_base(world, first.pos));
-        if let Some(target) = target {
-            out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });
         }
     }
 
@@ -1207,7 +616,10 @@ impl Ai {
             let likely: Vec<Vec2> = world.map.spawns.iter().copied().chain(resources).collect();
             let theirs = other_starts(world, self.player, home);
             let near_theirs = |p: Vec2| theirs.iter().map(|&s| s.distance(p)).min().unwrap_or(Fx::ZERO);
-            nearest(&mut likely.iter().copied().filter(|&p| !vision.is_explored(p)))
+            // The starts come before the supply piles, which lie all round home: a whole army went
+            // from one to the next for minutes.
+            nearest(&mut theirs.iter().copied().filter(|&p| !vision.is_explored(p)))
+                .or_else(|| nearest(&mut likely.iter().copied().filter(|&p| !vision.is_explored(p))))
                 .or_else(|| {
                     vision
                         .unexplored_centres()
@@ -1220,185 +632,7 @@ impl Ai {
         let (pos, radius) = seen.or_else(scout)?;
         Some(stand_off(pos, radius, home))
     }
-
-    fn free_well(&self, world: &World, derrick: crate::defs::DefId, around: Vec2) -> Option<Vec2> {
-        let mut best: Option<(Fx, Vec2)> = None;
-        for w in world.entities().filter(|e| matches!(world.rules.def(e.def).class, Class::OilWell)) {
-            if world.check_placement(derrick, w.pos).is_err() {
-                continue;
-            }
-            let d = w.pos.distance(around);
-            if best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, w.pos));
-            }
-        }
-        best.map(|(_, p)| p)
-    }
-
-    /// `Normal`'s hero (`Def::unique`), all in one place. Outside missions it is trained at the
-    /// command center once both core factories stand and credits are `HERO_SURPLUS` above its price, and
-    /// never while saving for a constructor or a detector. One without a gun (the GLA agent)
-    /// walks with the army: to the armed unit of ours furthest from home. Its abilities, at
-    /// most one a second each, where they plainly pay: a throw or a stun at the visible enemy
-    /// with the most enemy ground units around it (three or more for a volley or a stun, two
-    /// for a single grenade), within its reach plus 10; the anti-materiel shot at the
-    /// toughest enemy vehicle or building in reach with 300 hit points or more; a self status
-    /// while fighting an armed enemy within 40; a rally with three own infantry squads in its
-    /// radius during a fight; camouflage to slip away below half health with an armed enemy
-    /// within 40, then home; a flak trap under an enemy aircraft in its reach; a last stand
-    /// where every own squad it would take has an enemy in its blast and they hit twice as
-    /// many enemies as squads are lost.
-    fn hero(&self, world: &World, mine: &[&Entity], saving: bool, home: Option<Vec2>, out: &mut Vec<CommandKind>) {
-        use crate::command::Aim;
-        use crate::defs::AbilityKind;
-        let (me, rules, tick) = (self.player, world.rules, world.tick());
-        let factories = mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Factory)).count();
-        let cc = mine.iter().find(|e| rules.def(e.def).role() == Some(BuildingRole::CommandCenter) && e.is_complete());
-        // Not in a mission: its sides fight with what the mission gives them (the Normal AI in
-        // the player's seat lost Mountain Pass on Normal spending $1800 on the agent).
-        if let Some(cc) = cc
-            && world.mission().is_none()
-            && !saving
-            && factories >= 2
-            && cc.queue.is_empty()
-            && let Some(def) = world.offers_of(me, cc.def).into_iter().find(|&d| rules.def(d).unique)
-            && !world.has_or_trains(me, def)
-            && world.player(me).credits >= world.cost_for(me, def).credits + HERO_SURPLUS
-        {
-            out.push(CommandKind::Train { producer: cc.id, def });
-        }
-        let Some(h) = mine.iter().find(|e| rules.def(e.def).unique && e.inside.is_none() && e.decoy_until.is_none())
-        else {
-            return;
-        };
-        let d = rules.def(h.def);
-        if h.stunned() || matches!(h.order, Order::Cast { .. }) {
-            return;
-        }
-        let enemies: Vec<&Entity> =
-            world.entities().filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.sees(me, e)).collect();
-        let gap = |e: &Entity, from: Vec2| e.pos.distance(from) - rules.def(e.def).radius;
-        let ground = |e: &&&Entity| !rules.def(e.def).flies() && e.inside.is_none();
-        let armed_near = enemies.iter().any(|e| strength(world, e) > 0 && gap(e, h.pos) <= Fx::from_int(40));
-        let fighting = matches!(h.order, Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. });
-        // The visible enemy within `reach` with the most enemy ground units within `radius`
-        // of it (ties by id), if at least `least` are.
-        let crowd = |reach: Fx, radius: Fx, least: usize| {
-            enemies
-                .iter()
-                .filter(ground)
-                .filter(|e| e.pos.distance(h.pos) <= reach)
-                .map(|e| {
-                    let n = enemies
-                        .iter()
-                        .filter(ground)
-                        .filter(|x| rules.def(x.def).is_unit() && gap(x, e.pos) <= radius)
-                        .count();
-                    (n, std::cmp::Reverse(e.id), e.pos)
-                })
-                .filter(|&(n, ..)| n >= least)
-                .max_by_key(|&(n, id, _)| (n, id))
-                .map(|(.., p)| p)
-        };
-        let ten = Fx::from_int(10);
-        for (slot, a) in d.abilities.iter().enumerate() {
-            if h.ability_at[slot] > tick {
-                continue;
-            }
-            let slot = slot as u8;
-            let aim = match a.kind {
-                AbilityKind::Throw { range, blast, shells, spread, .. } => {
-                    let least = if shells > 1 { 3 } else { 2 };
-                    crowd(range + ten, spread + blast.radius.max(blast.cloud_radius), least).map(Aim::Point)
-                }
-                AbilityKind::Area { range, field } => crowd(range + ten, field.radius, 3).map(Aim::Point),
-                AbilityKind::Shot { weapon } => enemies
-                    .iter()
-                    .filter(ground)
-                    .filter(|e| rules.def(e.def).armour != Armour::Infantry && e.hp >= 300)
-                    .filter(|e| gap(e, h.pos) <= weapon.range + ten)
-                    .max_by_key(|e| (rules.def(e.def).is_unit(), e.hp, std::cmp::Reverse(e.id)))
-                    .map(|e| Aim::Unit(e.id)),
-                AbilityKind::Boost { cloak_ticks, .. } if cloak_ticks > 0 => {
-                    (armed_near && h.hp * 2 < world.max_hp(h)).then_some(Aim::Here)
-                }
-                AbilityKind::Boost { radius, infantry, .. } if radius > Fx::ZERO => {
-                    let squads = mine
-                        .iter()
-                        .filter(|e| e.id != h.id && rules.def(e.def).is_unit() && e.pos.distance(h.pos) <= radius)
-                        .filter(|e| !infantry || rules.def(e.def).armour == Armour::Infantry)
-                        .count();
-                    (fighting && squads >= 3).then_some(Aim::Here)
-                }
-                AbilityKind::Boost { .. } => (fighting && armed_near).then_some(Aim::Here),
-                AbilityKind::Trap { range, .. } => enemies
-                    .iter()
-                    .filter(|e| rules.def(e.def).flies() && !rules.def(e.def).is_support_jet())
-                    .filter(|e| e.pos.distance(h.pos) <= range)
-                    .min_by_key(|e| (e.pos.distance(h.pos), e.id))
-                    .map(|e| Aim::Point(world.map.clamp(e.pos))),
-                AbilityKind::Sacrifice { range, radius, blast } => {
-                    let squads: Vec<&&Entity> = mine
-                        .iter()
-                        .filter(|e| {
-                            let sd = rules.def(e.def);
-                            e.id != h.id
-                                && sd.is_unit()
-                                && sd.armour == Armour::Infantry
-                                && sd.weapon().is_some()
-                                && e.inside.is_none()
-                                && e.decoy_until.is_none()
-                        })
-                        .collect();
-                    let caught =
-                        |at: Vec2| enemies.iter().filter(ground).filter(|x| gap(x, at) <= blast.radius).count();
-                    squads
-                        .iter()
-                        .filter(|s| s.pos.distance(h.pos) <= range && caught(s.pos) >= 2)
-                        .map(|s| s.pos)
-                        .find(|&p| {
-                            let lost: Vec<_> = squads.iter().filter(|s| gap(s, p) <= radius).collect();
-                            let hits: usize = lost.iter().map(|s| caught(s.pos)).sum();
-                            lost.iter().all(|s| caught(s.pos) >= 1) && hits >= 2 * lost.len()
-                        })
-                        .map(Aim::Point)
-                }
-                AbilityKind::Detonate => None,
-            };
-            if let Some(aim) = aim {
-                out.push(CommandKind::Ability { units: vec![h.id], slot, aim });
-                // Camouflage is for getting away.
-                if let (AbilityKind::Boost { cloak_ticks: 1.., .. }, Some(home)) = (a.kind, home) {
-                    out.push(CommandKind::Move { units: vec![h.id], target: home });
-                }
-                // One aimed ability a think: a second would replace the walk to the first.
-                if aim != Aim::Here {
-                    return;
-                }
-            }
-        }
-        // An unarmed hero keeps up with the army: beside its armed unit furthest from home.
-        if d.weapon().is_none()
-            && let Some(home) = home
-            && matches!(h.order, Order::Idle)
-            && let Some(lead) = mine
-                .iter()
-                .filter(|e| e.id != h.id && rules.def(e.def).is_unit() && strength(world, e) > 0 && e.inside.is_none())
-                .max_by_key(|e| (e.pos.distance(home), std::cmp::Reverse(e.id)))
-            && lead.pos.distance(h.pos) > Fx::from_int(30)
-        {
-            out.push(CommandKind::Move { units: vec![h.id], target: lead.pos });
-        }
-    }
 }
-
-/// Credits `Normal` keeps over its hero's price before training it. Measured on the 33 maps
-/// (every faction pairing, both starts, Normal against Normal): at 500 the EU won 101 of 131
-/// non-mirror matches, the APA 54 and the GLA 42 (its agent is unarmed, and a hero bought
-/// that early is $1800-1950 not spent on the army); at 4000, with the balance pass's
-/// placeholder changes, 71 of 129, 63 of 130 and 61 of 131. With some of those changes
-/// 3000 left the GLA at 40%; without them 5000 left the APA at 29%.
-const HERO_SURPLUS: i64 = 4_000;
 
 /// Just outside a building of `radius` at `pos`, on the side facing `from`: not its centre, a
 /// blocked cell no route can end on.

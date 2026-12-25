@@ -4,7 +4,7 @@ import { bindings, defineConfig, exports } from "cf/config";
 // The account comes from CLOUDFLARE_ACCOUNT_ID, or the login's only one.
 export default defineConfig({
 	worker: {
-		name: "open-rts",
+		name: "half-past-zero",
 		compatibilityDate: "2026-12-01",
 		entrypoint: "server/index.js",
 		assets: {
@@ -12,8 +12,8 @@ export default defineConfig({
 		},
 		env: {
 			ASSETS: bindings.assets(),
-			ROOM: bindings.durableObject({ worker: "open-rts", exportName: "Room" }),
-			LOBBY: bindings.durableObject({ worker: "open-rts", exportName: "Lobby" }),
+			ROOM: bindings.durableObject({ worker: "half-past-zero", exportName: "Room" }),
+			LOBBY: bindings.durableObject({ worker: "half-past-zero", exportName: "Lobby" }),
 		},
 		exports: {
 			Room: exports.durableObject({ storage: "sqlite" }),

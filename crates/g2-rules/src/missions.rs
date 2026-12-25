@@ -1,18 +1,12 @@
-//! The campaign: eight missions in the world of the 2013 Generals 2 (the EU, the APA and the
-//! GLA). The first four teach the factions and end in a finale; the next four, one for each
-//! faction and a two-front finale, use the scripted enemies (`g2_sim::mission::Script`):
-//! patrols, guards, waves along routes, timed reinforcements while a building stands, bases
-//! that rebuild from a short list, and a seat that wakes partway through. The briefings and
-//! messages are written for this project; nothing is taken from EA's games.
+//! The campaign: eight missions, played from all three sides.
 //!
-//! Positions are world units on each map (Crater Ridge is built in; the others are the
-//! original game's maps as `g2_maps` imports them). Wave sizes and timings are placeholders,
-//! tuned until the `Normal` AI in the player's seat wins every mission on Easy and Normal
+//! Positions are world units on each map. Wave sizes and timings are placeholders, tuned until
+//! the `Normal` AI in the player's seat wins every mission on Easy and Normal
 //! (`g2-maps/tests/campaign.rs`); the difficulty scales them from `Difficulty`.
 
 use g2_sim::TICKS_PER_SECOND as S;
 use g2_sim::defs::Faction::{Apa, Eu, Gla};
-use g2_sim::map::AiLevel::{Easy, Normal};
+use g2_sim::map::AiLevel::Easy;
 use g2_sim::mission::{Action, Area, Force, Goal, Mission, Objective, Side, Trigger, What, When};
 
 use crate::ids::*;
@@ -37,19 +31,25 @@ pub static MISSIONS: [Mission; 8] = [
                    command center standing, and burn out their headquarters. Brussels promises armour \
                    once you have shown you can hold the rim.",
         sides: &[
-            Side { faction: Eu, credits: 5_000, ai: Some(Easy), general: None, builds: None },
-            Side { faction: Gla, credits: 2_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 10_000, ai: Some(Easy), general: None, builds: None },
+            Side {
+                faction: Gla,
+                credits: 4_000,
+                ai: Some(Easy),
+                general: None,
+                builds: Some(&[GLA_WORKER, GLA_STASH, GLA_BARRACKS, GLA_REBEL, GLA_RPG, GLA_ROCKET_SITE]),
+            },
         ],
         forces: &[
             f(0, EU_CC, 80, 80).tagged(1),
             f(0, EU_DOZER, 80, 100),
-            f(0, EU_RECON, 112, 108).times(4),
+            f(0, EU_RANGER, 112, 108).times(4),
             f(0, EU_AEGIS, 100, 124).times(2),
             f(1, GLA_CC, 320, 320).tagged(2),
             f(1, GLA_WORKER, 320, 298),
             f(1, GLA_BARRACKS, 300, 352),
             f(1, GLA_ROCKET_SITE, 292, 290),
-            f(1, GLA_RABBLE, 300, 300).times(3),
+            f(1, GLA_REBEL, 302, 302).times(6),
         ],
         objectives: &[
             Objective { text: "Destroy the GLA headquarters on the far rim.", goal: Goal::Destroy { tag: 2 } },
@@ -64,7 +64,7 @@ pub static MISSIONS: [Mission; 8] = [
                 when: When::At(90 * S),
                 then: &[
                     Action::Say("Rabble on the crater floor, heading for your base!"),
-                    Action::Spawn { forces: &[f(1, GLA_RABBLE, 250, 250).times(3)], route: &[(100, 110)] },
+                    Action::Spawn { forces: &[f(1, GLA_REBEL, 250, 250).times(6)], route: &[(100, 110)] },
                 ],
             },
             Trigger {
@@ -77,8 +77,8 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger {
                 when: When::At(300 * S),
                 then: &[
-                    Action::Say("A supply drop has landed: 2,000 credits."),
-                    Action::Credits { player: 0, amount: 2_000 },
+                    Action::Say("A supply drop has landed: 4,000 credits."),
+                    Action::Credits { player: 0, amount: 4_000 },
                 ],
             },
             Trigger {
@@ -98,13 +98,14 @@ pub static MISSIONS: [Mission; 8] = [
                    column is through. Warlord tanks are on their way from the depot at Qaryat; they will \
                    reach you in five.",
         sides: &[
-            Side { faction: Apa, credits: 5_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Apa, credits: 10_000, ai: Some(Easy), general: None, builds: None },
             Side { faction: Gla, credits: 0, ai: Some(Easy), general: None, builds: None },
         ],
         forces: &[
             f(0, APA_CC, 168, 99),
             f(0, APA_CRANE, 168, 122),
             f(0, APA_SUPPLY, 212, 48).tagged(1),
+            f(0, APA_POWER, 128, 72),
             f(0, APA_HARVESTER, 200, 70),
             f(0, APA_RED_GUARD, 168, 145).times(4),
             f(0, APA_GATLING, 140, 140).times(2),
@@ -123,7 +124,7 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("First wave: rabble and a technical, coming down the road."),
                     Action::Spawn {
-                        forces: &[f(1, GLA_RABBLE, 167, 385).times(4), f(1, GLA_TECHNICAL, 190, 385)],
+                        forces: &[f(1, GLA_REBEL, 167, 385).times(8), f(1, GLA_TECHNICAL, 190, 385)],
                         route: &[(168, 130)],
                     },
                 ],
@@ -134,7 +135,7 @@ pub static MISSIONS: [Mission; 8] = [
                     Action::Say("Second wave! RPG teams with them this time."),
                     Action::Spawn {
                         forces: &[
-                            f(1, GLA_RABBLE, 150, 385).times(4),
+                            f(1, GLA_REBEL, 150, 385).times(8),
                             f(1, GLA_RPG, 185, 385).times(3),
                             f(1, GLA_TECHNICAL, 210, 370).times(2),
                         ],
@@ -146,7 +147,7 @@ pub static MISSIONS: [Mission; 8] = [
                 when: When::At(300 * S),
                 then: &[
                     Action::Say("The Warlords from Qaryat have arrived."),
-                    Action::Spawn { forces: &[f(0, APA_WARLORD, 110, 70).times(2)], route: &[] },
+                    Action::Spawn { forces: &[f(0, APA_WARLORD, 106, 70).times(2)], route: &[] },
                 ],
             },
             Trigger {
@@ -154,7 +155,7 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("Third wave: Scorpion tanks on the road!"),
                     Action::Spawn {
-                        forces: &[f(1, GLA_TANK, 167, 385).times(3), f(1, GLA_RPG, 140, 375).times(3)],
+                        forces: &[f(1, GLA_SCORPION, 167, 385).times(3), f(1, GLA_RPG, 140, 375).times(3)],
                         route: &[(168, 130)],
                     },
                 ],
@@ -165,8 +166,8 @@ pub static MISSIONS: [Mission; 8] = [
                     Action::Say("They are throwing everything at us. One minute to go!"),
                     Action::Spawn {
                         forces: &[
-                            f(1, GLA_TANK, 167, 385).times(3),
-                            f(1, GLA_RABBLE, 140, 385).times(5),
+                            f(1, GLA_SCORPION, 167, 385).times(3),
+                            f(1, GLA_REBEL, 140, 385).times(10),
                             f(1, GLA_TECHNICAL, 200, 370).times(3),
                         ],
                         route: &[(190, 60)],
@@ -176,7 +177,7 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger { when: When::Done(0), then: &[Action::Say("The column is through. The road held.")] },
         ],
     },
-    // 3. GLA: take the pass, then raze an EU firebase that plays as `Normal`.
+    // 3. GLA: take the pass, then raze an EU firebase that plays from the start.
     Mission {
         key: "mountain-pass",
         name: "Mountain Pass",
@@ -187,23 +188,23 @@ pub static MISSIONS: [Mission; 8] = [
                    money for us, then tear the firebase down to the last wall. Expect their patrols to \
                    come looking for you.",
         sides: &[
-            Side { faction: Gla, credits: 4_000, ai: Some(Easy), general: None, builds: None },
-            Side { faction: Eu, credits: 2_000, ai: Some(Normal), general: None, builds: None },
+            Side { faction: Gla, credits: 8_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 4_000, ai: Some(Easy), general: None, builds: None },
         ],
         forces: &[
             f(0, GLA_CC, 225, 122),
             f(0, GLA_WORKER, 205, 140).times(2),
             f(0, GLA_STASH, 250, 98),
             f(0, GLA_BARRACKS, 192, 104),
-            f(0, GLA_RABBLE, 225, 160).times(4),
+            f(0, GLA_REBEL, 225, 160).times(8),
             f(0, GLA_TECHNICAL, 250, 150).times(2),
             f(1, EU_CC, 200, 375).tagged(2),
             f(1, EU_DOZER, 200, 352),
             f(1, EU_SUPPLY, 165, 382),
             f(1, EU_POWER, 232, 392),
             f(1, EU_BARRACKS, 238, 362),
-            f(1, EU_GUN_TURRET, 205, 330),
-            f(1, EU_RECON, 200, 338).times(3),
+            f(1, EU_CANNON_TURRET, 205, 330),
+            f(1, EU_RANGER, 202, 340).times(3),
         ],
         objectives: &[
             Objective {
@@ -216,25 +217,19 @@ pub static MISSIONS: [Mission; 8] = [
             },
         ],
         triggers: &[
-            // Measured with the `Normal` AI in the player's seat: since the EU harvester carries
-            // 190 a trip, the firebase out-earns the cell, and with three Scorpions and nothing
-            // more here the AI lost (at 9:26), as it did at most credit levels tried for either
-            // side. With five and 2,000 credits it wins with 4,000 to 5,000 credits of its own
-            // against every enemy level tried from 500 to 4,000; with 3,000 or 3,500 it wins up
-            // to 3,000 enemy credits.
             Trigger {
                 when: When::Done(0),
                 then: &[
-                    Action::Say("The miners kept their word: Scorpions, technicals and 2,000 credits at the pass."),
+                    Action::Say("The miners kept their word: Scorpions, technicals and 4,000 credits at the pass."),
                     Action::Spawn {
                         forces: &[
-                            f(0, GLA_TANK, 198, 227).times(3),
-                            f(0, GLA_TANK, 220, 215).times(2),
-                            f(0, GLA_TECHNICAL, 225, 224).times(2),
+                            f(0, GLA_SCORPION, 198, 227).times(3),
+                            f(0, GLA_SCORPION, 220, 215).times(2),
+                            f(0, GLA_TECHNICAL, 226, 223).times(2),
                         ],
                         route: &[],
                     },
-                    Action::Credits { player: 0, amount: 2_000 },
+                    Action::Credits { player: 0, amount: 4_000 },
                 ],
             },
             Trigger {
@@ -242,7 +237,7 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("An EU patrol is coming down from the firebase."),
                     Action::Spawn {
-                        forces: &[f(1, EU_RECON, 199, 319).times(4), f(1, EU_AEGIS, 220, 318)],
+                        forces: &[f(1, EU_RANGER, 199, 316).times(4), f(1, EU_AEGIS, 220, 318)],
                         route: &[(220, 150)],
                     },
                 ],
@@ -252,7 +247,7 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("EU armour is moving on the valley!"),
                     Action::Spawn {
-                        forces: &[f(1, EU_AEGIS, 200, 320).times(2), f(1, EU_ROCKETS, 180, 318).times(3)],
+                        forces: &[f(1, EU_AEGIS, 200, 318).times(2), f(1, EU_ROCKETS, 180, 318).times(3)],
                         route: &[(220, 150)],
                     },
                 ],
@@ -263,7 +258,7 @@ pub static MISSIONS: [Mission; 8] = [
             },
         ],
     },
-    // 4. EU: an APA base that plays as `Normal`, attack waves on top, and a command center to keep.
+    // 4. EU: an APA base that plays from the start, attack waves on top, and a command center to keep.
     Mission {
         key: "iron-dragon",
         name: "Iron Dragon",
@@ -274,17 +269,27 @@ pub static MISSIONS: [Mission; 8] = [
                    the south every few minutes. Break them, then destroy their headquarters and every \
                    building around it. If our command center falls, the operation is over.",
         sides: &[
-            Side { faction: Eu, credits: 5_000, ai: Some(Easy), general: None, builds: None },
-            // Measured with the `Normal` AI in the player's seat: the hardest of the settings tried
-            // (two to five Gatlings, 1,000 to 2,000 credits) that it still wins on Easy and Normal
-            // with 4,500, 5,000 and 5,500 credits of its own is five Gatlings and 1,500 credits
-            // (four and 2,000 also). Results don't grow with the enemy's strength: five Gatlings
-            // and 2,000 lose on Normal with 5,000 and 5,500, three lose with 4,500. With the
-            // alpha's building prices (a supply center at $1,990, a power plant at $250) the EU
-            // seat, whose base is placed, kept less of its credits' edge, and the previous setting
-            // (five Gatlings, 2,000 credits) lost at 7:09; with the cards' build times it was six
-            // Gatlings and 3,000, and before units steered, 3,750 credits and five Gatlings.
-            Side { faction: Apa, credits: 1_500, ai: Some(Normal), general: None, builds: None },
+            Side { faction: Eu, credits: 10_000, ai: Some(Easy), general: None, builds: None },
+            Side {
+                faction: Apa,
+                credits: 2_000,
+                ai: Some(Easy),
+                general: None,
+                builds: Some(&[
+                    APA_CRANE,
+                    APA_SUPPLY,
+                    APA_HARVESTER,
+                    APA_POWER,
+                    APA_BARRACKS,
+                    APA_FACTORY,
+                    APA_GATLING_TURRET,
+                    APA_RED_GUARD,
+                    APA_TANK_HUNTER,
+                    APA_WARLORD,
+                    APA_GATLING,
+                    APA_DRAGON,
+                ]),
+            },
         ],
         forces: &[
             f(0, EU_CC, 167, 352).tagged(1),
@@ -293,21 +298,27 @@ pub static MISSIONS: [Mission; 8] = [
             f(0, EU_POWER, 205, 385),
             f(0, EU_BARRACKS, 130, 345),
             f(0, EU_FACTORY, 205, 345),
-            f(0, EU_AEGIS, 170, 310).times(3),
-            f(0, EU_RECON, 145, 312).times(4),
-            f(0, EU_ROCKETS, 195, 312).times(2),
+            f(0, EU_POWER, 95, 372),
+            f(0, EU_POWER, 235, 365),
+            f(0, EU_CANNON_TURRET, 150, 318),
+            f(0, EU_CANNON_TURRET, 190, 318),
+            f(0, EU_CANNON_TURRET, 142, 369),
+            f(0, EU_CANNON_TURRET, 183, 377),
+            f(0, EU_AEGIS, 170, 306).times(4),
+            f(0, EU_RANGER, 141, 305).times(4),
+            f(0, EU_ROCKETS, 197, 310).times(2),
             f(1, APA_CC, 168, 99).tagged(2),
             f(1, APA_CRANE, 168, 122),
             f(1, APA_SUPPLY, 212, 48),
             f(1, APA_POWER, 128, 72),
             f(1, APA_BARRACKS, 125, 110),
             f(1, APA_FACTORY, 212, 100),
-            f(1, APA_FLAME_TURRET, 150, 140),
-            f(1, APA_FLAME_TURRET, 190, 140),
+            f(1, APA_GATLING_TURRET, 150, 140),
+            f(1, APA_GATLING_TURRET, 190, 140),
             f(1, APA_RED_GUARD, 150, 160).times(4),
             f(1, APA_TANK_HUNTER, 130, 150).times(2),
             f(1, APA_WARLORD, 190, 165).times(2),
-            f(1, APA_GATLING, 215, 150).times(5),
+            f(1, APA_GATLING, 215, 150).times(2),
         ],
         objectives: &[
             Objective { text: "Destroy the APA headquarters.", goal: Goal::Destroy { tag: 2 } },
@@ -331,8 +342,8 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger {
                 when: When::At(270 * S),
                 then: &[
-                    Action::Say("Reinforcements from Brussels: two Aegis tanks and an APC."),
-                    Action::Spawn { forces: &[f(0, EU_AEGIS, 250, 405).times(2), f(0, EU_APC, 230, 410)], route: &[] },
+                    Action::Say("Reinforcements from Brussels: four Aegis tanks and an APC."),
+                    Action::Spawn { forces: &[f(0, EU_AEGIS, 250, 405).times(4), f(0, EU_APC, 230, 410)], route: &[] },
                 ],
             },
             Trigger {
@@ -353,7 +364,7 @@ pub static MISSIONS: [Mission; 8] = [
                         forces: &[
                             f(1, APA_DRAGON, 167, 200).times(2),
                             f(1, APA_WARLORD, 190, 200).times(2),
-                            f(1, APA_INFERNO, 145, 200).times(3),
+                            f(1, APA_THUNDERFIST, 145, 200).times(3),
                         ],
                         route: &[(167, 330)],
                     },
@@ -378,19 +389,19 @@ pub static MISSIONS: [Mission; 8] = [
                    to the east. Every few minutes they send raiders north. Take out the headquarters \
                    and the raids stop; burn every building and the pass is ours for the winter.",
         sides: &[
-            Side { faction: Apa, credits: 5_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Apa, credits: 10_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Gla,
-                credits: 3_000,
+                credits: 6_000,
                 ai: Some(Easy),
                 general: None,
-                builds: Some(&[GLA_WORKER, GLA_STASH, GLA_BARRACKS, GLA_RABBLE, GLA_RPG, GLA_ROCKET_SITE]),
+                builds: Some(&[GLA_WORKER, GLA_STASH, GLA_BARRACKS, GLA_REBEL, GLA_RPG, GLA_ROCKET_SITE]),
             },
         ],
         forces: &[
             f(0, APA_CC, 60, 80),
             f(0, APA_CRANE, 60, 102),
-            f(0, APA_SUPPLY, 92, 44),
+            f(0, APA_SUPPLY, 91, 45),
             f(0, APA_HARVESTER, 96, 64),
             f(0, APA_POWER, 32, 100),
             f(0, APA_BARRACKS, 88, 100),
@@ -403,10 +414,10 @@ pub static MISSIONS: [Mission; 8] = [
             f(1, GLA_BARRACKS, 336, 265),
             f(1, GLA_ROCKET_SITE, 292, 272),
             f(1, GLA_ROCKET_SITE, 352, 300),
-            f(1, GLA_ROCKET_SITE, 300, 320),
-            f(1, GLA_RABBLE, 300, 284).times(4),
+            f(1, GLA_ROCKET_SITE, 298, 324),
+            f(1, GLA_REBEL, 298, 289).times(8),
             f(1, GLA_RPG, 340, 320).times(3),
-            f(1, GLA_TANK, 310, 250).times(3).guard(area(310, 255, 30)),
+            f(1, GLA_SCORPION, 310, 250).times(3).guard(area(310, 255, 30)),
             f(1, GLA_TECHNICAL, 250, 200).times(3).tagged(3).patrol(&[(250, 200), (150, 180), (200, 110), (265, 150)]),
             f(1, GLA_RPG, 220, 105).times(4).guard(area(225, 110, 25)),
         ],
@@ -428,7 +439,7 @@ pub static MISSIONS: [Mission; 8] = [
                     Action::Say("Raiders coming up from the southern slope!"),
                     Action::Spawn {
                         forces: &[
-                            f(1, GLA_RABBLE, 330, 240).times(4),
+                            f(1, GLA_REBEL, 330, 240).times(8),
                             f(1, GLA_RPG, 315, 235).times(2),
                             f(1, GLA_TECHNICAL, 345, 250).times(2),
                         ],
@@ -459,10 +470,10 @@ pub static MISSIONS: [Mission; 8] = [
                    whatever we do, he will wake up and come at us along the ash road. Set up your base \
                    in the south-west, keep the command center standing, and leave nothing of his.",
         sides: &[
-            Side { faction: Eu, credits: 5_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 10_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Gla,
-                credits: 4_000,
+                credits: 3_000,
                 ai: None,
                 general: None,
                 builds: Some(&[
@@ -470,10 +481,10 @@ pub static MISSIONS: [Mission; 8] = [
                     GLA_STASH,
                     GLA_BARRACKS,
                     GLA_FACTORY,
-                    GLA_RABBLE,
+                    GLA_REBEL,
                     GLA_RPG,
                     GLA_TECHNICAL,
-                    GLA_TANK,
+                    GLA_SCORPION,
                     GLA_ROCKET_SITE,
                 ]),
             },
@@ -485,8 +496,9 @@ pub static MISSIONS: [Mission; 8] = [
             f(0, EU_HARVESTER, 52, 362),
             f(0, EU_POWER, 110, 372),
             f(0, EU_BARRACKS, 116, 330),
-            f(0, EU_AEGIS, 110, 300).times(2),
-            f(0, EU_RECON, 135, 345).times(4),
+            f(0, EU_CANNON_TURRET, 131, 308),
+            f(0, EU_AEGIS, 110, 300).times(3),
+            f(0, EU_RANGER, 135, 345).times(4),
             f(1, GLA_CC, 500, 80).tagged(2),
             f(1, GLA_WORKER, 480, 98),
             f(1, GLA_STASH, 535, 45),
@@ -495,10 +507,10 @@ pub static MISSIONS: [Mission; 8] = [
             f(1, GLA_ROCKET_SITE, 460, 112),
             f(1, GLA_ROCKET_SITE, 482, 132),
             f(1, GLA_ROCKET_SITE, 440, 80),
-            f(1, GLA_RABBLE, 470, 100).times(4),
-            f(1, GLA_TANK, 430, 140).times(5).guard(area(440, 130, 30)),
+            f(1, GLA_REBEL, 472, 98).times(8),
+            f(1, GLA_SCORPION, 430, 140).times(3).guard(area(440, 130, 30)),
             f(1, GLA_TECHNICAL, 300, 310).times(3).tagged(3).patrol(&[(300, 310), (440, 310), (440, 170), (340, 170)]),
-            f(1, GLA_RPG, 292, 190).times(4).guard(area(292, 190, 25)),
+            f(1, GLA_RPG, 292, 190).times(3).guard(area(292, 190, 25)),
         ],
         objectives: &[
             Objective {
@@ -531,20 +543,20 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("Two Aegis tanks and a howitzer have crossed the river. They are yours."),
                     Action::Spawn {
-                        forces: &[f(0, EU_AEGIS, 40, 300).times(2), f(0, EU_ARTILLERY, 30, 320)],
+                        forces: &[f(0, EU_AEGIS, 40, 300).times(2), f(0, EU_HOWITZER, 30, 320)],
                         route: &[],
                     },
                 ],
             },
             Trigger {
-                when: When::Every { from: 150 * S, every: 75 * S, times: 8, while_alive: Some(2) },
+                when: When::Every { from: 240 * S, every: 120 * S, times: 6, while_alive: Some(2) },
                 then: &[
                     Action::Say("A GLA column on the ash road!"),
                     Action::Spawn {
                         forces: &[
-                            f(1, GLA_RABBLE, 450, 140).times(4),
-                            f(1, GLA_TECHNICAL, 470, 150).times(2),
-                            f(1, GLA_TANK, 490, 140).times(3),
+                            f(1, GLA_REBEL, 450, 140).times(5),
+                            f(1, GLA_TECHNICAL, 470, 150),
+                            f(1, GLA_SCORPION, 492, 143).times(2),
                         ],
                         route: &[(440, 200), (240, 310), (110, 305)],
                     },
@@ -569,10 +581,10 @@ pub static MISSIONS: [Mission; 8] = [
                    of it: while it stands, new patrols keep coming. Bring it down first, then tear \
                    down the rest so the orchards can grow back.",
         sides: &[
-            Side { faction: Gla, credits: 4_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Gla, credits: 8_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Eu,
-                credits: 2_000,
+                credits: 4_000,
                 ai: Some(Easy),
                 general: None,
                 builds: Some(&[
@@ -582,10 +594,10 @@ pub static MISSIONS: [Mission; 8] = [
                     EU_POWER,
                     EU_BARRACKS,
                     EU_FACTORY,
-                    EU_RECON,
+                    EU_RANGER,
                     EU_ROCKETS,
                     EU_AEGIS,
-                    EU_GUN_TURRET,
+                    EU_CANNON_TURRET,
                 ]),
             },
         ],
@@ -593,27 +605,23 @@ pub static MISSIONS: [Mission; 8] = [
             f(0, GLA_CC, 50, 125),
             f(0, GLA_WORKER, 50, 152).times(2),
             f(0, GLA_STASH, 40, 65),
-            f(0, GLA_BARRACKS, 80, 102),
-            f(0, GLA_FACTORY, 86, 152),
-            f(0, GLA_RABBLE, 72, 128).times(4),
-            f(0, GLA_TECHNICAL, 56, 178).times(2),
+            f(0, GLA_BARRACKS, 79, 102),
+            f(0, GLA_FACTORY, 85, 153),
+            f(0, GLA_REBEL, 74, 129).times(8),
+            f(0, GLA_TECHNICAL, 56, 178).times(4),
             f(0, GLA_RPG, 30, 100).times(2),
             f(1, EU_CC, 265, 150).tagged(2),
             f(1, EU_DOZER, 265, 175),
             f(1, EU_SUPPLY, 260, 72),
             f(1, EU_POWER, 292, 120),
-            f(1, EU_BARRACKS, 242, 118),
+            f(1, EU_BARRACKS, 242, 117),
             f(1, EU_FACTORY, 285, 192).tagged(3),
-            f(1, EU_GUN_TURRET, 230, 160),
-            f(1, EU_GUN_TURRET, 232, 104),
-            f(1, EU_GUN_TURRET, 225, 200),
-            // One squad: with two the AI lost on Normal once buildings took the alpha's prices
-            // (at 9:56; and with 1,500 credits too), with three once units steered around each
-            // other. Swept: none to two squads, 1,000 to 2,000 credits, against 4,000 and 5,000
-            // of the player's; one squad wins on Easy and Normal at every level, none loses on Easy.
+            f(1, EU_CANNON_TURRET, 230, 160),
+            f(1, EU_CANNON_TURRET, 220, 102),
+            f(1, EU_CANNON_TURRET, 225, 200),
             f(1, EU_ROCKETS, 215, 132),
-            f(1, EU_RECON, 190, 60).times(4).tagged(4).patrol(&[(190, 60), (185, 190), (140, 250)]),
-            f(1, EU_AEGIS, 250, 205).times(3).guard(area(250, 205, 30)),
+            f(1, EU_RANGER, 190, 60).times(4).tagged(4).patrol(&[(190, 60), (185, 190), (140, 250)]),
+            f(1, EU_AEGIS, 250, 205).times(2).guard(area(250, 205, 30)),
         ],
         objectives: &[
             Objective { text: "Destroy the EU war factory.", goal: Goal::Destroy { tag: 3 } },
@@ -628,11 +636,11 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[Action::Say("An EU patrol is walking the groves. Their tanks sit south of the factory.")],
             },
             Trigger {
-                when: When::Every { from: 180 * S, every: 110 * S, times: 5, while_alive: Some(3) },
+                when: When::Every { from: 180 * S, every: 150 * S, times: 5, while_alive: Some(3) },
                 then: &[
                     Action::Say("A fresh EU patrol is rolling out of the war factory."),
                     Action::Spawn {
-                        forces: &[f(1, EU_AEGIS, 290, 216), f(1, EU_RECON, 270, 220).times(4)],
+                        forces: &[f(1, EU_AEGIS, 290, 216), f(1, EU_RANGER, 270, 220).times(4)],
                         route: &[(200, 170), (90, 135)],
                     },
                 ],
@@ -640,9 +648,9 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger {
                 when: When::At(300 * S),
                 then: &[
-                    Action::Say("The villagers have dug up a cache: 1,500 credits and a pair of Scorpions."),
-                    Action::Credits { player: 0, amount: 1_500 },
-                    Action::Spawn { forces: &[f(0, GLA_TANK, 30, 230).times(2)], route: &[] },
+                    Action::Say("The villagers have dug up a cache: 5,000 credits and a pair of Scorpions."),
+                    Action::Credits { player: 0, amount: 5_000 },
+                    Action::Spawn { forces: &[f(0, GLA_SCORPION, 30, 230).times(2)], route: &[] },
                 ],
             },
             Trigger {
@@ -665,10 +673,10 @@ pub static MISSIONS: [Mission; 8] = [
                    the GLA tires of waiting, they will come for us too. Hold the north-west, keep the \
                    command center standing, and leave neither of them a building.",
         sides: &[
-            Side { faction: Eu, credits: 5_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 18_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Apa,
-                credits: 2_000,
+                credits: 3_000,
                 ai: Some(Easy),
                 general: None,
                 builds: Some(&[
@@ -681,45 +689,48 @@ pub static MISSIONS: [Mission; 8] = [
                     APA_RED_GUARD,
                     APA_TANK_HUNTER,
                     APA_GATLING,
-                    APA_FLAME_TURRET,
+                    APA_GATLING_TURRET,
                 ]),
             },
             Side {
                 faction: Gla,
-                credits: 1_500,
+                credits: 3_000,
                 ai: None,
                 general: None,
-                builds: Some(&[GLA_WORKER, GLA_STASH, GLA_BARRACKS, GLA_RABBLE, GLA_RPG, GLA_ROCKET_SITE]),
+                builds: Some(&[GLA_WORKER, GLA_STASH, GLA_BARRACKS, GLA_REBEL, GLA_RPG, GLA_ROCKET_SITE]),
             },
         ],
         forces: &[
             f(0, EU_CC, 70, 75).tagged(1),
             f(0, EU_DOZER, 70, 100),
             f(0, EU_SUPPLY, 115, 40),
-            f(0, EU_HARVESTER, 120, 62),
+            f(0, EU_HARVESTER, 120, 62).times(2),
             f(0, EU_POWER, 40, 100),
             f(0, EU_BARRACKS, 110, 122),
-            f(0, EU_FACTORY, 45, 50),
-            f(0, EU_AEGIS, 112, 80).times(3),
-            f(0, EU_RECON, 135, 105).times(4),
+            f(0, EU_FACTORY, 39, 54),
+            f(0, EU_POWER, 25, 122),
+            f(0, EU_CANNON_TURRET, 78, 150),
+            f(0, EU_CANNON_TURRET, 115, 88),
+            f(0, EU_AEGIS, 96, 81).times(3),
+            f(0, EU_RANGER, 135, 105).times(4),
             f(0, EU_ROCKETS, 70, 128).times(2),
             f(1, APA_CC, 345, 345).tagged(2),
             f(1, APA_CRANE, 330, 325),
             f(1, APA_SUPPLY, 300, 375),
             f(1, APA_POWER, 375, 375),
             f(1, APA_BARRACKS, 372, 318),
-            f(1, APA_FACTORY, 308, 332),
-            f(1, APA_FLAME_TURRET, 320, 300),
-            f(1, APA_FLAME_TURRET, 285, 355),
+            f(1, APA_FACTORY, 292, 309),
+            f(1, APA_GATLING_TURRET, 320, 300),
+            f(1, APA_GATLING_TURRET, 285, 354),
             f(1, APA_RED_GUARD, 345, 300).times(4),
             f(1, APA_TANK_HUNTER, 360, 290).times(3),
-            f(1, APA_GATLING, 290, 300).times(3).guard(area(290, 300, 30)),
+            f(1, APA_GATLING, 302, 291).times(3).guard(area(302, 291, 30)),
             f(2, GLA_CC, 345, 75).tagged(3),
             f(2, GLA_WORKER, 345, 100),
             f(2, GLA_STASH, 372, 48),
             f(2, GLA_BARRACKS, 320, 45),
             f(2, GLA_ROCKET_SITE, 300, 80),
-            f(2, GLA_RABBLE, 300, 110).times(5).guard(area(300, 110, 30)),
+            f(2, GLA_REBEL, 300, 110).times(10).guard(area(300, 110, 30)),
             f(2, GLA_RPG, 320, 120).times(3).guard(area(300, 110, 30)),
             f(2, GLA_TECHNICAL, 250, 105).times(3).tagged(4).patrol(&[(250, 105), (250, 200), (320, 200)]),
         ],
@@ -740,14 +751,14 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[Action::Say("APA to the south-east, GLA to the north-east. The GLA is watching, for now.")],
             },
             Trigger {
-                when: When::Every { from: 180 * S, every: 120 * S, times: 6, while_alive: Some(2) },
+                when: When::Every { from: 210 * S, every: 210 * S, times: 4, while_alive: Some(2) },
                 then: &[
                     Action::Say("An APA column is crossing the tundra!"),
                     Action::Spawn {
                         forces: &[
                             f(1, APA_RED_GUARD, 300, 270).times(4),
                             f(1, APA_TANK_HUNTER, 280, 270).times(2),
-                            f(1, APA_GATLING, 320, 275).times(2),
+                            f(1, APA_GATLING, 320, 275),
                         ],
                         route: &[(210, 310), (100, 150), (80, 110)],
                     },
@@ -769,16 +780,16 @@ pub static MISSIONS: [Mission; 8] = [
                 then: &[
                     Action::Say("GLA raiders out of the north-east!"),
                     Action::Spawn {
-                        forces: &[f(2, GLA_RABBLE, 300, 140).times(4), f(2, GLA_TECHNICAL, 280, 140).times(2)],
-                        route: &[(200, 110), (110, 90)],
+                        forces: &[f(2, GLA_REBEL, 300, 140).times(6), f(2, GLA_TECHNICAL, 280, 140).times(2)],
+                        route: &[(200, 110), (140, 95)],
                     },
                 ],
             },
             Trigger {
                 when: When::At(360 * S),
                 then: &[
-                    Action::Say("Brussels sends two Aegis tanks and an APC."),
-                    Action::Spawn { forces: &[f(0, EU_AEGIS, 30, 175).times(2), f(0, EU_APC, 30, 195)], route: &[] },
+                    Action::Say("Brussels sends three Aegis tanks and an APC."),
+                    Action::Spawn { forces: &[f(0, EU_AEGIS, 30, 175).times(3), f(0, EU_APC, 30, 195)], route: &[] },
                 ],
             },
         ],

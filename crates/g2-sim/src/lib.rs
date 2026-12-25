@@ -1,4 +1,4 @@
-//! Deterministic simulation for the Generals 2 recreation.
+//! Half Past Zero's deterministic simulation.
 //!
 //! Rules for everything in this crate:
 //! - No floating point in state or logic (`Fx` fixed point only; `to_f32` is for rendering).
@@ -9,12 +9,14 @@
 //! platform and build profile. `tests/determinism.rs` and the golden replay enforce that.
 
 pub mod ability;
+mod acts;
 pub mod ai;
 pub mod bridge;
 pub mod command;
 pub mod defs;
 pub mod entity;
 pub mod fixed;
+mod flight;
 pub mod fog;
 mod hash;
 pub mod map;
@@ -22,13 +24,14 @@ pub mod mission;
 pub mod nav;
 pub mod net;
 pub mod onslaught;
+pub mod powers;
 pub mod replay;
 pub mod rng;
 pub mod sight;
 pub mod world;
 
 pub use command::{Command, CommandKind, Reject};
-pub use defs::{Armour, BuildingRole, Class, Cost, Def, DefId, Faction, General, GeneralId, Modifier, Rules, Weapon};
+pub use defs::{Armour, BuildingRole, Class, Cost, Def, DefId, Faction, General, GeneralId, Rules, Weapon};
 pub use entity::{Entity, EntityId, GatherPhase, Order, PlayerId};
 pub use fixed::{Fx, Vec2};
 pub use map::{AiLevel, MapDef, MatchSetup, PlayerSetup};

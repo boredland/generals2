@@ -1,579 +1,657 @@
-//! Faction support powers, driven through public commands only: jets fly in from behind the
-//! player's start, strike or look, and fly out; anti-air shoots them down.
+//! A general's points, what they buy, and the
+//! superweapons, each on a staged scene. Hit points and damage are in hundredths, distances a
+//! quarter of Zero Hour's.
 
-use g2_rules::ids::*;
 use g2_rules::{crater_ridge, rules};
-use g2_sim::defs::PowerKind;
+use g2_sim::command::Reject;
+use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
-use g2_sim::{
-    CommandKind, EntityId, Faction, Fx, MatchSetup, Order, PlayerId, PlayerSetup, Reject, Vec2, World, record,
-    verify_replay,
-};
+use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, Order, PlayerId, Rules, Vec2, World};
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
+const S: u32 = g2_sim::TICKS_PER_SECOND;
+/// Where most of it happens.
+const SPOT: (i64, i64) = (200, 200);
+/// Every rank at once, with points enough for anything.
+const ALL: &[(u32, u32)] = &[(0, 30), (0, 0), (0, 0), (0, 0), (0, 0)];
 
-/// Two players without a general at `rank` 5, so every support power is theirs (the rank
-/// gate has its own test).
-fn setup(f0: Faction, f1: Faction) -> MatchSetup {
-    let player = |faction| PlayerSetup {
-        faction,
-        starting_credits: 10_000,
-        ai: None,
-        general: None,
-        perks: Vec::new(),
-        rank: 5,
-        team: 0,
-    };
-    MatchSetup { map: crater_ridge(), seed: 1, players: vec![player(f0), player(f1)] }
+fn def(name: &str) -> DefId {
+    rules().find(name).unwrap_or_else(|| panic!("no {name}"))
 }
 
-/// Submits `kind` for `who` and steps until it applied; returns that tick's rejections.
-fn order(w: &mut World, who: PlayerId, kind: CommandKind) -> Vec<Reject> {
-    w.submit(who, kind);
-    let mut out = Vec::new();
+/// `side` against the GLA (or, for the GLA itself, the EU) on Crater Ridge with `forces`, the
+/// command centers in far corners and `ranks` for the match.
+fn scene(side: Faction, ranks: &'static [(u32, u32)], forces: &[(u8, &str, i64, i64)]) -> World {
+    let base = rules();
+    let other = if side == Faction::Gla { Faction::Eu } else { Faction::Gla };
+    let seat = |faction| Side { faction, credits: 50_000, ai: None, general: None, builds: None };
+    let mut all =
+        vec![Force::new(0, base.command_center(side), 30, 370), Force::new(1, base.command_center(other), 370, 30)];
+    all.extend(forces.iter().map(|&(seat, name, x, y)| Force::new(seat, def(name), x, y)));
+    let mission = Mission {
+        key: "test",
+        name: "Test",
+        map: "Crater Ridge",
+        briefing: "",
+        sides: Box::leak(vec![seat(side), seat(other)].into_boxed_slice()),
+        forces: Box::leak(all.into_boxed_slice()),
+        objectives: Box::leak(
+            vec![Objective { text: "", goal: Goal::Survive { ticks: 9_000 * S } }].into_boxed_slice(),
+        ),
+        triggers: &[],
+    };
+    let r: &'static Rules =
+        Box::leak(Box::new(Rules { missions: Box::leak(vec![mission].into_boxed_slice()), ranks, ..*base }));
+    let s = r.missions[0].setup(crater_ridge(), 1, None);
+    World::with_mission(&s, r, MissionId(0), Difficulty::Normal)
+}
+
+fn all<'a>(w: &'a World, owner: PlayerId, name: &str) -> impl Iterator<Item = &'a g2_sim::Entity> + use<'a> {
+    let def = def(name);
+    w.entities().filter(move |e| e.owner == Some(owner) && e.def == def && e.hp > 0)
+}
+
+fn the(w: &World, owner: PlayerId, name: &str) -> EntityId {
+    all(w, owner, name).next().unwrap_or_else(|| panic!("no {name}")).id
+}
+
+fn hp(w: &World, id: EntityId) -> i32 {
+    w.entity(id).map_or(0, |e| e.hp / 100)
+}
+
+/// Gives `player`'s order and steps until it has run; why it was refused, if it was.
+fn order(w: &mut World, player: PlayerId, kind: CommandKind) -> Option<Reject> {
+    w.submit(player, kind);
+    let mut refused = None;
     for _ in 0..=INPUT_DELAY {
         w.step();
-        out.extend(w.events().iter().filter_map(|e| match e {
-            Event::Rejected { player, reason } if *player == who => Some(*reason),
+        refused = refused.or(w.events().iter().find_map(|e| match e {
+            Event::Rejected { reason, .. } => Some(*reason),
             _ => None,
         }));
     }
-    out
+    refused
 }
 
-fn run_until(w: &mut World, tick: u32) {
-    while w.tick() < tick {
-        w.step();
+fn buy(w: &mut World, name: &str) -> Option<Reject> {
+    let science = w.rules.find_science(name).unwrap_or_else(|| panic!("no {name}"));
+    order(w, P0, CommandKind::BuyScience { science })
+}
+
+/// The slot of player 0's power `name`.
+fn slot(w: &World, name: &str) -> u8 {
+    let faction = w.player(P0).faction;
+    w.rules.support_powers(faction, None).iter().position(|p| p.name == name).unwrap_or_else(|| panic!("no {name}"))
+        as u8
+}
+
+fn fire(w: &mut World, name: &str, (x, y): (i64, i64)) -> Option<Reject> {
+    let slot = slot(w, name);
+    order(w, P0, CommandKind::Power { slot, at: Vec2::from_int(x, y) })
+}
+
+fn wait(w: &World, name: &str) -> Option<u32> {
+    w.power_wait(P0, slot(w, name))
+}
+
+fn run(w: &mut World, seconds: u32) {
+    (0..seconds * S).for_each(|_| w.step());
+}
+
+/// Every power sees its target: a scout of player 0's stands near it.
+const EYES: (u8, &str, i64, i64) = (0, "EU Bulldozer", 200, 225);
+
+/// Buys and uses `name` at the spot in one go.
+fn use_new(w: &mut World, sciences: &[&str], name: &str) {
+    for s in sciences {
+        assert_eq!(buy(w, s), None, "{s}");
     }
+    assert_eq!(fire(w, name, SPOT), None, "{name}");
 }
 
-fn jets(w: &World, owner: PlayerId) -> Vec<EntityId> {
-    w.entities().filter(|e| e.owner == Some(owner) && w.rules.def(e.def).is_support_jet()).map(|e| e.id).collect()
-}
-
-/// Slot `slot`'s first readiness for `faction`.
-fn ready_at(faction: Faction, slot: usize) -> u32 {
-    rules().support_powers(faction).nth(slot - 1).unwrap().first_ticks
-}
-
-/// Every faction's slots: an empty slot 0 without a general, then its support powers (EU and
-/// GLA three, APA two); they charge on their own timers and a used one recharges.
+/// A match starts at rank 1 with one point. What a victim was worth brings the next, up to the
+/// fifth and its three points; a building under construction is worth nothing.
 #[test]
-fn support_powers_have_their_own_slots_and_timers() {
-    let w = World::new(&setup(Faction::Eu, Faction::Gla), rules());
-    let names = |p: PlayerId| w.powers_of(p).iter().map(|p| p.map(|p| p.name)).collect::<Vec<_>>();
-    assert_eq!(names(P0), vec![None, Some("Air Raid"), Some("Fuel Air Bomb"), Some("UAV Spy Drone")]);
-    assert_eq!(names(P1), vec![None, Some("Scud Storm"), Some("GPS Scrambler"), Some("Sabotage")]);
-    let w = World::new(&setup(Faction::Apa, Faction::Eu), rules());
-    assert_eq!(
-        w.powers_of(P0).iter().map(|p| p.map(|p| p.name)).collect::<Vec<_>>(),
-        vec![None, Some("Carpet Bombing"), Some("Spy Sorties")]
+fn kills_bring_ranks_and_points() {
+    let ranks = rules().ranks;
+    assert_eq!(ranks, [(0, 1), (800, 1), (1_500, 1), (2_500, 1), (5_000, 3)]);
+    let mut w = scene(
+        Faction::Eu,
+        &[(0, 1), (25, 1), (100, 1), (125, 3)],
+        &[(0, "EU Aegis Tank", 200, 200), (1, "GLA Technical", 225, 200), (1, "GLA Barracks", 200, 236)],
     );
-    assert_eq!(w.power_wait(P0, 0), None, "no general, no slot 0");
-    assert_eq!(w.power_wait(P0, 2), Some(ready_at(Faction::Apa, 2)));
-    let mut w = w;
-    assert_eq!(
-        order(&mut w, P0, CommandKind::Power { slot: 2, at: Vec2::from_int(10, 10) }),
-        vec![Reject::PowerNotReady]
+    assert_eq!((w.match_rank(P0), w.player(P0).points), (1, 1));
+    let mut ranked = Vec::new();
+    for _ in 0..60 * S {
+        w.step();
+        ranked.extend(w.events().iter().filter_map(|e| match e {
+            Event::Ranked { player: P0, rank } => Some(*rank),
+            _ => None,
+        }));
+    }
+    // 25 for the Technical, 100 for the barracks, which reaches the last two at once.
+    assert_eq!((ranked, w.player(P0).skill, w.player(P0).points), (vec![2, 3, 4], 125, 6));
+    assert_eq!((w.match_rank(P1), w.player(P1).skill), (1, 0));
+}
+
+/// A science takes a point, its rank, its side and the one before it, and is bought once.
+#[test]
+fn sciences_open_in_order() {
+    let mut w = scene(Faction::Eu, &[(0, 2), (5_000, 1)], &[]);
+    assert_eq!(buy(&mut w, "Paradrop 1"), Some(Reject::Locked), "rank 3");
+    assert_eq!(buy(&mut w, "Sunstorm"), Some(Reject::Locked), "the APA's");
+    assert_eq!(buy(&mut w, "Spy Drone"), None);
+    assert_eq!(buy(&mut w, "Spy Drone"), Some(Reject::AlreadyResearched));
+    assert_eq!(buy(&mut w, "Heavy Assault Laser"), None);
+    assert_eq!(buy(&mut w, "Stealth Helicopter"), Some(Reject::NoPoint));
+    let mut w = scene(Faction::Eu, ALL, &[]);
+    assert_eq!(buy(&mut w, "Paradrop 2"), Some(Reject::Locked), "after the first");
+    assert_eq!(buy(&mut w, "Paradrop 1"), None);
+    assert_eq!(buy(&mut w, "Paradrop 2"), None);
+}
+
+/// A unit that costs a point can't be trained without it, and one that is trained for comes out
+/// a veteran.
+#[test]
+fn points_buy_units_and_training() {
+    let mut w = scene(Faction::Gla, ALL, &[(0, "GLA War Factory", 200, 200), (0, "GLA Supply Stash", 240, 200)]);
+    let factory = the(&w, P0, "GLA War Factory");
+    let train = |name| CommandKind::Train { producer: factory, def: def(name) };
+    assert_eq!(order(&mut w, P0, train("GLA Shrapnel Tank")), Some(Reject::Locked));
+    assert_eq!(buy(&mut w, "Shrapnel Tank"), None);
+    assert_eq!(buy(&mut w, "Technical Training"), None);
+    for name in ["GLA Shrapnel Tank", "GLA Technical"] {
+        assert_eq!(order(&mut w, P0, train(name)), None);
+    }
+    run(&mut w, 16);
+    let rank = |name| w.rank(w.entity(the(&w, P0, name)).unwrap());
+    assert_eq!((rank("GLA Shrapnel Tank"), rank("GLA Technical")), (0, 1));
+}
+
+/// A bounty is a share of what the victim cost: 20% of a Bulldozer's 1,000.
+#[test]
+fn a_bounty_pays_for_kills() {
+    let mut w = scene(Faction::Gla, ALL, &[(0, "GLA Scorpion Tank", 200, 200), (1, "EU Bulldozer", 225, 200)]);
+    for n in ["Cash Bounty 1", "Cash Bounty 2", "Cash Bounty 3"] {
+        assert_eq!(buy(&mut w, n), None);
+    }
+    let before = w.player(P0).credits;
+    run(&mut w, 30);
+    assert_eq!(all(&w, P1, "EU Bulldozer").count(), 0);
+    assert_eq!(w.player(P0).credits - before, 200);
+}
+
+/// A bought power is ready at once, recharges after use, and can't be used without the command
+/// center, though its time runs on meanwhile.
+#[test]
+fn a_power_needs_its_command_center() {
+    let mut w = scene(Faction::Eu, ALL, &[EYES]);
+    assert_eq!(fire(&mut w, "Spy Drone", SPOT), Some(Reject::PowerNotReady), "not bought");
+    use_new(&mut w, &["Spy Drone"], "Spy Drone");
+    let left = wait(&w, "Spy Drone").unwrap();
+    assert!((89 * S..=90 * S).contains(&left), "{left}");
+    assert_eq!(fire(&mut w, "Spy Drone", SPOT), Some(Reject::PowerNotReady));
+    let cc = the(&w, P0, "EU Command Center");
+    assert_eq!(order(&mut w, P0, CommandKind::Sell { building: cc }), None);
+    assert_eq!(wait(&w, "Spy Drone"), None);
+}
+
+/// The drone hovers over ground never seen, hidden, and sees 62 around it.
+#[test]
+fn a_spy_drone_watches_unseen() {
+    let mut w = scene(Faction::Eu, ALL, &[(1, "GLA Scorpion Tank", 210, 200)]);
+    assert!(!w.vision(P0).is_explored(Vec2::from_int(200, 200)));
+    use_new(&mut w, &["Spy Drone"], "Spy Drone");
+    run(&mut w, 5);
+    let drone = w.entity(the(&w, P0, "EU Spy Drone")).unwrap();
+    assert_eq!(drone.pos, Vec2::from_int(200, 200));
+    assert!(!w.sees(P1, drone));
+    assert!(w.vision(P0).is_visible(Vec2::from_int(250, 200)));
+}
+
+/// Five, ten and twenty soldiers come down along the plane's path, the last twenty from two
+/// planes.
+#[test]
+fn a_paradrop_brings_soldiers() {
+    let mut brought = Vec::new();
+    for level in 1..=3 {
+        let mut w = scene(Faction::Eu, ALL, &[EYES]);
+        let sciences = ["Paradrop 1", "Paradrop 2", "Paradrop 3"];
+        use_new(&mut w, &sciences[..level], "Paradrop");
+        let planes = all(&w, P0, "EU Cargo Plane").count();
+        run(&mut w, 25);
+        assert_eq!(all(&w, P0, "EU Cargo Plane").count(), 0, "gone home");
+        let near = |e: &g2_sim::Entity| e.pos.distance(Vec2::from_int(200, 200)) < Fx::from_int(40);
+        assert!(all(&w, P0, "EU Recon Trooper").all(near));
+        brought.push((planes, all(&w, P0, "EU Recon Trooper").count()));
+    }
+    assert_eq!(brought, [(1, 5), (1, 10), (2, 20)]);
+}
+
+/// A plane shot down on the way brings nothing.
+#[test]
+fn a_plane_shot_down_drops_nothing() {
+    let guns: Vec<_> = (0..10).map(|k| (1, "GLA Gun Truck", 150 + 6 * (k % 5), 230 + 8 * (k / 5))).collect();
+    let mut w = scene(Faction::Eu, ALL, &[&[(0, "EU Spy Drone", 200, 200)], &guns[..]].concat());
+    use_new(&mut w, &["Paradrop 1"], "Paradrop");
+    run(&mut w, 25);
+    assert_eq!(all(&w, P0, "EU Recon Trooper").count(), 0);
+    assert_eq!(all(&w, P0, "EU Cargo Plane").count(), 0);
+}
+
+/// Six missiles of 200 bring down a power plant of 800, which a tank wouldn't in a minute.
+#[test]
+fn a_missile_strike_hits_the_spot() {
+    let mut w = scene(Faction::Eu, ALL, &[EYES, (1, "GLA Barracks", 200, 200)]);
+    let barracks = the(&w, P1, "GLA Barracks");
+    use_new(&mut w, &["Missile Strike 1"], "Missile Strike");
+    run(&mut w, 25);
+    assert!(hp(&w, barracks) < 1_000 && all(&w, P0, "EU Strike Jet").count() == 0, "{}", hp(&w, barracks));
+}
+
+/// The repair mends vehicles near the point by up to its level's figure, and nobody else.
+#[test]
+fn emergency_repair_mends_vehicles() {
+    let forces = [(0, "GLA Scorpion Tank", 200, 200), (0, "GLA Rebel", 185, 200), (1, "EU Aegis Tank", 230, 200)];
+    let mut w = scene(Faction::Gla, ALL, &forces);
+    let (tank, man) = (the(&w, P0, "GLA Scorpion Tank"), the(&w, P0, "GLA Rebel"));
+    assert_eq!(buy(&mut w, "Emergency Repair 1"), None);
+    for _ in 0..30 * S {
+        if hp(&w, tank) < 370 {
+            break;
+        }
+        w.step();
+    }
+    let (before, soldier) = (hp(&w, tank), hp(&w, man));
+    assert_eq!(fire(&mut w, "Emergency Repair", SPOT), None);
+    let after = hp(&w, tank);
+    assert!(after > before && after <= before + 100, "{before} to {after}");
+    assert!(hp(&w, man) <= soldier);
+}
+
+/// The Fuel Air Bomb clears what stands within 25 of the point.
+#[test]
+fn a_fuel_air_bomb_levels_a_block() {
+    let mut w = scene(
+        Faction::Eu,
+        ALL,
+        &[EYES, (1, "GLA Barracks", 200, 200), (1, "GLA Scorpion Tank", 180, 200), (1, "GLA Scorpion Tank", 150, 200)],
     );
-    assert_eq!(
-        order(&mut w, P0, CommandKind::Power { slot: 9, at: Vec2::from_int(10, 10) }),
-        vec![Reject::PowerNotReady]
+    use_new(&mut w, &["Fuel Air Bomb"], "Fuel Air Bomb");
+    run(&mut w, 25);
+    assert_eq!((all(&w, P1, "GLA Barracks").count(), all(&w, P1, "GLA Scorpion Tank").count()), (0, 1));
+}
+
+/// Leaflets hold everyone they reach for twenty seconds, unhurt.
+#[test]
+fn leaflets_stop_an_army() {
+    let mut w = scene(Faction::Eu, ALL, &[EYES, (1, "GLA Scorpion Tank", 200, 200), (1, "GLA Rebel", 190, 200)]);
+    let (tank, rebel) = (the(&w, P1, "GLA Scorpion Tank"), the(&w, P1, "GLA Rebel"));
+    use_new(&mut w, &["Leaflet Drop"], "Leaflet Drop");
+    let stunned = |w: &World| [tank, rebel].map(|e| w.entity(e).unwrap().stunned());
+    let (mut held, mut full) = (0, 0);
+    for _ in 0..60 * S {
+        w.step();
+        if stunned(&w) == [true, true] {
+            held += 1;
+            full = hp(&w, tank);
+        }
+    }
+    assert!((20 * S - 1..=20 * S).contains(&held), "{held}");
+    assert_eq!((full, stunned(&w)), (370, [false, false]));
+}
+
+/// The gunship circles for fifteen seconds firing at what is near the point, first at what is
+/// nearest to where it is told to aim, then leaves.
+#[test]
+fn a_gunship_circles_and_fires() {
+    let forces = [EYES, (1, "GLA Barracks", 180, 200), (1, "GLA Supply Stash", 230, 200)];
+    let mut w = scene(Faction::Eu, ALL, &forces);
+    let stash = the(&w, P1, "GLA Supply Stash");
+    use_new(&mut w, &["Gunship"], "Gunship");
+    let ship = the(&w, P0, "EU Gunship");
+    let mut first = None;
+    let mut on = 0;
+    for _ in 0..60 * S {
+        w.step();
+        if first.is_none()
+            && let Some(e) = w.entity(ship)
+            && let Order::Orbit { until: 1.., .. } = e.order
+        {
+            // A new aim, while it fires: no new use, and no wait before it.
+            w.submit(P0, CommandKind::Power { slot: slot(&w, "Gunship"), at: Vec2::from_int(230, 200) });
+            first = Some(w.tick());
+        }
+        on += w.events().iter().filter(|e| matches!(e, Event::Hit { target, .. } if *target == stash)).count();
+    }
+    assert!(first.is_some(), "never got there");
+    assert!(on > 50, "{on} hits where it was told to aim");
+    assert!(w.entity(ship).is_none(), "gone home");
+}
+
+/// 400 a second for ten seconds along an S, from two and a half seconds after the order; sent
+/// elsewhere it creeps there. Without its building it goes out.
+#[test]
+fn the_orbital_cannon_burns_a_path() {
+    let grid = [
+        (0, "EU Orbital Cannon", 60, 300),
+        (0, "EU Power Plant", 60, 260),
+        (0, "EU Power Plant", 90, 260),
+        (0, "EU Power Plant", 120, 260),
+    ];
+    let grid = [&grid[..], &[(0, "EU Tech Lab", 90, 330)], &[(1, "GLA Barracks", 200, 200)]].concat();
+    let mut w = scene(Faction::Eu, ALL, &grid);
+    assert_eq!(wait(&w, "Orbital Cannon"), Some(240 * S), "charges from when it stands");
+    run(&mut w, 240);
+    assert_eq!(fire(&mut w, "Orbital Cannon", SPOT), None);
+    run(&mut w, 2);
+    assert_eq!(w.beams().len(), 1);
+    assert_eq!(hp(&w, the(&w, P1, "GLA Barracks")), 1_000);
+    // Its way through the point takes it over the barracks, 25 to either side of its middle.
+    let (mut min, mut max) = (Fx::from_int(999), Fx::ZERO);
+    for _ in 0..11 * S {
+        w.step();
+        if let Some(b) = w.beams().first() {
+            let off = b.foot.distance(Vec2::from_int(200, 200));
+            (min, max) = (min.min(off), max.max(off));
+        }
+    }
+    assert!(min < Fx::from_int(3) && max > Fx::from_int(20) && max < Fx::from_int(30), "{min:?} {max:?}");
+    assert_eq!((w.beams().len(), all(&w, P1, "GLA Barracks").count()), (0, 0));
+
+    run(&mut w, 230);
+    assert_eq!(fire(&mut w, "Orbital Cannon", SPOT), None);
+    run(&mut w, 4);
+    let from = w.beams()[0].foot;
+    let slot = w.powers_of(P0).iter().position(|p| p.is_some_and(|p| p.name == "Orbital Cannon")).unwrap() as u8;
+    assert!(w.redirects(P0, slot) && !w.redirects(P1, slot));
+    assert_eq!(fire(&mut w, "Orbital Cannon", (300, 200)), None);
+    run(&mut w, 2);
+    let gone = w.beams()[0].foot.distance(from);
+    assert!(gone > Fx::from_int(9) && gone < Fx::from_int(13), "20 a second: {gone:?}");
+    let site = the(&w, P0, "EU Orbital Cannon");
+    order(&mut w, P0, CommandKind::Sell { building: site });
+    assert!(w.beams().is_empty() && !w.redirects(P0, slot));
+}
+
+/// A superweapon doesn't charge while its side is short of power.
+#[test]
+fn a_superweapon_needs_power_to_charge() {
+    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Nuclear Silo", 60, 300)]);
+    let before = wait(&w, "Nuclear Missile").unwrap();
+    run(&mut w, 10);
+    assert_eq!(wait(&w, "Nuclear Missile"), Some(before));
+    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Nuclear Silo", 60, 300), (0, "APA Power Plant", 100, 300)]);
+    let before = wait(&w, "Nuclear Missile").unwrap();
+    run(&mut w, 10);
+    assert_eq!(wait(&w, "Nuclear Missile"), Some(before - 10 * S));
+}
+
+/// The missile does 3,500 where it lands and less and less out to 300 at 52, and the ground
+/// there kills those who stay on it.
+#[test]
+fn a_nuclear_missile_falls_off_with_distance() {
+    let mut w = scene(
+        Faction::Apa,
+        ALL,
+        &[
+            (0, "APA Nuclear Silo", 60, 300),
+            (0, "APA Power Plant", 100, 300),
+            (1, "GLA Command Center", 200, 200),
+            (1, "GLA Supply Stash", 243, 200),
+            (1, "GLA Rebel", 200, 266),
+        ],
     );
-}
-
-/// A support power is a player's from the general rank Zero Hour's science for it needs:
-/// at rank 1 only the recon (each locked power keeps its slot, so the keys stay), at rank 3
-/// the strikes and Sabotage too, at rank 5 the Fuel Air Bomb and GPS Scrambler. Each needs a
-/// command center, charging from the first tick with the starting one.
-#[test]
-fn support_powers_come_with_rank() {
-    let names = |f: Faction, rank: u8| {
-        let mut s = setup(f, Faction::Eu);
-        s.players[0].rank = rank;
-        World::new(&s, rules()).powers_of(P0).iter().map(|p| p.map(|p| p.name)).collect::<Vec<_>>()
-    };
-    assert_eq!(names(Faction::Eu, 1), vec![None, None, None, Some("UAV Spy Drone")]);
-    assert_eq!(names(Faction::Eu, 3), vec![None, Some("Air Raid"), None, Some("UAV Spy Drone")]);
-    assert_eq!(names(Faction::Eu, 5), vec![None, Some("Air Raid"), Some("Fuel Air Bomb"), Some("UAV Spy Drone")]);
-    assert_eq!(names(Faction::Apa, 1), vec![None, None, Some("Spy Sorties")]);
-    assert_eq!(names(Faction::Apa, 3), vec![None, Some("Carpet Bombing"), Some("Spy Sorties")]);
-    assert_eq!(names(Faction::Gla, 1), vec![None, Some("Scud Storm"), None, None]);
-    assert_eq!(names(Faction::Gla, 3), vec![None, Some("Scud Storm"), None, Some("Sabotage")]);
-    assert_eq!(names(Faction::Gla, 5), vec![None, Some("Scud Storm"), Some("GPS Scrambler"), Some("Sabotage")]);
-    let mut s = setup(Faction::Eu, Faction::Gla);
-    s.players[0].rank = 1;
-    let mut w = World::new(&s, rules());
-    assert_eq!(w.power_wait(P0, 3), Some(ready_at(Faction::Eu, 3)), "charging with the starting command center");
-    assert_eq!(w.power_wait(P0, 1), None, "locked");
-    run_until(&mut w, ready_at(Faction::Eu, 1));
-    let at = crater_ridge().spawns[0] + Vec2::from_int(20, 0);
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 1, at }), vec![Reject::PowerNotReady], "never");
-}
-
-/// Spy Sorties may be aimed into unexplored ground: the fighter flies in from behind the
-/// player's start, over the point (where its sight explores the enemy base) and off the map
-/// edge, where it is gone without counting as a loss. It takes no orders on the way.
-#[test]
-fn a_spy_sortie_scouts_the_fog_and_leaves() {
-    let mut w = World::new(&setup(Faction::Apa, Faction::Eu), rules());
-    let enemy = crater_ridge().spawns[1];
-    run_until(&mut w, ready_at(Faction::Apa, 2));
-    assert!(!w.vision(P0).is_explored(enemy));
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 2, at: enemy }), vec![]);
-    let (used_at, wait) = (w.tick(), w.power_wait(P0, 2).unwrap());
-    let cooldown = rules().support_powers(Faction::Apa).nth(1).unwrap().cooldown_ticks;
-    assert!(wait <= cooldown && wait + INPUT_DELAY + 1 >= cooldown, "recharging from the use: {wait}");
-    let fighter = jets(&w, P0);
-    assert_eq!(fighter.len(), 1);
-    let start = w.entity(fighter[0]).unwrap().pos;
-    let home = crater_ridge().spawns[0];
-    assert!(start.distance(enemy) > home.distance(enemy), "it comes in from behind the start");
-    assert_eq!(order(&mut w, P0, CommandKind::Stop { units: fighter.clone() }), vec![Reject::NotOwner], "no orders");
-    let mut explored_at = None;
-    for _ in 0..30 * 60 {
+    let (cc, stash, rebel) = (
+        all(&w, P1, "GLA Command Center").find(|e| e.pos.x == Fx::from_int(200)).unwrap().id,
+        the(&w, P1, "GLA Supply Stash"),
+        the(&w, P1, "GLA Rebel"),
+    );
+    run(&mut w, 360);
+    assert_eq!(fire(&mut w, "Nuclear Missile", SPOT), None);
+    for _ in 0..30 * S {
         w.step();
-        if explored_at.is_none() && w.vision(P0).is_explored(enemy) {
-            explored_at = Some(w.tick());
-        }
-        if jets(&w, P0).is_empty() {
+        if hp(&w, cc) < 5_000 {
             break;
         }
     }
-    assert!(explored_at.is_some(), "the pass explored the enemy start");
-    assert!(jets(&w, P0).is_empty(), "the fighter left the map");
-    assert_eq!(w.stats(P0).units_lost, 0, "leaving is no loss");
-    assert_eq!(w.power_wait(P0, 2), Some(wait - (w.tick() - used_at)), "still recharging on its own timer");
+    // A command center shrugs a fifth of any explosion off.
+    assert_eq!(hp(&w, cc), 2_200);
+    let taken = 2_000 - hp(&w, stash);
+    assert!((1_500..2_000).contains(&taken) || hp(&w, stash) == 0, "{taken}");
+    assert_eq!(hp(&w, rebel), 120, "out of reach");
 }
 
-/// An airstrike can't be aimed into unexplored ground; aimed at a visible enemy group, each
-/// bomber drops its line of bombs at the point and the group takes the damage. The Fuel Air
-/// Bomb is one big blast.
+/// Nine missiles come down around the point and leave poison.
 #[test]
-fn an_air_raid_bombs_the_point() {
-    let mut w = World::new(&setup(Faction::Eu, Faction::Apa), rules());
-    let enemy = crater_ridge().spawns[1];
-    run_until(&mut w, ready_at(Faction::Eu, 1));
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 1, at: enemy }), vec![Reject::InvalidTarget], "unexplored");
-    // The APA crane (their constructor) walks into view and stops; the raid aims at it.
-    let crane = w.entities().find(|e| e.owner == Some(P1) && e.def == APA_CRANE).unwrap().id;
-    let field = Vec2::from_int(140, 120);
-    w.submit(P1, CommandKind::Move { units: vec![crane], target: field });
-    for _ in 0..30 * 120 {
-        w.step();
-        if w.entity(crane).unwrap().pos.distance(field) < Fx::from_int(5) {
-            break;
-        }
-    }
-    let at = w.entity(crane).unwrap().pos;
-    assert!(at.distance(field) < Fx::from_int(5), "the crane arrived");
-    // Our own scout keeps it in sight: a Recon Squad would need a barracks, so the dozer goes.
-    let dozer = w.entities().find(|e| e.owner == Some(P0) && e.def == EU_DOZER).unwrap().id;
-    w.submit(P0, CommandKind::Move { units: vec![dozer], target: at - Vec2::from_int(20, 0) });
-    for _ in 0..30 * 120 {
-        w.step();
-        if w.vision(P0).is_visible(at) {
-            break;
-        }
-    }
-    assert!(w.vision(P0).is_explored(at));
-    let hp = w.entity(crane).unwrap().hp;
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 1, at }), vec![]);
-    assert_eq!(jets(&w, P0).len(), 3, "three bombers");
-    let mut hits = 0;
-    for _ in 0..30 * 30 {
-        w.step();
-        hits += w.events().iter().filter(|e| matches!(e, Event::Hit { target, .. } if *target == crane)).count();
-        if jets(&w, P0).is_empty() {
-            break;
-        }
-    }
-    assert!(hits >= 2, "the bombs hit the crane ({hits} hits)");
-    assert!(w.entity(crane).is_none_or(|c| c.hp < hp));
-    assert!(jets(&w, P0).is_empty(), "the bombers flew out");
-}
-
-/// Anti-air shoots a bomber down, and a bomber lost before its point drops nothing: a ring
-/// of GLA rocket sites (68 a hit against the Heavy bomber's 300 hit points, each firing as it
-/// comes in range) stops a lone Fuel Air Bomb. The sites stand away from the EU base, whose
-/// dozer explored the spot before they went up.
-#[test]
-fn anti_air_shoots_the_bombers_down() {
-    let s = setup(Faction::Eu, Faction::Gla);
-    let mut w = World::new(&s, rules());
-    // Far enough east that the sites' rockets don't reach the starting harvesters, which stay
-    // home by their depot: only the bomber is to be lost.
-    let at = s.map.spawns[0] + Vec2::from_int(140, 0);
-    let harvesters: Vec<_> =
-        w.entities().filter(|e| e.owner == Some(P0) && e.def == EU_HARVESTER).map(|e| e.id).collect();
-    w.submit(P0, CommandKind::Stop { units: harvesters });
-    let dozer = w.entities().find(|e| e.owner == Some(P0) && e.def == EU_DOZER).unwrap().id;
-    let home = w.entity(dozer).unwrap().pos;
-    for target in [at - Vec2::from_int(10, 0), home] {
-        w.submit(P0, CommandKind::Move { units: vec![dozer], target });
-        for _ in 0..30 * 60 {
-            w.step();
-            if w.entity(dozer).unwrap().pos.distance(target) < Fx::from_int(3) {
-                break;
-            }
-        }
-    }
-    assert!(w.vision(P0).is_explored(at));
-    let worker = w.entities().find(|e| e.owner == Some(P1) && e.def == GLA_WORKER).unwrap().id;
-    let mut sites = Vec::new();
-    for spot in [(12, 0), (-12, 0), (0, 12), (0, -12), (12, 12)] {
-        w.submit(
-            P1,
-            CommandKind::Build { builder: worker, def: GLA_ROCKET_SITE, pos: at + Vec2::from_int(spot.0, spot.1) },
-        );
-        let mut done = None;
-        for _ in 0..30 * 180 {
-            w.step();
-            done = w
-                .entities()
-                .find(|e| e.owner == Some(P1) && e.def == GLA_ROCKET_SITE && e.is_complete() && !sites.contains(&e.id))
-                .map(|e| e.id);
-            if done.is_some() {
-                break;
-            }
-        }
-        sites.push(done.expect("each rocket site is built"));
-    }
-    let ready = ready_at(Faction::Eu, 2).max(w.tick());
-    run_until(&mut w, ready);
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 2, at }), vec![]);
-    let bomber = jets(&w, P0)[0];
-    let (mut shot_by_sites, mut landed) = (0, false);
-    for _ in 0..30 * 30 {
-        w.step();
-        shot_by_sites += w
-            .events()
-            .iter()
-            .filter(|e| matches!(e, Event::Hit { target, shooter, .. } if *target == bomber && sites.contains(shooter)))
-            .count();
-        landed |= w.events().iter().any(|e| matches!(e, Event::Landed { .. }));
-        if w.entity(bomber).is_none() {
-            break;
-        }
-    }
-    assert!(shot_by_sites >= 5, "the sites fired at the bomber ({shot_by_sites} hits)");
-    assert!(w.entity(bomber).is_none());
-    assert_eq!(w.stats(P0).units_lost, 1, "shot down, not flown home");
-    assert!(!landed, "no bomb fell");
-    assert!(sites.iter().all(|&id| w.entity(id).is_some()), "the sites stand");
-}
-
-/// A match with support powers replays exactly, and their commands carry the slot.
-#[test]
-fn matches_with_support_powers_replay_exactly() {
-    let s = setup(Faction::Apa, Faction::Eu);
-    let at = ready_at(Faction::Apa, 2);
-    let enemy = s.map.spawns[1];
-    let (end, replay) = record(World::new(&s, rules()), &s, at + 30 * 20, |w| {
-        if w.tick() == at {
-            w.submit(P0, CommandKind::Power { slot: 2, at: enemy });
-        }
-    });
-    let decoded = g2_sim::Replay::decode(&replay.encode()).unwrap();
-    assert!(decoded.commands.iter().any(|c| c.kind == CommandKind::Power { slot: 2, at: enemy }));
-    assert_eq!(verify_replay(&decoded, crater_ridge(), rules()), Ok(end.state_hash()));
-}
-
-/// The jets' flight line always runs edge to edge through the point: whatever the aim,
-/// every jet launched starts and ends on the map edge.
-#[test]
-fn jets_fly_edge_to_edge() {
-    let s = setup(Faction::Apa, Faction::Eu);
-    let (wd, ht) = (s.map.width, s.map.height);
-    let on_edge = |p: Vec2| p.x == Fx::ZERO || p.y == Fx::ZERO || p.x == wd || p.y == ht;
-    for at in [Vec2::from_int(10, 10), s.map.spawns[1], s.map.spawns[0], Vec2::new(wd, ht)] {
-        let mut w = World::new(&s, rules());
-        run_until(&mut w, ready_at(Faction::Apa, 2));
-        assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 2, at }), vec![], "{at:?}");
-        let j = w.entity(jets(&w, P0)[0]).unwrap();
-        let Order::Sortie { exit, .. } = j.order else { panic!("a sortie") };
-        assert!(on_edge(exit), "exit {exit:?} for {at:?}");
-    }
-}
-
-/// A Normal AI flies its faction's airstrikes, never the recon; an Easy one never the recon
-/// either. Against the Onslaught, whose waves keep coming at the base for about 14 minutes:
-/// the strikes charge for 6-7 minutes, and a mirror skirmish on Crater Ridge is often over by
-/// then. (Easy aims only at three or more enemies it sees together, which it may not meet
-/// here; `easy_fires_a_ready_strike_at_a_visible_group` in `ai_tactics.rs` pins that it fires.)
-#[test]
-fn the_normal_ai_uses_airstrikes() {
-    for f in [Faction::Eu, Faction::Apa] {
-        for level in [g2_sim::AiLevel::Hard, g2_sim::AiLevel::Easy] {
-            let mut s = setup(f, Faction::Gla);
-            s.players[0].ai = Some(level);
-            s.players[0].rank = g2_sim::ai::ai_rank(level);
-            s.players[1].ai = Some(g2_sim::AiLevel::Onslaught);
-            let mut w = World::new(&s, rules());
-            let mut used = Vec::new();
-            while w.winner().is_none() && w.tick() < 30 * 60 * 20 {
-                w.step();
-                used.extend(w.events().iter().filter_map(|e| match e {
-                    Event::PowerUsed { player: P0, slot, .. } => Some(*slot),
-                    _ => None,
-                }));
-            }
-            let recon = rules()
-                .support_powers(f)
-                .position(|p| matches!(p.kind, g2_sim::defs::PowerKind::Recon { .. }))
-                .map(|r| r as u8 + 1);
-            let strikes = used.iter().filter(|&&k| k >= 1 && Some(k) != recon).count();
-            assert!(recon.is_none_or(|r| !used.contains(&r)), "{f:?} {level:?} flew the recon");
-            if level == g2_sim::AiLevel::Hard {
-                assert!(strikes >= 1, "{f:?} Normal flew no airstrike: {used:?}");
-            }
-        }
-    }
-}
-
-/// Builds `def` for `who` with their first constructor at `pos` and steps until it is done.
-fn build(w: &mut World, who: PlayerId, def: g2_sim::DefId, pos: Vec2) -> EntityId {
-    let builder = w.entities().find(|e| e.owner == Some(who) && w.rules.def(e.def).is_constructor()).unwrap().id;
-    w.submit(who, CommandKind::Build { builder, def, pos });
-    for _ in 0..30 * 240 {
-        w.step();
-        if let Some(e) = w.entities().find(|e| e.owner == Some(who) && e.def == def && e.is_complete()) {
-            return e.id;
-        }
-    }
-    panic!("{} not built by tick {}", w.rules.def(def).name, w.tick())
-}
-
-/// The Scud Storm power needs the building: unavailable until one is finished, then it charges
-/// from that moment. Destroyed by the enemy's own Scud Storm, the last silo takes the power
-/// away; a new one charges it from the start again.
-#[test]
-fn the_scud_storm_needs_its_building() {
-    let s = setup(Faction::Gla, Faction::Gla);
-    let mut w = World::new(&s, rules());
-    let recharge = rules().support_powers(Faction::Gla).next().unwrap().first_ticks;
-    assert_eq!(w.power_wait(P0, 1), None, "no Scud Storm, no power");
-    assert_eq!(w.power_wait(P0, 2), Some(rules().support_powers(Faction::Gla).nth(1).unwrap().first_ticks));
-    // Far from P0's base, so the strikes on it spare the command center and the worker.
-    let spot = s.map.spawns[0] + Vec2::from_int(110, 0);
-    let silo = build(&mut w, P0, GLA_SCUD_STORM, spot);
-    let worker = w.entities().find(|e| e.owner == Some(P0) && e.def == GLA_WORKER).unwrap().id;
-    w.submit(P0, CommandKind::Move { units: vec![worker], target: s.map.spawns[0] + Vec2::from_int(-20, -20) });
-    let wait = w.power_wait(P0, 1).expect("the finished silo charges the power");
-    assert!(wait + 2 >= recharge && wait <= recharge, "charging from completion: {wait} of {recharge}");
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 1, at: s.map.spawns[1] }), vec![Reject::PowerNotReady]);
-    // P1 builds its own and, once charged, fires it at P0's silo until it falls.
-    build(&mut w, P1, GLA_SCUD_STORM, s.map.spawns[1] + Vec2::from_int(25, -25));
-    while w.entity(silo).is_some() {
-        let ready = w.tick() + w.power_wait(P1, 1).unwrap();
-        run_until(&mut w, ready);
-        assert_eq!(order(&mut w, P1, CommandKind::Power { slot: 1, at: spot }), vec![]);
-        let later = w.tick() + 30 * 20;
-        run_until(&mut w, later);
-    }
-    assert_eq!(w.power_wait(P0, 1), None, "the silo is gone, and the power with it");
-    build(&mut w, P0, GLA_SCUD_STORM, spot + Vec2::from_int(-20, 0));
-    let wait = w.power_wait(P0, 1).expect("a new silo");
-    assert!(wait + 2 >= recharge, "charging from the start again: {wait}");
-}
-
-/// A Scud Storm aimed into the fog launches eight missiles from the silo 6 s later; they land
-/// on and around the point (together the alpha's 2000 damage: the command center there falls),
-/// then the cloud poisons enemy ground units and buildings within 65 for 9 s, a hit each
-/// second, and goes.
-#[test]
-fn a_scud_storm_strikes_and_poisons() {
-    let s = setup(Faction::Gla, Faction::Eu);
-    let mut w = World::new(&s, rules());
-    let silo = build(&mut w, P0, GLA_SCUD_STORM, s.map.spawns[0] + Vec2::from_int(-25, 25));
-    let wait = w.power_wait(P0, 1).unwrap();
-    let ready = w.tick() + wait;
-    let target = s.map.spawns[1];
-    // A power plant far from the point keeps the EU in the game once its command center falls
-    // (a player goes with their last base building). The dozer then waits in the cloud's
-    // reach, beyond every missile's blast.
-    build(&mut w, P1, EU_POWER, target - Vec2::from_int(120, 20));
-    let dozer = w.entities().find(|e| e.owner == Some(P1) && e.def == EU_DOZER).unwrap().id;
-    let edge = target - Vec2::from_int(0, 60);
-    w.submit(P1, CommandKind::Move { units: vec![dozer], target: edge });
-    run_until(&mut w, ready);
-    assert!(w.entity(dozer).unwrap().pos.distance(edge) < Fx::from_int(3));
-    let cc = w.entities().find(|e| e.owner == Some(P1) && e.def == EU_CC).unwrap().id;
-    assert!(!w.vision(P0).is_explored(target), "aimed into the fog");
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 1, at: target }), vec![]);
-    let (mut fired, mut landed, mut dozer_hits, mut first_fired) = (0, 0, 0, None);
-    let silo_at = w.entity(silo).unwrap().pos;
-    for _ in 0..30 * 40 {
+fn a_scud_storm_scatters() {
+    let mut w = scene(Faction::Gla, ALL, &[(0, "GLA Scud Storm", 60, 300), (1, "EU Barracks", 200, 200)]);
+    assert_eq!(wait(&w, "Scud Storm"), Some(300 * S));
+    run(&mut w, 300);
+    assert_eq!(fire(&mut w, "Scud Storm", SPOT), None);
+    let (mut fired, mut landed) = (0, Vec::new());
+    for _ in 0..20 * S {
         w.step();
         for e in w.events() {
             match e {
-                Event::Fired { from, .. } if *from == silo_at => {
-                    fired += 1;
-                    first_fired.get_or_insert(w.tick());
-                }
-                Event::Landed { at, .. } if at.distance(target) <= Fx::from_int(65) => landed += 1,
-                Event::Hit { target, damage, .. } if *target == dozer => {
-                    assert_eq!(*damage, 20, "only the cloud reaches the dozer");
-                    dozer_hits += 1;
-                }
+                Event::Fired { .. } => fired += 1,
+                Event::Landed { at, .. } => landed.push(*at),
                 _ => {}
             }
         }
     }
-    assert_eq!((fired, landed), (8, 8), "eight missiles from the silo, all at the point");
-    assert!(first_fired.unwrap() >= ready + g2_sim::TICKS_PER_SECOND * 6, "6 s before launch");
-    assert!(w.entity(cc).is_none(), "the command center fell");
-    let gone: Vec<_> = (1..=3).map(|slot| w.power_wait(P1, slot)).collect();
-    assert_eq!(gone, vec![None; 3], "and the EU's support powers with it (its power plant stands)");
-    assert!((8..=10).contains(&dozer_hits), "a cloud hit each second for 9 s: {dozer_hits}");
-    assert!(w.clouds().is_empty(), "the cloud is gone");
+    assert_eq!((fired, landed.len()), (9, 9));
+    let off = |p: &Vec2| p.distance(Vec2::from_int(200, 200));
+    assert!(landed.iter().all(|p| off(p) <= Fx::from_int(30)), "{landed:?}");
+    assert!(landed.iter().any(|p| off(p) > Fx::from_int(8)), "{landed:?}");
+    assert_eq!((w.clouds().len(), all(&w, P1, "EU Barracks").count()), (9, 0));
 }
 
-/// The GPS Scrambler hides the player's units at the point from the enemy, who can neither see
-/// nor target them; firing gives a unit away, and the cloak wears off.
+/// Mines lie unseen until an enemy drives over them; each goes off once.
 #[test]
-fn the_gps_scrambler_cloaks_units() {
-    let s = setup(Faction::Gla, Faction::Eu);
-    let mut w = World::new(&s, rules());
-    let worker = w.entities().find(|e| e.owner == Some(P0) && e.def == GLA_WORKER).unwrap().id;
-    let power = *rules().support_powers(Faction::Gla).nth(1).unwrap();
-    let PowerKind::Cloak { ticks, .. } = power.kind else { panic!("the scrambler cloaks") };
-    run_until(&mut w, power.first_ticks);
-    // The EU dozer walks over to watch the worker.
-    let at = w.entity(worker).unwrap().pos;
-    let dozer = w.entities().find(|e| e.owner == Some(P1) && e.def == EU_DOZER).unwrap().id;
-    w.submit(P1, CommandKind::Move { units: vec![dozer], target: at + Vec2::from_int(15, 0) });
-    for _ in 0..30 * 120 {
-        w.step();
-        if w.sees(P1, w.entity(worker).unwrap()) {
-            break;
-        }
-    }
-    assert!(w.sees(P1, w.entity(worker).unwrap()), "in plain view");
-    let at = w.entity(worker).unwrap().pos;
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 2, at }), vec![]);
-    assert!(!w.sees(P1, w.entity(worker).unwrap()), "cloaked");
-    assert!(w.sees(P0, w.entity(worker).unwrap()), "its owner still sees it");
-    let until = w.entity(worker).unwrap().cloaked_until.unwrap();
-    assert!(until > w.tick() && until <= w.tick() + ticks);
-    run_until(&mut w, until);
-    assert!(w.sees(P1, w.entity(worker).unwrap()), "worn off");
+fn cluster_mines_wait_for_wheels() {
+    let forces = [(0, "APA Crane", 200, 225), (1, "GLA Scorpion Tank", 120, 200)];
+    let mut w = scene(Faction::Apa, ALL, &forces);
+    let tank = the(&w, P1, "GLA Scorpion Tank");
+    use_new(&mut w, &["Cluster Mines"], "Cluster Mines");
+    run(&mut w, 25);
+    let laid = w.mines().len();
+    assert!(laid > 40, "{laid}");
+    order(&mut w, P1, CommandKind::Move { units: vec![tank], target: Vec2::from_int(280, 200) });
+    run(&mut w, 25);
+    assert!(hp(&w, tank) < 370, "{}", hp(&w, tank));
+    assert!(w.mines().len() < laid);
 }
 
-/// Firing ends a cloak at once, even for a unit that isn't a stealth unit.
+/// Carpet bombs fall in a line along the bomber's way; an artillery barrage's shells all around.
 #[test]
-fn firing_ends_a_cloak() {
-    let s = setup(Faction::Gla, Faction::Gla);
-    let mut w = World::new(&s, rules());
-    let power = *rules().support_powers(Faction::Gla).nth(1).unwrap();
-    let barracks = build(&mut w, P0, GLA_BARRACKS, s.map.spawns[0] + Vec2::from_int(30, 30));
-    w.submit(P0, CommandKind::Train { producer: barracks, def: GLA_RABBLE });
-    let mut rabble = None;
-    for _ in 0..30 * 60 {
-        w.step();
-        rabble = w.entities().find(|e| e.owner == Some(P0) && e.def == GLA_RABBLE).map(|e| e.id);
-        if rabble.is_some() {
-            break;
+fn bombers_and_guns_reach_the_point() {
+    for (sciences, power, bombs) in [
+        (&["Carpet Bombing"][..], "Carpet Bombing", 10),
+        (&["Artillery Barrage 1"][..], "Artillery Barrage", 12),
+        (&["Artillery Barrage 1", "Artillery Barrage 2"][..], "Artillery Barrage", 24),
+        (&["Artillery Barrage 1", "Artillery Barrage 2", "Artillery Barrage 3"][..], "Artillery Barrage", 36),
+    ] {
+        let mut w = scene(Faction::Apa, ALL, &[(0, "APA Crane", 200, 225), (1, "GLA Barracks", 200, 200)]);
+        use_new(&mut w, sciences, power);
+        let mut landed = 0;
+        for _ in 0..25 * S {
+            w.step();
+            landed += w.events().iter().filter(|e| matches!(e, Event::Landed { .. })).count();
         }
+        assert_eq!(landed, bombs, "{power}");
+        assert_eq!(all(&w, P1, "GLA Barracks").count(), 0, "{power}");
     }
-    let rabble = rabble.unwrap();
-    let ready = power.first_ticks.max(w.tick());
-    run_until(&mut w, ready);
-    let at = w.entity(rabble).unwrap().pos;
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 2, at }), vec![]);
-    assert!(w.hidden(w.entity(rabble).unwrap()));
-    // P1's worker comes close; the rabble's guard fires at it.
-    let worker = w.entities().find(|e| e.owner == Some(P1) && e.def == GLA_WORKER).unwrap().id;
-    w.submit(P1, CommandKind::Move { units: vec![worker], target: at + Vec2::from_int(10, 0) });
-    let mut fired = false;
-    for _ in 0..30 * 60 {
-        w.step();
-        if w.events().iter().any(|e| matches!(e, Event::Hit { shooter, .. } if *shooter == rabble)) {
-            fired = true;
-            break;
-        }
-    }
-    assert!(fired, "the rabble fired");
-    assert!(!w.hidden(w.entity(rabble).unwrap()), "firing ended the cloak");
 }
 
-/// The UAV Spy Drone, like Spy Sorties, may be aimed into the fog: the drone flies over the
-/// point, its sight explores it, and it leaves without counting as a loss.
+/// A hacker takes what a supply center's owner has, up to the level's sum; nothing else will do.
 #[test]
-fn the_spy_drone_scouts_the_fog() {
-    let mut w = World::new(&setup(Faction::Eu, Faction::Gla), rules());
-    let enemy = crater_ridge().spawns[1];
-    run_until(&mut w, ready_at(Faction::Eu, 3));
-    assert!(!w.vision(P0).is_explored(enemy));
-    assert_eq!(order(&mut w, P0, CommandKind::Power { slot: 3, at: enemy }), vec![]);
-    let drone = jets(&w, P0);
-    assert_eq!(drone.iter().map(|&id| w.entity(id).unwrap().def).collect::<Vec<_>>(), vec![EU_SPY_DRONE]);
-    for _ in 0..30 * 60 {
-        w.step();
-        if jets(&w, P0).is_empty() {
-            break;
-        }
-    }
-    assert!(w.vision(P0).is_explored(enemy), "the pass explored the enemy start");
-    assert!(jets(&w, P0).is_empty() && w.stats(P0).units_lost == 0, "gone home, no loss");
+fn a_cash_hack_empties_a_supply_center() {
+    let forces = [(0, "APA Crane", 200, 225), (1, "GLA Supply Stash", 200, 200), (1, "GLA Barracks", 160, 200)];
+    let mut w = scene(Faction::Apa, ALL, &forces);
+    let before = w.players().iter().map(|p| p.credits).collect::<Vec<_>>();
+    assert_eq!(buy(&mut w, "Cash Hack 1"), None);
+    assert_eq!(fire(&mut w, "Cash Hack", (160, 200)), Some(Reject::InvalidTarget));
+    use_new(&mut w, &["Cash Hack 2"], "Cash Hack");
+    let after: Vec<_> = w.players().iter().map(|p| p.credits).collect();
+    assert_eq!(after, [before[0] + 2_000, before[1] - 2_000]);
 }
 
-/// Sabotage needs a visible enemy building under the point: open ground, an enemy unit, its
-/// own building or an unexplored one are refused (and it stays ready). On an enemy supply
-/// center it deals its damage to that building alone, at once: the units around it are
-/// untouched.
+/// Frenzied units do a tenth more damage for ten seconds.
 #[test]
-fn sabotage_hits_only_the_enemy_building() {
-    let s = setup(Faction::Gla, Faction::Eu);
-    let mut w = World::new(&s, rules());
-    let ready = ready_at(Faction::Gla, 3);
-    let PowerKind::Sabotage { damage } = rules().support_powers(Faction::Gla).nth(2).unwrap().kind else {
-        panic!("slot 3 is Sabotage")
-    };
-    let cc = w.entities().find(|e| e.owner == Some(P1) && e.def == EU_CC).unwrap();
-    let (cc, cc_at) = (cc.id, cc.pos);
-    let own = w.entities().find(|e| e.owner == Some(P0) && e.def == GLA_CC).unwrap().pos;
-    run_until(&mut w, ready);
-    let sabotage = |w: &mut World, at| order(w, P0, CommandKind::Power { slot: 3, at });
-    assert_eq!(sabotage(&mut w, cc_at), vec![Reject::InvalidTarget], "not seen");
-    // A GLA worker walks up to the EU command center (its sight reaches the centre from 20
-    // away), and the EU dozer to a spot beside the worker, outside the command center.
-    let worker = w.entities().find(|e| e.owner == Some(P0) && e.def == GLA_WORKER).unwrap().id;
-    let watch = cc_at - Vec2::from_int(20, 0);
-    w.submit(P0, CommandKind::Move { units: vec![worker], target: watch });
-    let dozer = w.entities().find(|e| e.owner == Some(P1) && e.def == EU_DOZER).unwrap().id;
-    let beside = cc_at - Vec2::from_int(14, 10);
-    w.submit(P1, CommandKind::Move { units: vec![dozer], target: beside });
-    for _ in 0..30 * 120 {
-        w.step();
-        if w.sees(P0, w.entity(cc).unwrap()) && w.entity(dozer).unwrap().pos.distance(beside) < Fx::from_int(2) {
-            break;
-        }
-    }
-    assert!(w.sees(P0, w.entity(cc).unwrap()), "the worker sees the command center");
-    let dozer_at = w.entity(dozer).unwrap().pos;
-    assert!(w.sees(P0, w.entity(dozer).unwrap()) && dozer_at.distance(cc_at) > w.rules.def(EU_CC).radius);
-    assert_eq!(sabotage(&mut w, own), vec![Reject::InvalidTarget], "its own building");
-    assert_eq!(sabotage(&mut w, cc_at + Vec2::from_int(0, 40)), vec![Reject::InvalidTarget], "open ground");
-    assert_eq!(sabotage(&mut w, dozer_at), vec![Reject::InvalidTarget], "a unit");
-    assert_eq!(w.power_wait(P0, 3), Some(0), "refused, still ready");
-    let (cc_hp, dozer_hp) = (w.entity(cc).unwrap().hp, w.entity(dozer).unwrap().hp);
-    // Off-centre, on the side the worker has explored: anywhere on the building counts.
-    let edge = cc_at - Vec2::new(w.rules.def(EU_CC).radius - Fx::ONE, Fx::ZERO);
-    w.submit(P0, CommandKind::Power { slot: 3, at: edge });
-    let mut hits = Vec::new();
-    for _ in 0..=INPUT_DELAY {
-        w.step();
-        hits.extend(w.events().iter().filter_map(|e| match e {
-            Event::Hit { target, damage, .. } if w.entity(*target).is_some_and(|t| t.owner == Some(P1)) => {
-                Some((*target, *damage))
-            }
+fn a_frenzy_adds_to_the_damage() {
+    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Warlord Tank", 200, 200), (1, "GLA Supply Stash", 235, 200)]);
+    let tank = the(&w, P0, "APA Warlord Tank");
+    let shot = |w: &World| {
+        w.events().iter().find_map(|e| match e {
+            Event::Hit { shooter, damage, .. } if *shooter == tank => Some(*damage),
             _ => None,
-        }));
+        })
+    };
+    let next = |w: &mut World| {
+        (0..10 * S)
+            .find_map(|_| {
+                w.step();
+                shot(w)
+            })
+            .expect("a shot")
+    };
+    let plain = next(&mut w);
+    use_new(&mut w, &["Frenzy 1"], "Frenzy");
+    let frenzied = next(&mut w);
+    assert_eq!(frenzied, plain * 110 / 100);
+    run(&mut w, 11);
+    assert_eq!(next(&mut w), plain);
+}
+
+/// The pulse stops vehicles and buildings for half a minute and drops aircraft; men go on.
+#[test]
+fn a_pulse_bomb_stops_machines() {
+    let mut w = scene(
+        Faction::Apa,
+        ALL,
+        &[
+            (0, "APA Crane", 200, 225),
+            (1, "GLA Scorpion Tank", 200, 200),
+            (1, "GLA Rebel", 190, 200),
+            (1, "GLA War Factory", 230, 200),
+            (1, "EU Longbow", 200, 190),
+        ],
+    );
+    let machines = [the(&w, P1, "GLA Scorpion Tank"), the(&w, P1, "GLA War Factory")];
+    use_new(&mut w, &["Pulse Bomb"], "Pulse Bomb");
+    let mut held = 0;
+    for _ in 0..60 * S {
+        w.step();
+        held += machines.iter().all(|&m| w.entity(m).unwrap().stunned()) as u32;
     }
-    assert_eq!(hits, vec![(cc, damage)], "the command center alone, once");
-    assert_eq!(w.entity(cc).unwrap().hp, cc_hp - damage);
-    assert_eq!(w.entity(dozer).unwrap().hp, dozer_hp, "the dozer beside it is untouched");
-    assert!(w.power_wait(P0, 3).unwrap() > 0, "recharging");
+    assert!((30 * S - 1..=30 * S).contains(&held), "{held}");
+    assert_eq!(all(&w, P1, "EU Longbow").count(), 0);
+    assert_eq!(hp(&w, the(&w, P1, "GLA Rebel")), 120);
+}
+
+/// Four, eight and sixteen rebels stand up around the point at once.
+#[test]
+fn an_ambush_springs_up() {
+    for (level, count) in [(1, 4), (2, 8), (3, 16)] {
+        let mut w = scene(Faction::Gla, ALL, &[(0, "GLA Worker", 200, 225)]);
+        use_new(&mut w, &["Rebel Ambush 1", "Rebel Ambush 2", "Rebel Ambush 3"][..level], "Rebel Ambush");
+        assert_eq!(all(&w, P0, "GLA Rebel").count(), count);
+    }
+}
+
+/// The Toxin Bomb leaves a cloud that lasts a minute.
+#[test]
+fn a_toxin_bomb_lingers() {
+    let mut w = scene(Faction::Gla, ALL, &[(0, "GLA Worker", 200, 275), (1, "EU Recon Trooper", 260, 200)]);
+    assert_eq!(buy(&mut w, "Toxin Bomb"), None);
+    assert_eq!(fire(&mut w, "Toxin Bomb", (200, 250)), None);
+    run(&mut w, 25);
+    assert_eq!(w.clouds().len(), 1);
+    // Well outside the blast, within the cloud.
+    assert_eq!(all(&w, P1, "EU Recon Trooper").count(), 1, "80 away");
+    run(&mut w, 60);
+    assert!(w.clouds().is_empty());
+}
+
+/// Five seconds after the call a tunnel stands at the point, a way out of the network.
+#[test]
+fn a_sneak_attack_opens_a_tunnel() {
+    let forces = [(0, "GLA Worker", 200, 225), (0, "GLA Tunnel Network", 60, 330), (0, "GLA RPG Trooper", 80, 330)];
+    let mut w = scene(Faction::Gla, ALL, &forces);
+    let (tunnel, man) = (the(&w, P0, "GLA Tunnel Network"), the(&w, P0, "GLA RPG Trooper"));
+    assert_eq!(order(&mut w, P0, CommandKind::Garrison { units: vec![man], container: tunnel }), None);
+    use_new(&mut w, &["Sneak Attack"], "Sneak Attack");
+    run(&mut w, 4);
+    assert_eq!(all(&w, P0, "GLA Sneak Tunnel").count(), 0);
+    run(&mut w, 1);
+    let tunnel = the(&w, P0, "GLA Sneak Tunnel");
+    // Who went into the first tunnel comes out of the second.
+    assert_eq!(order(&mut w, P0, CommandKind::Evacuate { container: tunnel }), None);
+    let out = all(&w, P0, "GLA RPG Trooper").filter(|e| e.pos.distance(Vec2::from_int(200, 200)) < Fx::from_int(20));
+    assert_eq!(out.count(), 1);
+}
+
+/// Scrambled units are hidden for good: a shot gives one away, and then it hides again.
+#[test]
+fn scrambled_units_stay_hidden() {
+    let mut w = scene(Faction::Gla, ALL, &[(0, "GLA Scorpion Tank", 200, 200), (1, "EU Bulldozer", 226, 200)]);
+    let tank = the(&w, P0, "GLA Scorpion Tank");
+    order(&mut w, P0, CommandKind::Stop { units: vec![tank] });
+    use_new(&mut w, &["GPS Scrambler"], "GPS Scrambler");
+    let hidden = |w: &World| w.hidden(w.entity(tank).unwrap());
+    let mut seen = 0;
+    for _ in 0..40 * S {
+        w.step();
+        seen += !hidden(&w) as u32;
+    }
+    assert!(seen > 0, "it fired");
+    assert_eq!(all(&w, P1, "EU Bulldozer").count(), 0);
+    assert!(hidden(&w));
+}
+
+/// Every science leads somewhere: to a unit, a power, a level, a training or a bounty, all of its
+/// side; and every side's powers start with ones it can buy.
+#[test]
+fn every_science_does_something() {
+    let r = rules();
+    for (i, s) in r.sciences.iter().enumerate() {
+        let id = g2_sim::defs::ScienceId(i as u16);
+        let units = r.defs.iter().filter(|d| d.science == Some(id));
+        assert!(units.clone().all(|d| d.faction == s.faction), "{}", s.name);
+        let powers = r.support.iter().filter(|(_, p)| p.science == Some(id) || p.levels.iter().any(|l| l.0 == id));
+        assert!(powers.clone().all(|(f, _)| s.faction.is_none_or(|g| g == *f)), "{}", s.name);
+        let used = units.count() + powers.count() + s.trains.len() + s.bounty as usize;
+        assert!(used > 0, "{} does nothing", s.name);
+        assert!((1..=5).contains(&s.rank));
+    }
+}
+
+/// A match with all of it going on replays to the same hash.
+#[test]
+fn a_replay_with_powers_holds() {
+    use g2_sim::{MatchSetup, PlayerSetup};
+    let base = rules();
+    let r: &'static Rules = Box::leak(Box::new(Rules { ranks: ALL, ..*base }));
+    let players = [Faction::Apa, Faction::Eu]
+        .map(|faction| PlayerSetup { faction, starting_credits: 50_000, ai: None, general: None, team: 0 })
+        .to_vec();
+    let setup = MatchSetup { map: crater_ridge(), seed: 7, players };
+    let mut w = World::new(&setup, r);
+    let at = w.start(P0).unwrap() + Vec2::from_int(30, 0);
+    let id = |n: &str| r.find_science(n).unwrap();
+    for s in ["Artillery Barrage 1", "Cluster Mines", "Pulse Bomb", "Frenzy 1"] {
+        w.submit(P0, CommandKind::BuyScience { science: id(s) });
+    }
+    (0..5).for_each(|_| w.step());
+    for (slot, p) in w.powers_of(P0).into_iter().enumerate() {
+        if p.is_some() && w.power_wait(P0, slot as u8) == Some(0) {
+            w.submit(P0, CommandKind::Power { slot: slot as u8, at });
+        }
+    }
+    (0..40 * S).for_each(|_| w.step());
+    let bytes = w.replay(&setup).encode();
+    let back = g2_sim::Replay::decode(&bytes).unwrap();
+    assert_eq!(g2_sim::verify_replay(&back, crater_ridge(), r).unwrap(), w.state_hash());
 }

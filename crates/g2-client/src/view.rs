@@ -1,17 +1,19 @@
-//! Mirrors sim entities as procedural models (`models.rs`), or, when the player imported their
-//! copy of the 2013 alpha (`alpha.rs`), as the alpha's own models.
+//! Mirrors sim entities as procedural models (`models.rs`), or, when a native build finds a
+//! decoded copy of the 2013 alpha (`alpha.rs`), as the alpha's own models.
 //!
 //! Each sim entity gets one root (`SimRef` + `Transform` at its ground position) with the model's
-//! parts as children. Foundations show the scaffold with the building rising inside it.
+//! parts as children. Foundations are `site.rs`'s.
 //! Overlays (collector counts, health bars) are drawn by `hud.rs`; `overlay_anchor` and
 //! `depot_label` supply their position and data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use g2_sim::{BuildingRole, Class, EntityId, Faction};
 
 use crate::models::{self, Part, Prim, Slot};
+use crate::sculpt::PieceMeshes;
+use crate::sculpt::site::{Layer, Relief};
 use crate::sim::{Previous, Sim, to_world};
 
 /// Links a render entity to its sim entity.
@@ -20,7 +22,7 @@ pub struct SimRef(pub EntityId);
 
 /// The finished model under a root; scaled vertically while under construction.
 #[derive(Component)]
-struct Body;
+pub(crate) struct Body;
 
 /// Scaffold shown while the building is a foundation.
 #[derive(Component)]
@@ -34,11 +36,6 @@ struct Outriggers;
 /// A dark ring under an own stealth unit, shown while it is hidden from the enemy.
 #[derive(Component)]
 struct StealthHalo;
-
-/// A glowing double ring under an own hologram (Misdirection's), so its owner tells copies
-/// from the real units; the enemy sees a unit like any other.
-#[derive(Component)]
-struct DecoyHalo;
 
 /// What a kill leaves behind: it sits on the ground for `life` seconds, then sinks out of sight
 /// over the last `SINK_SECS` and goes.
@@ -74,28 +71,14 @@ pub struct FreezeEffects;
 #[derive(Resource, Default)]
 pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 
-/// The procedural look's part meshes by `surface::key`, one for every part size a model can
-/// have: UVs in metres for that size, so the surface maps keep their scale. Every def's model,
-/// scaffold and outriggers in every faction. Track bands get theirs per step of their run
-/// (`surface::tread_mesh`), under the same key.
+/// The meshes of the box-built parts there still are, by `surface::key`: the legs of units that
+/// deploy. UVs in metres for the part's size, so the surface maps keep their scale.
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
-    for def in g2_rules::rules().defs.iter() {
-        let r = def.radius.to_f32();
-        let mut parts = models::scaffold(r * 1.75, 7.0);
-        parts.extend(models::outriggers(r));
-        for f in [None, Some(Faction::Eu), Some(Faction::Apa), Some(Faction::Gla)] {
-            parts.extend(models::parts_for(def, f));
-        }
-        for p in &parts {
-            let key = crate::surface::key(p);
-            if p.motion == models::Motion::Tread {
-                out.treads
-                    .entry(key)
-                    .or_insert_with(|| std::array::from_fn(|phase| meshes.add(crate::surface::tread_mesh(key, phase))));
-            } else {
-                out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
-            }
+    for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
+        for p in models::outriggers(def.radius.to_f32()) {
+            let key = crate::surface::key(&p);
+            out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
         }
     }
     out
@@ -107,14 +90,59 @@ struct PartMeshes {
     treads: BTreeMap<(u8, [i32; 3]), [Handle<Mesh>; crate::surface::TREAD_PHASES]>,
 }
 
+/// The sculpted models' meshes. They take a while to make and much memory, so a model's are made
+/// when a match first needs it, and kept for the matches after.
+#[derive(Default)]
+struct SculptMeshes {
+    made: BTreeSet<u8>,
+    /// The far version of each mesh, by the near one's id.
+    far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
+    pieces: PartMeshes,
+    /// How high each model stands where, for its building site.
+    reliefs: BTreeMap<u8, Relief>,
+}
+
+/// What stands on a def's building site (`site.rs`), and the building's outline.
+struct SiteMeshes {
+    relief: Relief,
+    pieces: Vec<(Layer, Part, Handle<Mesh>)>,
+}
+
+impl SculptMeshes {
+    /// Makes the meshes of the def called `name`, if it is sculpted and they aren't there yet.
+    fn stock(&mut self, name: &str, meshes: &mut Assets<Mesh>) {
+        let Some(model) = crate::sculpt::model_of(name).filter(|&m| self.made.insert(m)) else { return };
+        let (pieces, relief) = crate::sculpt::meshes(model);
+        self.reliefs.insert(model, relief);
+        for (part, piece) in pieces {
+            let mut add = |pair: [Mesh; 2]| {
+                let [near, far] = pair.map(|m| meshes.add(m));
+                self.far.insert(near.id(), far);
+                near
+            };
+            let key = crate::surface::key(&part);
+            match piece {
+                PieceMeshes::Still(pair) => drop(self.pieces.parts.insert(key, add(*pair))),
+                PieceMeshes::Belt(run) => {
+                    let mut run = run.into_iter().map(&mut add);
+                    let run = std::array::from_fn(|_| run.next().expect("a mesh for every phase"));
+                    self.pieces.treads.insert(key, run);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Resource)]
 pub(crate) struct Assets3d {
     cube: Handle<Mesh>,
     cylinder: Handle<Mesh>,
-    sphere: Handle<Mesh>,
-    /// `part_meshes`; empty with an imported alpha, which draws any part it has no model for
-    /// (scaffolds, mostly) on the plain primitives above, as before.
+    /// `part_meshes`; none with an imported alpha: a part it has no model for (scaffolds,
+    /// mostly) is drawn on the plain primitives above.
     parts: PartMeshes,
+    sculpts: SculptMeshes,
+    /// The factions whose sculpted models are all made (`stock_match`).
+    stocked: Vec<Option<Faction>>,
     /// Every slot but `Team` per faction (`None` for neutral resources); `SlotKey::vehicle`
     /// keys hold the vehicles' variants of the metal slots.
     materials: BTreeMap<(Option<Faction>, SlotKey), Handle<StandardMaterial>>,
@@ -127,21 +155,93 @@ pub(crate) struct Assets3d {
     /// Imported alpha models by def name: scene and the offset that puts its footprint's
     /// centre on the entity.
     alpha: BTreeMap<&'static str, (Handle<WorldAsset>, Vec3)>,
+    /// Building sites by def name, each made when the first of its kind goes up.
+    sites: BTreeMap<&'static str, SiteMeshes>,
     /// A flat unit-radius ring, the team marker under alpha models.
     ring: Handle<Mesh>,
 }
 
 impl Assets3d {
+    /// The plainer mesh that stands for `near` in a view from far off, or `near` itself.
+    pub(crate) fn far_mesh(&self, near: &Mesh3d) -> Mesh3d {
+        Mesh3d(self.sculpts.far.get(&near.id()).unwrap_or(&near.0).clone())
+    }
+
+    /// Whether the models are our own and not an imported alpha's.
+    pub(crate) fn sculpted_look(&self) -> bool {
+        !self.parts.parts.is_empty()
+    }
+
+    /// Makes what stands on `def`'s building site if it isn't there yet; how high its roof is, and its
+    /// slab.
+    pub(crate) fn site(
+        &mut self,
+        def: &g2_sim::Def,
+        faction: Option<Faction>,
+        meshes: &mut Assets<Mesh>,
+    ) -> (f32, f32) {
+        if !self.sites.contains_key(def.name) {
+            let r = def.radius.to_f32();
+            let relief = crate::sculpt::model_of(def.name)
+                .and_then(|m| Some(self.sculpts.reliefs.get(&m)?.scaled(r / crate::sculpt::radius(m))))
+                .unwrap_or_else(|| Relief::new(r * 0.95));
+            let pieces = crate::sculpt::site::site(def.faction.or(faction), &relief);
+            let pieces = pieces.into_iter().map(|p| (p.layer, p.part, meshes.add(p.mesh))).collect();
+            self.sites.insert(def.name, SiteMeshes { relief, pieces });
+        }
+        let relief = &self.sites[def.name].relief;
+        (relief.top(), relief.slab)
+    }
+
+    pub(crate) fn site_pieces(&self, name: &str) -> &[(Layer, Part, Handle<Mesh>)] {
+        self.sites.get(name).map_or(&[], |s| &s.pieces)
+    }
+
+    pub(crate) fn relief(&self, def: &g2_sim::Def) -> Option<&Relief> {
+        self.sites.get(def.name).map(|s| &s.relief)
+    }
+
+    /// What `slot` is made of on a building of `faction` in palette entry `team`.
+    pub(crate) fn material(&self, faction: Option<Faction>, team: usize, slot: Slot) -> Handle<StandardMaterial> {
+        match slot {
+            Slot::Team => self.team[team].clone(),
+            _ => self.materials[&(faction, SlotKey::from(slot))].clone(),
+        }
+    }
+
+    /// Makes the meshes that `def`'s model needs and that aren't there yet.
+    fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
+        if !self.alpha.contains_key(def.name) {
+            self.sculpts.stock(def.name, meshes);
+        }
+    }
+
+    /// Those of every def of the factions in `sim`: its players' and any whose units are there.
+    fn stock_match(&mut self, sim: &Sim, meshes: &mut Assets<Mesh>) {
+        let world = &sim.world;
+        let there = world.entities().filter_map(|e| world.rules.def(e.def).faction);
+        let sides = world.players().iter().map(|p| p.faction).chain(there).map(Some);
+        // And what is nobody's: supplies, oil, houses.
+        for f in sides.chain([None]) {
+            if !self.stocked.contains(&f) {
+                self.stocked.push(f);
+                world.rules.defs.iter().filter(|d| d.faction == f).for_each(|d| self.stock(d, meshes));
+            }
+        }
+    }
+
+    /// The table `key` is in: sculpted pieces have their own.
+    fn table(&self, p: &Part) -> &PartMeshes {
+        if matches!(p.prim, Prim::Sculpt { .. }) { &self.sculpts.pieces } else { &self.parts }
+    }
+
     fn mesh(&self, p: &Part) -> Handle<Mesh> {
-        let key = crate::surface::key(p);
-        match (self.parts.parts.get(&key), self.parts.treads.get(&key)) {
+        let (key, table) = (crate::surface::key(p), self.table(p));
+        match (table.parts.get(&key), table.treads.get(&key)) {
             (Some(mesh), _) if p.motion != models::Motion::Tread => mesh.clone(),
             (_, Some(run)) if p.motion == models::Motion::Tread => run[0].clone(),
-            _ => match p.prim {
-                Prim::Box => self.cube.clone(),
-                Prim::Cylinder => self.cylinder.clone(),
-                Prim::Sphere => self.sphere.clone(),
-            },
+            // A sculpted piece is always in stock; were one not, a box is better than a crash.
+            _ => self.cube.clone(),
         }
     }
 }
@@ -152,29 +252,16 @@ struct SlotKey(u8);
 
 impl From<Slot> for SlotKey {
     fn from(s: Slot) -> SlotKey {
-        SlotKey(match s {
-            Slot::Hull => 0,
-            Slot::Panel => 1,
-            Slot::Dark => 2,
-            Slot::Team => 3,
-            Slot::Hazard => 4,
-            Slot::Concrete => 5,
-            Slot::Glow => 6,
-            Slot::Oil => 7,
-            Slot::Wood => 8,
-            Slot::Deck => 9,
-            Slot::Tread => 10,
-            Slot::Crate(i) => 16 + i % 5,
-        })
+        SlotKey(s.index())
     }
 }
 
 impl SlotKey {
-    /// The key of `s` on a vehicle: hull, panel and dark metal have their own materials there
-    /// (`surface::Style::Armour`), the rest are shared with buildings.
+    /// The key of `s` on a vehicle: hull, panel, dark metal and paint have their own materials there
+    /// (`surface::Style::Armour`, `Paint`), the rest are shared with buildings.
     fn vehicle(s: Slot) -> SlotKey {
         match s {
-            Slot::Hull | Slot::Panel | Slot::Dark => SlotKey(32 + SlotKey::from(s).0),
+            Slot::Hull | Slot::Panel | Slot::Dark | Slot::Paint => SlotKey(32 + SlotKey::from(s).0),
             _ => SlotKey::from(s),
         }
     }
@@ -187,14 +274,19 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Mirror>().add_systems(
+        app.add_plugins(crate::site::plugin);
+        app.init_resource::<Mirror>().init_resource::<FarView>().add_systems(
             Update,
             (
                 setup_scene.run_if(crate::menu::scene_start),
+                crate::look::reflect,
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 crate::procanim::leave_bodies,
+                stock,
                 sync_entities,
+                crate::site::build,
                 interpolate,
+                choose_detail,
                 crate::procanim::drive,
                 crate::procanim::pose_parts,
                 crate::procanim::lay_bodies,
@@ -207,7 +299,7 @@ impl Plugin for ViewPlugin {
                 crate::fx::face_camera,
                 age_wrecks,
                 sync_clouds,
-                sync_traps,
+                sync_mines,
             )
                 .chain()
                 .in_set(ViewSet)
@@ -217,7 +309,7 @@ impl Plugin for ViewPlugin {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn setup_scene(
+pub(crate) fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -225,6 +317,9 @@ fn setup_scene(
     mut surfaces: Local<BTreeMap<crate::surface::Style, SurfaceMaps>>,
     cache: Option<Res<crate::alpha::Cache>>,
     server: Res<AssetServer>,
+    before: Option<ResMut<Assets3d>>,
+    (sim, sheet): (Option<Res<Sim>>, Option<Res<crate::studio::Sheet>>),
+    sky: Option<Res<crate::sky::Sky>>,
 ) {
     let mut table = BTreeMap::new();
     let all_slots = [
@@ -239,6 +334,10 @@ fn setup_scene(
         Slot::Oil,
         Slot::Wood,
         Slot::Deck,
+        Slot::Paint,
+        Slot::Metal,
+        Slot::Matte,
+        Slot::Glass,
     ]
     .into_iter()
     .chain((0..5).map(Slot::Crate));
@@ -252,9 +351,22 @@ fn setup_scene(
             Slot::Glow => (0.3, 0.0, base_color.to_linear() * 1.5),
             Slot::Oil => (0.08, 0.0, LinearRgba::BLACK),
             Slot::Hull | Slot::Panel | Slot::Deck | Slot::Dark | Slot::Tread => (0.55, 0.35, LinearRgba::BLACK),
+            Slot::Paint => (0.52, 0.1, LinearRgba::BLACK),
+            Slot::Metal => (0.38, 0.8, LinearRgba::BLACK),
+            Slot::Matte => (0.95, 0.0, LinearRgba::BLACK),
+            Slot::Glass => (0.06, 0.0, LinearRgba::BLACK),
             _ => (0.8, 0.0, LinearRgba::BLACK),
         };
-        let plain = StandardMaterial { base_color, perceptual_roughness: roughness, metallic, emissive, ..default() };
+        // Three times as much of a mirror as real glass: a window is a few pixels wide.
+        let reflectance = if slot == Slot::Glass { 0.87 } else { 0.5 };
+        let plain = StandardMaterial {
+            base_color,
+            perceptual_roughness: roughness,
+            metallic,
+            reflectance,
+            emissive,
+            ..default()
+        };
         match crate::surface::style(faction, slot, vehicle).filter(|_| textured) {
             Some(style) => {
                 let maps = surfaces.entry(style).or_insert_with(|| {
@@ -281,11 +393,13 @@ fn setup_scene(
         }
     }
     let team = models::TEAM_PALETTE.iter().map(|&c| materials.add(material(c, None, Slot::Team, false))).collect();
-    commands.insert_resource(Assets3d {
+    let mut assets = Assets3d {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
-        sphere: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
         parts: if textured { part_meshes(&mut meshes) } else { PartMeshes::default() },
+        sculpts: before.map(|mut b| std::mem::take(&mut b.sculpts)).unwrap_or_default(),
+        stocked: Vec::new(),
+        sites: BTreeMap::new(),
         materials: table,
         team,
         rubble: materials.add(StandardMaterial {
@@ -301,12 +415,25 @@ fn setup_scene(
         }),
         alpha: cache.map_or_else(BTreeMap::new, |c| alpha_models(&c, &server)),
         ring: meshes.add(Torus::new(0.94, 1.0)),
-    });
-    crate::look::spawn_lights(&mut commands);
+    };
+    if let Some(sim) = sim {
+        assets.stock_match(&sim, &mut meshes);
+    }
+    for def in sheet.iter().flat_map(|s| &s.models).filter_map(|m| crate::sculpt::def(m)) {
+        assets.stock(def, &mut meshes);
+    }
+    commands.insert_resource(assets);
+    if textured {
+        let sky = sky.map_or_else(|| crate::sky::Sky::new(&mut images), |s| s.clone());
+        commands.insert_resource(sky);
+    } else {
+        commands.remove_resource::<crate::sky::Sky>();
+    }
+    crate::look::spawn_lights(&mut commands, textured);
 }
 
 /// One surface style's maps (`surface::Maps`) once they are assets.
-struct SurfaceMaps {
+pub(crate) struct SurfaceMaps {
     albedo: Handle<Image>,
     normal: Handle<Image>,
     surface: Handle<Image>,
@@ -329,6 +456,40 @@ fn with_maps(m: StandardMaterial, maps: &SurfaceMaps) -> StandardMaterial {
     }
 }
 
+/// A sculpted part's two meshes.
+#[derive(Component)]
+struct Detail {
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+}
+
+/// Whether the view is zoomed out far enough for the plainer models.
+#[derive(Resource, Default)]
+pub(crate) struct FarView(pub bool);
+
+/// How far out the camera swaps to them, and how far in it swaps back: apart, so that a view
+/// resting on the line doesn't flicker. A tank is some 50 pixels long there at 720p.
+const FAR_OUT: f32 = 135.0;
+const NEAR_IN: f32 = 125.0;
+
+fn choose_detail(
+    cam: Query<&crate::camera::RtsCamera>,
+    mut far: ResMut<FarView>,
+    mut parts: Query<(Ref<Detail>, &mut Mesh3d)>,
+) {
+    let Ok(cam) = cam.single() else { return };
+    let want = cam.distance > if far.0 { NEAR_IN } else { FAR_OUT };
+    let turned = want != far.0;
+    if turned {
+        far.0 = want;
+    }
+    for (d, mut mesh) in &mut parts {
+        if turned || (want && d.is_added()) {
+            mesh.0 = if want { d.far.clone() } else { d.near.clone() };
+        }
+    }
+}
+
 /// One part of a model in `faction`'s materials, team-coloured in palette entry `team`; a
 /// `vehicle`'s metal in its own finer finish.
 fn part_bundle(
@@ -338,6 +499,10 @@ fn part_bundle(
     vehicle: bool,
     p: &Part,
 ) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform) {
+    let faction = match p.prim {
+        Prim::Sculpt { model, .. } => crate::sculpt::faction(model),
+        _ => faction,
+    };
     let key = if vehicle { SlotKey::vehicle(p.slot) } else { SlotKey::from(p.slot) };
     let material = match p.slot {
         Slot::Team => assets.team[team].clone(),
@@ -361,12 +526,18 @@ fn spawn_parts(
     for p in parts {
         let bundle = part_bundle(assets, faction, team, vehicle, p);
         let rest = bundle.2;
+        let far = assets.sculpts.far.get(&bundle.0.id()).cloned();
+        let near = bundle.0.0.clone();
         let mut e = parent.spawn(bundle);
+        if let Some(far) = far.filter(|_| p.motion != models::Motion::Tread) {
+            e.insert(Detail { near, far });
+        }
         if let Some(owner) = owner.filter(|_| p.motion != models::Motion::Still) {
             e.insert(crate::procanim::Moving { owner, rest, motion: p.motion });
         }
-        if let (models::Motion::Tread, Some(run)) = (p.motion, assets.parts.treads.get(&crate::surface::key(p))) {
-            e.insert(crate::procanim::Tread(run.clone()));
+        if let (models::Motion::Tread, Some(run)) = (p.motion, assets.table(p).treads.get(&crate::surface::key(p))) {
+            let far = std::array::from_fn(|k| assets.far_mesh(&Mesh3d(run[k].clone())).0);
+            e.insert(crate::procanim::Tread { near: run.clone(), far });
         }
     }
 }
@@ -380,7 +551,7 @@ pub(crate) fn still_model(
     team: usize,
 ) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
-    models::parts_for(def, faction).iter().map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
+    models::parts_for(def).iter().map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
 }
 
 fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_sim::Entity) -> Entity {
@@ -389,18 +560,22 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
     let team = e.owner.map_or(0, |o| sim.teams[o.0 as usize]);
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
-    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def, faction) };
+    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def) };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
         SimRef(e.id),
         crate::procanim::Drive::new(e.id),
-        Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(def)),
+        Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(sim, e)).with_rotation(
+            // A plane comes into view on its course.
+            if e.flight.is_some() {
+                Quat::from_rotation_y(e.vel.x.to_f32().atan2(e.vel.y.to_f32()))
+            } else {
+                Quat::IDENTITY
+            },
+        ),
         Visibility::default(),
     ));
-    // With an imported alpha its scaffolds stay as they were, still; a def it has no model
-    // for moves as in the procedural look.
     let owner = root.id();
-    let scaffold_owner = (!assets.parts.parts.is_empty()).then_some(owner);
     root.with_children(|c| {
         c.spawn((Body, Transform::default(), Visibility::default())).with_children(|b| match alpha {
             Some((scene, offset)) => {
@@ -416,23 +591,16 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                         Transform::from_xyz(0.0, 0.08, 0.0).with_scale(Vec3::new(r, 1.0, r)),
                     ));
                 }
-                // A squad is three soldiers in the procedural model's wedge; a hero stands alone.
-                let spots: &[Vec3] = if def.armour == g2_sim::Armour::Infantry && !def.unique {
-                    &[Vec3::new(0.0, 0.0, 0.7), Vec3::new(-0.8, 0.0, -0.4), Vec3::new(0.8, 0.0, -0.4)]
-                } else {
-                    &[Vec3::ZERO]
-                };
-                for &at in spots {
-                    b.spawn((WorldAssetRoot(scene.clone()), Transform::from_translation(at + *offset)));
-                }
+                b.spawn((WorldAssetRoot(scene.clone()), Transform::from_translation(*offset)));
             }
             None => spawn_parts(b, assets, Some(owner), faction, team, vehicle, &parts),
         });
-        if def.is_building() {
+        // Our own models get a whole building site (`site.rs`); the alpha's keep a still scaffold.
+        if def.is_building() && !assets.sculpted_look() {
             let w = def.radius.to_f32() * 1.75;
             let scaffold: Vec<Part> = models::scaffold(w, 7.0);
             c.spawn((Scaffold, Transform::default(), Visibility::Hidden))
-                .with_children(|s| spawn_parts(s, assets, scaffold_owner, faction, team, false, &scaffold));
+                .with_children(|s| spawn_parts(s, assets, None, faction, team, false, &scaffold));
         }
         if def.deploy.is_some() && alpha.is_none() {
             let legs = models::outriggers(def.radius.to_f32());
@@ -450,19 +618,6 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                 Transform::from_xyz(0.0, 0.12, 0.0).with_scale(Vec3::new(r, 1.0, r)),
                 Visibility::Hidden,
             ));
-            // Only a hologram of ours shows it: built hidden for everything else, and an
-            // entity is never turned into one.
-            let mine = e.decoy_until.is_some() && e.owner == Some(sim.local);
-            for (k, scale) in [(0, 1.35), (1, 1.75)] {
-                let r = def.radius.to_f32() * scale;
-                c.spawn((
-                    DecoyHalo,
-                    Mesh3d(assets.ring.clone()),
-                    MeshMaterial3d(assets.materials[&(Some(Faction::Eu), SlotKey::from(Slot::Glow))].clone()),
-                    Transform::from_xyz(0.0, 0.14 + 0.02 * k as f32, 0.0).with_scale(Vec3::new(r, 1.0, r)),
-                    if mine { Visibility::Inherited } else { Visibility::Hidden },
-                ));
-            }
         }
     });
     root.id()
@@ -498,6 +653,12 @@ pub fn alpha_models_loaded(world: &World) -> bool {
         return true;
     };
     assets.alpha.values().all(|(scene, ..)| server.is_loaded_with_dependencies(scene))
+}
+
+/// Sees to it that the models of a side that turns up in the middle of a match are there.
+fn stock(mut assets: ResMut<Assets3d>, mut meshes: ResMut<Assets<Mesh>>, sim: Res<Sim>) {
+    let assets = assets.bypass_change_detection();
+    assets.stock_match(&sim, &mut meshes);
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -540,10 +701,12 @@ fn sync_entities(
             continue;
         }
         let Ok(children) = roots.get(root) else { continue };
-        // Foundations: the finished model rises inside the scaffold; supply piles shrink as they deplete.
-        let rise = match (def.class, e.construction, e.owner) {
-            (_, Some(done), Some(owner)) => (done as f32 / world.build_ticks_for(owner, e.def) as f32).clamp(0.04, 1.0),
-            (Class::SupplyPile, _, _) => (e.resource as f32 / 6000.0).clamp(0.3, 1.4),
+        // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); supply piles shrink as they deplete.
+        let rise = match (def.class, e.construction) {
+            (_, Some(done)) if !assets.sculpted_look() => {
+                (done as f32 / world.build_ticks_of(e.def) as f32).clamp(0.04, 1.0)
+            }
+            (Class::SupplyPile, _) => (e.resource as f32 / 25_000.0).clamp(0.3, 1.2),
             _ => 1.0,
         };
         // Outriggers: 0 packed, 1 deployed, in between while setting up or packing up.
@@ -575,7 +738,13 @@ fn sync_entities(
 
 /// Units are drawn between their previous and current sim positions, so motion is smooth at any
 /// display rate even though the sim runs at 30 Hz.
-fn interpolate(sim: Res<Sim>, prev: Res<Previous>, fixed: Res<Time<Fixed>>, mut q: Query<(&SimRef, &mut Transform)>) {
+fn interpolate(
+    sim: Res<Sim>,
+    prev: Res<Previous>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut q: Query<(&SimRef, &mut Transform)>,
+) {
     let alpha = if sim.speed == 0 { 1.0 } else { fixed.overstep_fraction() };
     for (r, mut tf) in &mut q {
         let Some(e) = sim.world.entity(r.0) else { continue };
@@ -587,21 +756,59 @@ fn interpolate(sim: Res<Sim>, prev: Res<Previous>, fixed: Res<Time<Fixed>>, mut 
         let now = to_world(e.pos);
         let before = prev.0.get(&r.0).map_or(now, |&p| to_world(p));
         let mut at = before.lerp(now, alpha);
-        at.y = sim.ground_y(at.x, at.z) + flight_height(sim.world.rules.def(e.def));
-        tf.translation = at;
+        let ground = sim.ground_y(at.x, at.z);
         let heading = now - before;
-        if heading.length_squared() > 1e-6 {
-            tf.rotation = Quat::from_rotation_y(heading.x.atan2(heading.z));
-        }
+        let yaw = |d: Vec3| Quat::from_rotation_y(d.x.atan2(d.z));
+        let Some(flight) = e.flight else {
+            at.y = ground + flight_height(&sim, e);
+            tf.translation = at;
+            if heading.length_squared() > 1e-6 {
+                tf.rotation = yaw(heading);
+            }
+            continue;
+        };
+        // A plane climbs from its stand and comes down to it, leans into its turns, and is
+        // pushed back to face the runway once it stands.
+        let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
+        let was = tf.translation.y - ground;
+        let want = flight_height(&sim, e);
+        at.y = ground + was + (want - was).clamp(-22.0 * dt, 11.0 * dt);
+        tf.translation = at;
+        let nose = tf.rotation * Vec3::Z;
+        let (to, haste) = if !flight.aloft() {
+            (Vec3::Z, 1.5)
+        } else if heading.length_squared() > 1e-6 {
+            (heading.normalize(), 7.0)
+        } else {
+            continue;
+        };
+        let lag = nose.with_y(0.0).normalize_or(Vec3::Z).cross(to).y.clamp(-1.0, 1.0);
+        let lean = if flight.aloft() { -lag * 2.2 } else { 0.0 };
+        let want = yaw(to) * Quat::from_rotation_z(lean.clamp(-0.9, 0.9));
+        tf.rotation = tf.rotation.slerp(want, (haste * dt).min(1.0));
     }
 }
 
 /// How high an aircraft flies above the ground: the alpha helicopters' `AirCeiling` (16.5).
 pub const FLIGHT_HEIGHT: f32 = 16.5;
 
-/// How high `def` flies above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units.
-pub fn flight_height(def: &g2_sim::Def) -> f32 {
-    if def.flies() { FLIGHT_HEIGHT } else { 0.0 }
+/// How high up an airfield's stands are.
+const STAND_HEIGHT: f32 = 0.34;
+
+/// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
+/// plane in between as it comes in to land. The collector's model hovers of itself.
+pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
+    use g2_sim::entity::FlightPhase;
+    let def = sim.world.rules.def(e.def);
+    match e.flight {
+        _ if !def.flies() || def.collector().is_some() => 0.0,
+        Some(f) if !f.aloft() => STAND_HEIGHT,
+        Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {
+            let left = sim.world.entity(field).map_or(f32::MAX, |f| f.pos.distance(e.pos).to_f32());
+            (STAND_HEIGHT + (left - 8.0) * 0.45).clamp(STAND_HEIGHT, FLIGHT_HEIGHT)
+        }
+        _ => FLIGHT_HEIGHT,
+    }
 }
 
 /// Combat effects (`fx.rs`) for every shot since the last frame, and the wreck of every kill;
@@ -761,13 +968,13 @@ fn sync_clouds(
 }
 
 #[derive(Component)]
-struct TrapMark(g2_sim::Vec2);
+struct MineMark(g2_sim::Vec2);
 
-/// The local player's own traps lying in wait (a hero's flak trap): a low hazard-striped
+/// The local player's own mines lying in wait (`Cargo::Mines`): a low hazard-striped
 /// canister where each was set, so its owner knows the cover is there. Nobody else sees one.
-fn sync_traps(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &TrapMark)>) {
+fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &MineMark)>) {
     let Some(assets) = assets else { return };
-    let mine: Vec<_> = sim.world.traps().iter().filter(|t| t.owner == sim.local).collect();
+    let mine: Vec<_> = sim.world.mines().iter().filter(|t| t.owner == sim.local).collect();
     if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.iter().any(|t| t.at == m.0)) {
         return;
     }
@@ -787,7 +994,7 @@ fn sync_traps(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d
         for (material, size, y) in parts {
             commands.spawn((
                 crate::menu::MatchEntity,
-                TrapMark(t.at),
+                MineMark(t.at),
                 Mesh3d(assets.cylinder.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(base + Vec3::Y * y).with_scale(size),
@@ -823,8 +1030,8 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
     let def = sim.world.rules.def(e.def);
     let height = match def.class {
         Class::Building { role: BuildingRole::CommandCenter, .. } => 12.0,
-        // Civilian buildings are low: a shanty is 2.5 tall, a town house 6, a block 9.
-        Class::Building { role: BuildingRole::Civilian, .. } => 2.0 + def.radius.to_f32() * 1.5,
+        // Civilian buildings are low: a shanty is 3 tall, a town house 7, a block 10.
+        Class::Building { role: BuildingRole::Civilian, .. } => 2.6 + def.radius.to_f32() * 1.6,
         Class::Building { .. } => 8.0,
         Class::Unit { collector: Some(_), .. }
             if e.owner.is_some_and(|o| sim.world.player(o).faction == Faction::Eu) =>
@@ -833,17 +1040,14 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
         }
         _ => 4.0,
     };
-    sim.to_world(e.pos) + Vec3::Y * (height + flight_height(def))
+    sim.to_world(e.pos) + Vec3::Y * (height + flight_height(sim, e))
 }
 
-/// Whether the local player should see a collector-count label on this entity.
-pub fn depot_label(sim: &Sim, e: &g2_sim::Entity) -> Option<(u32, u32)> {
-    match sim.world.rules.def(e.def).role() {
-        Some(BuildingRole::SupplyCenter { collector_cap }) if e.owner == Some(sim.local) && e.is_complete() => {
-            Some((sim.world.depot_load(e.id), collector_cap))
-        }
-        _ => None,
-    }
+/// How many collectors bring their loads to `e`, for the label over the local player's supply
+/// centers.
+pub fn depot_label(sim: &Sim, e: &g2_sim::Entity) -> Option<u32> {
+    let depot = sim.world.rules.def(e.def).role() == Some(BuildingRole::SupplyCenter);
+    (depot && e.owner == Some(sim.local) && e.is_complete()).then(|| sim.world.depot_load(e.id))
 }
 
 #[cfg(test)]

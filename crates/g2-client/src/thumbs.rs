@@ -117,7 +117,23 @@ struct Counts {
 }
 
 #[derive(Resource, Clone, Default)]
-struct Frames(Arc<Counts>);
+pub struct Frames(Arc<Counts>);
+
+impl Frames {
+    /// How many of the latest frames in a row were drawn whole.
+    pub fn complete(&self) -> u32 {
+        self.0.complete.load(Ordering::SeqCst)
+    }
+}
+
+/// Has `app`'s renderer keep count of the frames it draws.
+pub fn count(app: &mut App) -> Frames {
+    let frames = Frames::default();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(frames.clone()).add_systems(Render, count_frames.in_set(RenderSystems::Cleanup));
+    }
+    frames
+}
 
 /// After the frame's draws: the pipeline cache queued what wasn't ready (`process_queue`, just
 /// before the draws) and left the rest out of them.
@@ -134,13 +150,10 @@ pub struct ThumbsPlugin;
 
 impl Plugin for ThumbsPlugin {
     fn build(&self, app: &mut App) {
-        let frames = Frames::default();
+        let frames = count(app);
         app.init_resource::<Thumbs>()
-            .insert_resource(frames.clone())
+            .insert_resource(frames)
             .add_systems(Update, (reset.run_if(crate::menu::scene_start), shoot).chain().after(crate::view::ViewSet));
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.insert_resource(frames).add_systems(Render, count_frames.in_set(RenderSystems::Cleanup));
-        }
     }
 }
 
@@ -180,6 +193,10 @@ fn reset(
     }
 }
 
+/// The light from all round in a picture: strong, so the dark side of a dark hull still reads at
+/// 42 px.
+const FILL: f32 = 14_000.0;
+
 /// Takes the pictures asked for: opens a studio for each while there are free ones, and closes
 /// a studio once its picture is complete.
 fn shoot(
@@ -187,6 +204,7 @@ fn shoot(
     sim: Res<Sim>,
     assets: Option<Res<crate::view::Assets3d>>,
     images: Option<ResMut<Assets<Image>>>,
+    sky: Option<Res<crate::sky::Sky>>,
     frames: Res<Frames>,
     mut thumbs: ResMut<Thumbs>,
 ) {
@@ -251,11 +269,17 @@ fn shoot(
                 Tonemapping::AgX,
                 // The battlefield's grade, so a picture's colours are the model's on the ground.
                 crate::look::grading(),
-                // A strong fill, so the dark side of a dark hull still reads at 42 px.
-                AmbientLight { color: Color::srgb(0.95, 0.90, 0.82), brightness: 14_000.0, ..default() },
+                AmbientLight {
+                    color: Color::srgb(0.95, 0.90, 0.82),
+                    brightness: if sky.is_some() { 0.0 } else { FILL },
+                    ..default()
+                },
                 studio(slot),
             ))
             .id();
+        if let Some(sky) = &sky {
+            commands.entity(camera).insert(sky.0.clone().with_intensity(FILL));
+        }
         t.state = State::Shooting { camera, set, slot, since: drawn };
     }
     match (busy.contains(&true), thumbs.light) {

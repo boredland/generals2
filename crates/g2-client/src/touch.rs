@@ -26,6 +26,7 @@ use crate::camera::RtsCamera;
 use crate::hud::HudPanel;
 use crate::input::{Placement, PowerAim, Selection};
 use crate::sim::Sim;
+use crate::theme::{ACCENT, HAIRLINE, ON_ACCENT, SURFACE, TEXT};
 
 /// Whether the player's fingers drive the game, and whether the tray's ATTACK is on: the next
 /// order is an attack-move.
@@ -310,37 +311,34 @@ fn army(sim: &Sim) -> Vec<g2_sim::EntityId> {
 fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch) -> Vec<(Tool, String, bool)> {
     let key = |k, s: &str| (Tool::Key(k), s.to_owned(), false);
     if carrying {
-        return vec![key(KeyCode::Escape, "CANCEL")];
+        return vec![key(KeyCode::Escape, "Cancel")];
     }
     let world = &sim.world;
     let rules = world.rules;
-    let mut out = vec![(Tool::Army, "ARMY".to_owned(), false), key(KeyCode::KeyN, "BUILDER")];
+    let mut out = vec![(Tool::Army, "Army".to_owned(), false), key(KeyCode::KeyN, "Builder")];
     let chosen: Vec<_> = sel.0.iter().filter_map(|&id| world.entity(id)).collect();
     if chosen.is_empty() {
         return out;
     }
     let units = || chosen.iter().filter(|e| rules.def(e.def).is_unit());
     if units().any(|e| rules.def(e.def).weapon().is_some()) {
-        out.push((Tool::Attack, "ATTACK".to_owned(), touch.attack));
+        out.push((Tool::Attack, "Attack".to_owned(), touch.attack));
     }
     if units().next().is_some() {
-        out.push(key(KeyCode::KeyH, "STOP"));
+        out.push(key(KeyCode::KeyH, "Stop"));
     }
-    if chosen.iter().any(|e| rules.def(e.def).deploy.is_some() || rules.def(e.def).becomes.is_some()) {
-        out.push(key(KeyCode::KeyT, "DEPLOY"));
+    if chosen.iter().any(|e| rules.def(e.def).deploy.is_some()) {
+        out.push(key(KeyCode::KeyT, "Deploy"));
     }
     if chosen.iter().any(|e| !world.occupants(e.id).is_empty()) {
-        out.push(key(KeyCode::KeyE, "UNLOAD"));
+        out.push(key(KeyCode::KeyE, "Unload"));
     }
     for (slot, k) in crate::input::ABILITY_KEYS.into_iter().enumerate() {
-        let ability = units().find_map(|e| rules.def(e.def).abilities.get(slot));
-        if let Some(a) = ability {
-            out.push(key(k, &a.name.to_uppercase()));
-        } else if slot == 0 && units().any(|e| rules.def(e.def).special.is_some()) {
-            out.push(key(k, "SPECIAL"));
+        if let Some(a) = units().find_map(|e| rules.def(e.def).abilities.get(slot)) {
+            out.push(key(k, a.name));
         }
     }
-    out.push((Tool::Deselect, "DESELECT".to_owned(), false));
+    out.push((Tool::Deselect, "Deselect".to_owned(), false));
     out
 }
 
@@ -352,7 +350,7 @@ fn tray(
     sim: Res<Sim>,
     sel: Option<Res<Selection>>,
     ui: Option<Res<crate::menu::Ui>>,
-    fonts: Option<Res<crate::menu::MenuFonts>>,
+    fonts: Option<Res<crate::theme::Fonts>>,
     carried: (Option<Res<Placement>>, Option<Res<PowerAim>>),
     old: Query<Entity, With<Tray>>,
     scale: Option<Res<crate::hud::HudScale>>,
@@ -377,7 +375,6 @@ fn tray(
     if want.is_empty() {
         return;
     }
-    let bold = fonts.map(|f| f.bold.clone());
     let scale = scale.map_or_else(Default::default, |s| *s);
     let k = scale.over();
     // Four to a column on a phone, the first ones at the edge, so they end above the build tray.
@@ -385,7 +382,7 @@ fn tray(
     let tray = Node {
         position_type: PositionType::Absolute,
         right: px(6.0 * k),
-        top: px((if scale.compact { 6.0 } else { 34.0 }) * k),
+        top: px((if scale.compact { 6.0 } else { 10.0 }) * k),
         flex_direction: FlexDirection::RowReverse,
         align_items: AlignItems::FlexStart,
         column_gap: px(5.0 * k),
@@ -396,10 +393,7 @@ fn tray(
             row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(5.0 * k), ..default() }).with_children(
                 |t| {
                     for (tool, label, on) in tools {
-                        let mut font = TextFont { font_size: FontSize::Px(12.0 * k), ..default() };
-                        if let Some(f) = &bold {
-                            font.font = f.clone().into();
-                        }
+                        let font = crate::theme::font(fonts.as_deref(), FontSize::Px(14.0 * k), true);
                         t.spawn((
                             *tool,
                             Node {
@@ -407,25 +401,18 @@ fn tray(
                                 height: px(36.0 * k),
                                 padding: UiRect::horizontal(px(6.0 * k)),
                                 border: UiRect::all(px(1)),
+                                border_radius: BorderRadius::all(px(crate::theme::ROUND_SMALL * k)),
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::Center,
                                 ..default()
                             },
-                            BackgroundColor(if *on {
-                                Color::srgba(0.45, 0.1, 0.05, 0.9)
-                            } else {
-                                Color::srgba(0.05, 0.07, 0.09, 0.8)
-                            }),
-                            BorderColor::all(if *on {
-                                Color::srgb(1.0, 0.6, 0.2)
-                            } else {
-                                Color::srgba(0.35, 0.6, 0.7, 0.8)
-                            }),
+                            BackgroundColor(if *on { ACCENT } else { SURFACE }),
+                            BorderColor::all(if *on { ACCENT } else { HAIRLINE }),
                         ))
                         .with_child((
                             Text::new(label.clone()),
                             font,
-                            TextColor(Color::srgb(0.88, 0.93, 0.95)),
+                            TextColor(if *on { ON_ACCENT } else { TEXT }),
                         ));
                     }
                 },
@@ -653,10 +640,10 @@ mod tests {
             let t = tools(w.resource::<Sim>(), w.resource::<Selection>(), carrying, w.resource::<Touch>());
             t.into_iter().map(|(_, l, _)| l).collect::<Vec<_>>()
         };
-        assert_eq!(labels(&p, false), ["ARMY", "BUILDER"]);
+        assert_eq!(labels(&p, false), ["Army", "Builder"]);
         p.tap(CENTRE);
-        assert_eq!(labels(&p, false), ["ARMY", "BUILDER", "STOP", "DESELECT"], "an unarmed bulldozer");
-        assert_eq!(labels(&p, true), ["CANCEL"]);
+        assert_eq!(labels(&p, false), ["Army", "Builder", "Stop", "Deselect"], "an unarmed bulldozer");
+        assert_eq!(labels(&p, true), ["Cancel"]);
         let sim = p.app.world().resource::<Sim>();
         assert_eq!(army(sim), [], "a new base has builders and harvesters, no army");
     }

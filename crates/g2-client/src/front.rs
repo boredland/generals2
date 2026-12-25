@@ -7,25 +7,18 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use g2_sim::{Faction, GeneralId};
 
-/// The alpha general each of ours stands for, by the archetype the rules table names for it
-/// (`g2-rules`: "the alpha's EU_AirforceGeneral" and so on). The alpha has no flame general's
-/// art: Inferno shows the APA tank general's.
+/// The alpha general whose picture each of ours is shown with, by what they are known for.
 fn alpha_general(name: &str) -> Option<&'static str> {
     Some(match name {
-        "Bulldog" => "EG_Basic_01",
-        "Taskmaster" => "AG_Basic_01",
-        "Junkyard" => "GG_Salvage_01",
-        "Daedalus" => "EG_Airforce_01",
-        "Mercury Red" => "EG_RapidAssault_01",
-        "Cutting Edge" => "EG_ExperimentalWeapons_01",
-        "Cleaver" => "EG_Railgun_01",
-        "Inferno" => "AG_Tank_01",
-        "Red Arrow" => "AG_Rocket_01",
-        "1000 Suns" => "AG_Atomic_01",
-        "Blackjack" => "AG_Espionage_01",
-        "Thrax" => "GG_Toxin_01",
-        "Wild Dog" => "GG_Marauder_01",
-        "Kitbash" => "GG_Engineer_01",
+        "Zenith" => "EG_ExperimentalWeapons_01",
+        "Prism" => "EG_Railgun_01",
+        "Skyhammer" => "EG_Airforce_01",
+        "Iron Tide" => "AG_Tank_01",
+        "Ten Thousand" => "AG_Espionage_01",
+        "Critical Mass" => "AG_Atomic_01",
+        "Green Wind" => "GG_Toxin_01",
+        "Mirage" => "GG_Marauder_01",
+        "Short Fuse" => "GG_Engineer_01",
         _ => return None,
     })
 }
@@ -45,12 +38,7 @@ fn general_key(faction: Faction, general: Option<GeneralId>) -> &'static str {
 
 /// The general's half-length portrait (`UserPortraits`), for the large tiles.
 pub fn portrait(faction: Faction, general: Option<GeneralId>) -> String {
-    let key = match general_key(faction, general) {
-        // The alpha's file names have these typos.
-        "EG_RapidAssault_01" => "EG_RapidAssult_01",
-        k => k,
-    };
-    format!("UserPortraits/{key}_UP")
+    format!("UserPortraits/{}_UP", general_key(faction, general))
 }
 
 /// A preview of skirmish map `name`: the map's own preview (`<name>.tga` beside an official

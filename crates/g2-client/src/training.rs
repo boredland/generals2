@@ -6,10 +6,11 @@
 use bevy::prelude::*;
 use g2_sim::{BuildingRole, Entity as Unit, Faction, Fx, Order, TICKS_PER_SECOND};
 
-use crate::hud::{TEAL, TEXT, abs, text};
+use crate::hud::{abs, text};
 use crate::input::Selection;
 use crate::menu::{SkirmishConfig, Slot};
 use crate::sim::Sim;
+use crate::theme::{ACCENT, SURFACE, TEXT};
 
 /// The match: the EU with money to spare on the built-in map, against an Easy GLA.
 pub fn config() -> SkirmishConfig {
@@ -46,25 +47,84 @@ fn trains(sim: &Sim, what: &str) -> bool {
     have(sim, 1, |d| d.is_building() && d.produces.iter().any(|&u| rules.def(u).name == what))
 }
 
-const STEPS: [Step; 9] = [
+const POWER: Step = Step {
+    title: "Build a Power Plant",
+    how: "With the bulldozer selected, click POWER PLANT in the build grid, bottom right, then click open ground \
+          near the Command Center. Buildings without power work at half speed.",
+    touch: "With the bulldozer selected, tap POWER PLANT in the build grid, bottom right, then drag the \
+            building onto open ground near the Command Center and let go. Buildings without power work \
+            at half speed.",
+    done: |sim, _, _| have(sim, 1, |d| d.role() == Some(BuildingRole::PowerPlant)),
+};
+
+const FACTORY: Step = Step {
+    title: "Build a War Factory",
+    how: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
+          supply pile brings in more.",
+    touch: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
+          supply pile brings in more.",
+    done: |sim, _, _| trains(sim, "EU Aegis Tank"),
+};
+
+const TANKS: Step = Step {
+    title: "Train three Aegis Tanks",
+    how: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
+          right-click it. A bulldozer repairs a damaged building the same way.",
+    touch: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
+            tap it. A bulldozer repairs a damaged building the same way.",
+    done: |sim, _, _| have(sim, 3, |d| d.name == "EU Aegis Tank"),
+};
+
+const GROUP: Step = Step {
+    title: "Make your army a group",
+    how: "Drag a box around your tanks and squads, then press Ctrl + 1. From now on 1 selects them, and 1 twice \
+          jumps to them.",
+    touch: "Tap Army for every fighting unit you have. Or hold a finger still, then drag a box around \
+            some of them. A double tap picks all of one kind.",
+    // Fingers have no number keys: having them selected is as good.
+    done: |sim, sel, groups| {
+        let fights = |id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).weapon().is_some());
+        groups.groups.iter().any(|g| g.len() >= 3) || sel.0.iter().filter(|&&id| fights(id)).count() >= 3
+    },
+};
+
+const ADVANCE: Step = Step {
+    title: "Attack-move across the crater",
+    how: "Select the group, hold Ctrl and right-click far out, toward the opposite corner of the minimap. Your \
+          units fight whatever they meet on the way; a plain right click only moves them.",
+    touch: "With your army selected, tap the far corner of the minimap to look there, then Attack, then \
+            the ground. Your units fight whatever they meet on the way; without Attack they only move.",
+    done: |sim, _, _| {
+        let home = mine(sim).find(|e| sim.world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter));
+        home.is_some_and(|home| {
+            mine(sim).any(
+                |e| matches!(e.order, Order::AttackMove { dest, .. } if dest.distance(home.pos) > Fx::from_int(70)),
+            )
+        })
+    },
+};
+
+/// The course: the base starts with nothing but the Command Center, and
+/// a general has points to spend.
+const STEPS: [Step; 11] = [
     Step {
         title: "Select your bulldozer",
-        how: "Left-click the yellow bulldozer beside your Command Center. WASD or the screen edge moves the view, \
-              the mouse wheel zooms. Your harvesters already bring in money on their own.",
-        touch: "Tap the yellow bulldozer below your Command Center, or BUILDER on the right. Drag to move \
-                the view, pinch to zoom. Your harvesters already bring in money on their own.",
+        how: "Left-click the bulldozer beside your Command Center. WASD or the screen edge moves the view, \
+              the mouse wheel zooms.",
+        touch: "Tap the bulldozer below your Command Center, or Builder on the right. Drag to move \
+                the view, pinch to zoom.",
         done: |sim, sel, _| {
             sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).is_constructor()))
         },
     },
+    POWER,
     Step {
-        title: "Build a Power Plant",
-        how: "With the bulldozer selected, click POWER PLANT in the build grid, bottom right, then click open ground \
-              near the Command Center. Buildings without power work at half speed.",
-        touch: "With the bulldozer selected, tap POWER PLANT in the build grid, bottom right, then drag the \
-                building onto open ground near the Command Center and let go. Buildings without power work \
-                at half speed.",
-        done: |sim, _, _| have(sim, 1, |d| d.role() == Some(BuildingRole::PowerPlant)),
+        title: "Build a Supply Center",
+        how: "Place it right beside a supply pile, the closer the better: it comes with a harvester that drives \
+              back and forth on its own. A pale cell in the grid names what has to stand first.",
+        touch: "Place it right beside a supply pile, the closer the better: it comes with a harvester that drives \
+                back and forth on its own. A pale cell in the grid names what has to stand first.",
+        done: |sim, _, _| have(sim, 1, |d| matches!(d.role(), Some(BuildingRole::SupplyCenter))),
     },
     Step {
         title: "Build a Barracks",
@@ -72,65 +132,34 @@ const STEPS: [Step; 9] = [
               up several buildings. H stops a unit, N finds the next idle bulldozer.",
         touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A red spot can't be \
                 built on: try another. CANCEL puts the building away.",
-        done: |sim, _, _| trains(sim, "EU Recon Squad"),
+        done: |sim, _, _| trains(sim, "EU Recon Trooper"),
     },
     Step {
-        title: "Train two Recon Squads",
-        how: "Click the Barracks, then RECON SQUAD twice in its grid. A right click on a cell cancels one for a full \
-              refund. A right click on the ground sets where new squads gather.",
-        touch: "Tap DESELECT, then the Barracks, then RECON SQUAD twice in its grid. Holding a cell cancels \
-                one for a full refund. A tap on open ground sets where new squads gather.",
-        done: |sim, _, _| have(sim, 2, |d| d.name == "EU Recon Squad"),
+        title: "Train two Recon Troopers",
+        how: "Click the Barracks, then RECON TROOPER twice in its grid. A right click on a cell cancels one for a \
+              full refund. A right click on the ground sets where new soldiers gather.",
+        touch: "Tap DESELECT, then the Barracks, then RECON TROOPER twice in its grid. Holding a cell cancels \
+                one for a full refund. A tap on open ground sets where new soldiers gather.",
+        done: |sim, _, _| have(sim, 2, |d| d.name == "EU Recon Trooper"),
     },
+    FACTORY,
+    TANKS,
     Step {
-        title: "Build a War Factory",
-        how: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
-              supply pile brings in more.",
-        touch: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
-              supply pile brings in more.",
-        done: |sim, _, _| trains(sim, "EU Aegis Tank"),
+        title: "Spend a general's point",
+        how: "Press B, or click the star beside the minimap, and pick a card. You start with one point; destroying \
+              enemies raises your rank and brings more. Some cards unlock units, others powers.",
+        touch: "Tap the star beside the minimap and pick a card. You start with one point; destroying enemies \
+                raises your rank and brings more. Some cards unlock units, others powers.",
+        done: |sim, _, _| !sim.world.player(sim.local).sciences.is_empty(),
     },
-    Step {
-        title: "Train three Aegis Tanks",
-        how: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
-              right-click it. A bulldozer repairs a damaged building the same way.",
-        touch: "Select the War Factory and queue three. Damaged vehicles are repaired there: select them and \
-                tap it. A bulldozer repairs a damaged building the same way.",
-        done: |sim, _, _| have(sim, 3, |d| d.name == "EU Aegis Tank"),
-    },
-    Step {
-        title: "Make your army a group",
-        how: "Drag a box around your tanks and squads, then press Ctrl + 1. From now on 1 selects them, and 1 twice \
-              jumps to them.",
-        touch: "Tap ARMY for every fighting unit you have. Or hold a finger still, then drag a box around \
-                some of them. A double tap picks all of one kind.",
-        // Fingers have no number keys: having them selected is as good.
-        done: |sim, sel, groups| {
-            let fights = |id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).weapon().is_some());
-            groups.groups.iter().any(|g| g.len() >= 3) || sel.0.iter().filter(|&&id| fights(id)).count() >= 3
-        },
-    },
-    Step {
-        title: "Attack-move across the crater",
-        how: "Select the group, hold Ctrl and right-click far out, toward the opposite corner of the minimap. Your \
-              units fight whatever they meet on the way; a plain right click only moves them.",
-        touch: "With your army selected, tap the far corner of the minimap to look there, then ATTACK, then \
-                the ground. Your units fight whatever they meet on the way; without ATTACK they only move.",
-        done: |sim, _, _| {
-            let home = mine(sim).find(|e| sim.world.rules.def(e.def).role() == Some(BuildingRole::CommandCenter));
-            home.is_some_and(|home| {
-                mine(sim).any(
-                    |e| matches!(e.order, Order::AttackMove { dest, .. } if dest.distance(home.pos) > Fx::from_int(70)),
-                )
-            })
-        },
-    },
+    GROUP,
+    ADVANCE,
     Step {
         title: "Destroy the enemy base",
         how: "It is in the far corner. Right-click a building to attack it. Keep training while you fight, and win \
-              by destroying every one of their buildings. F3 sends a spy drone to look first.",
+              by destroying every one of their buildings.",
         touch: "It is in the far corner. Tap a building to attack it. Keep training while you fight, and win \
-                by destroying every one of their buildings. The spy drone beside the minimap looks first.",
+                by destroying every one of their buildings.",
         done: |sim, _, _| sim.world.winner().is_some(),
     },
 ];
@@ -194,31 +223,30 @@ fn spawn(
     for e in &old {
         commands.entity(e).try_despawn();
     }
-    let k = scale.map_or(1.0, |s| s.over());
+    let scale = scale.map_or_else(Default::default, |s| *s);
+    let k = scale.over();
     if training.step.is_none() {
         return;
     }
-    let mut panel = abs(px(14.0 * k), auto(), px(36.0 * k), auto());
+    let mut panel = abs(px(10.0 * k), auto(), px(scale.under_bar()), auto());
     panel.flex_direction = FlexDirection::Column;
     panel.row_gap = px(4.0 * k);
-    panel.width = px(360.0 * k);
-    panel.padding = UiRect::all(px(8.0 * k));
-    commands
-        .spawn((crate::menu::MatchEntity, Panel, panel, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6))))
-        .with_children(|p| {
-            p.spawn((text("", 14.0 * k, TEAL), Line::Title));
-            p.spawn((text("", 12.0 * k, TEXT), Line::How));
-        });
+    panel.width = px(330.0 * k);
+    panel.padding = UiRect::axes(px(14.0 * k), px(12.0 * k));
+    commands.spawn((crate::menu::MatchEntity, Panel, crate::theme::panel(panel, SURFACE, k))).with_children(|p| {
+        p.spawn((text("", 17.0 * k, ACCENT), Line::Title));
+        p.spawn((text("", 14.5 * k, TEXT), Line::How));
+    });
 }
 
 /// Ticks the step off once it is done, and moves on after a moment. A later step already done
 /// (a player ahead of the text) is ticked off in its turn.
 fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups>, mut training: ResMut<Training>) {
     let Some(i) = training.step else { return };
-    let now = sim.world.tick();
+    let (now, steps) = (sim.world.tick(), STEPS);
     match training.done_at {
-        None if (STEPS[i].done)(&sim, &sel, &groups) => training.done_at = Some(now),
-        Some(t) if now >= t + LINGER && i + 1 < STEPS.len() => {
+        None if (steps[i].done)(&sim, &sel, &groups) => training.done_at = Some(now),
+        Some(t) if now >= t + LINGER && i + 1 < steps.len() => {
             *training = Training { step: Some(i + 1), done_at: None };
         }
         _ => {}
@@ -227,12 +255,13 @@ fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups
 
 fn show(training: Res<Training>, touch: Option<Res<crate::touch::Touch>>, mut lines: Query<(&Line, &mut Text)>) {
     let Some(i) = training.step else { return };
+    let steps = STEPS;
     let touching = touch.is_some_and(|t| t.active);
-    let mark = if training.done_at.is_some() { "[x]" } else { "[ ]" };
+    let mark = if training.done_at.is_some() { "Done: " } else { "" };
     for (line, mut t) in &mut lines {
         let want = match line {
-            Line::Title => format!("{mark} {} / {}  {}", i + 1, STEPS.len(), STEPS[i].title.to_uppercase()),
-            Line::How => if touching { STEPS[i].touch } else { STEPS[i].how }.to_owned(),
+            Line::Title => format!("{mark}{}/{}  {}", i + 1, steps.len(), steps[i].title),
+            Line::How => if touching { steps[i].touch } else { steps[i].how }.to_owned(),
         };
         if t.0 != want {
             t.0 = want;
@@ -250,16 +279,16 @@ mod tests {
     #[test]
     fn runs_without_control_groups() {
         let mut app = App::new();
-        app.insert_resource(config().build(&[], 1).unwrap()).init_resource::<Selection>().add_plugins(TrainingPlugin);
+        app.insert_resource(config().build().unwrap()).init_resource::<Selection>().add_plugins(TrainingPlugin);
         app.update();
     }
 
-    /// The whole course can be done as its steps say: each is open before its instruction is
-    /// followed and ticked off after, in order.
+    /// The course can be done as its steps say: each step open before its instruction is followed and
+    /// ticked off after, in order, with the money the match starts with and brings in.
     #[test]
     fn every_step_can_be_done_in_order() {
         let mut app = App::new();
-        app.insert_resource(config().build(&[], 1).unwrap())
+        app.insert_resource(config().build().unwrap())
             .init_resource::<Selection>()
             .init_resource::<crate::select::Groups>()
             .insert_resource(Training::begin())
@@ -270,7 +299,6 @@ mod tests {
             mine(sim).find(|e| e.def == def).unwrap_or_else(|| panic!("no {def:?}")).id
         };
         let order = |app: &mut App, kind| app.world_mut().resource_mut::<Sim>().order(kind);
-        // Steps the match until the course reaches step `n`.
         let reach = |app: &mut App, n: usize| {
             for _ in 0..12_000 {
                 app.update();
@@ -285,11 +313,6 @@ mod tests {
             let builder = first(app, EU_DOZER);
             order(app, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y) });
         };
-        let train = |app: &mut App, from: EntityId, def, n: usize| {
-            for _ in 0..n {
-                order(app, CommandKind::Train { producer: from, def });
-            }
-        };
         for _ in 0..200 {
             app.update();
             app.world_mut().resource_mut::<Sim>().world.step();
@@ -298,24 +321,31 @@ mod tests {
         let dozer = first(&app, EU_DOZER);
         app.world_mut().resource_mut::<Selection>().0 = vec![dozer];
         reach(&mut app, 1);
-        place(&mut app, EU_POWER, 80, 115);
+        place(&mut app, EU_POWER, 60, 110);
         reach(&mut app, 2);
-        place(&mut app, EU_BARRACKS, 110, 80);
+        place(&mut app, EU_SUPPLY, 125, 85);
         reach(&mut app, 3);
-        let barracks = first(&app, EU_BARRACKS);
-        train(&mut app, barracks, EU_RECON, 2);
+        place(&mut app, EU_BARRACKS, 45, 80);
         reach(&mut app, 4);
-        place(&mut app, EU_FACTORY, 115, 115);
+        let barracks = first(&app, EU_BARRACKS);
+        (0..2).for_each(|_| order(&mut app, CommandKind::Train { producer: barracks, def: EU_RANGER }));
         reach(&mut app, 5);
-        let factory = first(&app, EU_FACTORY);
-        train(&mut app, factory, EU_AEGIS, 3);
+        place(&mut app, EU_FACTORY, 100, 130);
         reach(&mut app, 6);
+        let factory = first(&app, EU_FACTORY);
+        (0..3).for_each(|_| order(&mut app, CommandKind::Train { producer: factory, def: EU_AEGIS }));
+        reach(&mut app, 7);
         let sim = app.world().resource::<Sim>();
         let army: Vec<EntityId> = mine(sim).filter(|e| e.def == EU_AEGIS).map(|e| e.id).collect();
-        app.world_mut().resource_mut::<crate::select::Groups>().groups[0] = army.clone();
-        reach(&mut app, 7);
-        order(&mut app, CommandKind::AttackMove { units: army, target: Vec2::from_int(300, 300) });
+        let (world, me) = (&sim.world, sim.local);
+        let card = (0..world.rules.sciences.len() as u16).map(g2_sim::defs::ScienceId);
+        let science = card.into_iter().find(|&s| world.can_buy(me, s).is_ok()).expect("a card for the first point");
+        order(&mut app, CommandKind::BuyScience { science });
         reach(&mut app, 8);
+        app.world_mut().resource_mut::<crate::select::Groups>().groups[0] = army.clone();
+        reach(&mut app, 9);
+        order(&mut app, CommandKind::AttackMove { units: army, target: Vec2::from_int(300, 300) });
+        reach(&mut app, 10);
         assert_eq!(app.world().resource::<Training>().done_at, None, "the enemy still stands");
     }
 }

@@ -14,15 +14,7 @@ const S: u32 = g2_sim::TICKS_PER_SECOND;
 
 /// The rules with `missions` in place of the campaign.
 fn with(missions: Vec<Mission>) -> &'static Rules {
-    let base = rules();
-    Box::leak(Box::new(Rules {
-        defs: base.defs,
-        generals: base.generals,
-        upgrades: base.upgrades,
-        perks: base.perks,
-        support: base.support,
-        missions: Box::leak(missions.into_boxed_slice()),
-    }))
+    Box::leak(Box::new(Rules { missions: Box::leak(missions.into_boxed_slice()), ..*rules() }))
 }
 
 const SIDES: &[Side] = &[
@@ -42,7 +34,7 @@ fn start(r: &'static Rules) -> (World, MatchSetup) {
 
 fn start_at(r: &'static Rules, d: Difficulty) -> (World, MatchSetup) {
     let m = &r.missions[0];
-    let s = m.setup(r, crater_ridge(), 1, None);
+    let s = m.setup(crater_ridge(), 1, None);
     (World::with_mission(&s, r, MissionId(0), d), s)
 }
 
@@ -60,13 +52,13 @@ fn status(w: &World) -> Vec<Status> {
 #[test]
 fn forces_replace_the_skirmish_start() {
     static FORCES: [Force; 3] =
-        [Force::new(0, EU_AEGIS, 80, 80), Force::new(0, EU_RECON, 100, 100).times(5), Force::new(1, GLA_CC, 320, 320)];
+        [Force::new(0, EU_AEGIS, 80, 80), Force::new(0, EU_RANGER, 100, 100).times(5), Force::new(1, GLA_CC, 320, 320)];
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000 } }];
     let r = with(vec![mission(&FORCES, &OBJ, &[])]);
     let (w, _) = start(r);
     let owned: Vec<_> = w.entities().filter(|e| e.owner.is_some()).map(|e| (e.owner.unwrap(), e.def)).collect();
     assert_eq!(owned.len(), 7);
-    assert_eq!(owned.iter().filter(|&&(o, d)| o == ME && d == EU_RECON).count(), 5);
+    assert_eq!(owned.iter().filter(|&&(o, d)| o == ME && d == EU_RANGER).count(), 5);
     assert!(!owned.iter().any(|&(_, d)| d == EU_CC || d == GLA_WORKER), "no skirmish start");
 }
 
@@ -92,7 +84,7 @@ fn surviving_wins() {
 fn destroy_objectives_fire_when_their_targets_are_gone() {
     static FORCES: [Force; 3] = [
         Force::new(0, EU_AEGIS, 200, 200).times(3),
-        Force::new(1, GLA_RABBLE, 215, 200).tagged(7),
+        Force::new(1, GLA_REBEL, 215, 200).tagged(7),
         Force::new(1, GLA_WORKER, 200, 215),
     ];
     static OBJ: [Objective; 2] = [
@@ -119,8 +111,8 @@ fn destroy_objectives_fire_when_their_targets_are_gone() {
 fn losing_a_protected_unit_fails() {
     static FORCES: [Force; 3] = [
         Force::new(0, EU_DOZER, 200, 200).tagged(1),
-        Force::new(0, EU_RECON, 60, 60),
-        Force::new(1, GLA_TANK, 215, 200).times(2),
+        Force::new(0, EU_RANGER, 60, 60),
+        Force::new(1, GLA_SCORPION, 215, 200).times(2),
     ];
     static OBJ: [Objective; 2] = [
         Objective { text: "", goal: Goal::Survive { ticks: 600 * S } },
@@ -155,8 +147,8 @@ fn protect_is_done_with_the_rest() {
 #[test]
 fn reaching_an_area_completes_and_triggers() {
     static FORCES: [Force; 3] = [
-        Force::new(0, EU_RECON, 100, 100).tagged(1),
-        Force::new(0, EU_RECON, 100, 120),
+        Force::new(0, EU_RANGER, 100, 100).tagged(1),
+        Force::new(0, EU_RANGER, 100, 120),
         Force::new(1, GLA_CC, 320, 320),
     ];
     const SPOT: Area = Area { at: (160, 100), radius: 10 };
@@ -165,7 +157,7 @@ fn reaching_an_area_completes_and_triggers() {
         [Trigger { when: When::Entered { player: 0, area: SPOT }, then: &[Action::Say("in the area")] }];
     let r = with(vec![mission(&FORCES, &OBJ, &TRIG)]);
     let (mut w, _) = start(r);
-    let untagged = w.entities().filter(|e| e.def == EU_RECON).nth(1).unwrap().id;
+    let untagged = w.entities().filter(|e| e.def == EU_RANGER).nth(1).unwrap().id;
     let tagged = w.mission().unwrap().tagged(1).unwrap();
     w.submit(ME, CommandKind::Move { units: vec![untagged], target: g2_sim::Vec2::from_int(160, 100) });
     run_until(&mut w, 30 * S);
@@ -184,7 +176,7 @@ fn triggers_fire_once_and_carry_out_their_actions() {
     // The tagged squad stands out of the tanks' sight until the wave's tick has passed.
     static FORCES: [Force; 3] = [
         Force::new(0, EU_AEGIS, 100, 100).times(2),
-        Force::new(1, GLA_RABBLE, 160, 100).tagged(3),
+        Force::new(1, GLA_REBEL, 160, 100).tagged(3),
         Force::new(1, GLA_CC, 330, 330),
     ];
     static OBJ: [Objective; 2] = [
@@ -231,7 +223,7 @@ fn triggers_fire_once_and_carry_out_their_actions() {
 /// The player loses when nothing of theirs is left, or when they surrender.
 #[test]
 fn losing_everything_or_surrendering_loses() {
-    static FORCES: [Force; 2] = [Force::new(0, EU_RECON, 200, 200), Force::new(1, GLA_TANK, 212, 200).times(3)];
+    static FORCES: [Force; 2] = [Force::new(0, EU_RANGER, 200, 200), Force::new(1, GLA_SCORPION, 212, 200).times(3)];
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 600 * S } }];
     let r = with(vec![mission(&FORCES, &OBJ, &[])]);
     let (mut w, _) = start(r);
@@ -286,7 +278,7 @@ fn a_patrol_loops_its_points() {
 fn a_patrol_engages_on_its_way() {
     const LOOP: &[(i64, i64)] = &[(150, 200), (300, 200)];
     static FORCES: [Force; 3] = [
-        Force::new(0, EU_RECON, 230, 200).tagged(1),
+        Force::new(0, EU_RANGER, 230, 200).tagged(1),
         Force::new(1, GLA_TECHNICAL, 150, 200).times(2).tagged(5).patrol(LOOP),
         Force::new(1, GLA_CC, 340, 60),
     ];
@@ -306,7 +298,7 @@ fn a_patrol_engages_on_its_way() {
 fn a_guard_returns_to_its_area() {
     const POST: Area = Area { at: (200, 200), radius: 10 };
     static FORCES: [Force; 4] = [
-        Force::new(0, EU_RECON, 225, 200).tagged(1),
+        Force::new(0, EU_APC, 225, 200).tagged(1),
         Force::new(1, GLA_TECHNICAL, 200, 200).times(2).tagged(5).guard(POST),
         Force::new(1, GLA_TECHNICAL, 120, 320).tagged(6).guard(POST),
         Force::new(1, GLA_CC, 340, 60),
@@ -376,7 +368,7 @@ fn reinforcements_come_on_time() {
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000 * S } }];
     static TRIG: [Trigger; 1] = [Trigger {
         when: When::Every { from: 10 * S, every: 20 * S, times: 4, while_alive: Some(9) },
-        then: &[Action::Spawn { forces: &[Force::new(1, GLA_RABBLE, 300, 340)], route: &[] }],
+        then: &[Action::Spawn { forces: &[Force::new(1, GLA_REBEL, 300, 340)], route: &[] }],
     }];
     let r = with(vec![mission(&FORCES, &OBJ, &TRIG)]);
     let ticks = |d: Difficulty| {
@@ -404,7 +396,7 @@ fn reinforcements_stop_with_their_gate() {
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000 * S } }];
     static TRIG: [Trigger; 1] = [Trigger {
         when: When::Every { from: 60 * S, every: 30 * S, times: 5, while_alive: Some(9) },
-        then: &[Action::Spawn { forces: &[Force::new(1, GLA_RABBLE, 300, 300)], route: &[] }],
+        then: &[Action::Spawn { forces: &[Force::new(1, GLA_REBEL, 300, 300)], route: &[] }],
     }];
     let r = with(vec![mission(&FORCES, &OBJ, &TRIG)]);
     let (mut w, _) = start(r);
@@ -430,7 +422,7 @@ fn difficulty_scales_the_enemy() {
         when: When::At(S),
         then: &[
             Action::Spawn {
-                forces: &[Force::new(1, GLA_RABBLE, 300, 300).times(5), Force::new(0, EU_RECON, 100, 100).times(5)],
+                forces: &[Force::new(1, GLA_REBEL, 300, 300).times(5), Force::new(0, EU_RANGER, 100, 100).times(5)],
                 route: &[],
             },
             Action::Credits { player: 1, amount: 1_000 },
@@ -442,7 +434,7 @@ fn difficulty_scales_the_enemy() {
         let (mut w, _) = start_at(r, d);
         run_until(&mut w, 2 * S);
         let count = |def| w.entities().filter(|e| e.def == def).count();
-        (w.player(ME).credits, w.player(PlayerId(1)).credits, count(EU_RECON), count(GLA_RABBLE))
+        (w.player(ME).credits, w.player(PlayerId(1)).credits, count(EU_RANGER), count(GLA_REBEL))
     };
     assert_eq!(at(Difficulty::Normal), (6_000, 3_000, 5, 5));
     assert_eq!(at(Difficulty::Easy), (6_000, 1_800, 5, 3));
@@ -454,14 +446,14 @@ fn difficulty_scales_the_enemy() {
 fn a_build_list_limits_the_seat() {
     static SIDES2: [Side; 2] = [
         Side { faction: Faction::Eu, credits: 0, ai: None, general: None, builds: None },
-        Side { faction: Faction::Gla, credits: 5_000, ai: None, general: None, builds: Some(&[GLA_RABBLE]) },
+        Side { faction: Faction::Gla, credits: 5_000, ai: None, general: None, builds: Some(&[GLA_REBEL]) },
     ];
     static FORCES: [Force; 3] =
         [Force::new(0, EU_DOZER, 60, 60), Force::new(1, GLA_BARRACKS, 340, 300), Force::new(1, GLA_WORKER, 300, 340)];
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000 * S } }];
     let r = with(vec![Mission { sides: &SIDES2, ..mission(&FORCES, &OBJ, &[]) }]);
     let (w, _) = start(r);
-    assert_eq!(w.offers_of(PlayerId(1), GLA_BARRACKS), [GLA_RABBLE]);
+    assert_eq!(w.offers_of(PlayerId(1), GLA_BARRACKS), [GLA_REBEL]);
     assert!(w.offers_of(PlayerId(1), GLA_WORKER).is_empty(), "builds nothing");
     assert_eq!(w.offers_of(ME, EU_DOZER), r.def(EU_DOZER).builds, "the player's are their faction's");
 }
@@ -479,7 +471,7 @@ fn a_trigger_hands_a_seat_to_the_ai() {
         Force::new(0, EU_DOZER, 60, 60),
         Force::new(1, GLA_CC, 320, 320),
         Force::new(1, GLA_WORKER, 300, 340),
-        Force::new(1, GLA_RABBLE, 200, 300).times(2).tagged(5).patrol(LOOP),
+        Force::new(1, GLA_REBEL, 200, 300).times(2).tagged(5).patrol(LOOP),
     ];
     static OBJ: [Objective; 1] = [Objective { text: "", goal: Goal::Survive { ticks: 1_000 * S } }];
     static TRIG: [Trigger; 1] =
@@ -506,19 +498,19 @@ fn validation_covers_scripts() {
     };
     static OK: [Force; 2] = [
         Force::new(0, EU_DOZER, 60, 60),
-        Force::new(1, GLA_RABBLE, 200, 200).tagged(5).patrol(&[(200, 200), (250, 250)]),
+        Force::new(1, GLA_REBEL, 200, 200).tagged(5).patrol(&[(200, 200), (250, 250)]),
     ];
     assert_eq!(check(&OK, &[]), Ok(()));
-    static OFF_MAP: [Force; 1] = [Force::new(1, GLA_RABBLE, 200, 200).patrol(&[(200, 200), (900, 250)])];
+    static OFF_MAP: [Force; 1] = [Force::new(1, GLA_REBEL, 200, 200).patrol(&[(200, 200), (900, 250)])];
     assert!(check(&OFF_MAP, &[]).is_err(), "a patrol point off the map");
     static IN_BUILDING: [Force; 2] = [
         Force::new(1, GLA_CC, 300, 300),
-        Force::new(1, GLA_RABBLE, 200, 200).guard(Area { at: (300, 300), radius: 20 }),
+        Force::new(1, GLA_REBEL, 200, 200).guard(Area { at: (300, 300), radius: 20 }),
     ];
     assert!(check(&IN_BUILDING, &[]).is_err(), "a guard post inside a building");
-    static ON_PILE: [Force; 1] = [Force::new(1, GLA_RABBLE, 200, 200).along(&[(130, 60)])];
+    static ON_PILE: [Force; 1] = [Force::new(1, GLA_REBEL, 200, 200).along(&[(130, 60)])];
     assert!(check(&ON_PILE, &[]).is_err(), "a route point on a supply pile");
-    static PLAYERS: [Force; 1] = [Force::new(0, EU_RECON, 200, 200).patrol(&[(200, 200), (250, 250)])];
+    static PLAYERS: [Force; 1] = [Force::new(0, EU_RANGER, 200, 200).patrol(&[(200, 200), (250, 250)])];
     assert!(check(&PLAYERS, &[]).is_err(), "the player's units take no script");
     static UNARMED: [Force; 1] = [Force::new(1, GLA_WORKER, 200, 200).patrol(&[(200, 200), (250, 250)])];
     assert!(check(&UNARMED, &[]).is_err(), "nor do unarmed ones");

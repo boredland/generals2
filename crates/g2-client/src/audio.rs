@@ -1,13 +1,18 @@
-//! Sound, synthesized here at startup unless the player imported the 2013 alpha
-//! (`alpha.rs`): then its effects replace the synthesized cues one for one, units answer in
-//! the alpha's voices, and the menu plays its music in place of ours (`music.rs`). Each synthesized cue is a fraction of a
-//! second of filtered noise, sine sweeps and envelopes, rendered once into a sample buffer
-//! and replayed through `bevy_audio`.
+//! Sound, synthesized here at startup, unless a native build finds a decoded 2013 alpha
+//! (`alpha.rs`, a development aid): then its effects replace the synthesized cues one for one, units answer in
+//! the alpha's voices, and the menu plays its music in place of ours (`music.rs`). The cues
+//! are made in `synth`, what calls for them is in `cues`, which of them get to play in `mixer`;
+//! this plays them through `bevy_audio`, with the voices (`voice.rs`) and the music.
 //!
 //! The sim's events drive the cues. Like the effects in `view.rs`, combat is heard only where
 //! the local player can see one end of it, and the further from the camera's focus the
-//! quieter. Each kind of cue starts at most `VOICES_PER_FRAME` times per frame, so a large
-//! fight thickens the sound instead of clipping it. `M` mutes.
+//! quieter. `M` mutes.
+
+mod cues;
+mod mixer;
+mod synth;
+
+pub use cues::{Cue, Gun, sim_cues};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +23,6 @@ use bevy::audio::{
     Volume,
 };
 use bevy::prelude::*;
-use g2_sim::world::Event;
 
 use crate::camera::RtsCamera;
 use crate::music::Track;
@@ -26,8 +30,6 @@ use crate::sim::Sim;
 
 /// Output sample rate of every sound, synthesized or imported.
 pub const RATE: u32 = 44_100;
-/// Most voices per cue kind started in one frame; the rest of a volley is dropped.
-const VOICES_PER_FRAME: usize = 3;
 /// Placed cues are at full volume within this distance (world units) of the camera's focus,
 /// about a screen's width, and fade out to silence at `HEARING`.
 const NEAR: f32 = 60.0;
@@ -42,14 +44,17 @@ impl Plugin for SoundPlugin {
         // Windows test runs.
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
             app.add_audio_source::<Sound>()
-                .add_systems(Startup, compose)
+                .add_systems(Startup, (compose, crate::voice::fetch))
                 .add_systems(Update, take_music.before(play_music));
         } else {
             app.init_asset::<Sound>();
         }
         app.init_resource::<Muted>()
             .init_resource::<Music>()
+            .init_resource::<Mood>()
+            .init_resource::<Floor>()
             .add_systems(Startup, load_sounds)
+            .add_systems(Update, crate::voice::take)
             // Before the menu applies its queued actions, so each one is heard as a click.
             .add_systems(
                 Update,
@@ -57,69 +62,6 @@ impl Plugin for SoundPlugin {
                     .chain()
                     .before(crate::menu::MenuSet),
             );
-    }
-}
-
-/// Something worth hearing, by kind.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
-pub enum Cue {
-    /// A direct-fire shot: a rifle crack, or a cannon's thump when `heavy`.
-    Shot { heavy: bool },
-    /// An artillery shell leaving the barrel.
-    Launch,
-    /// A shell landing.
-    Blast,
-    /// A unit or building destroyed.
-    Kill { building: bool },
-    /// One of our units rolled out, or one of our researches finished.
-    Ready,
-    /// One of our buildings finished.
-    Built,
-    /// A collector unloaded at one of our depots.
-    Cash,
-    /// An order or a menu choice acknowledged.
-    Click,
-    /// One of our orders refused (no money, bad placement).
-    Refused,
-    /// One of our units reached a new rank.
-    Promoted,
-    /// Something of ours is under attack (`notices`): a warning over the battle.
-    Alert,
-}
-
-impl Cue {
-    pub const ALL: [Cue; 13] = [
-        Cue::Shot { heavy: false },
-        Cue::Shot { heavy: true },
-        Cue::Launch,
-        Cue::Blast,
-        Cue::Kill { building: false },
-        Cue::Kill { building: true },
-        Cue::Ready,
-        Cue::Built,
-        Cue::Cash,
-        Cue::Click,
-        Cue::Refused,
-        Cue::Promoted,
-        Cue::Alert,
-    ];
-
-    /// Mix level: gunfire under the blasts, notifications above the battle.
-    fn level(self) -> f32 {
-        match self {
-            Cue::Shot { heavy: false } => 0.22,
-            Cue::Shot { heavy: true } => 0.35,
-            Cue::Launch => 0.4,
-            Cue::Blast => 0.55,
-            Cue::Kill { building: false } => 0.45,
-            Cue::Kill { building: true } => 0.7,
-            Cue::Ready | Cue::Built | Cue::Promoted => 0.45,
-            Cue::Cash => 0.15,
-            Cue::Click => 0.3,
-            // A clipped buzz: dense, so it sits lower than the click.
-            Cue::Refused => 0.18,
-            Cue::Alert => 0.5,
-        }
     }
 }
 
@@ -161,8 +103,17 @@ impl Sound {
         self
     }
 
+    #[cfg(test)]
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
     pub fn frames(&self) -> usize {
         self.samples.len() / usize::from(self.channels)
+    }
+
+    pub fn secs(&self) -> f32 {
+        self.frames() as f32 / self.rate as f32
     }
 
     #[cfg(test)]
@@ -279,7 +230,8 @@ const MAX_PAN: f32 = 0.8;
 #[derive(Resource)]
 struct Bank(BTreeMap<Cue, Vec<[Handle<Sound>; PANS]>>);
 
-/// Every unit's voice lines, by (def name, response); centred, never panned.
+/// The alpha's voice lines, by (def name, response), when there are any: they come before our
+/// own (`voice.rs`).
 #[derive(Resource, Default)]
 pub struct Voices(pub BTreeMap<(&'static str, crate::alpha::Response), Vec<Handle<Sound>>>);
 
@@ -287,7 +239,8 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
     let alpha = cache.map(|c| crate::alpha::Sounds::load(&c)).unwrap_or_default();
     let mut bank = BTreeMap::new();
     for cue in Cue::ALL {
-        let variations = alpha.effects.get(&cue).cloned().unwrap_or_else(|| vec![Sound::synth(synth(cue))]);
+        let own = own(cue).or_else(|| alpha.effects.get(&cue).cloned());
+        let variations = own.unwrap_or_else(|| ours(cue));
         let handles = variations
             .into_iter()
             .map(|sound| std::array::from_fn(|k| sounds.add(sound.clone().panned(pan_of_slot(k)))))
@@ -301,7 +254,23 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
         .map(|(key, v)| (key, v.into_iter().map(|sound| sounds.add(sound)).collect()))
         .collect();
     commands.insert_resource(Voices(voices));
-    commands.insert_resource(Music { menu: alpha.music.map(|m| sounds.add(m)), battle: None });
+    commands.insert_resource(Music { menu: alpha.music.map(|m| sounds.add(m)), ..default() });
+}
+
+/// The player's own sounds for `cue`, if they brought some: at most eight, each its own variation.
+fn own(cue: Cue) -> Option<Vec<Sound>> {
+    let key = format!("effect/{}", cue.key()?);
+    let first = crate::voice::own(&key, 0)?;
+    let count = crate::platform::own_sounds(&key).min(8);
+    Some(std::iter::once(first).chain((1..count).filter_map(|k| crate::voice::own(&key, k))).collect())
+}
+
+/// Our own sound for `cue`: one heard over and over at a few pitches (its samples shared, played
+/// faster or slower), so a volley doesn't sound like one shot repeated.
+fn ours(cue: Cue) -> Vec<Sound> {
+    let sound = Sound::synth(synth::synth(cue));
+    let pitches: &[f32] = if cue.varies() { &[1.0, 0.93, 1.06, 0.97] } else { &[1.0] };
+    pitches.iter().map(|p| Sound { rate: (RATE as f32 * p) as u32, ..sound.clone() }).collect()
 }
 
 /// The menus' and the match's music, once there is any: the alpha's menu music when imported,
@@ -309,8 +278,48 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
 #[derive(Resource, Default)]
 pub struct Music {
     pub menu: Option<Handle<Sound>>,
-    pub battle: Option<Handle<Sound>>,
+    pub calm: Option<Handle<Sound>>,
+    pub fight: Option<Handle<Sound>>,
 }
+
+impl Music {
+    fn of(&mut self, track: Track) -> &mut Option<Handle<Sound>> {
+        match track {
+            Track::Menu => &mut self.menu,
+            Track::Calm => &mut self.calm,
+            Track::Fight => &mut self.fight,
+        }
+    }
+}
+
+/// How much fighting the player has heard lately: the match's music follows it.
+#[derive(Resource, Default)]
+struct Mood {
+    heat: f32,
+    fighting: bool,
+}
+
+impl Mood {
+    /// What a cue of a fight adds at full volume, how much is lost a second, and the most there
+    /// is: a skirmish of a few seconds turns the music, and it turns back some twelve after
+    /// the last shot.
+    const HOT: f32 = 14.0;
+    const COOLS: f32 = 3.0;
+    const MOST: f32 = 36.0;
+
+    fn hear(&mut self, gain: f32) {
+        self.heat = (self.heat + gain).min(Mood::MOST);
+    }
+
+    fn cool(&mut self, dt: f32) {
+        self.heat = (self.heat - dt * Mood::COOLS).max(0.0);
+        self.fighting = self.heat > if self.fighting { 0.0 } else { Mood::HOT };
+    }
+}
+
+/// Until when somebody has the floor, a unit's voice or the announcer: the music steps back.
+#[derive(Resource, Default)]
+struct Floor(f32);
 
 fn pan_of_slot(k: usize) -> f32 {
     (k as f32 / (PANS - 1) as f32 * 2.0 - 1.0) * MAX_PAN
@@ -342,8 +351,13 @@ fn play_cues(
     muted: Res<Muted>,
     settings: Option<Res<crate::settings::Settings>>,
     cam: Query<&RtsCamera>,
-    mut turn: Local<usize>,
+    sounds: Res<Assets<Sound>>,
+    time: Res<Time>,
+    (mut mood, mut floor): (ResMut<Mood>, ResMut<Floor>),
+    (mut mixer, mut turn): (Local<mixer::Mixer>, Local<usize>),
 ) {
+    let now = time.elapsed_secs();
+    mood.cool(time.delta_secs());
     let mut cues = core::mem::take(&mut heard.0);
     let orders = core::mem::take(&mut sim.bypass_change_detection().unheard_orders) as usize;
     cues.extend(std::iter::repeat_n((Cue::Click, None), orders + pending.map_or(0, |p| p.0.len())));
@@ -358,55 +372,75 @@ fn play_cues(
         let right = c.transform().right();
         (Vec2::new(c.pivot.x, c.pivot.z), Vec2::new(right.x, right.z).normalize_or_zero())
     });
-    let mut started = BTreeMap::<Cue, usize>::new();
-    for (cue, at) in cues {
-        let (gain, slot) = match (at, view) {
+    let mut cues: Vec<(Cue, f32, usize)> = cues
+        .into_iter()
+        .map(|(cue, at)| match (at, view) {
             (Some(p), Some((focus, right))) => {
                 let p = Vec2::new(p.x.to_f32(), p.y.to_f32());
-                (attenuation(p.distance(focus)), pan_slot((p - focus).dot(right)))
+                (cue, attenuation(p.distance(focus)), pan_slot((p - focus).dot(right)))
             }
-            _ => (1.0, PANS / 2),
-        };
-        let n = started.entry(cue).or_default();
-        if gain <= 0.0 || *n >= VOICES_PER_FRAME {
-            continue;
+            _ => (cue, 1.0, PANS / 2),
+        })
+        .collect();
+    cues.iter().filter(|(c, ..)| c.is_fight()).for_each(|&(_, gain, _)| mood.hear(gain));
+    // What matters most and is nearest first: the gap after it silences the rest of a volley.
+    cues.sort_by(|a, b| b.0.mix().priority.cmp(&a.0.mix().priority).then(b.1.total_cmp(&a.1)));
+    for (cue, gain, slot) in cues {
+        let Some(admit) = mixer.admit(cue, gain, now) else { continue };
+        if let mixer::Admit::Instead(e) = admit {
+            commands.entity(e).try_despawn();
         }
-        *n += 1;
         // Variations in turn: a local counter, never the sim's RNG, so sound can't touch
         // the match.
         let variations = &bank.0[&cue];
         *turn = turn.wrapping_add(1);
-        commands.spawn((
-            AudioPlayer(variations[*turn % variations.len()][slot].clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain * cue.level() * volume)),
-        ));
+        let handle = variations[*turn % variations.len()][slot].clone();
+        let secs = sounds.get(&handle).map_or(1.0, Sound::secs);
+        let volume = Volume::Linear(gain * cue.mix().level * volume);
+        let e = commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(volume))).id();
+        mixer.start(e, cue, gain, now, secs, admit);
+        if matches!(cue, Cue::Alert | Cue::News) {
+            floor.0 = floor.0.max(now + secs);
+        }
     }
 }
 
-/// Seconds a unit stays quiet after speaking, so a burst of orders isn't a burst of lines.
+/// Seconds a unit stays quiet after speaking, at least, so a burst of orders isn't a burst of lines;
+/// and the breath after a line longer than that.
 const SPEECH_GAP: f32 = 1.5;
+const BREATH: f32 = 0.3;
 
-/// The alpha's voice lines, when imported: a unit acknowledges an order to move or attack,
-/// and a new unit announces itself. One line at a time: within `SPEECH_GAP` of the last
-/// line the next request passes silently.
+/// Who speaks, and until when nobody else does.
+#[derive(Default)]
+struct Speaker {
+    line: Option<Entity>,
+    until: f32,
+}
+
+/// Says the announcer's news (`alerts.rs`), which cuts off whoever speaks, and the units'
+/// answers: to a selection, to an order to move or attack, and a new unit's announcement. One line at a
+/// time: while one is said and `SPEECH_GAP` after its start, the next unit's passes silently.
 #[allow(clippy::too_many_arguments)]
 fn speak(
     mut commands: Commands,
     mut sim: ResMut<Sim>,
-    voices: Option<Res<Voices>>,
+    alerts: Option<ResMut<crate::alerts::Alerts>>,
+    (voices, lines): (Option<Res<Voices>>, Option<Res<crate::voice::Lines>>),
     muted: Res<Muted>,
     settings: Option<Res<crate::settings::Settings>>,
     time: Res<Time>,
-    mut quiet_until: Local<f32>,
+    mut sounds: ResMut<Assets<Sound>>,
+    mut floor: ResMut<Floor>,
+    mut speaker: Local<Speaker>,
     mut turn: Local<usize>,
 ) {
     use crate::alpha::Response;
     let sim = sim.bypass_change_detection();
     let (answering, rolled_out, selected) = (sim.answering.take(), sim.rolled_out.take(), sim.selected.take());
-    let Some(voices) = voices.filter(|v| !v.0.is_empty()) else { return };
+    let news = alerts.and_then(|mut a| a.bypass_change_detection().said.take());
     let now = time.elapsed_secs();
     let volume = settings.map_or(1.0, |s| f32::from(s.sound) / 100.0);
-    if muted.0 || volume <= 0.0 || now < *quiet_until {
+    if muted.0 || volume <= 0.0 {
         return;
     }
     let rules = sim.world.rules;
@@ -419,25 +453,60 @@ fn speak(
         (None, None, Some(def)) => Some((rules.def(def).name, Response::Create)),
         _ => None,
     };
-    let Some(lines) = line.and_then(|key| voices.0.get(&key)) else { return };
-    *turn = turn.wrapping_add(1);
-    let handle = lines[*turn % lines.len()].clone();
-    commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.8 * volume))));
-    *quiet_until = now + SPEECH_GAP;
+    let side = sim.world.player(sim.local).faction;
+    let announced = news.and_then(|kind| {
+        let own = crate::voice::own(&format!("{}/{}", crate::voice::side_key(side), kind.key()), 0);
+        own.or_else(|| lines.as_ref()?.announcer(side, kind))
+    });
+    let announced = announced.map(|s| sounds.add(s));
+    let (handle, level) = if let Some(handle) = announced {
+        if let Some(e) = speaker.line {
+            commands.entity(e).try_despawn();
+        }
+        (handle, 1.0)
+    } else {
+        let Some((name, r)) = line.filter(|_| now >= speaker.until) else { return };
+        *turn = turn.wrapping_add(1);
+        let key = format!("{}/{}", crate::alpha::stands_for(name), r.suffix());
+        let own = crate::voice::own(&key, *turn).map(|s| sounds.add(s));
+        let own = own.or_else(|| voices.and_then(|v| v.0.get(&(name, r)).map(|v| v[*turn % v.len()].clone())));
+        let own = own.or_else(|| lines.and_then(|l| l.unit(name, r, *turn)).map(|s| sounds.add(s)));
+        let Some(handle) = own else { return };
+        (handle, 0.8)
+    };
+    let secs = sounds.get(&handle).map_or(0.0, Sound::secs);
+    floor.0 = floor.0.max(now + secs);
+    let volume = Volume::Linear(level * volume);
+    let e = commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(volume))).id();
+    *speaker = Speaker { line: Some(e), until: now + SPEECH_GAP.max(secs + BREATH) };
 }
 
-/// The music playing: which track, at what volume it was last set.
-#[derive(Component)]
-struct NowPlaying(Track, f32);
+/// What the page was last asked to play of the player's own music: where, for which side,
+/// how loud, and whether it has any.
+type Asked = Option<((&'static str, &'static str, f32), bool)>;
 
-/// The two tracks' synthesis (`music.rs`), under way on its own thread.
+/// A piece of music playing: which, how far it has faded in (0-1), and the volume last set.
+#[derive(Component)]
+struct NowPlaying {
+    track: Track,
+    fade: f32,
+    set: f32,
+}
+
+/// Seconds one piece takes to fade out and the next in, both at once.
+const FADE: f32 = 2.0;
+/// What is left of the music while somebody speaks, and how fast it steps back (a share a second).
+const UNDER: f32 = 0.45;
+const DUCK: f32 = 3.0;
+
+/// The tracks' synthesis (`music.rs`), under way on its own thread.
 #[derive(Resource)]
 struct Composing(std::sync::Mutex<std::sync::mpsc::Receiver<(Track, Sound)>>);
 
 fn compose(mut commands: Commands) {
     let (tx, rx) = std::sync::mpsc::channel();
     crate::platform::background(move || {
-        for track in [Track::Menu, Track::Match] {
+        for track in [Track::Menu, Track::Calm, Track::Fight] {
             let _ = tx.send((track, crate::music::render(track)));
         }
     });
@@ -447,57 +516,89 @@ fn compose(mut commands: Commands) {
 /// Takes the finished tracks; an imported menu music is kept over ours.
 fn take_music(composing: Res<Composing>, mut music: ResMut<Music>, mut sounds: ResMut<Assets<Sound>>) {
     while let Ok((track, sound)) = composing.0.lock().unwrap().try_recv() {
-        let slot = match track {
-            Track::Menu => &mut music.menu,
-            Track::Match => &mut music.battle,
-        };
+        let slot = music.of(track);
         if slot.is_none() {
             *slot = Some(sounds.add(sound));
         }
     }
 }
 
-/// The menu's track while a menu covers the battlefield (main menu, setup, end screen), the
-/// match's during one, each looping (the sound repeats itself), at the music volume of the
-/// options, which applies as it is changed.
+/// The menu's track while a menu covers the battlefield (main menu, setup, end screen), in a
+/// match the calm one or the one for a fight, each fading into the next and looping (the sound
+/// repeats itself), at the music volume of the options, which applies as it is changed.
+#[allow(clippy::too_many_arguments)]
 fn play_music(
     mut commands: Commands,
-    music: Res<Music>,
+    mut music: ResMut<Music>,
     ui: Option<Res<crate::menu::Ui>>,
     muted: Res<Muted>,
     settings: Option<Res<crate::settings::Settings>>,
     mut playing: Query<(Entity, &mut NowPlaying, Option<&mut AudioSink>)>,
     movie: Option<Res<crate::movie::Playing>>,
+    (time, mood, floor): (Res<Time>, Res<Mood>, Res<Floor>),
+    mut duck: Local<Option<f32>>,
+    (sim, mut asked): (Option<Res<Sim>>, Local<Asked>),
 ) {
-    let track = match ui {
+    let mut track = match ui {
         Some(u) if u.screen != crate::menu::Screen::Match && !u.paused => Track::Menu,
-        _ => Track::Match,
+        _ if mood.fighting => Track::Fight,
+        _ => Track::Calm,
     };
-    let (handle, level) = match track {
-        Track::Menu => (&music.menu, 0.8),
-        Track::Match => (&music.battle, 0.5),
+    // Whichever of a match's two is ready first plays until the other is.
+    if track != Track::Menu && music.of(track).is_none() {
+        track = if track == Track::Calm { Track::Fight } else { Track::Calm };
+    }
+    let volume = settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
+    // The player's own music, which the page plays: it steps back for a voice as ours does.
+    let quiet = if time.elapsed_secs() < floor.0 { UNDER } else { 1.0 };
+    let loud = if muted.0 { 0.0 } else { volume * quiet };
+    let side = if track == Track::Menu {
+        ""
+    } else {
+        sim.map_or("", |s| crate::voice::side_key(s.world.player(s.local).faction))
     };
-    let volume = level * settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
+    let place = if track == Track::Menu { "menu" } else { "match" };
+    let now = (place, side, loud);
+    if asked.is_none_or(|(was, _)| was != now) {
+        *asked = Some((now, crate::platform::own_music(place, side, loud)));
+    }
+    let theirs = asked.is_some_and(|(_, theirs)| theirs);
     // The intro movie has its own soundtrack; the music starts once it is over.
-    let want = handle.as_ref().filter(|_| !muted.0 && movie.is_none() && volume > 0.0);
-    match (want, playing.iter_mut().next()) {
-        (Some(_), Some((_, mut now, sink))) if now.0 == track => {
-            if now.1 != volume
-                && let Some(mut sink) = sink
-            {
-                sink.set_volume(Volume::Linear(volume));
-                now.1 = volume;
-            }
+    if theirs || muted.0 || movie.is_some() || volume <= 0.0 {
+        playing.iter().for_each(|(e, ..)| commands.entity(e).despawn());
+        return;
+    }
+    let dt = time.delta_secs();
+    let duck = duck.get_or_insert(1.0);
+    let floor = if time.elapsed_secs() < floor.0 { UNDER } else { 1.0 };
+    *duck += (floor - *duck).clamp(-dt * DUCK, dt * DUCK);
+    let first = playing.is_empty();
+    let mut there = false;
+    for (e, mut now, sink) in &mut playing {
+        there |= now.track == track;
+        let step = if now.track == track { dt } else { -dt };
+        now.fade = (now.fade + step / FADE).clamp(0.0, 1.0);
+        if now.fade <= 0.0 && now.track != track {
+            commands.entity(e).despawn();
+            continue;
         }
-        (Some(handle), None) => {
-            commands.spawn((
-                AudioPlayer(handle.clone()),
-                PlaybackSettings::ONCE.with_volume(Volume::Linear(volume)),
-                NowPlaying(track, volume),
-            ));
+        let want = now.track.level() * volume * *duck * now.fade;
+        if (now.set - want).abs() > 1e-3
+            && let Some(mut sink) = sink
+        {
+            sink.set_volume(Volume::Linear(want));
+            now.set = want;
         }
-        (_, Some((e, ..))) => commands.entity(e).despawn(),
-        (None, None) => {}
+    }
+    if let (false, Some(handle)) = (there, music.of(track)) {
+        // The first piece starts at once, the next ones fade in.
+        let fade = if first { 1.0 } else { 0.0 };
+        let set = track.level() * volume * *duck * fade;
+        commands.spawn((
+            AudioPlayer(handle.clone()),
+            PlaybackSettings::ONCE.with_volume(Volume::Linear(set)),
+            NowPlaying { track, fade, set },
+        ));
     }
 }
 
@@ -506,240 +607,21 @@ fn attenuation(d: f32) -> f32 {
     if d <= NEAR { 1.0 } else { (1.0 - (d - NEAR) / (HEARING - NEAR)).max(0.0).powi(2) }
 }
 
-/// The cues in the sim's latest step the local player may hear. Combat is heard where one end
-/// of it is visible (fog off: everywhere); production, construction, deliveries and refusals
-/// only for the local player, so the enemy's base gives nothing away.
-pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
-    let world = &sim.world;
-    let me = sim.local;
-    let vision = world.vision(me);
-    let seen = |p: g2_sim::Vec2| !sim.fog || vision.is_visible(p);
-    let mut out = Vec::new();
-    for e in world.events() {
-        match *e {
-            Event::Hit { shooter, at, killed, splash, target_def, .. } => {
-                let shooter = world.entity(shooter);
-                let from = shooter.map_or(at, |s| s.pos);
-                if !seen(at) && !seen(from) {
-                    continue;
-                }
-                if !splash {
-                    let heavy = shooter.and_then(|s| world.rules.def(s.def).weapon()).is_some_and(|w| w.damage >= 30);
-                    out.push((Cue::Shot { heavy }, Some(from)));
-                }
-                if killed {
-                    out.push((Cue::Kill { building: world.rules.def(target_def).is_building() }, Some(at)));
-                }
-            }
-            Event::Fired { from, .. } if seen(from) => out.push((Cue::Launch, Some(from))),
-            Event::Landed { at, .. } if seen(at) => out.push((Cue::Blast, Some(at))),
-            Event::FieldLanded { at, hostile: true, .. } if seen(at) => out.push((Cue::Blast, Some(at))),
-            Event::AbilityUsed { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
-            Event::Produced { player, .. } | Event::Researched { player, .. } if player == me => {
-                out.push((Cue::Ready, None))
-            }
-            Event::Completed { player, .. } if player == me => out.push((Cue::Built, None)),
-            // Ours always, the enemy's where it lands in sight: a power is a big moment.
-            Event::PowerUsed { player, at, .. } if player == me || seen(at) => out.push((Cue::Launch, Some(at))),
-            Event::Delivered { player, depot, .. } if player == me => {
-                out.push((Cue::Cash, world.entity(depot).map(|d| d.pos)));
-            }
-            Event::Sold { player, at, .. } if player == me => out.push((Cue::Cash, Some(at))),
-            Event::Rejected { player, .. } if player == me => out.push((Cue::Refused, None)),
-            Event::Promoted { player, at, .. } if player == me => out.push((Cue::Promoted, Some(at))),
-            Event::Garrisoned { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
-            _ => {}
-        }
-    }
-    out
-}
-
-// ---- synthesis ------------------------------------------------------------------------------
-
-/// Renders `cue`, normalised to a peak of 0.9 so no sound clips on its own.
-fn synth(cue: Cue) -> Vec<f32> {
-    let mut noise = Noise(0x9e37_79b9 ^ cue_seed(cue));
-    let mut s = match cue {
-        // A crack: bright noise with a 15 ms decay, over a short 900 Hz snap.
-        Cue::Shot { heavy: false } => render(0.12, |t, _| {
-            let n = noise.next();
-            (n * 0.8 + sine(900.0, t) * 0.3) * env(t, 0.001, 0.015)
-        }),
-        // A cannon: a sine dropping 90 to 45 Hz under low-passed noise.
-        Cue::Shot { heavy: true } => {
-            let mut lp = Lowpass::new(1_200.0);
-            render(0.4, |t, _| {
-                let thump = sine_sweep(90.0, 45.0, 0.25, t) * env(t, 0.002, 0.12);
-                thump + lp.apply(noise.next()) * env(t, 0.001, 0.05) * 1.2
-            })
-        }
-        // A howitzer: deeper and longer than the cannon, with a ringing tail.
-        Cue::Launch => {
-            let mut lp = Lowpass::new(700.0);
-            render(0.7, |t, _| {
-                sine_sweep(70.0, 35.0, 0.4, t) * env(t, 0.003, 0.2) + lp.apply(noise.next()) * env(t, 0.002, 0.12) * 1.4
-            })
-        }
-        // A shell landing: rumbling noise that closes down from bright to dark.
-        Cue::Blast => {
-            let mut lp = Lowpass::new(2_500.0);
-            render(1.1, |t, _| {
-                lp.set(2_500.0 * (-t * 4.0).exp() + 150.0);
-                lp.apply(noise.next()) * env(t, 0.004, 0.35) * 2.0 + sine_sweep(55.0, 30.0, 0.6, t) * env(t, 0.005, 0.3)
-            })
-        }
-        // A vehicle or squad lost: a crunch, then debris.
-        Cue::Kill { building: false } => {
-            let (mut lp, mut debris_lp) = (Lowpass::new(1_200.0), Lowpass::new(2_500.0));
-            render(0.7, |t, _| {
-                let crunch = lp.apply(noise.next()) * env(t, 0.002, 0.18) * 1.6;
-                let rattle = if (t * 37.0).fract() < 0.08 { noise.next() } else { 0.0 };
-                let debris = debris_lp.apply(rattle) * 0.8 * env(t, 0.1, 0.25);
-                crunch + debris + sine_sweep(120.0, 50.0, 0.3, t) * env(t, 0.002, 0.15) * 0.6
-            })
-        }
-        // A building collapsing: a long, low roar.
-        Cue::Kill { building: true } => {
-            let mut lp = Lowpass::new(900.0);
-            render(1.6, |t, _| {
-                lp.set(900.0 * (-t * 1.5).exp() + 80.0);
-                lp.apply(noise.next()) * env(t, 0.01, 0.6) * 2.4 + sine_sweep(45.0, 25.0, 1.2, t) * env(t, 0.01, 0.5)
-            })
-        }
-        // Two rising tones.
-        Cue::Ready => chime(&[660.0, 880.0], 0.09),
-        // Three rising tones, a major triad.
-        Cue::Built => chime(&[523.25, 659.25, 783.99], 0.11),
-        // A coin tick.
-        Cue::Cash => render(0.06, |t, _| sine(1_760.0, t) * env(t, 0.001, 0.02)),
-        // A short UI blip.
-        Cue::Click => render(0.05, |t, _| (sine(1_200.0, t) * 0.7 + sine(2_400.0, t) * 0.3) * env(t, 0.001, 0.012)),
-        // Two low, buzzy pulses.
-        Cue::Refused => render(0.32, |t, _| {
-            let gate = if t < 0.12 || (0.18..0.30).contains(&t) { 1.0 } else { 0.0 };
-            let buzz = (sine(170.0, t) + sine(340.0, t) * 0.5 + sine(510.0, t) * 0.33).clamp(-0.8, 0.8);
-            buzz * gate * 0.8
-        }),
-        // Four rising tones, a bugle-like arpeggio to the octave.
-        Cue::Promoted => chime(&[523.25, 659.25, 783.99, 1_046.5], 0.09),
-        // A two-tone siren, high-low twice: a warning, unlike the rising "done" chimes.
-        Cue::Alert => render(0.6, |t, _| {
-            let f = if ((t / 0.15) as u32).is_multiple_of(2) { 880.0 } else { 660.0 };
-            (sine(f, t) + sine(2.0 * f, t) * 0.3) * env(t % 0.15, 0.005, 0.08)
-        }),
-    };
-    fade_out(&mut s, 0.01);
-    let peak = s.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    if peak > 0.0 {
-        s.iter_mut().for_each(|v| *v *= 0.9 / peak);
-    }
-    s
-}
-
-fn cue_seed(cue: Cue) -> u32 {
-    Cue::ALL.iter().position(|&c| c == cue).unwrap_or(0) as u32 * 0x85eb_ca6b
-}
-
-/// `secs` of samples from `f(t, i)`.
-fn render(secs: f32, mut f: impl FnMut(f32, usize) -> f32) -> Vec<f32> {
-    let n = (secs * RATE as f32) as usize;
-    (0..n).map(|i| f(i as f32 / RATE as f32, i)).collect()
-}
-
-/// Notes one after another, each a sine with its octave, `step` seconds apart.
-fn chime(notes: &[f32], step: f32) -> Vec<f32> {
-    let len = step * notes.len() as f32 + 0.25;
-    render(len, |t, _| {
-        notes
-            .iter()
-            .enumerate()
-            .filter(|&(k, _)| t >= k as f32 * step)
-            .map(|(k, &f)| {
-                let u = t - k as f32 * step;
-                (sine(f, u) + sine(2.0 * f, u) * 0.25) * env(u, 0.004, 0.12)
-            })
-            .sum()
-    })
-}
-
-fn sine(freq: f32, t: f32) -> f32 {
-    (std::f32::consts::TAU * freq * t).sin()
-}
-
-/// A sine gliding exponentially from `from` to `to` Hz over `secs` (phase-continuous).
-fn sine_sweep(from: f32, to: f32, secs: f32, t: f32) -> f32 {
-    let k = (to / from).ln() / secs;
-    let u = t.min(secs);
-    // Phase is the integral of the frequency; past `secs` the frequency stays at `to`.
-    let phase = from * ((k * u).exp() - 1.0) / k + to * (t - u);
-    (std::f32::consts::TAU * phase).sin()
-}
-
-/// Linear attack over `attack` seconds, then exponential decay with time constant `decay`.
-fn env(t: f32, attack: f32, decay: f32) -> f32 {
-    if t < attack { t / attack } else { (-(t - attack) / decay).exp() }
-}
-
-/// Ramps the last `secs` to zero, so no sound ends on a click.
-fn fade_out(s: &mut [f32], secs: f32) {
-    let n = ((secs * RATE as f32) as usize).min(s.len());
-    let len = s.len();
-    for (k, v) in s[len - n..].iter_mut().enumerate() {
-        *v *= 1.0 - (k + 1) as f32 / n as f32;
-    }
-}
-
-/// White noise in -1..1 (xorshift), seeded per cue so every build sounds the same.
-struct Noise(u32);
-
-impl Noise {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 as f32 / u32::MAX as f32 * 2.0 - 1.0
-    }
-}
-
-/// Two cascaded one-pole low-pass stages (12 dB per octave): one stage alone leaves white
-/// noise hissing well above the cutoff, and explosions should rumble.
-struct Lowpass {
-    a: f32,
-    y: [f32; 2],
-}
-
-impl Lowpass {
-    fn new(cutoff: f32) -> Lowpass {
-        let mut f = Lowpass { a: 0.0, y: [0.0; 2] };
-        f.set(cutoff);
-        f
-    }
-
-    fn set(&mut self, cutoff: f32) {
-        self.a = 1.0 - (-std::f32::consts::TAU * cutoff / RATE as f32).exp();
-    }
-
-    fn apply(&mut self, x: f32) -> f32 {
-        self.y[0] += self.a * (x - self.y[0]);
-        self.y[1] += self.a * (self.y[0] - self.y[1]);
-        self.y[1]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use g2_rules::crater_ridge;
     use g2_sim::Faction;
+    use g2_sim::world::Event;
 
     /// Every cue renders to a short sound that never clips, starts and ends at silence (no
     /// click), and carries real signal.
     #[test]
     fn every_cue_is_a_short_clean_sound() {
         for cue in Cue::ALL {
-            let s = synth(cue);
+            let s = synth::synth(cue);
             let secs = s.len() as f32 / RATE as f32;
-            assert!((0.04..2.0).contains(&secs), "{cue:?}: {secs} s");
+            assert!((0.04..3.0).contains(&secs), "{cue:?}: {secs} s");
             assert!(s.iter().all(|v| v.is_finite() && v.abs() <= 0.9 + 1e-6), "{cue:?} clips");
             assert!(s[0].abs() < 0.05 && s[s.len() - 1].abs() < 1e-3, "{cue:?} clicks at an edge");
             let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
@@ -795,7 +677,7 @@ mod tests {
     #[test]
     fn sounds_pan_with_their_side_of_the_screen() {
         let channels = |offset: f32| {
-            let sound = Sound::synth(synth(Cue::Click)).panned(pan_of_slot(pan_slot(offset)));
+            let sound = Sound::synth(synth::synth(Cue::Click)).panned(pan_of_slot(pan_slot(offset)));
             let out: Vec<f32> = sound.decoder().collect();
             let power = |ch: usize| out.iter().skip(ch).step_by(2).map(|v| v * v).sum::<f32>();
             (power(0), power(1))
@@ -814,7 +696,7 @@ mod tests {
     }
 
     /// Notifications are the local player's own: in an AI match the local side's every
-    /// finished unit and building is announced, the enemy's never are.
+    /// finished unit, building and science is announced, the enemy's never are.
     #[test]
     fn only_our_production_is_announced() {
         let mut sim = Sim::new(crater_ridge(), None, 3, Sim::players([Faction::Eu, Faction::Gla], true));
@@ -823,7 +705,9 @@ mod tests {
             sim.world.step();
             for e in sim.world.events() {
                 match *e {
-                    Event::Produced { player, .. } | Event::Completed { player, .. } if player == sim.local => {
+                    Event::Produced { player, .. } | Event::Completed { player, .. } | Event::Learnt { player, .. }
+                        if player == sim.local =>
+                    {
                         ours += 1
                     }
                     Event::Produced { .. } | Event::Completed { .. } => theirs += 1,
@@ -897,7 +781,7 @@ mod tests {
     }
 
     /// Through the real schedule: an order clicks once, a played minute turns into sounds with
-    /// no frame starting more than `VOICES_PER_FRAME` of one kind, and muting stops new sounds
+    /// no frame starting two of one kind, and muting stops new sounds
     /// while the match goes on. Counts the `AudioPlayer`s spawned; the test app has no sound
     /// device, so they are never played.
     #[test]
@@ -941,7 +825,7 @@ mod tests {
             total += n;
         }
         assert!(total > 0, "a minute of play made no sound");
-        assert!(per_frame_max <= VOICES_PER_FRAME * Cue::ALL.len(), "{per_frame_max} sounds in one frame");
+        assert!(per_frame_max <= Cue::ALL.len(), "{per_frame_max} sounds in one frame");
         // Muted: the player keeps giving orders and the match runs on, in silence. (The
         // human side gives no orders of its own, so the clicks are what would be heard.)
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyM);
@@ -1031,12 +915,52 @@ mod tests {
         assert_eq!(spoken(&mut app), [tag_of(dozer_name, Response::Select)]);
     }
 
+    /// With the spoken lines there, a new unit announces itself, the announcer's news cuts it
+    /// off, and while that is said units keep quiet.
+    #[test]
+    fn the_announcer_has_the_floor() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+            .insert_resource(Sim::new(crater_ridge(), None, 3, Sim::players([Faction::Eu, Faction::Gla], false)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::alerts::Alerts>()
+            .insert_resource(crate::voice::Lines::open(include_bytes!("../voice/lines.pack").to_vec()).unwrap())
+            .add_plugins((crate::sim::SimPlugin, SoundPlugin));
+        app.world_mut().resource_mut::<Sim>().speed = 0;
+        app.update();
+        let ranger = g2_rules::rules().defs.iter().position(|d| d.name == "EU Recon Trooper").unwrap();
+        let speaking = |app: &mut App| -> Vec<Handle<Sound>> {
+            app.world_mut().query::<&AudioPlayer<Sound>>().iter(app.world()).map(|p| p.0.clone()).collect()
+        };
+        let train = |app: &mut App| {
+            app.world_mut().resource_mut::<Sim>().rolled_out = Some(g2_sim::DefId(ranger as u16));
+            app.update();
+        };
+        train(&mut app);
+        let unit = speaking(&mut app);
+        assert_eq!(unit.len(), 1, "the unit announces itself");
+        app.world_mut().resource_mut::<crate::alerts::Alerts>().said = Some(crate::alerts::Kind::Base);
+        app.update();
+        let announcer = speaking(&mut app);
+        assert_eq!(announcer.len(), 1, "one voice at a time");
+        assert_ne!(announcer, unit);
+        train(&mut app);
+        assert_eq!(speaking(&mut app), announcer, "the next unit waits its turn");
+        for _ in 0..30 {
+            app.update();
+        }
+        train(&mut app);
+        assert_eq!(speaking(&mut app).len(), 2, "and speaks once the news is out");
+    }
+
     /// After a match with many orders, a fresh match (the menu swaps in a new `Sim`) clicks for
     /// its very first order: acknowledgements don't wait for the old match's count.
     #[test]
     fn a_new_match_clicks_from_its_first_order() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
             .init_resource::<ButtonInput<KeyCode>>()
             .add_plugins((crate::sim::SimPlugin, SoundPlugin));
         let fresh = || {
@@ -1069,7 +993,7 @@ mod tests {
         app.insert_resource(fresh());
         app.update();
         for _ in 0..10 {
-            assert_eq!(clicks_for(&mut app, 2), 2);
+            assert_eq!(clicks_for(&mut app, 2), 1, "orders given at once click once");
         }
         app.insert_resource(fresh());
         assert_eq!(clicks_for(&mut app, 1), 1, "the new match's first order");
@@ -1082,6 +1006,7 @@ mod tests {
         use crate::menu::{Act, MenuPlugin, Pending};
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
             .insert_resource(Sim::new(crater_ridge(), None, 3, Sim::players([Faction::Eu, Faction::Gla], false)))
             .init_resource::<crate::input::Selection>()
             .init_resource::<crate::input::Placement>()
@@ -1117,18 +1042,20 @@ mod tests {
         assert!(app.world().resource::<crate::sim::Heard>().0.is_empty(), "the swap dropped the old match's cues");
     }
 
-    /// Letters typed into a lobby field go to the field alone: 'm' doesn't mute and 'g' doesn't
-    /// arm the general's power (ready, so it would). Once typing ends, M mutes; in the match, G
+    /// Letters typed into a lobby field go to the field alone: 'm' doesn't mute, and F1 doesn't
+    /// arm the first power (ready, so it would). Once typing ends, M mutes; in the match, F1
     /// arms. Keys arrive as the window sends them, through bevy's input plugin.
     #[test]
     fn typing_in_a_field_takes_the_keys() {
         use crate::menu::{Act, MenuPlugin, Pending, Screen, Ui};
         use bevy::input::ButtonState;
         use bevy::input::keyboard::{Key, KeyboardInput};
-        let mut players = Sim::players([Faction::Eu, Faction::Gla], false);
-        players[0].general = Some(g2_rules::generals::BULLDOG);
+        let players = Sim::players([Faction::Eu, Faction::Gla], false);
         let mut sim = Sim::new(crater_ridge(), None, 3, players);
-        for _ in 0..g2_rules::rules().general(g2_rules::generals::BULLDOG).power.unwrap().first_ticks {
+        let drone = sim.world.rules.sciences.iter().position(|s| s.name == "Spy Drone").unwrap() as u16;
+        let science = g2_sim::defs::ScienceId(drone);
+        sim.world.submit(sim.local, g2_sim::CommandKind::BuyScience { science });
+        for _ in 0..sim.world.rules.support_powers(Faction::Eu, None)[0].first_ticks + 30 {
             sim.world.step();
         }
         sim.speed = 0;
@@ -1169,12 +1096,13 @@ mod tests {
         app.world_mut().resource_mut::<Ui>().lobby.name.clear();
         letter(&mut app, KeyCode::KeyM, "m");
         letter(&mut app, KeyCode::KeyG, "g");
+        key(&mut app, KeyCode::F1, Key::F1);
         assert_eq!(state(&app), (false, None, "mg".to_owned()), "typed, not muted, not armed");
         key(&mut app, KeyCode::Enter, Key::Enter);
         letter(&mut app, KeyCode::KeyM, "m");
         assert_eq!(state(&app), (true, None, "mg".to_owned()), "done typing: M mutes");
         app.world_mut().resource_mut::<Ui>().screen = Screen::Match;
-        letter(&mut app, KeyCode::KeyG, "g");
-        assert_eq!(state(&app).1, Some(0), "in the match, G arms the ready power");
+        key(&mut app, KeyCode::F1, Key::F1);
+        assert_eq!(state(&app).1, Some(0), "in the match, F1 arms the ready power");
     }
 }

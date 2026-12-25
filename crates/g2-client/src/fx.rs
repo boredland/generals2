@@ -32,6 +32,9 @@ pub enum Look {
     Toxin,
     /// A beam weapon: a laser (`rail: false`) or a railgun's blue line.
     Beam { rail: bool },
+    /// A beam held on its target, pulse after pulse: a designator's red line or, with `jam`, the
+    /// blue one that stops a vehicle or a building.
+    Ray { jam: bool },
     /// An artillery shell lobbed on an arc; `toxic` for GLA toxin shells, `napalm` for fire.
     Shell { toxic: bool, napalm: bool },
     /// A power's bombs and missiles: a long fall or flight and a big blast; `toxic` for the
@@ -50,6 +53,9 @@ impl Look {
         let Some(w) = d.weapon_for(deployed) else { return Look::Bullets { heavy: false } };
         let name = d.name;
         let has = |s: &str| name.contains(s);
+        if w.mark.is_some() || w.kind.subdues() {
+            return Look::Ray { jam: w.mark.is_none() };
+        }
         if w.shell.is_some() {
             return Look::Shell { toxic: has("Toxin"), napalm: has("Napalm") };
         }
@@ -62,7 +68,7 @@ impl Look {
         if has("Railgun") {
             return Look::Beam { rail: true };
         }
-        if has("Laser") {
+        if has("Laser") || has("Assault APC") {
             return Look::Beam { rail: false };
         }
         // Rockets: anything that can fire at aircraft and hits hard per shot, or a rocket unit.
@@ -70,7 +76,7 @@ impl Look {
             return Look::Rocket;
         }
         // Machine guns fire often for little; guns fire seldom for a lot.
-        let per_shot = w.damage;
+        let per_shot = w.damage / g2_sim::defs::HP_SCALE;
         if per_shot >= 35 {
             Look::Cannon { heavy: per_shot >= 80 }
         } else {
@@ -92,27 +98,16 @@ impl Look {
                     Look::Strike { toxic: false, nuke: name.contains("Sunstorm"), missile: false }
                 }
             }
-            // A hero's thrown grenades: fire for the incendiary one (it leaves a burn), else a
-            // shell's burst; a trap goes off as a flak burst.
-            ShellSource::Ability { def, slot } => {
-                use g2_sim::defs::AbilityKind;
-                match world.rules.def(def).abilities.get(slot as usize).map(|a| a.kind) {
-                    Some(AbilityKind::Throw { blast, .. }) => {
-                        Look::Shell { toxic: false, napalm: blast.cloud_ticks > 0 }
-                    }
-                    Some(AbilityKind::Trap { .. }) => Look::Cannon { heavy: true },
-                    _ => Look::Strike { toxic: false, nuke: false, missile: false },
-                }
-            }
             ShellSource::Power { player, slot } => {
                 let name = world.power_in(player, slot).map_or("", |p| p.name);
                 let missile = matches!(
                     world.power_in(player, slot).map(|p| p.kind),
-                    Some(g2_sim::defs::PowerKind::Missiles { .. })
+                    // Shells from the edge of the map are no missiles; what a superweapon sends is.
+                    Some(g2_sim::defs::PowerKind::Shelling { shells: ..=9, .. })
                 );
                 Look::Strike {
                     toxic: name.contains("Toxin") || name.contains("Scud"),
-                    nuke: name.contains("Neutron") || name.contains("Plasma"),
+                    nuke: ["Neutron", "Plasma", "Nuclear"].iter().any(|n| name.contains(n)),
                     missile,
                 }
             }
@@ -336,7 +331,7 @@ fn puff_sprite() -> Image {
 }
 
 /// A tread-mark sprite, laid across a vehicle's width (u) and along its run (v): two belts
-/// near the edges, where the models' tracks run (`models::track`, at 0.44 of the hull width
+/// near the edges, where the models' tracks run (at 0.44 of the hull width
 /// from the centre), with a dark grouser bar every quarter, so marks laid end to end read as
 /// one track.
 fn tread_sprite() -> Image {
@@ -1127,6 +1122,13 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
                 }
             }
         }
+        Look::Ray { jam } => {
+            let fade = if jam { Fade::Plasma } else { Fade::Fire };
+            s.streak(a, b, if jam { 0.3 } else { 0.12 }, 0.12, fade);
+            if jam && rng.next() < 0.4 {
+                s.puff(b, Vec3::Y, 0.25, (0.6, 1.6), fade, 0.0);
+            }
+        }
         // Shells and strikes are drawn by `shell` and their blasts; a direct hit from one
         // (splash) has no line of its own.
         Look::Shell { .. } | Look::Strike { .. } => {}
@@ -1388,12 +1390,11 @@ pub fn roof_points(id: g2_sim::EntityId, radius: f32, height: f32) -> Vec<Vec3> 
 /// Stacks that steam, by def name: offsets from the entity's centre to each stack's mouth.
 /// The alpha's models (when imported) and our procedural ones put their stacks in different
 /// places, so each look has its own list. Alpha points are measured from its meshes' height
-/// fields (the tallest narrow peaks, then checked in the meshes); procedural ones are where
-/// `models.rs` puts its stacks (`plant`'s cooling towers, `workshop`'s chimney pipes). The
-/// alpha's derricks have flare stacks; ours are pumpjacks without one.
+/// fields (the tallest narrow peaks, then checked in the meshes); ours are in `sculpt::stacks`.
 pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
-    use g2_sim::{BuildingRole, Faction};
-    let Some(role) = def.role() else { return Vec::new() };
+    if !def.is_building() {
+        return Vec::new();
+    }
     if alpha {
         // Alpha models are centred on their footprint (`view::alpha_models`): the points are in
         // that frame, from `_rts/art/*/<model>_mesh` with the bounding-box centre at the origin.
@@ -1407,30 +1408,10 @@ pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
             // gs_warfactory: the chimney on its rear corner (7.9).
             "GLA War Factory" => vec![Vec3::new(7.6, 7.9, -5.6)],
             // The derricks' flare stacks.
-            "EU Oil Derrick" => vec![Vec3::new(0.2, 8.4, -5.6)],
-            "APA Oil Derrick" => vec![Vec3::new(-4.4, 10.2, 5.0)],
-            "GLA Oil Derrick" => vec![Vec3::new(-3.6, 10.9, 4.2)],
             _ => Vec::new(),
         };
     }
-    let w = def.radius.to_f32() * 1.75;
-    match (def.faction, role) {
-        // `plant`: twin cooling stacks 8.7 high at (±0.22 w, -0.36 w).
-        (_, BuildingRole::PowerPlant) => {
-            vec![Vec3::new(-0.22 * w, 9.0, -0.36 * w), Vec3::new(0.22 * w, 9.0, -0.36 * w)]
-        }
-        // `workshop`: chimney pipes 8.5 high at (0.18 w and 0.36 w, -0.32 w).
-        (Some(Faction::Gla), BuildingRole::Factory) if !trains_infantry(def) => {
-            vec![Vec3::new(0.18 * w, 8.6, -0.32 * w), Vec3::new(0.36 * w, 8.6, -0.32 * w)]
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// A factory drawn as a barracks or camp (as `models::parts_for` decides).
-fn trains_infantry(def: &g2_sim::Def) -> bool {
-    let rules = g2_rules::rules();
-    def.produces.iter().any(|&u| rules.def(u).armour == g2_sim::Armour::Infantry)
+    crate::sculpt::stacks(def.name, def.radius.to_f32())
 }
 
 /// How a ground unit moves over the ground, for dust and tread marks.
@@ -1529,6 +1510,10 @@ pub struct Living {
     /// despawning them again is a no-op.
     treads: std::collections::VecDeque<Entity>,
     craters: std::collections::VecDeque<Entity>,
+    /// Where somebody is welding right now, and buildings finished this moment with their radius
+    /// (`site.rs`).
+    pub welds: Vec<(g2_sim::EntityId, Vec3)>,
+    pub finished: Vec<(Vec3, f32)>,
     frame: u32,
     /// The match tick the scene was last primed for (see `prime`).
     primed: Option<u32>,
@@ -1667,32 +1652,22 @@ struct Source {
 }
 
 /// A cue each status on an entity shows (`g2_sim::entity::Status`), cheap enough for a whole
-/// army under one power: a toughness buff a pale blue shimmer around it, a stun sparks
-/// crackling over it, a speed boost exhaust fire at its back and a slow dark sputter, a damage
-/// buff a glow of embers over its gun and a damage cut grey soot, a sight boost a pale ring
-/// sweeping out from it.
+/// army under one power: a stun sparks crackling over it, a damage buff a glow of embers over
+/// its gun and a damage cut grey soot.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cue {
-    Shield,
     Stun,
-    Boost,
-    Sputter,
     Fury,
     Weak,
-    Scan,
 }
 
 impl Cue {
     fn of(s: &g2_sim::entity::Status) -> Option<Cue> {
         use g2_sim::defs::StatusKind;
         Some(match (s.kind, s.raises()) {
-            (StatusKind::Toughness, false) => Cue::Shield,
             (StatusKind::Stun, _) => Cue::Stun,
-            (StatusKind::Speed, true) => Cue::Boost,
-            (StatusKind::Speed, false) => Cue::Sputter,
-            (StatusKind::Damage, true) => Cue::Fury,
+            (StatusKind::Damage | StatusKind::Rate, true) => Cue::Fury,
             (StatusKind::Damage, false) => Cue::Weak,
-            (StatusKind::Sight, true) => Cue::Scan,
             _ => return None,
         })
     }
@@ -1700,19 +1675,15 @@ impl Cue {
     /// Puffs a second, and how long each lives.
     fn rate(self) -> (f32, f32) {
         match self {
-            Cue::Shield => (7.0, 0.7),
             Cue::Stun => (8.0, 0.3),
-            Cue::Boost => (10.0, 0.35),
-            Cue::Sputter => (3.0, 1.6),
             Cue::Fury => (4.0, 0.6),
             Cue::Weak => (2.5, 1.4),
-            Cue::Scan => (0.8, 1.2),
         }
     }
 
-    /// One puff on a unit of radius `r` standing at `at` (its centre on the ground), facing
-    /// `back` from behind, `age` seconds into its life.
-    fn emit(self, s: &mut Spawner, at: Vec3, r: f32, back: Vec3, age: f32, rng: &mut Rng) {
+    /// One puff on a unit of radius `r` standing at `at` (its centre on the ground), `age` seconds
+    /// into its life.
+    fn emit(self, s: &mut Spawner, at: Vec3, r: f32, age: f32, rng: &mut Rng) {
         let (_, life) = self.rate();
         let mote = |vel: Vec3, size: (f32, f32), fade: Fade, gravity: f32| Particle {
             age: 0.0,
@@ -1730,23 +1701,6 @@ impl Cue {
             Vec3::new(a.cos(), 0.0, a.sin()) * r * k
         };
         match self {
-            Cue::Shield => {
-                // Bright motes rising around the hull and, now and then, a ring of light at its
-                // feet, so a shielded group reads from the default zoom.
-                let side = around(rng, 1.1);
-                let p = mote(Vec3::Y * 1.6 + side * 0.15, (1.5, 0.5), Fade::Plasma, 0.0);
-                s.card(at + side + Vec3::Y * rng.range(0.3, r + 1.0), p, age);
-                if rng.next() < 0.35 {
-                    let ring = Particle {
-                        age,
-                        drag: 0.0,
-                        spin: 0.0,
-                        size: (Vec3::new(r * 1.2, 0.5, r * 1.2), Vec3::new(r * 1.6, 0.1, r * 1.6)),
-                        ..mote(Vec3::Y * 0.6, (0.0, 0.0), Fade::Plasma, 0.0)
-                    };
-                    s.particle(&s.p.ring.clone(), at + Vec3::Y * 0.3, Quat::IDENTITY, ring);
-                }
-            }
             Cue::Stun => {
                 // Electric crackle over it: forked white streaks and a hot spark at their root.
                 let top = at + Vec3::Y * (r + 1.4) + around(rng, 0.6);
@@ -1759,14 +1713,6 @@ impl Cue {
                 }
                 s.card(top, mote(rng.dir(0.5) * 1.5, (1.2, 0.3), Fade::Plasma, 0.0), age);
             }
-            Cue::Boost => {
-                let p = mote(back * 6.0 + Vec3::Y * 0.5, (0.8, 0.2), Fade::Flame, -0.5);
-                s.card(at + back * r * 1.1 + Vec3::Y * 0.9 + around(rng, 0.25), p, age);
-            }
-            Cue::Sputter => {
-                let p = mote(Vec3::Y * 1.4 + back, (0.6, 2.0), Fade::Smoke, -0.4);
-                s.card(at + back * r * 0.8 + Vec3::Y * 1.2, p, age);
-            }
             Cue::Fury => {
                 let p = mote(Vec3::Y * 2.0 + around(rng, 0.3), (0.35, 0.1), Fade::Flame, -1.0);
                 s.card(at + Vec3::Y * (r * 0.6 + 1.2) + around(rng, 0.5), p, age);
@@ -1774,18 +1720,6 @@ impl Cue {
             Cue::Weak => {
                 let p = mote(Vec3::Y * 1.0, (0.5, 1.6), Fade::Soot, -0.3);
                 s.card(at + Vec3::Y * (r * 0.6 + 1.0) + around(rng, 0.4), p, age);
-            }
-            Cue::Scan => {
-                let ring = Particle {
-                    life,
-                    drag: 0.0,
-                    size: (Vec3::new(r, 0.08, r), Vec3::new(r * 9.0, 0.02, r * 9.0)),
-                    ..mote(Vec3::ZERO, (0.0, 0.0), Fade::Plasma, 0.0)
-                };
-                let mut ring = ring;
-                ring.age = age;
-                ring.spin = 0.0;
-                s.particle(&s.p.ring.clone(), at + Vec3::Y * 0.4, Quat::IDENTITY, ring);
             }
         }
     }
@@ -1805,9 +1739,8 @@ fn status_cues(
     let tick = world.tick();
     for e in world.entities().filter(|e| !e.statuses.is_empty() && e.inside.is_none() && sim.sees(e)) {
         let def = world.rules.def(e.def);
-        let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(def);
-        let (at, rot) = roots(e.id).unwrap_or((ground, Quat::IDENTITY));
-        let back = heading(sim, e.id).map_or(rot * Vec3::Z, |(dir, _)| -dir).with_y(0.0).normalize_or(Vec3::Z);
+        let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(sim, e);
+        let at = roots(e.id).map_or(ground, |(at, _)| at);
         let r = def.radius.to_f32();
         let mut rng = Rng(e.id.index.wrapping_mul(0x2c1b_3c6d) ^ tick.wrapping_mul(0x297a_2d39) ^ dt.to_bits());
         for cue in e.statuses.iter().filter_map(Cue::of) {
@@ -1817,35 +1750,32 @@ fn status_cues(
                     if *budget == 0 {
                         return;
                     }
-                    cue.emit(s, at, r, back, (k as f32 + rng.next()) / rate, &mut rng);
+                    cue.emit(s, at, r, (k as f32 + rng.next()) / rate, &mut rng);
                     *budget -= 1;
                 }
             } else if *budget > 0 && rng.next() < rate * dt {
-                cue.emit(s, at, r, back, 0.0, &mut rng);
+                cue.emit(s, at, r, 0.0, &mut rng);
                 *budget -= 1;
             }
         }
     }
 }
 
-/// The statuses on `e` for its selection line: "  -  shielded 0:07  -  stunned 0:02".
+/// The statuses on `e` for its selection line: "  ·  shielded 0:07  ·  stunned 0:02".
 pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
     use g2_sim::defs::StatusKind;
     let mut out = String::new();
     for st in &e.statuses {
         let what = match (st.kind, st.raises()) {
-            (StatusKind::Toughness, false) => "shielded",
-            (StatusKind::Toughness, true) => "exposed",
             (StatusKind::Damage, true) => "damage up",
             (StatusKind::Damage, false) => "damage down",
-            (StatusKind::Speed, true) => "boosted",
-            (StatusKind::Speed, false) => "slowed",
-            (StatusKind::Sight, true) => "scanning",
-            (StatusKind::Sight, false) => "blinded",
             (StatusKind::Stun, _) => "stunned",
+            (StatusKind::Marked, _) => "marked",
+            (StatusKind::Rate, true) => "firing faster",
+            (StatusKind::Rate, false) => "firing slower",
         };
         let secs = st.until.saturating_sub(tick).div_ceil(g2_sim::TICKS_PER_SECOND);
-        out += &format!("  -  {what} {}:{:02}", secs / 60, secs % 60);
+        out += &format!("  ·  {what} {}:{:02}", secs / 60, secs % 60);
     }
     out
 }
@@ -1878,9 +1808,8 @@ fn sources(sim: &Sim, alpha: &dyn Fn(&str) -> bool) -> Vec<Source> {
                 emitters.push((em, Vec3::Y * 1.5));
             }
         }
-        // Stacks steam while the building stands finished and powered (a derrick always pumps).
-        let derrick = matches!(def.role(), Some(g2_sim::BuildingRole::OilDerrick { .. }));
-        let running = e.is_complete() && (e.powered || derrick);
+        // Stacks steam while the building stands finished and powered.
+        let running = e.is_complete() && e.powered;
         if building && running && harm != Harm::Burning {
             emitters.extend(stacks(def, alpha(def.name)).into_iter().map(|p| (Emitter::Plume, p)));
         }
@@ -1972,6 +1901,7 @@ pub fn live(
     }
     living.trails.retain(|_, t| t.frame == frame);
     status_cues(&mut s, sim, roots, dt, false, &mut budget);
+    building_sites(&mut s, living, tick, frame, dt, &mut budget);
     // Wrecks smoulder for their life, thinning out.
     let mut rng = Rng(tick.wrapping_mul(0x2545_f491) ^ frame);
     for w in &mut living.wrecks {
@@ -1999,6 +1929,63 @@ pub fn live(
             }
         }
     }
+}
+
+/// How many times a second a welder's arc shows.
+const WELD_RATE: f32 = 7.0;
+
+/// Arcs and falling sparks where buildings go up, and the dust shaken off one that is finished.
+fn building_sites(s: &mut Spawner, living: &mut Living, tick: u32, frame: u32, dt: f32, budget: &mut usize) {
+    let mut rng = Rng(tick.wrapping_mul(0x1b87_3593) ^ frame.wrapping_mul(0x9e37_79b1));
+    for &(_, at) in &living.welds {
+        if rng.next() < WELD_RATE * dt && *budget >= 6 {
+            *budget -= weld(s, at, 0.0, &mut rng);
+        }
+    }
+    for (at, r) in living.finished.drain(..) {
+        for k in 0..12 {
+            if *budget == 0 {
+                break;
+            }
+            let a = (k as f32 + rng.next()) / 12.0 * std::f32::consts::TAU;
+            let out = Vec3::new(a.sin(), 0.0, a.cos());
+            let p = Particle {
+                age: 0.0,
+                life: 2.2,
+                vel: out * 3.2 + Vec3::Y * 0.7,
+                drag: 1.6,
+                gravity: -0.3,
+                size: (Vec3::splat(r * 0.22), Vec3::splat(r * 0.62)),
+                fade: Fade::Dust,
+                spin: 0.5,
+                ground: 0.0,
+            };
+            s.card(at + out * r * 0.8 + Vec3::Y * 0.5, p, 0.0).insert(Ambient);
+            *budget -= 1;
+        }
+    }
+}
+
+/// One flash of a welder's arc at `at`, `age` seconds ago, and the sparks that fall from it.
+fn weld(s: &mut Spawner, at: Vec3, age: f32, rng: &mut Rng) -> usize {
+    let p = |life: f32, vel: Vec3, gravity: f32, size: (f32, f32), fade: Fade| Particle {
+        age: 0.0,
+        life,
+        vel,
+        drag: 0.4,
+        gravity,
+        size: (Vec3::splat(size.0), Vec3::splat(size.1)),
+        fade,
+        spin: 0.0,
+        ground: 0.0,
+    };
+    s.card(at, p(0.14, Vec3::ZERO, 0.0, (1.1, 0.5), Fade::Plasma), age).insert(Ambient);
+    for _ in 0..5 {
+        let d = rng.dir(0.4);
+        s.card(at, p(rng.range(0.4, 0.8), d * rng.range(1.5, 4.0), 9.0, (0.17, 0.07), Fade::Spark), age)
+            .insert(Ambient);
+    }
+    6
 }
 
 /// Gusts of blowing sand a second over the ground in view, at full wind on open sand: our own
@@ -2117,6 +2104,11 @@ fn prime(
             budget -= sand_gust(s, at, strength, age, &mut rng);
         }
     }
+    for (id, at) in std::mem::take(&mut living.welds) {
+        if budget >= 6 {
+            budget -= weld(s, at, 0.06, &mut Rng(id.index.wrapping_mul(0x9e37_79b1) ^ tick));
+        }
+    }
     for src in sources(sim, alpha) {
         let (at, rot) = roots(src.id).unwrap_or((src.at, Quat::IDENTITY));
         let mut rng = Rng(src.id.index.wrapping_mul(0x9e37_79b1) ^ tick.wrapping_mul(0x85eb_ca6b));
@@ -2179,7 +2171,7 @@ fn prime(
 
 /// A tread mark under a tracked vehicle of radius `r` at `at`, facing `yaw`, `age` seconds old.
 fn lay_tread(s: &mut Spawner, living: &mut Living, sim: &Sim, at: Vec3, yaw: f32, r: f32, age: f32) {
-    // As wide as the procedural tank's track span (1.3 r, `models::combat_unit`, times the
+    // As wide as our tanks' track span (1.3 r, times the
     // vehicle scale 1.5), a little longer than a step so the marks overlap.
     let width = r * 1.3 * 1.5;
     let y = sim.ground_y(at.x, at.z) + 0.05;
@@ -2314,8 +2306,8 @@ mod tests {
         assert_eq!(Gait::of(def("EU Howitzer")), Gait::Tracked);
         assert_eq!(Gait::of(def("GLA Technical")), Gait::Wheeled);
         assert_eq!(Gait::of(def("APA Harvester")), Gait::Wheeled);
-        assert_eq!(Gait::of(def("EU Recon Squad")), Gait::Foot);
-        assert_eq!(Gait::of(def("EU Valkyrie")), Gait::Airborne);
+        assert_eq!(Gait::of(def("EU Recon Trooper")), Gait::Foot);
+        assert_eq!(Gait::of(def("EU Stealth Helicopter")), Gait::Airborne);
         for g in [Gait::Tracked, Gait::Wheeled, Gait::Foot, Gait::Airborne] {
             assert_eq!(dust_rate(g, 0.0), 0.0);
             assert!(dust_rate(g, 1e6) <= 8.0, "capped");
@@ -2333,8 +2325,6 @@ mod tests {
         assert_eq!(stacks(def("APA Power Plant"), true).len(), 1);
         assert_eq!(stacks(def("GLA War Factory"), false).len(), 2);
         assert_eq!(stacks(def("GLA War Factory"), true).len(), 1);
-        assert!(stacks(def("EU Oil Derrick"), false).is_empty());
-        assert_eq!(stacks(def("EU Oil Derrick"), true).len(), 1);
         for name in ["EU Barracks", "EU Command Center", "GLA Barracks", "EU Aegis Tank"] {
             assert!(stacks(def(name), false).is_empty() && stacks(def(name), true).is_empty(), "{name}");
         }

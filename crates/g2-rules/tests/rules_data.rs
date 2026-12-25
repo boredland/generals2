@@ -48,17 +48,17 @@ fn parsing_is_quick() {
 
 #[test]
 fn a_wrong_type_names_its_file_line_and_field() {
-    let e = err(with("units.toml", |t| t.replacen("hp = 200\n", "hp = \"lots\"\n", 1)));
+    let e = err(with("units.toml", |t| t.replacen("hp = 180\n", "hp = \"lots\"\n", 1)));
     assert_eq!(e.file, "units.toml");
-    assert_eq!(e.field, "eu_recon.hp");
-    assert_eq!(e.line, line_of(units(), "hp = 200\n"));
-    assert_eq!(e.to_string(), format!("units.toml:{}: eu_recon.hp: expected a whole number", e.line));
+    assert_eq!(e.field, "eu_ranger.hp");
+    assert_eq!(e.line, line_of(units(), "hp = 180\n"));
+    assert_eq!(e.to_string(), format!("units.toml:{}: eu_ranger.hp: expected a number such as 3 or 3.5", e.line));
 }
 
 #[test]
 fn bad_input_is_refused_with_where_it_is() {
     // Floats that could differ by machine never reach the sim.
-    let e = err(with("units.toml", |t| t.replacen("speed = 14\n", "speed = 1e1\n", 1)));
+    let e = err(with("units.toml", |t| t.replacen("speed = 30\n", "speed = 1e1\n", 1)));
     assert_eq!((e.field.as_str(), e.message.contains("3.5")), ("eu_dozer.speed", true), "{e}");
     // A misspelt field isn't skipped.
     let e = err(with("units.toml", |t| t.replacen("hp = 250\n", "hitpoints = 250\n", 1)));
@@ -66,9 +66,9 @@ fn bad_input_is_refused_with_where_it_is() {
     let e = err(with("units.toml", |t| t.replacen("hp = 250\n", "hp = 250\nhitpoint = 1\n", 1)));
     assert_eq!((e.field.as_str(), e.message.as_str()), ("eu_dozer.hitpoint", "unknown field"), "{e}");
     // A reference to nothing.
-    let e = err(with("units.toml", |t| t.replacen("\"eu_supply\", \"eu_power\"", "\"eu_supply\", \"eu_powr\"", 1)));
+    let e = err(with("units.toml", |t| t.replacen("\"eu_power\", \"eu_supply\"", "\"eu_power\", \"eu_suply\"", 1)));
     assert_eq!(e.field, "eu_dozer.builds[1]", "{e}");
-    assert!(e.message.contains("eu_powr"), "{e}");
+    assert!(e.message.contains("eu_suply"), "{e}");
     // An id the code uses, gone.
     let e = err(with("units.toml", |t| t.replacen("id = \"eu_dozer\"", "id = \"eu_bulldozer\"", 1)));
     assert_eq!((e.field.as_str(), e.line), ("eu_dozer", 0), "{e}");
@@ -87,14 +87,14 @@ fn a_mod_folder_replaces_only_its_files_and_changes_the_build_id() {
     // An empty folder: the built-in rules.
     assert_eq!(build_id(&load(Some(&dir)).unwrap()), build_id(&base));
 
-    std::fs::write(dir.join("units.toml"), units().replacen("hp = 200\n", "hp = 201\n", 1)).unwrap();
+    std::fs::write(dir.join("units.toml"), units().replacen("hp = 180\n", "hp = 181\n", 1)).unwrap();
     let modded = load(Some(&dir)).unwrap();
-    let recon = modded.def(g2_rules::ids::EU_RECON);
-    assert_eq!((recon.name, recon.hp), ("EU Recon Squad", 201));
+    let ranger = modded.def(g2_rules::ids::EU_RANGER);
+    assert_eq!((ranger.name, ranger.hp), ("EU Recon Trooper", 18_100));
     assert_eq!(modded.defs.len(), base.defs.len());
     assert_ne!(build_id(&modded), build_id(&base), "a modded value must refuse unmodded machines");
 
-    std::fs::write(dir.join("units.toml"), units().replacen("hp = 200\n", "hp = 2x\n", 1)).unwrap();
+    std::fs::write(dir.join("units.toml"), units().replacen("hp = 180\n", "hp = 2x\n", 1)).unwrap();
     let Err(e) = load(Some(&dir)) else { panic!("bad rules accepted") };
     assert!(e.file.ends_with("units.toml") && e.file.contains("g2-rules-mod-"), "{e}");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -105,7 +105,7 @@ fn a_mod_folder_replaces_only_its_files_and_changes_the_build_id() {
 #[test]
 fn a_modded_support_power_changes_the_build_id() {
     let base = parse(FILES).unwrap();
-    let modded = parse(with("powers.toml", |t| t.replacen("damage = 600", "damage = 601", 1))).unwrap();
+    let modded = parse(with("powers.toml", |t| t.replacen("damage = 2000", "damage = 2001", 1))).unwrap();
     assert_ne!(modded.support, base.support);
     assert_ne!(build_id(&modded), build_id(&base));
 }
@@ -114,20 +114,21 @@ fn a_modded_support_power_changes_the_build_id() {
 fn a_mod_may_add_a_unit() {
     let files = with("units.toml", |t| {
         format!(
-            "{t}\n[[unit]]\nid = \"eu_scout\"\nname = \"EU Scout\"\nfaction = \"eu\"\nhp = 90\narmour = \"light\"\n\
-             cost = 200\nbuild_time = 7.5\nradius = 2\nspeed = 20.5\nweapon = \"rifles\"\n"
+            "{t}\n[[unit]]\nid = \"eu_scout\"\nname = \"EU Scout\"\nfaction = \"eu\"\nhp = 90\narmour = \"light\"\nresists = \"truck\"\n\
+             cost = 200\nbuild_time = 7.5\nradius = 8\nspeed = 82\nexperience = 0\nweapon = \"burst_rifle\"\n"
         )
     });
     let mut files = files;
     let barracks = files.iter_mut().find(|(n, _)| *n == "buildings.toml").unwrap();
-    let produces = "produces = [\"eu_recon\", \"eu_rockets\"]";
+    let produces = "produces = [\"eu_ranger\", \"eu_rockets\", \"eu_sniper\", \"eu_commando\"]";
     barracks.1 =
         Box::leak(barracks.1.replacen(produces, &produces.replace("]", ", \"eu_scout\"]"), 1).into_boxed_str());
     let r = parse(files).unwrap_or_else(|e| panic!("{e}"));
     let base = g2_rules::rules();
     assert_eq!(r.defs.len(), base.defs.len() + 1);
     let scout = r.find("EU Scout").unwrap();
-    assert_eq!(scout.0 as usize, base.defs.len(), "after every id the code knows");
+    let sides = base.defs.iter().filter(|d| d.like.is_none()).count();
+    assert_eq!(scout.0 as usize, sides, "after every id the code knows, before the generals' versions");
     let d = r.def(scout);
     assert_eq!((d.build_ticks, d.speed()), (225, g2_sim::Fx::from_ratio(205, 300)));
     assert!(r.def(g2_rules::ids::EU_BARRACKS).produces.contains(&scout));

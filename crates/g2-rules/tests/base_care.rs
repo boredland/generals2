@@ -1,119 +1,49 @@
 //! Selling buildings and repairing: constructors mend buildings, units mend at the building
 //! that trains them.
 
+mod common;
+
+use common::*;
 use g2_rules::ids::*;
-use g2_rules::{crater_ridge, rules};
-use g2_sim::world::{Event, INPUT_DELAY, SELL_PERCENT};
-use g2_sim::{
-    CommandKind, DefId, EntityId, Faction, MatchSetup, Order, PlayerId, PlayerSetup, Reject, Replay, Vec2, World,
-    record, verify_replay,
-};
+use g2_rules::rules;
+use g2_sim::mission::Force;
+use g2_sim::world::SELL_PERCENT;
+use g2_sim::{CommandKind, EntityId, Faction, Order, Reject, Vec2, World};
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn setup(faction: Faction) -> MatchSetup {
-    let player = |faction| PlayerSetup {
-        faction,
-        starting_credits: 20_000,
-        ai: None,
-        general: None,
-        perks: Vec::new(),
-        rank: 1,
-        team: 0,
-    };
-    MatchSetup { map: crater_ridge(), seed: 1, players: vec![player(faction), player(Faction::Eu)] }
-}
-
-fn first(w: &World, owner: PlayerId, def: DefId) -> EntityId {
-    w.entities().find(|e| e.owner == Some(owner) && e.def == def).expect("an entity of that def").id
-}
-
-/// Issues a command and steps until it has been applied; returns its rejections.
-fn order(w: &mut World, player: PlayerId, kind: CommandKind) -> Vec<Reject> {
-    w.submit(player, kind);
-    let mut out = Vec::new();
-    for _ in 0..=INPUT_DELAY {
-        w.step();
-        out.extend(w.events().iter().filter_map(|e| match e {
-            Event::Rejected { reason, .. } => Some(*reason),
-            _ => None,
-        }));
-    }
-    out
-}
-
-/// Builds `def` for `who` with an idle constructor and runs until it stands.
-fn build(w: &mut World, who: PlayerId, ctor: DefId, def: DefId, pos: Vec2) -> EntityId {
-    let free = |e: &g2_sim::Entity| e.owner == Some(who) && e.def == ctor && e.order == Order::Idle;
-    let builder = w.entities().find(|e| free(e)).expect("an idle constructor").id;
-    assert_eq!(order(w, who, CommandKind::Build { builder, def, pos }), vec![]);
-    let site = w.entities().find(|e| e.owner == Some(who) && e.def == def && !e.is_complete()).unwrap().id;
-    until(w, 20_000, |w| w.entity(site).unwrap().is_complete());
-    site
-}
-
-/// Trains a `def` at `producer` and returns it.
-fn train(w: &mut World, who: PlayerId, producer: EntityId, def: DefId) -> EntityId {
-    let old: Vec<_> = w.entities().filter(|e| e.def == def).map(|e| e.id).collect();
-    let new = |w: &World| w.entities().find(|e| e.def == def && !old.contains(&e.id)).map(|e| e.id);
-    assert_eq!(order(w, who, CommandKind::Train { producer, def }), vec![]);
-    until(w, 5_000, |w| new(w).is_some());
-    new(w).unwrap()
-}
-
-fn until(w: &mut World, limit: u32, done: impl Fn(&World) -> bool) -> u32 {
-    for t in 0..limit {
-        if done(w) {
-            return t;
-        }
-        w.step();
-    }
-    panic!("not within {limit} ticks");
-}
-
-/// P1 (the EU) builds a tank, drives it up to `target`, shoots that below `hp` and drives
-/// off home.
-fn wound(w: &mut World, target: EntityId, hp: i32) {
-    let home = w.entity(first(w, P1, EU_CC)).unwrap().pos;
-    let factory = build(w, P1, EU_DOZER, EU_FACTORY, home + Vec2::from_int(-30, -30));
-    let tank = train(w, P1, factory, EU_AEGIS);
-    let at = w.entity(target).unwrap().pos;
-    order(w, P1, CommandKind::Move { units: vec![tank], target: at + Vec2::from_int(25, 25) });
-    until(w, 3_000, |w| w.sees(P1, w.entity(target).unwrap()));
+/// P1's tank drives up to `target`, shoots it below `hp` and drives off again.
+fn wound(w: &mut World, tank: EntityId, target: EntityId, hp: i32) {
+    let (home, at) = (w.entity(tank).unwrap().pos, w.entity(target).unwrap().pos);
+    order(w, P1, CommandKind::Move { units: vec![tank], target: at + Vec2::from_int(35, 35) });
+    until(w, 3_000, "in sight", |w| w.sees(P1, w.entity(target).unwrap()));
     assert_eq!(order(w, P1, CommandKind::Attack { units: vec![tank], target }), vec![]);
-    until(w, 5_000, |w| w.entity(target).unwrap().hp < hp);
+    until(w, 9_000, "wounded", |w| w.entity(target).unwrap().hp < hp);
     order(w, P1, CommandKind::Move { units: vec![tank], target: home });
-    for _ in 0..450 {
-        w.step();
-    }
+    run(w, 450);
 }
 
 #[test]
 fn a_sold_building_pays_half_and_refunds_its_queue() {
-    let mut w = World::new(&setup(Faction::Eu), rules());
-    let barracks = build(&mut w, P0, EU_DOZER, EU_BARRACKS, Vec2::from_int(110, 80));
-    let harvesters: Vec<_> = w.entities().filter(|e| e.def == EU_HARVESTER).map(|e| e.id).collect();
-    w.submit(P0, CommandKind::Stop { units: harvesters });
-    for _ in 0..5 {
-        w.step();
-    }
-    let (credits, price) = (w.player(P0).credits, w.cost_for(P0, EU_BARRACKS).credits);
-    order(&mut w, P0, CommandKind::Train { producer: barracks, def: EU_RECON });
+    let forces =
+        vec![Force::new(0, EU_CC, 80, 80), Force::new(0, EU_BARRACKS, 140, 80), Force::new(1, EU_CC, 320, 320)];
+    let mut w = stage(&[Faction::Eu; 2], forces).w;
+    let barracks = first(&w, P0, EU_BARRACKS);
+    let (credits, price) = (w.player(P0).credits, w.cost_of(EU_BARRACKS).credits);
+    order(&mut w, P0, CommandKind::Train { producer: barracks, def: EU_RANGER });
     assert_eq!(order(&mut w, P1, CommandKind::Sell { building: barracks }), vec![Reject::NotOwner]);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: barracks }), vec![]);
     assert!(w.entity(barracks).is_none(), "it goes at once");
-    assert_eq!(w.player(P0).credits, credits + price * SELL_PERCENT / 100, "half its price, the squad in full");
+    assert_eq!(w.player(P0).credits, credits + price * SELL_PERCENT / 100, "half its price, the soldier in full");
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: barracks }), vec![Reject::NoSuchEntity]);
 }
 
 #[test]
 fn foundations_and_units_cannot_be_sold() {
-    let mut w = World::new(&setup(Faction::Eu), rules());
+    let mut w = World::new(&skirmish([Faction::Eu; 2], 10_000), rules());
     let dozer = first(&w, P0, EU_DOZER);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: dozer }), vec![Reject::CannotSell]);
-    order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_BARRACKS, pos: Vec2::from_int(110, 80) });
-    let site = first(&w, P0, EU_BARRACKS);
+    let pos = Vec2::from_int(130, 100);
+    assert_eq!(order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos }), vec![]);
+    let site = first(&w, P0, EU_POWER);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: site }), vec![Reject::CannotSell]);
     assert!(w.entity(site).is_some());
 }
@@ -121,87 +51,94 @@ fn foundations_and_units_cannot_be_sold() {
 /// Everyone inside a sold tunnel steps out, unless another tunnel of the network stands.
 #[test]
 fn selling_a_tunnel_lets_its_infantry_out() {
-    let mut w = World::new(&setup(Faction::Gla), rules());
-    let a = build(&mut w, P0, GLA_WORKER, GLA_TUNNEL, Vec2::from_int(110, 70));
-    let b = build(&mut w, P0, GLA_WORKER, GLA_TUNNEL, Vec2::from_int(200, 190));
-    let barracks = build(&mut w, P0, GLA_WORKER, GLA_BARRACKS, Vec2::from_int(110, 110));
-    let squad = train(&mut w, P0, barracks, GLA_RABBLE);
+    let forces = vec![
+        Force::new(0, GLA_CC, 80, 80),
+        Force::new(0, GLA_TUNNEL, 140, 80),
+        Force::new(0, GLA_TUNNEL, 200, 190),
+        Force::new(0, GLA_REBEL, 140, 95),
+        Force::new(1, EU_CC, 320, 320),
+    ];
+    let mut w = stage(&[Faction::Gla, Faction::Eu], forces).w;
+    let (tunnels, squad) = (all(&w, P0, GLA_TUNNEL), first(&w, P0, GLA_REBEL));
+    let (a, b) = (tunnels[0], tunnels[1]);
     order(&mut w, P0, CommandKind::Garrison { units: vec![squad], container: a });
-    until(&mut w, 600, |w| w.entity(squad).unwrap().inside == Some(a));
+    until(&mut w, 600, "getting in", |w| w.entity(squad).unwrap().inside == Some(a));
     order(&mut w, P0, CommandKind::Sell { building: a });
     assert_eq!(w.entity(squad).unwrap().inside, Some(b), "still in the network");
     order(&mut w, P0, CommandKind::Sell { building: b });
-    let e = w.entity(squad).expect("the squad lives");
+    let e = w.entity(squad).expect("the soldier lives");
     assert!(e.inside.is_none() && e.hp > 0);
 }
 
-/// A dozer mends a building at 2% of its hit points a second, two no faster than one, and
+/// A crane mends a building at 2% of its hit points a second, two no faster than one, and
 /// stops when it is whole; a whole building needs no one.
 #[test]
 fn a_constructor_mends_a_damaged_building() {
-    let mut w = World::new(&setup(Faction::Eu), rules());
-    let cc = first(&w, P0, EU_CC);
-    let dozer = first(&w, P0, EU_DOZER);
-    let whole = CommandKind::Repair { units: vec![dozer], target: cc };
-    assert_eq!(order(&mut w, P0, whole.clone()), vec![Reject::CannotRepair]);
-    let max = w.max_hp(w.entity(cc).unwrap());
-    wound(&mut w, cc, max / 2);
-    let helper = train(&mut w, P0, cc, EU_DOZER);
-    order(&mut w, P0, CommandKind::Repair { units: vec![dozer, helper], target: cc });
-    until(&mut w, 600, |w| {
-        [dozer, helper].iter().all(|&d| {
-            let gap = w.entity(d).unwrap().pos.distance(w.entity(cc).unwrap().pos);
-            gap <= rules().def(EU_CC).radius + rules().def(EU_DOZER).radius + g2_sim::Fx::ONE
-        })
+    let forces = vec![
+        Force::new(0, APA_BARRACKS, 80, 80),
+        Force::new(0, APA_CRANE, 80, 110).times(2),
+        Force::new(1, APA_CC, 320, 320),
+        Force::new(1, APA_HEAVY_TANK, 280, 280),
+    ];
+    let mut w = stage(&[Faction::Apa; 2], forces).w;
+    let (post, cranes) = (first(&w, P0, APA_BARRACKS), all(&w, P0, APA_CRANE));
+    let mend = CommandKind::Repair { units: cranes.clone(), target: post };
+    assert_eq!(order(&mut w, P0, mend.clone()), vec![Reject::CannotRepair]);
+    let max = w.max_hp(w.entity(post).unwrap());
+    let tank = first(&w, P1, APA_HEAVY_TANK);
+    wound(&mut w, tank, post, max / 2);
+    assert_eq!(order(&mut w, P0, mend), vec![]);
+    let near = rules().def(APA_BARRACKS).radius + rules().def(APA_CRANE).radius + g2_sim::Fx::ONE;
+    until(&mut w, 900, "at work", |w| {
+        cranes.iter().all(|&d| w.entity(d).unwrap().pos.distance(w.entity(post).unwrap().pos) <= near)
     });
-    let before = w.entity(cc).unwrap().hp;
-    for _ in 0..300 {
-        w.step();
-    }
-    assert_eq!(w.entity(cc).unwrap().hp - before, 10 * (max * 2 / 100), "ten seconds at 2%, one dozer's worth");
-    until(&mut w, 1_500, |w| w.entity(cc).unwrap().hp == max);
+    run(&mut w, 2);
+    let before = w.entity(post).unwrap().hp;
+    run(&mut w, 150);
+    assert_eq!(w.entity(post).unwrap().hp - before, 5 * (max * 2 / 100), "five seconds at 2%, one crane's worth");
+    until(&mut w, 1_500, "whole again", |w| w.entity(post).unwrap().hp == max);
     w.step();
-    assert_eq!(w.entity(dozer).unwrap().order, Order::Idle, "done");
+    assert!(cranes.iter().all(|&c| w.entity(c).unwrap().order == Order::Idle), "done");
 }
 
 /// A damaged tank mends in about 5 s at a war factory, and nowhere else.
 #[test]
 fn a_tank_mends_at_the_war_factory() {
-    let mut w = World::new(&setup(Faction::Eu), rules());
-    let barracks = build(&mut w, P0, EU_DOZER, EU_BARRACKS, Vec2::from_int(110, 80));
-    let factory = build(&mut w, P0, EU_DOZER, EU_FACTORY, Vec2::from_int(110, 120));
-    let tank = train(&mut w, P0, factory, EU_AEGIS);
+    let forces = vec![
+        Force::new(0, APA_BARRACKS, 60, 80),
+        Force::new(0, APA_FACTORY, 110, 120),
+        Force::new(0, APA_WARLORD, 160, 160),
+        Force::new(1, APA_CC, 320, 320),
+        Force::new(1, APA_HEAVY_TANK, 280, 280),
+    ];
+    let mut w = stage(&[Faction::Apa; 2], forces).w;
+    let (tank, enemy) = (first(&w, P0, APA_WARLORD), first(&w, P1, APA_HEAVY_TANK));
     let max = w.max_hp(w.entity(tank).unwrap());
-    wound(&mut w, tank, max / 2);
+    wound(&mut w, enemy, tank, max * 3 / 4);
     let at = |target| CommandKind::Repair { units: vec![tank], target };
+    let (barracks, factory) = (first(&w, P0, APA_BARRACKS), first(&w, P0, APA_FACTORY));
     assert_eq!(order(&mut w, P0, at(barracks)), vec![Reject::CannotRepair]);
     assert_eq!(order(&mut w, P0, at(factory)), vec![]);
-    let took = until(&mut w, 900, |w| w.entity(tank).unwrap().hp == max);
-    assert!(took >= 60, "over a few seconds, not at once: {took} ticks");
-    for _ in 0..3 {
-        w.step();
-    }
+    let took = until(&mut w, 900, "mended", |w| w.entity(tank).unwrap().hp == max);
+    assert!(took >= 30, "over a few seconds, not at once: {took} ticks");
+    run(&mut w, 3);
     assert!(!matches!(w.entity(tank).unwrap().order, Order::Repair { .. }), "done");
 }
 
 /// Both commands survive the replay file and replay to the same state.
 #[test]
 fn sales_and_repairs_replay_exactly() {
-    let s = setup(Faction::Eu);
-    let w = World::new(&s, rules());
-    let (cc, dozer) = (first(&w, P0, EU_CC), first(&w, P0, EU_DOZER));
-    let supply = first(&w, P0, EU_SUPPLY);
-    let (end, replay) = record(w, &s, 300, |w| match w.tick() {
-        10 => {
-            w.submit(P0, CommandKind::Repair { units: vec![dozer], target: cc });
-        }
-        60 => {
-            w.submit(P0, CommandKind::Sell { building: supply });
-        }
-        _ => {}
-    });
-    assert!(end.entity(supply).is_none());
-    let decoded = Replay::decode(&replay.encode()).unwrap();
-    assert_eq!(decoded, replay);
-    assert_eq!(verify_replay(&decoded, s.map.clone(), rules()), Ok(end.state_hash()));
+    let forces = vec![
+        Force::new(0, EU_CC, 80, 80),
+        Force::new(0, EU_DOZER, 80, 120),
+        Force::new(0, EU_SUPPLY, 150, 100),
+        Force::new(1, EU_CC, 320, 320),
+    ];
+    let mut s = stage(&[Faction::Eu; 2], forces);
+    let (cc, dozer, supply) = (first(&s.w, P0, EU_CC), first(&s.w, P0, EU_DOZER), first(&s.w, P0, EU_SUPPLY));
+    order(&mut s.w, P0, CommandKind::Repair { units: vec![dozer], target: cc });
+    order(&mut s.w, P0, CommandKind::Sell { building: supply });
+    run(&mut s.w, 200);
+    assert!(s.w.entity(supply).is_none());
+    s.replays();
 }

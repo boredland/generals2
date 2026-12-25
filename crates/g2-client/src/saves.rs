@@ -6,7 +6,7 @@
 //! the way. A save made by a version whose rules or sim differ is caught there and refused,
 //! never continued as another match. A few minutes of play are a few kilobytes.
 //!
-//! In the game's data folder (`g2_frostbite::import::data_dir`), or under `$G2_SAVES`:
+//! In the game's data folder (`profile::home`), or under `$G2_SAVES`:
 //! - `saves/*.g2sv`: `G2SV`, one byte for the fog setting, then the replay. `autosave.g2sv` is
 //!   written every `AUTOSAVE_TICKS` of a match and when one is left unfinished.
 //! - `replays/*.g2rp`: every finished match, the newest `KEEP_REPLAYS`; plain replay files, so

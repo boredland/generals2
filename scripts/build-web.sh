@@ -19,15 +19,13 @@ want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print }' C
 have=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }' || true)
 [ "$have" = "$want" ] || { echo "needs wasm-bindgen $want (found: ${have:-none}): cargo install wasm-bindgen-cli --version $want" >&2; exit 1; }
 
-cargo build --profile "$PROFILE" --target wasm32-unknown-unknown -p g2-client -p g2-import
+cargo build --profile "$PROFILE" --target wasm32-unknown-unknown -p g2-client
 # Emptied, not replaced: `cf dev` watches the folder.
 mkdir -p "$SITE" && find "$SITE" -mindepth 1 -delete
 mkdir -p "$OUT"
 cp -r site/. "$SITE"
-for w in g2-client g2_import; do
-    wasm-bindgen --target web --no-typescript --out-dir "$OUT" --out-name "${w//_/-}" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$PROFILE/$w.wasm"
-done
-cp web/import.js "$OUT"
+wasm-bindgen --target web --no-typescript --out-dir "$OUT" --out-name g2-client "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$PROFILE/g2-client.wasm"
+cp crates/g2-client/voice/lines.pack web/sounds.js "$OUT"
 if [ "$PROFILE" = web ] && command -v wasm-opt >/dev/null; then
     # Only what rustc's own output uses, which every browser with WebGL 2 of the last years runs:
     # --all-features would let it write what browsers can't read yet.

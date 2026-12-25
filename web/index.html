@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Open RTS</title>
+<title>Half Past Zero</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<link rel="icon" href="data:,">
-<meta name="theme-color" content="#0c0e10">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121417'/%3E%3Cg fill='none' stroke='%23c8f356' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='5.6'/%3E%3Cpath d='M8 11.4V8l.9-2.3'/%3E%3C/g%3E%3C/svg%3E">
+<meta name="theme-color" content="#0a0e13">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-  html, body { margin: 0; height: 100%; background: #0c0e10; color: #e2e8e8; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #0a0e13; color: #f0f4f7; overflow: hidden;
     font: 16px/1.5 system-ui, sans-serif; overscroll-behavior: none;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #stage { position: fixed; inset: 0;
@@ -17,25 +17,32 @@
   #frame { width: 100%; height: 100%; }
   #game { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
   #cover, #turn { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
-    align-items: center; justify-content: center; text-align: center; padding: 20px; background: #0c0e10; }
+    align-items: center; justify-content: center; text-align: center; padding: 20px; background: #0a0e13; }
   #turn { display: none; }
-  h1 { margin: 0; color: #ffbf00; letter-spacing: .04em; font-size: clamp(30px, 9vh, 56px); }
-  p { margin: 0; max-width: 34em; color: #949c9e; }
-  button { font: 600 18px system-ui, sans-serif; padding: 12px 44px; color: #0c0e10; background: #ffbf00;
-    border: 0; border-radius: 4px; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
-  progress { width: min(320px, 70vw); accent-color: #ffbf00; }
+  h1 { margin: 0; color: #f0f4f7; letter-spacing: -.02em; line-height: 1.1; font-size: clamp(32px, 10vh, 64px); }
+  h1::before { content: ""; display: inline-block; width: .11em; height: .74em; margin-right: .24em; border-radius: .05em; background: #c8f356; }
+  p { margin: 0; max-width: 34em; color: #a4b0bb; }
+  button { font: 600 17px system-ui, sans-serif; padding: 12px 40px; color: #10160a; background: #c8f356;
+    border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  button:disabled { opacity: .4; cursor: default; }
+  progress { width: min(320px, 70vw); height: 6px; border: 0; border-radius: 3px; overflow: hidden; appearance: none;
+    background: #ffffff1a; accent-color: #c8f356; }
+  progress::-webkit-progress-bar { background: #ffffff1a; border-radius: 3px; }
+  progress::-webkit-progress-value { background: #c8f356; border-radius: 3px; }
+  progress::-moz-progress-bar { background: #c8f356; border-radius: 3px; }
   #detail { font-size: 12px; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
   #note { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); padding: 10px 18px;
-    color: #0c0e10; background: #ffbf00; border-radius: 4px; }
-  #alpha { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0c0e10; }
-  #alpha > div { max-width: 40em; margin: auto; display: flex; flex-direction: column; gap: 12px; }
-  #alpha h2 { margin: 0; color: #ffbf00; }
-  #alpha nav { display: flex; flex-wrap: wrap; gap: 10px; }
-  #alpha button { padding: 10px 18px; font-size: 15px; }
-  #alpha button.plain, #more { color: #ffbf00; background: none; border: 1px solid #ffbf0080; }
+    color: #f0f4f7; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
+  #own { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0a0e13; }
+  #own > div { max-width: 40em; margin: auto; display: flex; flex-direction: column; gap: 12px; }
+  #own h2 { margin: 0; letter-spacing: -.01em; }
+  #own a { color: inherit; }
+  #own nav { display: flex; flex-wrap: wrap; gap: 10px; }
+  #own button { padding: 10px 18px; font-size: 15px; }
+  #own button.plain, #more { color: #f0f4f7; background: #ffffff14; border: 1px solid #ffffff1f; }
   #more { padding: 8px 18px; font-size: 14px; }
-  #alpha #state { color: #e2e8e8; white-space: pre-line; }
+  #own #state { color: #f0f4f7; }
   [hidden] { display: none !important; }
   @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
 </style>
@@ -43,43 +50,39 @@
 <body>
 <div id="stage"><div id="frame"><canvas id="game" tabindex="0"></canvas></div></div>
 <div id="cover">
-  <h1>OPEN RTS</h1>
+  <h1>Half Past Zero</h1>
   <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
   <progress id="bar" max="1" value="0"></progress>
-  <button id="play" disabled>PLAY</button>
-  <button id="more" onclick="importAlpha()">2013 ALPHA</button>
+  <button id="play" disabled>Play</button>
+  <button id="more" onclick="soundsPanel()">Your sounds</button>
   <p id="said">Loading the game…</p>
   <p id="detail"></p>
 </div>
-<div id="alpha" hidden><div>
-  <h2>2013 ALPHA</h2>
-  <p>If you have the 2013 closed alpha of Generals 2 (“Generals2 F2P”), the game can use its models,
-    sounds, unit voices, menu music, portraits and HUD. Pick the folder that CnC.exe is in: what the
-    game needs is decoded here, in your browser, and kept in its storage (about 200 MB, a minute or
-    so). Nothing is uploaded, and the game plays the same either way.</p>
-  <p>It is the client of October 2013, about 4 GB: a folder with CnC.exe, Data (cas.cat and cas_01.cas
-    onwards) and UTFWinAssets in it. It is EA’s, so the game doesn’t come with it.</p>
-  <p id="elsewhere">A phone may not let a page read a folder, and the alpha is 4 GB. Import it on a
-    computer, SAVE AS A FILE, copy that file to the phone and open it here.</p>
+<div id="own" hidden><div>
+  <h2>Your sounds</h2>
+  <p>The game has its own voices, effects and music. If you own Command &amp; Conquer Generals or Zero Hour,
+    it can play that game’s instead: pick the folder it is installed in. For the most music, add both games’ folders, one after
+    the other.</p>
+  <p>Music files you have work too, and play in turn. The original soundtrack is
+    <a href="https://www.prestomusic.com/classical/products/8732276--command-conquer-generals-original-soundtrack" target="_blank" rel="noopener">sold as an album</a>.</p>
+  <p>Nothing is uploaded: the sounds stay in this browser. Those of Generals are Electronic Arts’, which has no part in this game.</p>
   <p id="state"></p>
-  <progress id="step" hidden></progress>
   <nav>
-    <button id="folder">PICK THE FOLDER</button>
-    <button id="open" class="plain">OPEN A SAVED FILE</button>
-    <button id="save" class="plain">SAVE AS A FILE</button>
-    <button id="remove" class="plain">REMOVE</button>
-    <button id="close" class="plain">CLOSE</button>
+    <button id="folder">Pick the game’s folder</button>
+    <button id="songs">Add music files</button>
+    <button id="remove" class="plain">Remove all</button>
+    <button id="close" class="plain">Close</button>
   </nav>
   <input id="files" type="file" webkitdirectory multiple hidden>
-  <input id="file" type="file" hidden>
+  <input id="tracks" type="file" accept="audio/*" multiple hidden>
 </div></div>
 <p id="note" hidden></p>
-<div id="turn"><h1>OPEN RTS</h1><p>Turn your device sideways to play.</p>
-  <button onclick="this.parentNode.remove()">PLAY LIKE THIS</button></div>
+<div id="turn"><h1>Half Past Zero</h1><p>Turn your device sideways to play.</p>
+  <button onclick="this.parentNode.remove()">Play like this</button></div>
 <script type="module">
   const $ = (id) => document.getElementById(id);
   const touch = matchMedia('(pointer: coarse)').matches;
-  if (!touch) $('how').textContent = 'Left click selects, right click orders, WASD or the screen edge moves the view. CONTROLS in the menu lists the rest.';
+  if (!touch) $('how').textContent = 'Left click selects, right click orders, WASD or the screen edge moves the view. Controls in the menu lists the rest.';
 
   // Phones have more pixels than their graphics can light: twice the layout size is sharp enough.
   // `?density=1` in the address draws fewer still. winit takes the size from these two.
@@ -100,12 +103,12 @@
   }
   addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // The game's INVITE button: the link that opens this page in the hosted game, handed to the
+  // The game's Invite button: the link that opens this page in the hosted game, handed to the
   // device's share sheet, the clipboard, or a dialog to copy it from.
   window.invite = async (code) => {
     const url = `${location.origin}${location.pathname}?join=${code}`;
     try {
-      if (touch && navigator.share) return await navigator.share({ title: 'Open RTS', text: `Join my game (${code})`, url });
+      if (touch && navigator.share) return await navigator.share({ title: 'Half Past Zero', text: `Join my game (${code})`, url });
       await navigator.clipboard.writeText(url);
       note('The link is copied. Send it to the other player.');
     } catch (e) { if (e.name !== 'AbortError') prompt('Send this link to the other player:', url); }
@@ -115,109 +118,94 @@
     clearTimeout(note.timer); note.timer = setTimeout(() => { $('note').hidden = true; }, 4000);
   };
 
-  // The player's import of the 2013 alpha: one file in the browser's private storage, laid out as
-  // import.js says. The game reads it through `window.alphaPack`.
-  const PACK = 'alpha.pack', MAGIC = 'G2PACK01';
-  const storage = async () => (await navigator.storage.getDirectory());
-  const held = new Map(), index = new Map();
-  async function openPack(file) {
-    index.clear(); held.clear();
-    const end = await file.slice(-12 - MAGIC.length).text();
-    if (!end.endsWith(MAGIC)) return false;
-    const size = Number(end.slice(0, 12)), tail = file.size - end.length;
-    const list = JSON.parse(await file.slice(tail - size, tail).text());
-    for (const [name, at, n] of list) index.set(name, [at, n]);
-    // What the game wants the moment it asks: lists, the layout and sounds. They lie together, so
-    // neighbours are read as one.
-    const runs = [];
-    for (const [name, at, n] of list.filter(([name]) => /\.(txt|layout|wav)$/.test(name))) {
-      const last = runs.at(-1);
-      if (last && last.end === at) { last.names.push([name, at, n]); last.end += n; }
-      else runs.push({ names: [[name, at, n]], start: at, end: at + n });
-    }
-    await Promise.all(runs.map(async (r) => {
-      const bytes = new Uint8Array(await file.slice(r.start, r.end).arrayBuffer());
-      for (const [name, at, n] of r.names) held.set(name, bytes.slice(at - r.start, at - r.start + n));
-    }));
-    window.alphaPack = {
-      has: (name) => index.has(name),
-      names: (folder) => [...index.keys()].filter((n) => n.startsWith(folder)).sort().join('\n'),
-      // A sound is asked for once, and is big.
-      held: (name) => { const b = held.get(name); if (name.endsWith('.wav')) held.delete(name); return b; },
-      load: async (name) => {
-        const [at, n] = index.get(name);
-        return new Uint8Array(await file.slice(at, at + n).arrayBuffer());
-      },
-    };
-    return true;
-  }
-  const stored = async () => {
-    try { return await (await (await storage()).getFileHandle(PACK)).getFile(); } catch { return null; }
-  };
+  // Earlier versions kept an imported copy of the 2013 alpha here, about 200 MB nothing reads now.
+  (async () => (await navigator.storage.getDirectory()).removeEntry('alpha.pack'))().catch(() => {});
 
-  const size = (n) => `${Math.round(n / 1e6)} MB`;
-  let busy = false, fresh = false;
-  const panel = async (state) => {
-    const has = window.alphaPack && !busy;
-    $('state').textContent = state ?? (has ? `Imported (${size((await stored())?.size ?? 0)}).` : 'Not imported.');
-    $('step').hidden = !busy;
-    for (const id of ['folder', 'open']) $(id).disabled = busy;
-    $('save').hidden = $('remove').hidden = !has;
-    $('elsewhere').hidden = !touch;
-    // The game takes the import in as it starts.
-    $('close').textContent = fresh && started ? 'RESTART THE GAME' : 'CLOSE';
+  // A player's own sounds and music (sounds.js). The game asks for them by these names.
+  let own = null, changed = false, busy = false;
+  window.ownSounds = (key) => own?.sounds[key]?.length ?? 0;
+  window.ownSound = (key, turn) => { const all = own?.sounds[key]; return all?.[turn % all.length]; };
+  const player = { audio: null, gain: null, url: '', pool: '', list: [], next: 0, volume: 0 };
+  const song = () => {
+    const { audio, list } = player;
+    URL.revokeObjectURL(player.url);
+    audio.src = player.url = URL.createObjectURL(list[player.next++ % list.length].blob);
+    play();
   };
-  window.importAlpha = () => { $('alpha').hidden = false; panel(); };
+  // Some browsers start music only right after a tap: then the next one does.
+  const play = () => player.volume > 0 && player.audio.play().catch((e) => {
+    if (e.name === 'NotAllowedError') addEventListener('pointerup', play, { once: true });
+  });
+  window.ownMusic = (track, side, volume) => {
+    const of = (s) => own?.music.filter((m) => m.side === s) ?? [];
+    const [pool, list] = [track === 'menu' ? 'menu' : side, ''].map((s) => [s, of(s)]).find(([, l]) => l.length) ?? [];
+    if (!list) return false;
+    player.volume = volume;
+    if (!player.audio) {
+      player.audio = new window.Audio();
+      let failures = 0;
+      player.audio.onended = song;
+      player.audio.onplaying = () => { failures = 0; };
+      // A file the browser can't play is passed over, but not in circles.
+      player.audio.onerror = () => { if (++failures < player.list.length) song(); };
+      const context = new AudioContext();
+      player.gain = context.createGain();
+      context.createMediaElementSource(player.audio).connect(player.gain).connect(context.destination);
+    }
+    player.gain.gain.setTargetAtTime(volume * 0.6, player.gain.context.currentTime, 0.15);
+    if (pool !== player.pool || player.list.length !== list.length) {
+      Object.assign(player, { pool, list, next: Math.floor(Math.random() * list.length) });
+      song();
+    } else if (volume <= 0) player.audio.pause();
+    else if (player.audio.paused) play();
+    return true;
+  };
+  const panel = (state) => {
+    const voices = Object.keys(own?.sounds ?? {}).length, music = own?.music.length ?? 0;
+    $('state').textContent = state ?? (voices || music
+      ? `Yours: ${voices ? 'voices and effects of Generals, ' : ''}${music} piece${music === 1 ? '' : 's'} of music.` : 'Now playing the game’s own.');
+    for (const id of ['folder', 'songs', 'remove']) $(id).disabled = busy;
+    $('remove').hidden = !voices && !music;
+    // The game takes its effects in as it starts.
+    $('close').textContent = changed && started ? 'Restart the game' : 'Close';
+  };
+  window.soundsPanel = () => { $('own').hidden = false; panel(); };
   $('close').onclick = () => {
-    if (fresh && started) return location.reload();
-    $('alpha').hidden = true; if (started) $('game').focus();
+    if (changed && started) return location.reload();
+    $('own').hidden = true; if (started) $('game').focus();
   };
   $('folder').onclick = () => $('files').click();
-  $('open').onclick = () => $('file').click();
-  const failed = (e) => {
-    busy = false;
-    const why = /security|not allowed|denied/i.test(e) ? `${e}\nA private window can’t keep files: use a normal one.` : e;
-    panel(`That didn’t work: ${why}`);
-  };
-  // Both ways in are a worker's: only there does every browser write to its storage.
-  const work = (what, doing) => {
-    busy = true; panel(doing);
-    const t = performance.now(), worker = new Worker('./import.js', { type: 'module' });
-    worker.onerror = (e) => { worker.terminate(); failed(e.message || 'the importer could not be loaded'); };
-    worker.onmessage = async ({ data }) => {
-      if (data.part) return panel(`${doing} ${data.part}`);
-      worker.terminate();
-      if (data.failed) { delete window.alphaPack; return failed(data.failed); }
-      busy = false; fresh = true;
-      await openPack(await stored());
-      navigator.storage.persist?.();
-      const counts = data.done.split('\n').filter((l) => l && l !== 'failed: 0').join(', ');
-      panel(`Imported in ${Math.round((performance.now() - t) / 1000)} s (${size(data.size)}). ${counts}`);
-    };
-    worker.postMessage({ ...what, name: PACK, magic: MAGIC });
-  };
-  $('files').onchange = () => {
-    const files = [...$('files').files]; $('files').value = '';
-    if (files.length && !busy) work({ files }, 'Importing…');
-  };
-  $('file').onchange = () => {
-    const copy = $('file').files[0]; $('file').value = '';
-    if (copy && !busy) work({ copy }, 'Copying…');
-  };
-  $('save').onclick = async () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(await stored()); a.download = 'open-rts-2013-alpha.pack'; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  $('songs').onclick = () => $('tracks').click();
+  for (const id of ['files', 'tracks']) $(id).onchange = async () => {
+    const files = [...$(id).files]; $(id).value = '';
+    if (!files.length || busy) return;
+    busy = true; panel('Reading…');
+    let state;
+    try {
+      const { gather, merge, save } = await import('./sounds.js');
+      const found = await gather(files, panel);
+      if (!Object.keys(found.sounds).length && !found.music.length) {
+        state = id === 'files' ? 'No sounds of Generals or Zero Hour in there. Pick the folder with the game’s .big files.' : 'No music in there this browser could play.';
+      } else {
+        panel('Keeping them in this browser…');
+        const both = merge(own, found);
+        await save(both); own = both; changed = true;
+        navigator.storage?.persist?.();
+      }
+    } catch (e) {
+      state = `That didn’t work: ${e.message || e}. A private window can’t keep files, and the browser needs some 300 MB of space.`;
+    }
+    busy = false; panel(state);
   };
   $('remove').onclick = async () => {
-    await (await storage()).removeEntry(PACK).catch(() => {});
-    delete window.alphaPack; fresh = true; panel();
+    try { await (await import('./sounds.js')).clear(); } catch (e) { return panel(`That didn’t work: ${e.message || e}`); }
+    own = null; changed = true; player.audio?.pause(); panel();
   };
 
   // What stopped the game goes on the page: a phone has no console to look in.
   const fail = (why, detail = '') => {
     $('cover').style.display = 'flex'; $('turn').classList.remove('ready');
-    $('bar').hidden = true; $('play').hidden = true; $('more').hidden = true;
+    $('bar').hidden = true; $('play').hidden = $('more').hidden = true;
     $('said').textContent = why; $('detail').textContent = detail && `${detail.slice(0, 400)} (${navigator.userAgent})`;
   };
   // A panic's message goes to the console, and then the game stops with a bare "unreachable".
@@ -230,15 +218,15 @@
   };
   const crashed = (e) => {
     const what = String(e.message ?? e.reason?.message ?? e.reason ?? '');
-    if (started && /unreachable|RuntimeError|out of memory/i.test(what)) fail('The game crashed. Reload the page; LOAD GAME has the last autosave.', panic || what);
+    if (started && /unreachable|RuntimeError|out of memory/i.test(what)) fail('The game crashed. Reload the page; Load game has the last autosave.', panic || what);
   };
   addEventListener('error', crashed); addEventListener('unhandledrejection', crashed);
-  $('game').addEventListener('webglcontextlost', () => fail('The browser took the graphics away from the game. Reload the page; LOAD GAME has the last autosave.'));
+  $('game').addEventListener('webglcontextlost', () => fail('The browser took the graphics away from the game. Reload the page; Load game has the last autosave.'));
 
   try {
     if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');
     const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm.gz'),
-      stored().then((f) => f && openPack(f)).catch((e) => console.warn('the import could not be opened', e))]);
+      import('./sounds.js').then((s) => s.load()).then((o) => { own = o ?? null; }).catch((e) => console.warn('your sounds could not be opened', e))]);
     $('bar').hidden = true; $('said').textContent = ''; $('play').disabled = false;
     $('play').onclick = async () => {
       $('play').disabled = true; $('more').hidden = true; $('said').textContent = 'Starting…';

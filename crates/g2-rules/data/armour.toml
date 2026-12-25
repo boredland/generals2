@@ -1,0 +1,376 @@
+# Armour: the percentage of each kind of damage a thing takes; `default` stands for every kind
+# not listed (100 without it). At 0 it can't be hurt by that kind and isn't picked as a target
+# for it.
+#
+# src: Zero Hour 1.04's armour figures, read one by one with scripts/zh-figures.py (its files
+# are EA's and aren't copied here, docs/ZERO_HOUR.md). The table names are ours. Its kinds this
+# game has no weapon for (hijacking, falling, clean-up) are left out. The two `subdual` kinds
+# are interference, not harm: 0 where they aren't listed.
+
+[infantry]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+[tank]
+small_arms = 25
+gatling = 10
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# A tank's, and safe from mines.
+[dozer]
+small_arms = 25
+gatling = 10
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+mine = 0
+subdual_vehicle = 100
+
+# Proof against fire.
+[dragon_tank]
+molotov = 20
+small_arms = 25
+gatling = 25
+vulcan = 25
+infantry_missile = 20
+flame = 0
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+[truck]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# Trucks and light tanks that hunt aircraft: hard for a jet's missiles.
+[anti_air]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# The same, with some protection from fire: jeeps and gun trucks.
+[jeep]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+flame = 50
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# Sealed: proof against poison and radiation.
+[sealed_truck]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 20
+poison = 0
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+[structure]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+# Command centers and superweapons.
+[structure_tough]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+explosion = 80
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 25
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+# The hackers' network center.
+[network]
+small_arms = 50
+gatling = 10
+vulcan = 50
+infantry_missile = 50
+explosion = 70
+bomb = 250
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 20
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+# Three men in a ring of sandbags.
+[rocket_site]
+small_arms = 50
+gatling = 30
+vulcan = 50
+infantry_missile = 25
+bomb = 200
+flame = 50
+radiation = 0
+microwave = 1
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+[base_defence]
+small_arms = 50
+gatling = 25
+vulcan = 50
+infantry_missile = 25
+jet_missile = 25
+stealth_jet_missile = 250
+bomb = 200
+flame = 50
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+[fire_base]
+small_arms = 50
+gatling = 30
+vulcan = 50
+infantry_missile = 25
+jet_missile = 40
+stealth_jet_missile = 250
+bomb = 200
+flame = 50
+poison = 0
+radiation = 0
+microwave = 0
+laser = 0
+particle_beam = 200
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 100
+
+# The Assault APC: as other vehicles that hunt aircraft, harder still for a jet's missiles.
+[assault_apc]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 23
+stealth_jet_missile = 30
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+# Nobody inside to poison.
+[drone]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 50
+jet_missile = 30
+stealth_jet_missile = 30
+flame = 50
+poison = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+[plane]
+small_arms = 120
+gatling = 120
+infantry_missile = 120
+jet_missile = 25
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+[helicopter]
+small_arms = 120
+gatling = 120
+explosion = 130
+infantry_missile = 120
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+# The big ones that carry supplies and troops.
+[transport_helicopter]
+default = 50
+infantry_missile = 25
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+melee = 0
+stun = 0
+
+# ---- Those of single generals ---------------------------------------------------------------
+
+# Ten Thousand's.
+[infantry_drilled]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+poison = 60
+radiation = 60
+microwave = 60
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Green Wind's rebels, who wear masks.
+[infantry_masked]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+poison = 5
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Short Fuse's terrorists.
+[infantry_padded]
+small_arms = 80
+gatling = 80
+vulcan = 80
+armour_piercing = 10
+infantry_missile = 10
+poison = 50
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Ten Thousand's Assault Carrier.
+[assault_carrier]
+jet_missile = 60
+stealth_jet_missile = 60
+bomb = 80
+small_arms = 25
+gatling = 25
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100

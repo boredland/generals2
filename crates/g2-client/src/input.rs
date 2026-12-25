@@ -16,9 +16,8 @@
 //! moves the camera there. A click on any HUD panel stays with the HUD: it never selects or
 //! orders in the world.
 //! Space pauses, +/- change speed (×1, ×2, ×4, ×8). F10 surrenders. Tab selects the next own
-//! collector and centres the camera on it. G arms the general's power, F1-F6 the faction's
-//! support powers and then those the slotted perks add: the next left click aims it (right
-//! click or Esc disarms). Esc is handled by `menu` alone, so it cancels a placement or an
+//! collector and centres the camera on it. F1-F9 arm the side's powers: the next left click
+//! aims one (right click or Esc disarms). Esc is handled by `menu` alone, so it cancels a placement or an
 //! armed power before it opens the pause menu.
 //! H stops the selected units, N selects the next idle constructor.
 //! M (mute) is handled by `audio`, V (to the last alert) by `alerts`.
@@ -36,15 +35,12 @@ pub struct Selection(pub Vec<EntityId>);
 #[derive(Resource, Default)]
 pub struct Placement(pub Option<DefId>);
 
-/// A power is armed, by slot (0 the general's, then support and perk powers), the selected
-/// units' special shot (`SPECIAL`) or one of their aimed abilities (`ABILITY` plus its slot):
-/// the next left click on the ground uses the power or ability there, on an enemy fires the
-/// special or the ability's shot at it.
+/// A power is armed, by slot, or one of the selected units' aimed abilities (`ABILITY` plus its
+/// slot): the next left click uses the power on the ground there, or the ability on the enemy
+/// there.
 #[derive(Resource, Default)]
 pub struct PowerAim(pub Option<u8>);
 
-/// `PowerAim` for the selection's special shot (R) rather than a power slot.
-pub const SPECIAL: u8 = u8::MAX;
 /// `PowerAim` for the selection's aimed ability in slot `n`: `ABILITY + n`.
 pub const ABILITY: u8 = 0xf0;
 
@@ -54,10 +50,18 @@ pub const ABILITY_KEYS: [KeyCode; g2_sim::defs::MAX_ABILITIES] = [KeyCode::KeyR,
 /// How the HUD and tooltips name them.
 pub const ABILITY_LABELS: [&str; g2_sim::defs::MAX_ABILITIES] = ["R", "F", "C"];
 
-/// The key that arms each power slot: room for a general's power, a faction's three support
-/// powers and the perk powers after them.
-pub const POWER_KEYS: [KeyCode; 7] =
-    [KeyCode::KeyG, KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6];
+/// The key that arms each power slot, in the order of the side's powers.
+pub const POWER_KEYS: [KeyCode; 9] = [
+    KeyCode::F1,
+    KeyCode::F2,
+    KeyCode::F3,
+    KeyCode::F4,
+    KeyCode::F5,
+    KeyCode::F6,
+    KeyCode::F7,
+    KeyCode::F8,
+    KeyCode::F9,
+];
 
 /// The left button's drag start, whether the right button went down over the world, and the
 /// last left click (where and when), for telling a double click.
@@ -251,10 +255,14 @@ pub(crate) fn keyboard(
         sim.order(CommandKind::Surrender);
     }
     for (slot, key) in POWER_KEYS.into_iter().enumerate() {
-        if keys.just_pressed(key) && sim.power_wait(slot as u8) == Some(0) {
+        if keys.just_pressed(key) && sim.can_aim(slot as u8) {
             aim.0 = Some(slot as u8);
             placing.0 = None;
         }
+    }
+    // B: generals' points.
+    if keys.just_pressed(KeyCode::KeyB) && !sim.world.rules.sciences.is_empty() {
+        sim.points_open = !sim.points_open;
     }
     let rules = sim.world.rules;
     // T: deployable units in the selection set up, or pack up if every one is already set up.
@@ -271,20 +279,9 @@ pub(crate) fn keyboard(
                 .all(|&id| sim.world.entity(id).unwrap().deploy == g2_sim::entity::DeployState::Deployed);
             sim.order(CommandKind::Deploy { units: deployable, deployed: !all_set_up });
         }
-        // T also turns the selected Battle Buses into bunkers, for good.
-        let becoming: Vec<EntityId> = sel
-            .0
-            .iter()
-            .copied()
-            .filter(|&id| sim.world.entity(id).is_some_and(|e| rules.def(e.def).becomes.is_some()))
-            .collect();
-        if !becoming.is_empty() {
-            sim.order(CommandKind::Transform { units: becoming });
-        }
     }
     // R, F, C: the selected units with that ability slot ready use it, at once if it needs no
-    // aim, else it is armed and the next left click aims it. R also arms the special shot of
-    // those that have one; the next left click on an enemy fires it.
+    // aim, else it is armed and the next left click aims it.
     for (slot, key) in ABILITY_KEYS.into_iter().enumerate() {
         if !keys.just_pressed(key) {
             continue;
@@ -293,19 +290,8 @@ pub(crate) fn keyboard(
         if !now.is_empty() {
             sim.order(g2_sim::ability::in_place(now, slot as u8));
         }
-        let special = slot == 0 && {
-            let tick = sim.world.tick();
-            sel.0.iter().any(|&id| {
-                sim.world.entity(id).is_some_and(|e| {
-                    e.owner == Some(sim.local) && rules.def(e.def).special.is_some() && e.special_at <= tick
-                })
-            })
-        };
         if aimed {
             aim.0 = Some(ABILITY + slot as u8);
-            placing.0 = None;
-        } else if special {
-            aim.0 = Some(SPECIAL);
             placing.0 = None;
         }
     }
@@ -347,29 +333,18 @@ fn ability_ready(sim: &Sim, sel: &[EntityId], slot: u8) -> (Vec<EntityId>, bool)
     for (id, kind) in ready {
         match kind {
             AbilityAim::Here => now.push(id),
-            AbilityAim::Point(_) | AbilityAim::Unit(_) => aimed = true,
+            AbilityAim::Do(..) => aimed = true,
         }
     }
     (now, aimed)
 }
 
-/// The command an armed ability (`ABILITY` + `slot`) gives for a left click at `here`: on an
-/// enemy under the cursor, at it, for units whose ability there shoots a unit; else at the
-/// ground.
-fn aimed_ability(sim: &Sim, sel: &[EntityId], slot: u8, here: g2_sim::Vec2) -> CommandKind {
-    use g2_sim::command::Aim;
-    use g2_sim::defs::AbilityAim;
-    let world = &sim.world;
-    let shoots = sel.iter().any(|&id| {
-        world
-            .entity(id)
-            .and_then(|e| world.rules.def(e.def).abilities.get(slot as usize))
-            .is_some_and(|a| matches!(a.kind.aim(), AbilityAim::Unit(_)))
-    });
+/// The command an armed ability (`ABILITY` + `slot`) gives for a left click at `here`: at the
+/// enemy under the cursor; `None` with none there.
+fn aimed_ability(sim: &Sim, sel: &[EntityId], slot: u8, here: g2_sim::Vec2) -> Option<CommandKind> {
     let me = sim.local;
-    let enemy = shoots.then(|| pick(sim, here, |e| e.owner.is_some_and(|o| o != me))).flatten();
-    let aim = enemy.map_or(Aim::Point(here), Aim::Unit);
-    CommandKind::Ability { units: sel.to_vec(), slot, aim }
+    let enemy = pick(sim, here, |e| e.owner.is_some_and(|o| o != me))?;
+    Some(CommandKind::Ability { units: sel.to_vec(), slot, aim: g2_sim::command::Aim::Unit(enemy) })
 }
 
 /// A click on the HUD: a build-grid cell builds, trains or researches its slot (a right click
@@ -391,6 +366,17 @@ fn hud_click(
     let inside = |node: &ComputedNode, tf: &bevy::ui::UiGlobalTransform, vis: &InheritedVisibility| {
         vis.get() && node.contains_point(*tf, point / node.inverse_scale_factor())
     };
+    // The points sheet lies over everything else.
+    let pressed: Vec<HudButton> =
+        hud.hud_buttons.iter().filter(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| *b).collect();
+    if !right && let Some(HudButton::Learn(science)) = pressed.iter().find(|b| matches!(b, HudButton::Learn(_))) {
+        sim.order(CommandKind::BuyScience { science: *science });
+        return true;
+    }
+    if !right && pressed.contains(&HudButton::Points) {
+        sim.points_open = !sim.points_open;
+        return true;
+    }
     if let Some(cell) = hud.buttons.iter().find(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| b.0) {
         if right {
             cancel_slot(sim, sel, cell);
@@ -402,7 +388,7 @@ fn hud_click(
     if let Some(&b) = hud.hud_buttons.iter().find(|(_, n, tf, v)| inside(n, tf, v)).map(|(b, ..)| b) {
         match b {
             HudButton::Speed(s) if !right && sim.online.is_none() => sim.speed = s,
-            HudButton::Power(slot) if !right && sim.power_wait(slot) == Some(0) => {
+            HudButton::Power(slot) if !right && sim.can_aim(slot) => {
                 aim.0 = Some(slot);
                 placing.0 = None;
             }
@@ -438,6 +424,10 @@ fn hud_click(
 fn press_slot(sim: &mut Sim, sel: &Selection, placing: &mut Placement, i: usize) {
     use crate::hud::Slot;
     let Some(&slot) = crate::hud::build_menu(sim, sel).get(i).and_then(Option::as_ref) else { return };
+    // Its button says what is missing.
+    if matches!(slot, Slot::Def(d) if crate::hud::locked(&sim.world, sim.local, d).is_some()) {
+        return;
+    }
     match (slot, selected_constructor(sim, sel), selected_building(sim, sel)) {
         (Slot::Def(def), Some(_), _) => placing.0 = Some(def),
         (Slot::Def(def), None, Some(producer)) => sim.order(CommandKind::Train { producer, def }),
@@ -545,15 +535,10 @@ fn mouse(
 
     if let Some(slot) = aim.0 {
         if buttons.just_pressed(MouseButton::Left) {
-            if slot == SPECIAL {
-                let me = sim.local;
-                if let Some(target) = pick(&sim, here, |e| e.owner.is_some_and(|o| o != me)) {
-                    let units = sel.0.clone();
-                    sim.order(CommandKind::Special { units, target });
+            if slot >= ABILITY {
+                if let Some(order) = aimed_ability(&sim, &sel.0, slot - ABILITY, here) {
+                    sim.order(order);
                 }
-            } else if slot >= ABILITY {
-                let order = aimed_ability(&sim, &sel.0, slot - ABILITY, here);
-                sim.order(order);
             } else {
                 sim.order(CommandKind::Power { slot, at: here });
             }
@@ -731,9 +716,7 @@ fn give_orders(
         }
         // Infantry get into a building or vehicle with room for them; the rest move there.
         Some(t) if sim.world.garrison_room(me, t.id).is_some_and(|room| room > 0) => {
-            let (infantry, others): (Vec<_>, Vec<_>) = units
-                .into_iter()
-                .partition(|id| sim.world.entity(*id).is_some_and(|e| rules.def(e.def).can_garrison()));
+            let (infantry, others): (Vec<_>, Vec<_>) = units.into_iter().partition(|&id| sim.world.admits(t.id, id));
             [
                 (!infantry.is_empty()).then_some(CommandKind::Garrison { units: infantry, container: t.id }),
                 (!others.is_empty()).then_some(CommandKind::Move { units: others, target: here }),
@@ -788,7 +771,7 @@ fn overrides_selection(sim: &Sim, sel: &Selection, here: g2_sim::Vec2) -> bool {
     let Some(own) = pick(sim, here, |e| e.owner == Some(me)).and_then(|id| sim.world.entity(id)) else {
         return true;
     };
-    let infantry = sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| rules.def(e.def).can_garrison()));
+    let infantry = sel.0.iter().any(|&id| sim.world.admits(own.id, id));
     let mends = sel.0.iter().any(|&id| sim.world.repairs_at(id, own.id));
     own.construction.is_some()
         || mends
@@ -820,11 +803,6 @@ fn draw_overlays(
         let Some(e) = sim.world.entity(id) else { continue };
         let def = sim.world.rules.def(e.def);
         gizmos.circle(flat(sim.to_world(e.pos)), def.radius.to_f32() + 1.0, Color::srgb(0.3, 1.0, 0.4));
-        if let Class::Building { power, power_radius, .. } = def.class
-            && power > 0
-        {
-            gizmos.circle(flat(sim.to_world(e.pos)), power_radius.to_f32(), Color::srgba(1.0, 0.9, 0.2, 0.5));
-        }
         // A selected building's rally point: a line out to a flag on a pole, as OpenRA's
         // `RallyPointIndicator` draws its path and flag, in the rally mark's colour.
         if let Some(rally) = e.rally.filter(|_| e.owner == Some(sim.local)) {
@@ -842,7 +820,7 @@ fn draw_overlays(
     {
         let ok = sim.world.check_placement(def, to_sim(ground));
         let (pos, color) = match ok {
-            Ok((snapped, _)) => (sim.to_world(snapped), Color::srgb(0.3, 1.0, 0.4)),
+            Ok(()) => (sim.to_world(to_sim(ground)), Color::srgb(0.3, 1.0, 0.4)),
             Err(_) => (ground, Color::srgb(1.0, 0.25, 0.2)),
         };
         gizmos.circle(flat(pos), sim.world.rules.def(def).radius.to_f32(), color);
@@ -931,24 +909,26 @@ mod tests {
         assert!(relief.1 - relief.0 > 10.0, "Defcon6 should have relief, got {relief:?}");
     }
 
-    /// G arms the general's power only once it is ready, and never for a player without one;
-    /// each F key arms its support power slot on its own timer, once the player's rank has it:
-    /// at rank 1 the EU's Air Raid (F1) is locked and the UAV Spy Drone (F3) is theirs; F4 arms
-    /// the power Mercury Red's Strike Team perk adds.
+    /// An F key arms its power only once it is ready, and only for a player who has it: the EU's
+    /// Spy Drone, first of its powers, comes with its general's point.
     #[test]
     fn power_keys_arm_only_ready_powers() {
         use bevy::ecs::system::RunSystemOnce;
-        let armed = |general: Option<g2_sim::GeneralId>, perks: &[g2_sim::defs::PerkId], key: KeyCode, ticks: u32| {
-            let mut players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false);
-            players[0].general = general;
-            players[0].perks = perks.to_vec();
+        let armed = |bought: bool, after: u32| {
+            let players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false);
             let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
-            for _ in 0..ticks {
+            let rules = sim.world.rules;
+            if bought {
+                let k = rules.sciences.iter().position(|s| s.name == "Spy Drone").unwrap();
+                sim.world.submit(sim.local, CommandKind::BuyScience { science: g2_sim::defs::ScienceId(k as u16) });
+            }
+            for _ in 0..after {
                 sim.world.step();
             }
+            assert_eq!(rules.support_powers(g2_sim::Faction::Eu, None)[0].name, "Spy Drone");
             let mut world = World::new();
             let mut keys = ButtonInput::<KeyCode>::default();
-            keys.press(key);
+            keys.press(KeyCode::F1);
             world.insert_resource(keys);
             world.insert_resource(sim);
             world.init_resource::<Selection>();
@@ -957,22 +937,10 @@ mod tests {
             world.run_system_once(keyboard).unwrap();
             world.resource::<PowerAim>().0
         };
-        let rules = g2_rules::rules();
-        let bulldog = g2_rules::generals::BULLDOG;
-        let ready = rules.general(bulldog).power.unwrap().first_ticks;
-        assert_eq!(armed(Some(bulldog), &[], KeyCode::KeyG, ready - 30), None, "still charging");
-        assert_eq!(armed(Some(bulldog), &[], KeyCode::KeyG, ready), Some(0), "ready");
-        assert_eq!(armed(None, &[], KeyCode::KeyG, ready), None, "no general, no power");
-        let raid = rules.support_powers(g2_sim::Faction::Eu).next().unwrap().first_ticks;
-        assert_eq!(armed(None, &[], KeyCode::F1, raid), None, "the Air Raid is rank 3's");
-        let drone = rules.support_powers(g2_sim::Faction::Eu).nth(2).unwrap();
-        assert_eq!(drone.name, "UAV Spy Drone");
-        assert_eq!(armed(None, &[], KeyCode::F3, drone.first_ticks - 30), None, "support still charging");
-        assert_eq!(armed(None, &[], KeyCode::F3, drone.first_ticks), Some(3), "F3: the third support power");
-        let (mercury, team) = (g2_rules::generals::MERCURY_RED, g2_rules::perks::MR_STRIKE_TEAM);
-        let drop = rules.perk(team).adds_power.unwrap().first_ticks;
-        assert_eq!(armed(Some(mercury), &[team], KeyCode::F4, drop), Some(4), "F4: the perk's power");
-        assert_eq!(armed(Some(mercury), &[], KeyCode::F4, drop), None, "no perk, nothing on F4");
+        let drone = g2_rules::rules().support_powers(g2_sim::Faction::Eu, None)[0].first_ticks;
+        assert_eq!(armed(true, drone + 30), Some(0), "ready");
+        assert_eq!(armed(true, drone.saturating_sub(30).max(1)), None, "still charging");
+        assert_eq!(armed(false, drone + 30), None, "not bought");
     }
 
     /// A click on the HUD is the HUD's: on a build-grid button a left click trains that slot's

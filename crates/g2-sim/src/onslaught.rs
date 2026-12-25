@@ -18,30 +18,23 @@ pub const FIRST_WAVE: u32 = 150 * TICKS_PER_SECOND;
 pub const WAVE_EVERY: u32 = 75 * TICKS_PER_SECOND;
 pub const WAVES: u32 = 10;
 
-/// Units in wave `k` (0-based), nine more every six waves: 2, 3, 5, 6, 8, 9, 11, 12, 14, 15.
-/// One more each wave (2 to 11) stopped being a threat once the Normal AI's factories and
-/// collectors were fixed: it held 716 of 768 decided matches on all 86 skirmish maps. Five
-/// more every three waves (2 to 17) held 563 of 764 and won most matches on 75 of the 86
-/// maps once units steered around each other and heroes came in; eleven every six held 507
-/// of 765 and 64 maps then (515 of 766 and 67 before the last placeholder changes of that
-/// pass), and 395 of 771 and 54 maps once units trained at the alpha's pace. Six every three
-/// (2 to 20) held 413 of 765 and 50 maps, one more to start (3 to 18) 454 of 761 and 58.
-/// With the alpha's building prices and times (a 70 s, $1,800-1,990 supply center) and the
-/// alpha's start economy, eleven every six held 312 of 769 and 34 maps; ten 359 and 40,
-/// nine 409 of 771 and 55, eight 459 and 66, seven 500 and 78. Nine keeps the mode where it was.
+/// Units in wave `k` (0-based), one more each wave: 2 to 11. Measured with `g2-tools survey hard
+/// onslaught`: the Hard AI holds them in 27 of 54 matches over six maps (12 with three more every
+/// two waves, 44 with two more every three), from none of nine on Crater Ridge to seven on the
+/// larger ones.
 pub fn wave_size(k: u32) -> u32 {
-    2 + 9 * k / 6
+    2 + k
 }
 
-/// Experience every unit of wave `k` arrives with: none for the first three, then enough for
-/// the first rank, the second from wave 7 and the third for the last two. A defender's army
-/// gains ranks fighting the waves, so waves of green units soon stop being a threat.
-pub fn wave_experience(k: u32) -> u32 {
+/// The rank every unit of wave `k` arrives with: none for the first three, then the first, the
+/// second from wave 7 and the third for the last two. A defender's army gains ranks fighting the
+/// waves, so waves of green units soon stop being a threat.
+pub fn wave_rank(k: u32) -> u8 {
     match k {
         0..=2 => 0,
-        3..=5 => 3,
-        6..=7 => 6,
-        _ => 10,
+        3..=5 => 1,
+        6..=7 => 2,
+        _ => 3,
     }
 }
 

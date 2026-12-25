@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open RTS — an open-source RTS engine</title>
-<meta name="description" content="Open RTS: a deterministic real-time strategy engine written in Rust, in the spirit of the cancelled Generals 2. Skirmish against two AI levels on 174 original maps. Free and open source.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23121417'/%3E%3Crect x='3' y='3' width='10' height='10' fill='none' stroke='%232ec7db' stroke-width='2'/%3E%3C/svg%3E">
+<title>Half Past Zero — an open-source RTS engine</title>
+<meta name="description" content="Half Past Zero: a deterministic real-time strategy engine written in Rust, in the spirit of the cancelled Generals 2. Skirmish against three AI levels on 85 original maps, or play a friend online. Free and open source.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121417'/%3E%3Cg fill='none' stroke='%23c8f356' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='5.6'/%3E%3Cpath d='M8 11.4V8l.9-2.3'/%3E%3C/g%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #0c0e10;
-    --panel: #121417;
-    --panel-2: #171a1e;
-    --edge: #2b3237;
-    --teal: #2ec7db;
-    --text: #e2e8e8;
-    --dim: #949c9e;
+    --bg: #0a0e13;
+    --panel: #10151b;
+    --panel-2: #161d25;
+    --edge: #232c35;
+    --accent: #c8f356;
+    --text: #f0f4f7;
+    --dim: #a4b0bb;
     --warm: #d8a24a;
   }
   * { box-sizing: border-box; }
@@ -27,7 +27,7 @@
     -webkit-font-smoothing: antialiased;
   }
   main { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
-  a { color: var(--teal); text-decoration: none; }
+  a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   h1, h2, h3 { line-height: 1.2; letter-spacing: -0.01em; }
   h2 { font-size: 26px; margin: 56px 0 8px; }
@@ -41,9 +41,7 @@
     max-width: 1080px; margin: 0 auto; padding: 14px 20px;
     display: flex; align-items: center; gap: 14px;
   }
-  .mark {
-    width: 16px; height: 16px; border: 2px solid var(--teal); border-radius: 3px;
-  }
+  .mark { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; }
   .brand { font-weight: 700; letter-spacing: 0.14em; font-size: 14px; white-space: nowrap; }
   .bar nav { margin-left: auto; display: flex; gap: 18px; font-size: 14px; }
   .bar nav a { color: var(--dim); }
@@ -63,16 +61,16 @@
   }
   .hero .copy { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 20px 26px; }
   .hero h1 { font-size: clamp(34px, 6vw, 56px); margin: 0 0 6px; }
-  .hero h1 .glow { color: var(--teal); }
+  .hero h1 .glow { color: var(--accent); }
   .hero p { color: var(--dim); margin: 0 0 18px; max-width: 620px; }
   .cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   .btn {
     display: inline-block; padding: 11px 20px; border-radius: 6px; font-weight: 600;
-    border: 1px solid var(--teal); background: var(--teal); color: #06222a;
+    border: 1px solid var(--accent); background: var(--accent); color: #10160a;
   }
   .btn:hover { filter: brightness(1.1); text-decoration: none; }
   .btn.ghost { background: transparent; color: var(--text); border-color: var(--edge); }
-  .btn.ghost:hover { border-color: var(--teal); }
+  .btn.ghost:hover { border-color: var(--accent); }
   .fine { font-size: 13px; color: var(--dim); margin-top: 10px; }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 26px 0; }
@@ -125,14 +123,14 @@
 <body>
 <header>
   <div class="bar">
-    <div class="mark"></div>
-    <div class="brand">OPEN RTS</div>
+    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 15v-5l1.3-3.4"/></svg>
+    <div class="brand">HALF PAST ZERO</div>
     <nav>
       <a href="#features">Features</a>
       <a href="#screens">Screenshots</a>
       <a href="#controls">Controls</a>
       <a href="#build">Build</a>
-      <a href="https://github.com/boredland/generals2">Source</a>
+      <a href="https://github.com/boredland/half-past-zero">Source</a>
     </nav>
   </div>
 </header>
@@ -140,16 +138,16 @@
 <main>
   <section class="hero">
     <video src="media/hero.webm" poster="media/hero-poster.jpg" autoplay muted loop playsinline aria-hidden="true"></video>
-    <img src="media/hero-poster.jpg" alt="APA and GLA armies fighting on Crater Ridge at 6:01, smoke and toxin over the field, the game's camera without its HUD">
+    <img src="media/hero-poster.jpg" alt="APA tanks firing on the GLA's command center on Crater Ridge at 6:35, the game's camera without its HUD">
     <div class="veil"></div>
     <div class="copy">
-      <h1>Open RTS <span class="glow">— hold the line.</span></h1>
+      <h1>Half Past Zero <span class="glow">— the war runs late.</span></h1>
       <p>A deterministic real-time strategy engine written in Rust, in the spirit of the cancelled
-        <em>Generals 2</em>. Pick one of fourteen generals, build an economy, field an army, and take on the AI,
+        <em>Generals 2</em>. It plays by the rules of <em>Zero Hour</em>. Pick one of nine generals, build an economy, field an army, and take on the AI,
         the Onslaught's waves alone or with a friend, or a short campaign, on the original Generals and Zero Hour maps.</p>
       <div class="cta">
         <a class="btn" href="play/">Play in your browser</a>
-        <a class="btn ghost" href="https://github.com/boredland/generals2">Browse the source</a>
+        <a class="btn ghost" href="https://github.com/boredland/half-past-zero">Browse the source</a>
       </div>
       <div class="fine">Desktop and phone · multiplayer · nothing to install · no game files needed · GPL-3.0</div>
     </div>
@@ -157,7 +155,7 @@
 
   <h2 id="features">What it is</h2>
   <p class="lede">An original engine — no code from EA's release is ported into it — with its own
-    procedural art, a strict determinism story, and a skirmish mode where the AI sees only what its
+    art made in code, a strict determinism story, and a skirmish mode where the AI sees only what its
     own units see.</p>
   <div class="grid">
     <div class="card">
@@ -192,12 +190,16 @@
     </div>
     <div class="card">
       <h3>Three factions</h3>
-      <p>EU, APA and GLA, each with its own economy shape, armour and generals, combat units
-        from rifles to artillery and helicopters, a hero, a base defence, upgrades and veteran ranks.
-        Units have abilities (Nitro, self-destructs, grenades, stuns); GLA tunnels and hides. Numbers
-        come from the 2013 alpha's own data where the archive has it; the rest are placeholders
-        tuned by measured matches, so every faction wins 47–55% of them. The rules are plain data
-        files you can edit.</p>
+      <p>EU, APA and GLA, each with every unit and building of its Zero Hour counterpart: tech trees,
+        a power grid, planes that live on an airfield, garrisons, tunnels, stealth, agents, and a
+        superweapon a side. The figures are Zero Hour's, with a few of our own where measured
+        matches came out lopsided. The rules are plain data files you can edit.</p>
+    </div>
+    <div class="card">
+      <h3>Nine generals</h3>
+      <p>Three a side, for superweapons, lasers and air power; tanks, infantry and nuclear arms; toxins,
+        stealth and demolition. Each has <b>units, powers and research of their own</b> and does without
+        others. Kills raise your rank in a match, and points buy units, airstrikes and drops.</p>
     </div>
     <div class="card">
       <h3>Fog of war</h3>
@@ -220,60 +222,49 @@
   </div>
 
   <h2 id="screens">Screens</h2>
-  <p class="lede">Rendered by the game itself, with a copy of the 2013 closed alpha imported: the
-    unit and building models, the bottom-bar HUD, portraits and build icons are the alpha's (EA's
-    art), laid out by its own HUD files and fed by this game's simulation. Without the import the
-    game draws its own procedural models and HUD instead.</p>
+  <p class="lede">Rendered by the game itself. Every model, texture and icon is its own, made in code:
+    there are no art files.</p>
   <figure class="clip">
     <video src="media/gameplay.webm" poster="media/gameplay-poster.jpg" controls muted loop playsinline preload="metadata"></video>
-    <figcaption>Thirty seconds of play at real speed (APA against GLA, Hard AIs, called Normal in v0.13.0
-      when this was cut, 5:55 to 6:25 on Crater Ridge, the busiest half minute of the match, two seconds before the GLA wins): toxin
-      washes over the APA base, wrecks smoulder and shells leave craters. Rendered headless, one
-      sim tick a frame (<code>--frames 900</code>), the camera drifting after the fighting.</figcaption>
+    <figcaption>Thirty seconds of play at real speed (APA against GLA, both played by the Hard AI, 6:10 to
+      6:40 on Crater Ridge): the APA's tanks and riflemen take the GLA's command center apart. Rendered
+      headless (<code>--frames 900</code>), the camera standing still.</figcaption>
   </figure>
   <div class="shots">
     <figure>
-      <img src="img/look-procedural.png" alt="An EU base at 3:00 in the game's own look: procedural buildings with orange trim, the framed HUD with the War Factory selected">
-      <figcaption>Without an import, which is how the game ships: its own procedural models and framed HUD. EU base at 3:00, War Factory selected.</figcaption>
+      <img src="img/look-procedural.png" alt="An EU base at 3:00: the war factory selected, an Aegis Tank in front of its gate, power plant and landing pad beside it, a dark see-through panel with the build buttons">
+      <figcaption>How the game looks: an EU base at 3:00, the war factory selected.</figcaption>
     </figure>
     <figure>
-      <img src="img/look-alpha.png" alt="The same EU base at the same moment with the 2013 alpha imported: the alpha's building and unit models and its bottom-bar HUD">
-      <figcaption>The same moment with a copy of the 2013 alpha imported: the alpha's models and bottom bar, fed by the same simulation.</figcaption>
-    </figure>
-    <figure>
-      <img src="img/menu.png" alt="The Open RTS main menu over an APA base: a gold-framed column of Training, Missions, Skirmish, Onslaught, Network, Load Game, Replays, Generals, 2013 Alpha, Options, Controls and Exit Game">
-      <figcaption>The main menu, laid out as Command &amp; Conquer: Generals&#39; own, over the frozen battlefield.</figcaption>
+      <img src="img/menu.png" alt="The Half Past Zero main menu over an EU base: tiles for Training, Missions, Skirmish, Onslaught and Online, and below them Load game, Replays, Generals, Options and Controls">
+      <figcaption>The main menu over a standing battlefield.</figcaption>
     </figure>
     <figure>
       <img src="img/missions.png" alt="The Missions page: eight missions down the left, First Light open and the rest locked, its briefing, map preview, objectives and a difficulty cell">
       <figcaption>The campaign: eight missions at Easy, Normal or Hard, each unlocked by winning the one before, with briefing, map and objectives.</figcaption>
     </figure>
     <figure>
-      <img src="img/lobby.png" alt="The network lobby: player name, the players and games lists, side, and Host, Join and Join by Code">
-      <figcaption>The network lobby, as Generals&#39; LAN lobby: open games show up in the list; host one and send the link, join one, or join by its code.</figcaption>
+      <img src="img/lobby.png" alt="The online page: player name, open games, side, and buttons to host or join">
+      <figcaption>The online lobby: open games show up in the list; host one and send the link, join one, or join by its code.</figcaption>
     </figure>
     <figure>
-      <img src="img/setup.png" alt="The skirmish page: eight player rows with colour, faction or general, team, the map preview, starting cash, fog and seed">
-      <figcaption>The skirmish page, as Generals&#39;: up to eight players in teams, factions, generals and AI levels, 86 maps, cash, fog.</figcaption>
+      <img src="img/setup.png" alt="The skirmish page: eight player rows with colour, faction or general and team, the map preview, starting cash, fog and seed">
+      <figcaption>The skirmish page: up to eight players in teams, factions, generals and AI levels, 86 maps, cash, fog.</figcaption>
     </figure>
     <figure>
-      <img src="img/generals.png" alt="The Generals screen: EU Bulldog at rank 1, its eight perks with prices and ranks">
-      <figcaption>The Generals screen: fourteen generals, each with a rank you earn by playing and eight perks to buy and slot.</figcaption>
+      <img src="img/generals.png" alt="The Generals page: the nine generals down the left with their emblems, and what the picked one does otherwise than the rest of the side">
+      <figcaption>The Generals page: nine generals, and what each does otherwise than their side.</figcaption>
     </figure>
     <figure>
-      <img src="img/base.png" alt="A GLA base under General Junkyard at three minutes with the war factory selected: six vehicles in the build tray, the Ambush power counting down">
-      <figcaption>GLA under Junkyard at three minutes: the war factory trains the Shrapnel Tank in place of the Scorpion, plus the Battle Bus and Black Market Artillery. G arms the general's Ambush, F3 Sabotage; the GPS Scrambler comes at general rank 5.</figcaption>
+      <img src="img/base.png" alt="An APA base under General Iron Tide with the war factory selected, the Colossus Tank among its buttons">
+      <figcaption>The APA under Iron Tide: the war factory trains the Colossus Tank in place of the Heavy Tank.</figcaption>
     </figure>
     <figure>
-      <img src="img/battle.png" alt="An EU base under General Cutting Edge at four minutes, war factory selected: Aegis, Assault APC and Heavy Assault Laser in the build grid">
-      <figcaption>EU under Cutting Edge at four minutes: the Assault APC and Heavy Assault Laser in the war factory, the general's Skylance ready beside the Air Raid and UAV Spy Drone (the Fuel Air Bomb comes at rank 5).</figcaption>
+      <img src="img/battle.png" alt="Six APA Warlord Tanks and their infantry in front of a walled GLA command center at 6:30, a tank shell on its way">
+      <figcaption>APA against GLA at 6:30: a column of Warlord Tanks and infantry closes on the GLA command center.</figcaption>
     </figure>
     <figure>
-      <img src="img/thrax.png" alt="A GLA base under General Thrax at six minutes with the command center selected, the Toxin Bomb recharging">
-      <figcaption>GLA under Thrax at six minutes, the command center selected: the Toxin Bomb recharging beside Sabotage.</figcaption>
-    </figure>
-    <figure>
-      <img src="img/maps.png" alt="Zero Hour's Tournament Desert imported into Open RTS, whole map revealed">
+      <img src="img/maps.png" alt="Zero Hour's Tournament Desert imported into Half Past Zero, whole map revealed">
       <figcaption>The original maps load from EA's GPL map sources at runtime: Tournament Desert, whole map.</figcaption>
     </figure>
     <figure>
@@ -294,8 +285,8 @@
     <tr><th>Groups</th><td>Ctrl + <b>1–0</b> makes a control group, <b>1–0</b> selects it (twice: jump to it);
       <b>Z</b> selects everything on screen, <b>X</b> every unit of the selected kinds, <b>V</b> jumps to the latest alert</td></tr>
     <tr><th>Camera</th><td>WASD / arrows / screen edge to pan, wheel zooms, Q/E rotates, click the minimap to jump</td></tr>
-    <tr><th>Game</th><td>Space pauses, <b>+ / −</b> or the buttons top left set the game speed, Esc or MENU opens the menu, F10 surrenders, <b>M</b> mutes</td></tr>
-    <tr><th>Extras</th><td><b>G</b> arms your general's power, <b>F1–F6</b> your support powers (click to aim), <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
+    <tr><th>Game</th><td>Space pauses, <b>+ / −</b> or the buttons top left set the game speed, Esc or the button top left opens the menu, F10 surrenders, <b>M</b> mutes</td></tr>
+    <tr><th>Extras</th><td><b>F1–F9</b> arm your powers (click to aim), <b>B</b> opens the sheet general's points are spent on, <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
   </table>
 
   <p>On a phone or tablet, <a href="play/">in the browser</a>: tap to select and to give orders, drag to look
@@ -323,28 +314,15 @@ cargo test --workspace</pre>
       <p>Skirmish vs AI or other players in teams, two players over the internet, co-op and solo
         Onslaught modes of scheduled waves, an eight-mission campaign with three difficulties, on 86
         maps (85 original, one built in) with destructible bridges and hills that block fire, three
-        factions with a hero each, fog, stealth, tunnels, artillery, helicopters, garrisons,
-        upgrades, veterancy, unit abilities, synthesized sound, fourteen generals with their own
-        units, powers and a perk tree you rank up by playing, a training match, saved games, replays, music, moddable rules and a
+        factions with nine generals between them, fog, stealth, tunnels, artillery, aircraft, garrisons,
+        superweapons, generals' powers, upgrades, veterancy, agents, units and announcers that speak, music that follows the fighting, a training match, saved games, replays, moddable rules and a
         deterministic core.</p>
     </div>
     <div class="card">
       <h3>What is not</h3>
-      <p>More than two players online, rejoining a match, the heroes' passive abilities,
-        art of its own beyond procedural shapes and textures; the alpha's music and voices only
-        play from an imported copy. The balance is measured, not designed: placeholders are tuned
+      <p>More than two players online, rejoining a match, and some of what Zero Hour's units can do. The balance is measured, not designed: placeholders are tuned
         until the AIs' matches come out even. It has seen
         little play on real phones so far.</p>
-    </div>
-    <div class="card">
-      <h3>The 2013 alpha</h3>
-      <p>EA's <a href="https://en.wikipedia.org/wiki/Command_%26_Conquer_(cancelled_video_game)">cancelled
-        Command &amp; Conquer</a> had a closed alpha test in 2013. It is optional here: the game is
-        complete without it. If you already have that client, <b>2013 ALPHA</b> in the menu
-        (pick the folder of its <code>CnC.exe</code>) decodes what the game needs in your browser and keeps
-        it there, and the game then uses its models, animations, sounds, voices, music and HUD. Nothing is
-        uploaded, and neither the alpha nor anything decoded from it is in this repository or on the
-        server; the screenshots above show it.</p>
     </div>
     <div class="card">
       <h3>The maps</h3>
@@ -356,8 +334,8 @@ cargo test --workspace</pre>
 
 <footer>
   <div class="inner">
-    <div>Open RTS — an original open-source RTS engine. Source at
-      <a href="https://github.com/boredland/generals2">github.com/boredland/generals2</a>.</div>
+    <div>Half Past Zero — an original open-source RTS engine. Source at
+      <a href="https://github.com/boredland/half-past-zero">github.com/boredland/half-past-zero</a>.</div>
     <div>Not affiliated with or endorsed by EA. <em>Command &amp; Conquer</em> and
       <em>Generals</em> are trademarks of Electronic Arts Inc.</div>
   </div>
