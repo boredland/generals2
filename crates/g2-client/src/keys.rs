@@ -72,7 +72,7 @@ const TABLE: [(Action, &str, &str, KeyCode); ACTIONS] = [
     (ZoomIn, "zoom-in", "Zoom in", KeyCode::BracketRight),
     (ZoomOut, "zoom-out", "Zoom out", KeyCode::BracketLeft),
     (ZoomToggle, "zoom-toggle", "Closest view and back", KeyCode::Period),
-    (SelectAll, "select-all", "Select all units", KeyCode::KeyZ),
+    (SelectAll, "select-all", "Select all fighting units", KeyCode::KeyZ),
     (SelectKind, "select-kind", "Select more of the kind", KeyCode::KeyX),
     (Collector, "collector", "Next collector", KeyCode::Tab),
     (Builder, "builder", "Next idle constructor", KeyCode::KeyN),
