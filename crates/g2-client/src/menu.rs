@@ -110,7 +110,7 @@ pub enum Act {
     SetDifficulty(Difficulty),
     /// Start mission: plays the picked mission at the difficulty picked.
     StartMission,
-    /// The main menu's Network: the LAN lobby, listing games on the local network.
+    /// The main menu's Online: the lobby, listing the open games.
     OpenLobby,
     /// Back into the online match this browser was in when its page went away.
     Rejoin,
@@ -120,7 +120,7 @@ pub enum Act {
     Type(Option<crate::lobby::Entry>),
     /// Selects a game of the lobby's list; its info shows beside it.
     PickGame(usize),
-    /// Host game: opens a game on the port field's port, for one player to join.
+    /// Host game: opens a game for others to join.
     HostGame,
     /// Join game: joins the game picked in the list.
     JoinGame,
@@ -136,6 +136,12 @@ pub enum Act {
     NetMap(usize),
     /// The local player's side: a faction, or one of its generals.
     NetSide(Faction, Option<GeneralId>),
+    /// Host: what a seat is for (its row); past the last row it is a new seat.
+    NetSeat(usize, crate::lobby::Fill),
+    /// Host: a computer player's side.
+    NetRowSide(usize, Faction, Option<GeneralId>),
+    /// Host: a row's team.
+    NetTeam(usize, u8),
     /// Joiner: accept the game as it stands, or take the accept back.
     NetAccept,
     /// Host: start the accepted game.
@@ -170,6 +176,10 @@ pub enum Combo {
     /// The lobby's and the game options' own side.
     NetSide,
     NetMode,
+    /// The host's cells, a row each.
+    NetSeat(usize),
+    NetRowSide(usize),
+    NetTeam(usize),
 }
 
 /// One setting on the options page.
@@ -718,11 +728,11 @@ fn apply_one(world: &mut World, act: Act) {
                 ui.notice = None;
                 let mut sim = world.resource_mut::<Sim>();
                 sim.speed = 0;
-                // Leaving a network match ends it for both (`Online::drop`).
+                // The others of an online match play on (`Online::drop`).
                 sim.online = None;
             }
             // Online the menu opens over a running match: the clock is shared, so stopping it
-            // here would only stall the other player.
+            // here would only stall the others.
             Act::Pause => {
                 let speed = world.resource::<Sim>().speed;
                 let mut ui = world.resource_mut::<Ui>();
@@ -867,6 +877,9 @@ fn apply_one(world: &mut World, act: Act) {
             | Act::NetMode(_)
             | Act::NetMap(_)
             | Act::NetSide(..)
+            | Act::NetSeat(..)
+            | Act::NetRowSide(..)
+            | Act::NetTeam(..)
             | Act::NetAccept
             | Act::NetStart => {
                 // Every map a game may be hosted on, in the map list's order (so `NetMap`'s
@@ -998,7 +1011,7 @@ const FILES_PER_PAGE: usize = 11;
 const MAX_PLAYERS: usize = 8;
 
 /// The Team list holds no team and teams 1 to 4.
-const MAX_TEAMS: u8 = 4;
+pub(crate) const MAX_TEAMS: u8 = 4;
 
 fn map_list(world: &World) -> Option<&Vec<g2_maps::SkirmishMap>> {
     world.get_resource::<MapList>().map(|m| &m.0)
@@ -1516,16 +1529,16 @@ mod tests {
         act(&mut apps[1], Act::JoinByCode);
         assert_eq!(screen(&apps[1]), Screen::NetGame);
         let joined = |apps: &[App; 2]| match apps[0].world().resource::<crate::lobby::Net>() {
-            crate::lobby::Net::Hosting(h) => h.guest().is_some(),
+            crate::lobby::Net::Hosting(h) => !h.guests().is_empty(),
             _ => false,
         };
         both_until(&mut apps, "seated", |a| {
-            joined(a) && a[1].world().resource::<crate::lobby::Net>().game().is_some_and(|g| g.0.players.len() == 3)
+            joined(a) && a[1].world().resource::<crate::lobby::Net>().game().is_some_and(|g| g.rows.len() == 3)
         });
         act(&mut apps[1], Act::NetSide(Faction::Apa, None));
         act(&mut apps[1], Act::NetAccept);
         both_until(&mut apps, "accepted", |a| match a[0].world().resource::<crate::lobby::Net>() {
-            crate::lobby::Net::Hosting(h) => h.guest_ready(),
+            crate::lobby::Net::Hosting(h) => h.guests().iter().any(|g| g.1),
             _ => false,
         });
         act(&mut apps[0], Act::NetStart);
@@ -1712,9 +1725,17 @@ mod tests {
             (Screen::Options, false, false),
             (Screen::Missions, false, false),
             (Screen::Lobby, false, false),
+            (Screen::NetGame, false, false),
             (Screen::Match, true, false),
             (Screen::End, false, false),
         ];
+        // A hosted game: a computer's seat, free ones, and the last one closed.
+        let own = crate::lobby::Pick::plain(Faction::Eu);
+        let offer = crate::lobby::Offer { map: crate::lobby::tests::wide_map(), coop: false, seed: 1, own };
+        let mut host = crate::lobby::Host::open("Host".into(), offer).unwrap();
+        host.fill(1, crate::lobby::Fill::Computer(AiLevel::Easy)).unwrap();
+        host.fill(7, crate::lobby::Fill::Closed).unwrap();
+        app.world_mut().insert_resource(crate::lobby::Net::Hosting(Box::new(host)));
         let mut lists = 0;
         for (screen, paused, map_list) in pages {
             {
@@ -1741,7 +1762,8 @@ mod tests {
             }
         }
         // Skirmish: 2 players' level, side and team for the AI, side and team for the human,
-        // cash, fog, seed; options 9; the difficulty; the lobby's side.
-        assert!(lists >= 19, "only {lists} lists opened");
+        // cash, fog, seed; options 9; the difficulty; the lobby's side; a hosted game's
+        // side, mode, 6 seats, the one to add, the computer's side and 7 teams.
+        assert!(lists >= 19 + 17, "only {lists} lists opened");
     }
 }

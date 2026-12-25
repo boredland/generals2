@@ -110,8 +110,8 @@
     try {
       if (touch && navigator.share) return await navigator.share({ title: 'Half Past Zero', text: `Join my game (${code})`, url });
       await navigator.clipboard.writeText(url);
-      note('The link is copied. Send it to the other player.');
-    } catch (e) { if (e.name !== 'AbortError') prompt('Send this link to the other player:', url); }
+      note('The link is copied. Send it to whoever should join.');
+    } catch (e) { if (e.name !== 'AbortError') prompt('Send this link to whoever should join:', url); }
   };
   const note = (text) => {
     $('note').textContent = text; $('note').hidden = false;

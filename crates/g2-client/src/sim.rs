@@ -360,6 +360,13 @@ impl Plugin for SimPlugin {
     }
 }
 
+/// Whether `me` and everyone allied with them are out of the match.
+fn side_beaten(world: &World, me: PlayerId) -> bool {
+    (0..world.players().len())
+        .map(|i| PlayerId(i as u8))
+        .all(|p| world.player(p).defeated || (p != me && !world.allied(me, p)))
+}
+
 fn step_sim(
     mut sim: ResMut<Sim>,
     mut prev: ResMut<Previous>,
@@ -370,7 +377,7 @@ fn step_sim(
     mut alerts: ResMut<crate::alerts::Alerts>,
 ) {
     if sim.speed == 0 {
-        // Online only once it is over: the other player's game may still need the last turns.
+        // Online only once it is over: another player's game may still need the last turns.
         let Sim { online, world, setup, .. } = &mut *sim;
         if let Some(net) = online {
             net.serve(world, setup);
@@ -381,7 +388,7 @@ fn step_sim(
     // this step's sim ticks instead of only the last one.
     prev.0 = sim.world.entities().map(|e| (e.id, e.pos)).collect();
     let me = sim.local;
-    // Online, a step beyond the first only catches up with the other player; there is no
+    // Online, a step beyond the first only catches up with the others; there is no
     // fast-forward (`speed` stays 1, and `+` is refused in `input`).
     let steps = if sim.online.is_some() { 2 } else { sim.speed };
     for i in 0..steps {
@@ -389,6 +396,10 @@ fn step_sim(
             break;
         }
         sim.world.step();
+        // Beaten online, with nobody left on the own side to tell, one sees the rest of the match.
+        if sim.online.is_some() && sim.fog && side_beaten(&sim.world, me) {
+            sim.fog = false;
+        }
         let mut rolled_out = None;
         for e in sim.world.events() {
             match *e {

@@ -1,8 +1,8 @@
 //! The network lobby behind the menu's NETWORK pages: the open games, hosting one, joining one
-//! from the list or by its code, and the game options both players agree on before the match.
+//! from the list or by its code, and the game options everyone agrees on before the match.
 //!
-//! Generals' LAN lobby (`LANAPI.cpp` in EA's GPL release) works the same way once two players
-//! have met: a host waits for players with its game options open, players change their own seat
+//! Generals' LAN lobby (`LANAPI.cpp` in EA's GPL release) works the same way once players have
+//! met: a host waits for players with its game options open, players change their own seat
 //! and accept, and any change the host makes clears every accept. Here they meet in a room on
 //! the multiplayer server (`wire.rs`), which also keeps the list of open games.
 //!
@@ -15,8 +15,8 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use g2_sim::net::{Message, PROTOCOL, Seat, build_id};
-use g2_sim::{Faction, GeneralId, MapDef, PlayerId, PlayerSetup, Replay};
+use g2_sim::net::{Chair, MAX_PLAYERS, Message, PROTOCOL, Seat, build_id};
+use g2_sim::{AiLevel, Faction, GeneralId, MapDef, PlayerId, PlayerSetup, Replay};
 
 use crate::menu::{Act, Screen, Ui};
 use crate::net::{COOP_TEAM, Heard, Link, Online};
@@ -187,7 +187,7 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 (_, Act::JoinByCode) => Ok(form.code.to_uppercase()),
                 (Net::Browsing(d), _) => match d.games.iter().find(|g| Some(&g.at.code) == form.picked.as_ref()) {
                     Some(g) if !g.compatible => Err("that game runs a different version".to_owned()),
-                    Some(g) if !g.at.open => Err("that game is full".to_owned()),
+                    Some(g) if !g.at.open() => Err("that game is full".to_owned()),
                     Some(g) => Ok(g.at.code.clone()),
                     None => Err("pick a game in the list first".to_owned()),
                 },
@@ -209,19 +209,29 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 crate::platform::invite(code);
             }
         }
-        Act::NetMode(_) | Act::NetMap(_) | Act::NetSide(..) | Act::NetAccept | Act::NetStart => {
+        Act::NetMode(_)
+        | Act::NetMap(_)
+        | Act::NetSide(..)
+        | Act::NetSeat(..)
+        | Act::NetRowSide(..)
+        | Act::NetTeam(..)
+        | Act::NetAccept
+        | Act::NetStart => {
             let (faction, general) = match act {
                 Act::NetSide(f, g) => (f, g),
                 _ => (form.faction, form.general),
             };
             let side = Pick { faction, general };
             let done = match (&mut net, act) {
-                (Net::Hosting(h), Act::NetMode(coop)) => h.change(|o| o.coop = coop),
+                (Net::Hosting(h), Act::NetMode(coop)) => h.set_mode(coop),
                 (Net::Hosting(h), Act::NetMap(i)) => match maps.get(i) {
-                    Some(m) => h.change(|o| o.map = m.clone()),
+                    Some(m) => h.set_map(m),
                     None => Ok(()),
                 },
-                (Net::Hosting(h), Act::NetSide(..)) => h.change(|o| o.own = side),
+                (Net::Hosting(h), Act::NetSide(..)) => h.change(|g| g.rows[0].side = side),
+                (Net::Hosting(h), Act::NetRowSide(i, faction, general)) => h.set_side(i, Pick { faction, general }),
+                (Net::Hosting(h), Act::NetSeat(i, fill)) => h.fill(i, fill),
+                (Net::Hosting(h), Act::NetTeam(i, team)) => h.set_team(i, team),
                 (Net::Hosting(h), Act::NetStart) => h.start(),
                 (Net::Joined(g), Act::NetSide(..)) => {
                     g.pick(side);
@@ -238,7 +248,7 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 (ui.lobby.faction, ui.lobby.general) = (faction, general);
             }
             if let Net::Hosting(h) = &net {
-                (ui.lobby.map, ui.lobby.coop) = (h.offer().map.clone(), h.offer().coop);
+                (ui.lobby.map, ui.lobby.coop) = (h.game.map.clone(), h.game.coop);
             }
             note = done.err();
         }
@@ -248,7 +258,7 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
     world.insert_resource(net);
 }
 
-/// Polls the lobby once a frame: new games, the other player's seat, the match starting (it
+/// Polls the lobby once a frame: new games, the other players' seats, the match starting (it
 /// replaces the world, as the skirmish page's START does) or the session ending.
 pub fn poll(world: &mut World) {
     let Some(mut net) = world.get_resource_mut::<Net>() else { return };
@@ -311,62 +321,95 @@ pub fn type_text(mut keys: MessageReader<KeyboardInput>, mut ui: ResMut<Ui>) {
     }
 }
 
-/// One seat of the game options as drawn: who, which side, whether accepted.
+/// One seat of the game options as drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub name: String,
-    pub faction: Faction,
-    pub general: Option<GeneralId>,
-    /// The host's seat counts as accepted, as in Generals.
-    pub ready: bool,
-    /// The local player's own seat, which they can change.
+    pub kind: Kind,
+    pub side: Pick,
+    pub team: u8,
+    /// The local player's own seat, whose side they can change.
     pub own: bool,
-    /// The waves, in co-op.
-    pub waves: bool,
+}
+
+/// Who a `Row` is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Free for someone to join.
+    Open,
+    Computer(AiLevel),
+    /// The Onslaught's, playing together.
+    Waves,
+    /// The host's seat counts as ready, as in Generals.
+    Player {
+        name: String,
+        ready: bool,
+    },
+}
+
+/// The game as the game options page shows it.
+pub struct View {
+    pub map: String,
+    pub coop: bool,
+    /// A row a seat, the waves last.
+    pub rows: Vec<Row>,
+    /// This machine hosts it.
+    pub host: bool,
+    /// The host may add another seat.
+    pub more: bool,
+    /// The local player said they are ready, or the match is on its way.
+    pub ready: bool,
 }
 
 impl Net {
     /// The map of the game hosted or joined, once known.
     pub fn offered_map(&self) -> Option<String> {
         match self {
-            Net::Hosting(h) => Some(h.offer.map.clone()),
+            Net::Hosting(h) => Some(h.game.map.clone()),
             Net::Joined(g) => g.offered.as_ref().map(|o| o.setup.map.clone()),
             _ => None,
         }
     }
 
-    /// The game as it stands, for the game options page: its setup (`None` until a joiner has
-    /// heard from the host), its seats and whether this machine hosts it.
-    pub fn game(&self) -> Option<(Replay, Vec<Row>, bool)> {
-        let (setup, names, ready, host) = match self {
-            Net::Hosting(h) => {
-                let guest = h.guest().map(|s| s.name.clone());
-                let joiner = match (&guest, h.has_guest()) {
-                    (Some(n), _) => n.clone(),
-                    (None, true) => "Joining...".into(),
-                    (None, false) => "Open".into(),
-                };
-                (h.setup(), [h.name.clone(), joiner], h.guest_ready(), true)
-            }
+    /// The game as it stands, `None` until a joiner has heard from the host.
+    pub fn game(&self) -> Option<View> {
+        let (setup, chairs, you) = match self {
+            Net::Hosting(h) => (h.setup(), h.chairs(), 0),
             Net::Joined(g) => {
                 let o = g.offered.as_ref()?;
-                (o.setup.clone(), [o.host.clone(), g.seat.name.clone()], g.ready(), false)
+                (o.setup.clone(), o.chairs.clone(), o.you as usize)
             }
             _ => return None,
         };
-        let rows = setup
-            .players
-            .iter()
-            .enumerate()
-            .map(|(i, p)| Row {
-                name: names.get(i).cloned().unwrap_or_else(|| "Onslaught".into()),
-                faction: p.faction,
-                general: p.general,
-                ready: i == 0 || (i == 1 && ready),
-                own: i == usize::from(!host),
-                waves: i == 2,
-            })
-            .collect();
-        Some((setup, rows, host))
+        let row = |(i, (p, chair)): (usize, (&PlayerSetup, Chair))| Row {
+            kind: match (chair, p.ai) {
+                (Chair::Taken { name, ready }, _) => Kind::Player { name, ready },
+                (_, Some(AiLevel::Onslaught)) => Kind::Waves,
+                (_, Some(level)) => Kind::Computer(level),
+                (_, None) => Kind::Open,
+            },
+            side: Pick { faction: p.faction, general: p.general },
+            team: p.team,
+            own: i == you,
+        };
+        let mut rows: Vec<Row> = setup.players.iter().zip(chairs).enumerate().map(row).collect();
+        // A joiner's own pick shows before the host has answered.
+        if let Net::Joined(g) = self
+            && let Some(own) = rows.get_mut(you)
+        {
+            own.side = Pick { faction: g.seat.faction, general: g.seat.general };
+        }
+        Some(View {
+            map: setup.map,
+            coop: rows.last().is_some_and(|r| r.kind == Kind::Waves),
+            rows,
+            host: matches!(self, Net::Hosting(_)),
+            more: matches!(self, Net::Hosting(h) if h.game.rows.len() < h.most()),
+            ready: match self {
+                Net::Hosting(h) => h.starting.is_some(),
+                Net::Joined(g) => g.ready(),
+                _ => false,
+            },
+        })
     }
 
     /// The page's system lines: who came and went, while hosting; the connection, joining.
@@ -375,7 +418,7 @@ impl Net {
             Net::Hosting(h) => h.log.clone(),
             Net::Joined(g) => match &g.offered {
                 None => vec![format!("Joining game {}...", g.code)],
-                Some(o) => vec![format!("Joined {}'s game.", o.host)],
+                Some(o) => vec![format!("Joined {}'s game.", o.host())],
             },
             _ => Vec::new(),
         }
@@ -388,6 +431,9 @@ pub const NAME_LENGTH: usize = 12;
 pub const CODE_LENGTH: usize = 5;
 /// A lobby asks for the open games this often.
 const ASK_EVERY: Duration = Duration::from_secs(4);
+
+/// Why someone is gone who left by themselves (`Heard::Gone`).
+pub const LEFT: &str = "left";
 
 /// This build as the server lists it: only games of the same build can be joined.
 fn build() -> String {
@@ -497,7 +543,7 @@ impl Discovery {
 
 /// What a player picks for their own seat: a faction and, optionally, one of its generals, as
 /// Zero Hour's faction list holds each general.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {
     pub faction: Faction,
     pub general: Option<GeneralId>,
@@ -508,19 +554,18 @@ impl Pick {
         Pick { faction, general: None }
     }
 
-    fn player(&self, team: u8) -> PlayerSetup {
+    fn player(&self, ai: Option<AiLevel>, team: u8) -> PlayerSetup {
         PlayerSetup {
             faction: self.faction,
             starting_credits: g2_sim::defs::START_CREDITS,
-            ai: None,
+            ai,
             general: self.general,
             team,
         }
     }
 }
 
-/// The game a host offers: map, mode and the host's own seat. Its changes clear the joiner's
-/// accept.
+/// What a host opens a game with; every start of the map is a seat then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     pub map: String,
@@ -529,111 +574,272 @@ pub struct Offer {
     pub own: Pick,
 }
 
-/// The seat a joiner sits in until they pick: the first faction the host doesn't play.
-fn joiner_default(host: Faction) -> Pick {
-    Pick::plain(Faction::ALL.into_iter().find(|&f| f != host).unwrap_or(Faction::Gla))
+/// What the host may do with a seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Open,
+    Computer(AiLevel),
+    /// No seat: it goes.
+    Closed,
 }
 
-/// A hosted game, open for one joiner.
+/// The game as its host set it up: the host's own row first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Game {
+    map: String,
+    coop: bool,
+    rows: Vec<Place>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    who: Who,
+    side: Pick,
+    /// As in `PlayerSetup`; playing together everyone is on `COOP_TEAM` instead.
+    team: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Who {
+    Host,
+    Open,
+    Computer(AiLevel),
+    /// The player in that seat of the room. `name` is empty until they said who they are.
+    Guest {
+        seat: u8,
+        name: String,
+        ready: Option<u32>,
+    },
+}
+
+impl Game {
+    fn add(&mut self, who: Who) {
+        let side = Pick::plain(Faction::ALL[self.rows.len() % Faction::ALL.len()]);
+        self.rows.push(Place { who, side, team: 0 });
+    }
+
+    /// Makes the rows fit `most` seats where there were `before`: with every seat in use new ones
+    /// are open, and what is too much goes, free seats first and never a player.
+    fn fit(&mut self, before: usize, most: usize) -> Result<(), String> {
+        if self.rows.len() == before {
+            for _ in self.rows.len()..most {
+                self.add(Who::Open);
+            }
+        }
+        while self.rows.len() > most {
+            let last = |f: fn(&Who) -> bool| self.rows.iter().rposition(|p| f(&p.who));
+            let spare = last(|w| *w == Who::Open).or_else(|| last(|w| matches!(w, Who::Computer(_))));
+            let Some(spare) = spare else { return Err(format!("There are only {most} seats that way")) };
+            self.rows.remove(spare);
+        }
+        Ok(())
+    }
+
+    fn guest(&mut self, seat: u8) -> Option<&mut Place> {
+        self.rows.iter_mut().find(|p| matches!(p.who, Who::Guest { seat: s, .. } if s == seat))
+    }
+}
+
+/// A match on its way: what every guest was sent, and who has it ready.
+struct Starting {
+    sim: Box<Sim>,
+    names: Vec<String>,
+    /// The guests' seats, and the players they become.
+    seats: Vec<(u8, PlayerId)>,
+    joined: Vec<u8>,
+    /// Everyone has it: the server was told, and its word starts it.
+    told: bool,
+}
+
+/// A hosted game.
 pub struct Host {
     link: Link,
-    /// What another player joins by, once the server has given one.
+    /// What others join by, once the server has given one.
     pub code: Option<String>,
     pub name: String,
-    offer: Offer,
+    game: Game,
+    seed: u64,
     map: MapDef,
-    /// Bumped on every change to `offer`.
+    /// Bumped on every change the host makes to the game.
     revision: u32,
-    /// The other player is there, and their seat once they sent it.
-    here: bool,
-    seat: Option<Seat>,
-    /// `Hello` sent; waiting for the joiner's `Join`.
-    starting: bool,
+    starting: Option<Starting>,
     /// System lines for the page, newest last, as Generals' chat window shows who came and went.
     pub log: Vec<String>,
+}
+
+/// The seats a map gives: one a start, and one of the match's players for the waves.
+fn seats_of(map: &MapDef, coop: bool) -> usize {
+    map.spawns.len().min(MAX_PLAYERS - usize::from(coop))
 }
 
 impl Host {
     /// Opens a room for the game; its code comes with a later `poll`.
     pub fn open(name: String, offer: Offer) -> Result<Host, String> {
         let (map, _) = crate::net::resolve_map(&offer.map)?;
+        let mut game = Game { map: offer.map, coop: offer.coop, rows: Vec::new() };
+        game.rows.push(Place { who: Who::Host, side: offer.own, team: 0 });
+        game.fit(1, seats_of(&map, offer.coop))?;
+        // The first free seat as the first faction the host doesn't play.
+        if let Some(second) = game.rows.get_mut(1) {
+            second.side = Pick::plain(crate::net::wave_faction([offer.own.faction]));
+        }
         Ok(Host {
             link: Link::new(Socket::host()),
             code: None,
             name,
-            offer,
+            game,
+            seed: offer.seed,
             map,
             revision: 0,
-            here: false,
-            seat: None,
-            starting: false,
+            starting: None,
             log: Vec::new(),
         })
     }
 
-    /// Lists the game as it is now.
-    fn list(&self) {
+    /// The most seats this game can have.
+    fn most(&self) -> usize {
+        seats_of(&self.map, self.game.coop)
+    }
+
+    /// Shows everyone the game as it is now: the list, and who is in it.
+    fn refresh(&mut self) {
+        // Whoever had prepared a match drops it with the new offer.
+        self.starting = None;
+        let g = &self.game;
         if self.code.is_some() {
-            let o = &self.offer;
-            self.link.tell(&format!("game\t{}\t{}\t{}\t{}", self.name, o.map, o.coop as u8, build()));
+            let total = g.rows.iter().filter(|p| !matches!(p.who, Who::Computer(_))).count();
+            let (name, map, waves) = (&self.name, &g.map, g.coop as u8);
+            self.link.tell(&format!("game\t{name}\t{map}\t{waves}\t{total}\t{}", build()));
+        }
+        let (setup, chairs) = (self.setup(), self.chairs());
+        for (i, p) in g.rows.iter().enumerate() {
+            if let Who::Guest { seat, .. } = p.who {
+                let m = Message::Lobby {
+                    protocol: PROTOCOL,
+                    build: build_id(g2_rules::rules()),
+                    setup: setup.clone(),
+                    chairs: chairs.clone(),
+                    you: i as u8,
+                    revision: self.revision,
+                };
+                self.link.send_to(seat, &m);
+            }
         }
     }
 
-    pub fn offer(&self) -> &Offer {
-        &self.offer
-    }
-
-    /// Changes the game: the joiner's accept no longer holds, and they see the new offer.
-    pub fn change(&mut self, change: impl FnOnce(&mut Offer)) -> Result<(), String> {
-        let mut next = self.offer.clone();
+    /// Changes the game: nobody's ready holds any longer, and they see the new offer.
+    fn change(&mut self, change: impl FnOnce(&mut Game)) -> Result<(), String> {
+        let mut next = self.game.clone();
         change(&mut next);
-        if next == self.offer || self.starting {
+        if next == self.game || self.starting.is_some() {
             return Ok(());
         }
-        if next.map != self.offer.map {
+        if next.map != self.game.map {
             let (map, _) = crate::net::resolve_map(&next.map)?;
             if map.spawns.len() < 2 {
                 return Err(format!("{} has {} starts", next.map, map.spawns.len()));
             }
+            next.fit(self.most(), seats_of(&map, next.coop))?;
             self.map = map;
+        } else {
+            next.fit(self.most(), seats_of(&self.map, next.coop))?;
         }
-        self.offer = next;
+        for p in &self.game.rows {
+            if let Who::Guest { seat, name, .. } = &p.who
+                && next.guest(*seat).is_none()
+            {
+                self.link.tell(&format!("kick\t{seat}"));
+                self.log.push(format!("You closed {}'s seat.", called(name)));
+            }
+        }
+        self.game = next;
         self.revision += 1;
-        self.send_offer();
-        self.list();
+        self.refresh();
         Ok(())
     }
 
-    /// The joiner's name and seat, once they sent one.
-    pub fn guest(&self) -> Option<&Seat> {
-        self.seat.as_ref()
+    fn set_mode(&mut self, coop: bool) -> Result<(), String> {
+        self.change(|g| g.coop = coop)
     }
 
-    pub fn has_guest(&self) -> bool {
-        self.here
+    fn set_map(&mut self, map: &str) -> Result<(), String> {
+        self.change(|g| g.map = map.to_owned())
     }
 
-    /// Whether the joiner accepted the game as it stands now.
-    pub fn guest_ready(&self) -> bool {
-        self.guest().is_some_and(|s| s.ready == Some(self.revision))
+    /// A computer player's side; people pick their own.
+    fn set_side(&mut self, i: usize, side: Pick) -> Result<(), String> {
+        self.change(|g| {
+            if let Some(p) = g.rows.get_mut(i).filter(|p| matches!(p.who, Who::Computer(_))) {
+                p.side = side;
+            }
+        })
     }
 
-    /// The match as offered: host, joiner (as seated, else a default seat) and in co-op the
-    /// waves; a replay with no commands, as `Hello` carries it.
-    pub fn setup(&self) -> Replay {
-        let team = if self.offer.coop { COOP_TEAM } else { 0 };
-        let joiner = match self.guest() {
-            Some(s) => Pick { faction: s.faction, general: s.general },
-            None => joiner_default(self.offer.own.faction),
+    fn set_team(&mut self, i: usize, team: u8) -> Result<(), String> {
+        self.change(|g| {
+            if let Some(p) = g.rows.get_mut(i) {
+                p.team = team.min(crate::menu::MAX_TEAMS);
+            }
+        })
+    }
+
+    /// Does something with a seat but the host's own; past the last one it is a new one. Whoever
+    /// sat there has to go.
+    pub(crate) fn fill(&mut self, i: usize, fill: Fill) -> Result<(), String> {
+        let more = self.game.rows.len() < self.most();
+        self.change(|g| {
+            let who = match fill {
+                Fill::Open => Who::Open,
+                Fill::Computer(level) => Who::Computer(level),
+                Fill::Closed if i > 0 && i < g.rows.len() => {
+                    g.rows.remove(i);
+                    return;
+                }
+                Fill::Closed => return,
+            };
+            match g.rows.get_mut(i) {
+                Some(p) if i > 0 => p.who = who,
+                None if more => g.add(who),
+                _ => {}
+            }
+        })
+    }
+
+    /// Who sits where, as `setup` has the players.
+    fn chairs(&self) -> Vec<Chair> {
+        let chair = |p: &Place| match &p.who {
+            Who::Host => Chair::Taken { name: self.name.clone(), ready: true },
+            Who::Open => Chair::Open,
+            Who::Computer(_) => Chair::Ai,
+            Who::Guest { name, ready, .. } => {
+                let name = if name.is_empty() { "Joining…".to_owned() } else { name.clone() };
+                Chair::Taken { name, ready: *ready == Some(self.revision) }
+            }
         };
-        let mut players = vec![self.offer.own.player(team), joiner.player(team)];
-        if self.offer.coop {
-            players.push(crate::net::waves(crate::net::wave_faction([players[0].faction, players[1].faction])));
+        self.game.rows.iter().map(chair).chain(self.game.coop.then_some(Chair::Ai)).collect()
+    }
+
+    /// The match as offered: a player a seat, free ones too, and playing together the waves; a
+    /// replay with no commands, as `Lobby` carries it.
+    fn setup(&self) -> Replay {
+        self.setup_of(|_| true)
+    }
+
+    fn setup_of(&self, seated: impl Fn(&Who) -> bool) -> Replay {
+        let g = &self.game;
+        let player = |p: &Place| {
+            let ai = if let Who::Computer(level) = p.who { Some(level) } else { None };
+            p.side.player(ai, if g.coop { COOP_TEAM } else { p.team })
+        };
+        let mut players: Vec<PlayerSetup> = g.rows.iter().filter(|p| seated(&p.who)).map(player).collect();
+        if g.coop {
+            let there = g.rows.iter().filter(|p| p.who != Who::Open).map(|p| p.side.faction);
+            players.push(crate::net::waves(crate::net::wave_faction(there)));
         }
         Replay {
-            map: self.offer.map.clone(),
+            map: g.map.clone(),
             map_fingerprint: self.map.fingerprint(),
-            seed: self.offer.seed,
+            seed: self.seed,
             players,
             length_ticks: 0,
             commands: Vec::new(),
@@ -642,29 +848,42 @@ impl Host {
         }
     }
 
-    /// Starts the match, once the joiner accepted it: they get `Hello`, and the match begins
-    /// here when their `Join` arrives (`poll`).
+    /// Starts the match, once everyone there is ready: they get `Hello`, and when all their
+    /// `Join`s arrived the server's `start` begins it everywhere (`poll`). Free seats stay empty.
     pub fn start(&mut self) -> Result<(), String> {
-        if !self.guest_ready() {
-            return Err("the other player hasn't accepted the game yet".into());
+        if self.starting.is_some() {
+            return Ok(());
         }
-        let setup = self.setup();
-        crate::net::check_shape(&setup)?;
-        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::rules()), setup });
-        self.starting = true;
-        Ok(())
-    }
-
-    fn send_offer(&self) {
-        if self.here {
-            self.link.send(&Message::Lobby {
-                protocol: PROTOCOL,
-                build: build_id(g2_rules::rules()),
-                setup: self.setup(),
-                revision: self.revision,
-                name: self.name.clone(),
+        let (mut names, mut seats, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
+        for p in self.game.rows.iter().filter(|p| p.who != Who::Open) {
+            names.push(match &p.who {
+                Who::Host => self.name.clone(),
+                Who::Guest { seat, name, ready } => {
+                    seats.push((*seat, PlayerId(names.len() as u8)));
+                    if *ready != Some(self.revision) {
+                        waiting.push(called(name));
+                    }
+                    name.clone()
+                }
+                _ => String::new(),
             });
         }
+        if seats.is_empty() {
+            return Err("Nobody has joined yet.".into());
+        }
+        if !waiting.is_empty() {
+            let are = if waiting.len() == 1 { "isn't" } else { "aren't" };
+            return Err(format!("{} {are} ready yet.", waiting.join(", ")));
+        }
+        let setup = self.setup_of(|who| *who != Who::Open);
+        names.resize(setup.players.len(), String::new());
+        let sim = Box::new(crate::net::match_sim(&setup, PlayerId(0))?);
+        for &(seat, you) in &seats {
+            let build = build_id(g2_rules::rules());
+            self.link.send_to(seat, &Message::Hello { protocol: PROTOCOL, build, setup: setup.clone(), you });
+        }
+        self.starting = Some(Starting { sim, names, seats, joined: Vec::new(), told: false });
+        Ok(())
     }
 
     fn poll(&mut self) -> Polled {
@@ -672,80 +891,170 @@ impl Host {
         loop {
             match self.link.poll() {
                 Ok(None) => break,
+                Err(e) => return Polled::Failed(e),
+                Ok(Some(Heard::Start)) => {
+                    // Only this host's own word has the server say so.
+                    let Some(Starting { mut sim, names, .. }) = self.starting.take() else {
+                        return Polled::Failed("the match began too early".into());
+                    };
+                    // The room goes with the match; this one, never opened, is dropped.
+                    let link = std::mem::replace(&mut self.link, Link::closed());
+                    sim.online = Some(Online::new(link, PlayerId(0), &sim.setup.players, names));
+                    return Polled::Started(sim);
+                }
+                // From here on the server says who is in the match, and `Start` comes first.
+                Ok(Some(_)) if self.starting.as_ref().is_some_and(|s| s.told) => {}
                 Ok(Some(Heard::Code(code))) => {
                     self.code = Some(code);
-                    self.list();
+                    self.refresh();
                 }
-                Ok(Some(Heard::Peer)) => {
-                    self.here = true;
-                    self.send_offer();
-                }
-                Ok(Some(Heard::Gone(why))) => self.lose(why),
-                Ok(Some(Heard::Lost | Heard::Away | Heard::Back(_))) => {}
-                Ok(Some(Heard::Message(Message::Seat(mut s)))) => {
-                    s.name = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
-                    let before = self.seat.replace(s.clone());
-                    if let Err(e) = self.setup().check(&self.map, g2_rules::rules()) {
-                        // A seat this build can't play (a mod's general): the old one stays.
-                        self.seat = before;
-                        self.log.push(format!("{} picked a seat this game can't use: {e}", s.name));
-                    } else if before.as_ref().is_none_or(|b| b.name != s.name) {
-                        self.log.push(format!("{} joined.", s.name));
+                Ok(Some(Heard::Peer(seat))) => match self.game.rows.iter_mut().find(|p| p.who == Who::Open) {
+                    Some(p) => {
+                        p.who = Who::Guest { seat, name: String::new(), ready: None };
+                        self.refresh();
                     }
-                }
-                Ok(Some(Heard::Message(Message::Join { protocol, build }))) if self.starting => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
-                        self.lose("the other player runs a different game version".into());
-                        return Polled::Changed;
-                    }
-                    self.link.tell("started");
-                    return match crate::net::match_sim(&self.setup(), PlayerId(0)) {
-                        Ok(mut sim) => {
-                            // The room goes with the match; this one, never opened, is dropped.
-                            let link = std::mem::replace(&mut self.link, Link::closed());
-                            sim.online = Some(Online::new(link, PlayerId(0), PlayerId(1)));
-                            Polled::Started(Box::new(sim))
-                        }
-                        Err(e) => Polled::Failed(e),
-                    };
-                }
-                Ok(Some(Heard::Message(m))) => self.lose(format!("the other player sent {m:?} in the lobby")),
-                Err(e) => return Polled::Failed(e),
+                    // The last free seat was closed while they were on their way.
+                    None => self.link.tell(&format!("kick\t{seat}")),
+                },
+                Ok(Some(Heard::Gone(seat, why))) => self.lose(seat, &why),
+                Ok(Some(Heard::Message(from, m))) => self.hear(from, m),
+                Ok(Some(Heard::Lost | Heard::Word(_))) => {}
             }
             changed = true;
         }
         if changed { Polled::Changed } else { Polled::Quiet }
     }
 
-    /// The joiner is gone, or has to go; the game stays open for the next one.
-    fn lose(&mut self, why: String) {
-        self.link.tell("kick");
-        (self.here, self.seat, self.starting) = (false, None, false);
-        self.log.push(format!("{why}."));
+    fn hear(&mut self, from: u8, m: Message) {
+        if self.game.guest(from).is_none() {
+            return;
+        }
+        match m {
+            Message::Seat(s) => {
+                let name: String = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
+                let name = self.unlike_others(from, name);
+                let place = self.game.guest(from).expect("just there");
+                let before = place.clone();
+                place.side = Pick { faction: s.faction, general: s.general };
+                place.who = Who::Guest { seat: from, name: name.clone(), ready: s.ready };
+                if let Err(e) = self.setup().check(&self.map, g2_rules::rules()) {
+                    // A seat this build can't play (a mod's general): the old one stays.
+                    self.log.push(format!("{} picked a seat this game can't use: {e}", called(&name)));
+                    *self.game.guest(from).expect("just there") = before;
+                } else if matches!(&before.who, Who::Guest { name: old, .. } if *old != name) {
+                    self.log.push(format!("{} joined.", called(&name)));
+                }
+                self.refresh();
+            }
+            Message::Join { protocol, build } => {
+                if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                    return self.lose(from, "runs a different game version");
+                }
+                // One for a start called off since is of no use.
+                let Some(s) = &mut self.starting else { return };
+                if !s.joined.contains(&from) {
+                    s.joined.push(from);
+                }
+                if s.seats.iter().all(|(seat, _)| s.joined.contains(seat)) {
+                    let players: String = s.seats.iter().map(|(seat, p)| format!(",{seat}:{}", p.0)).collect();
+                    self.link.tell(&format!("started\t0:0{players}"));
+                    s.told = true;
+                }
+            }
+            _ => self.lose(from, "sent something no lobby knows"),
+        }
     }
+
+    /// Everyone who never typed a name has the same: from the second on they get a number.
+    fn unlike_others(&self, seat: u8, name: String) -> String {
+        let taken = |n: &str| {
+            let of = |p: &Place| matches!(&p.who, Who::Guest { seat: s, name, .. } if *s != seat && name == n);
+            self.name == n || self.game.rows.iter().any(of)
+        };
+        let numbered = |k: usize| match k {
+            1 => name.clone(),
+            _ => format!("{} {k}", name.chars().take(NAME_LENGTH - 2).collect::<String>()),
+        };
+        (1..=MAX_PLAYERS).map(numbered).find(|n| !taken(n)).unwrap_or(name.clone())
+    }
+
+    /// Someone is gone, or has to go; their seat is free again.
+    fn lose(&mut self, seat: u8, why: &str) {
+        let Some(place) = self.game.guest(seat) else { return };
+        let Who::Guest { name, .. } = std::mem::replace(&mut place.who, Who::Open) else { return };
+        // Someone else may have the seat already when they left by themselves.
+        if why != LEFT {
+            self.link.tell(&format!("kick\t{seat}"));
+        }
+        self.log.push(format!("{} {why}.", called(&name)));
+        self.refresh();
+    }
+}
+
+fn called(name: &str) -> &str {
+    if name.is_empty() { "Someone" } else { name }
 }
 
 /// The offer as a joiner last received it.
 #[derive(Clone, Debug)]
 pub struct Offered {
-    pub setup: Replay,
-    pub revision: u32,
-    pub host: String,
+    setup: Replay,
+    chairs: Vec<Chair>,
+    you: u8,
+    revision: u32,
+}
+
+impl Offered {
+    fn host(&self) -> &str {
+        match self.chairs.first() {
+            Some(Chair::Taken { name, .. }) => name,
+            _ => "the host",
+        }
+    }
+
+    /// Whether it can be shown: a chair a player, and only generals there are.
+    fn sound(&self) -> bool {
+        let players = &self.setup.players;
+        let known = |p: &PlayerSetup| {
+            p.general.is_none_or(|g| {
+                g2_rules::rules().generals.get(g.0 as usize).is_some_and(|general| general.faction == p.faction)
+            })
+        };
+        players.len() == self.chairs.len()
+            && players.len() <= MAX_PLAYERS
+            && matches!(self.chairs.get(self.you as usize), Some(Chair::Taken { .. }))
+            && players.iter().all(known)
+    }
+
+    /// The names of those who play when the match starts, free seats left out.
+    fn names(&self, players: usize) -> Vec<String> {
+        let name = |c: &Chair| match c {
+            Chair::Open => None,
+            Chair::Ai => Some(String::new()),
+            Chair::Taken { name, .. } => Some(name.clone()),
+        };
+        let mut names: Vec<String> = self.chairs.iter().filter_map(name).collect();
+        names.resize(players, String::new());
+        names
+    }
 }
 
 /// Seated in someone else's game.
 pub struct Guest {
     pub code: String,
     link: Link,
-    pub offered: Option<Offered>,
-    pub seat: Seat,
+    offered: Option<Offered>,
+    seat: Seat,
+    /// The match the host is about to start, until the server says it began.
+    prepared: Option<Box<Sim>>,
 }
 
 impl Guest {
     /// Joins the game with `code`; what comes of it comes with later polls.
     pub fn connect(code: &str, name: String, pick: Pick) -> Guest {
         let seat = Seat { name, faction: pick.faction, general: pick.general, ready: None };
-        Guest { code: code.to_owned(), link: Link::new(Socket::join(code)), offered: None, seat }
+        let link = Link::new(Socket::join(code));
+        Guest { code: code.to_owned(), link, offered: None, seat, prepared: None }
     }
 
     /// Whether the offer as it stands is accepted.
@@ -769,44 +1078,59 @@ impl Guest {
     }
 
     fn send_seat(&self) {
-        self.link.send(&Message::Seat(self.seat.clone()));
+        self.link.send_to(0, &Message::Seat(self.seat.clone()));
     }
 
     fn poll(&mut self) -> Polled {
         let mut changed = false;
+        let other_version = || Polled::Failed("the host runs a different game version".into());
         loop {
             match self.link.poll() {
                 Ok(None) => break,
-                Ok(Some(Heard::Peer)) => self.send_seat(),
-                Ok(Some(Heard::Gone(why))) => return Polled::Failed(why.replace("the other player", "the host")),
-                Ok(Some(Heard::Code(_) | Heard::Lost | Heard::Away | Heard::Back(_))) => {}
-                Ok(Some(Heard::Message(Message::Lobby { protocol, build, setup, revision, name }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
-                        return Polled::Failed("the host runs a different game version".into());
-                    }
-                    if let Err(e) = crate::net::check_shape(&setup) {
-                        return Polled::Failed(e);
-                    }
-                    self.offered = Some(Offered { setup, revision, host: name.chars().take(NAME_LENGTH).collect() });
-                    changed = true;
-                }
-                Ok(Some(Heard::Message(Message::Hello { protocol, build, setup }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
-                        return Polled::Failed("the host runs a different game version".into());
-                    }
-                    let link = std::mem::replace(&mut self.link, Link::closed());
-                    return match crate::net::match_sim(&setup, PlayerId(1)) {
-                        Ok(mut sim) => {
-                            crate::net::accept(&link);
-                            sim.online = Some(Online::new(link, PlayerId(1), PlayerId(0)));
-                            Polled::Started(Box::new(sim))
-                        }
-                        // Closing the link tells the host this machine can't play it.
-                        Err(e) => Polled::Failed(e),
-                    };
-                }
-                Ok(Some(Heard::Message(m))) => return Polled::Failed(format!("the host sent {m:?} in the lobby")),
                 Err(e) => return Polled::Failed(e),
+                Ok(Some(Heard::Peer(_))) => self.send_seat(),
+                Ok(Some(Heard::Gone(_, why))) => return Polled::Failed(format!("the host {why}")),
+                Ok(Some(Heard::Start)) => {
+                    let link = std::mem::replace(&mut self.link, Link::closed());
+                    let Some(mut sim) = self.prepared.take() else {
+                        link.tell("leave");
+                        return Polled::Failed("the match began without you".into());
+                    };
+                    let players = &sim.setup.players;
+                    let names = self.offered.as_ref().map_or_else(Vec::new, |o| o.names(players.len()));
+                    sim.online = Some(Online::new(link, sim.local, players, names));
+                    return Polled::Started(sim);
+                }
+                Ok(Some(Heard::Message(_, Message::Lobby { protocol, build, setup, mut chairs, you, revision }))) => {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                        return other_version();
+                    }
+                    for c in &mut chairs {
+                        if let Chair::Taken { name, .. } = c {
+                            *name = name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
+                        }
+                    }
+                    let offered = Offered { setup, chairs, you, revision };
+                    if !offered.sound() {
+                        return Polled::Failed("the host offered a game this one can't show".into());
+                    }
+                    (self.offered, self.prepared, changed) = (Some(offered), None, true);
+                }
+                Ok(Some(Heard::Message(_, Message::Hello { protocol, build, setup, you }))) => {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
+                        return other_version();
+                    }
+                    match crate::net::match_sim(&setup, you) {
+                        Ok(sim) => self.prepared = Some(Box::new(sim)),
+                        // Closing the link tells the host this machine can't play it.
+                        Err(e) => return Polled::Failed(e),
+                    }
+                    crate::net::accept(&self.link);
+                }
+                Ok(Some(Heard::Message(_, m))) => {
+                    return Polled::Failed(format!("the host sent {m:?} in the lobby"));
+                }
+                Ok(Some(Heard::Code(_) | Heard::Lost | Heard::Word(_))) => {}
             }
         }
         if changed { Polled::Changed } else { Polled::Quiet }
@@ -814,19 +1138,50 @@ impl Guest {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn offer(coop: bool) -> Offer {
-        Offer { map: "Crater Ridge".into(), coop, seed: 4, own: Pick::plain(Faction::Eu) }
+    impl Host {
+        /// The guests by name, and whether they are ready.
+        pub(crate) fn guests(&self) -> Vec<(String, bool)> {
+            let guest = |p: &'_ Place| match &p.who {
+                Who::Guest { name, ready, .. } if !name.is_empty() => {
+                    Some((name.clone(), *ready == Some(self.revision)))
+                }
+                _ => None,
+            };
+            self.game.rows.iter().filter_map(guest).collect()
+        }
+
+        fn all_ready(&self) -> bool {
+            let guests = self.guests();
+            !guests.is_empty() && guests.iter().all(|g| g.1)
+        }
     }
 
-    /// Polls both until `done` holds, as two menus would frame by frame.
-    fn until(host: &mut Host, guest: &mut Guest, what: &str, mut done: impl FnMut(&Host, &Guest) -> bool) {
+    /// A map with eight starts, among those there are here.
+    pub(crate) fn wide_map() -> String {
+        let maps = g2_maps::skirmish_maps(&g2_maps::vendored_root());
+        maps.iter().find(|m| m.starts == 8).expect("a map for eight").name.clone()
+    }
+
+    fn host(map: &str, coop: bool) -> Host {
+        let offer = Offer { map: map.into(), coop, seed: 4, own: Pick::plain(Faction::Eu) };
+        let mut host = Host::open("Hoster".into(), offer).unwrap();
+        host.poll();
+        host
+    }
+
+    fn join(host: &Host, name: &str) -> Guest {
+        Guest::connect(host.code.as_ref().unwrap(), name.into(), Pick::plain(Faction::Apa))
+    }
+
+    /// Polls everyone until `done` holds, as menus would frame by frame.
+    fn until(host: &mut Host, guests: &mut [&mut Guest], what: &str, done: impl Fn(&Host, &[&mut Guest]) -> bool) {
         let started = Instant::now();
-        while !done(host, guest) {
+        while !done(host, guests) {
             assert!(started.elapsed() < Duration::from_secs(10), "never {what}");
-            for p in [host.poll(), guest.poll()] {
+            for p in std::iter::once(host.poll()).chain(guests.iter_mut().map(|g| g.poll())) {
                 match p {
                     Polled::Quiet | Polled::Changed => {}
                     Polled::Started(_) => panic!("started while waiting for {what}"),
@@ -837,12 +1192,42 @@ mod tests {
         }
     }
 
-    /// The list shows a hosted game with its map and mode, and whether its seat is free; it
-    /// goes when the host does.
+    fn seated(h: &Host, guests: &[&mut Guest]) -> bool {
+        h.guests().len() == guests.len() && guests.iter().all(|g| g.offered.is_some())
+    }
+
+    /// Everyone's match, once all have it.
+    fn all_start(host: &mut Host, guests: &mut [&mut Guest]) -> Vec<Sim> {
+        let mut sims: Vec<Option<Box<Sim>>> = (0..=guests.len()).map(|_| None).collect();
+        let started = Instant::now();
+        while sims.iter().any(Option::is_none) {
+            assert!(started.elapsed() < Duration::from_secs(10), "never started");
+            for (i, p) in std::iter::once(host.poll()).chain(guests.iter_mut().map(|g| g.poll())).enumerate() {
+                match p {
+                    Polled::Started(sim) => sims[i] = Some(sim),
+                    Polled::Failed(e) => panic!("{i}: {e}"),
+                    _ => {}
+                }
+            }
+        }
+        sims.into_iter().map(|s| *s.unwrap()).collect()
+    }
+
+    fn failed(g: &mut Guest) -> String {
+        let started = Instant::now();
+        loop {
+            if let Polled::Failed(why) = g.poll() {
+                return why;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "not refused");
+        }
+    }
+
+    /// The list shows a hosted game with its map and mode, and how many are there of how many;
+    /// it goes when the host does.
     #[test]
     fn a_lobby_finds_a_hosted_game() {
-        let mut host = Host::open("Hoster".into(), offer(true)).unwrap();
-        host.poll();
+        let host = host("Crater Ridge", true);
         let code = host.code.clone().expect("a code");
         let mut d = Discovery::new();
         let mut look = || {
@@ -851,39 +1236,32 @@ mod tests {
         };
         let g = look().expect("listed");
         assert_eq!(
-            (g.at.name.as_str(), g.at.map.as_str(), g.at.coop, g.at.open, g.compatible),
-            ("Hoster", "Crater Ridge", true, true, true)
+            (g.at.name.as_str(), g.at.map.as_str(), g.at.waves, g.at.taken, g.at.total, g.compatible),
+            ("Hoster", "Crater Ridge", true, 1, 2, true)
         );
-        let guest = Guest::connect(&code, "Joiner".into(), Pick::plain(Faction::Apa));
-        assert!(!look().expect("still listed").at.open, "its seat is taken");
+        let guest = join(&host, "Joiner");
+        assert!(!look().expect("still listed").at.open(), "its seat is taken");
         drop(guest);
-        assert!(look().expect("still listed").at.open, "and free again");
+        assert!(look().expect("still listed").at.open(), "and free again");
         drop(host);
         assert_eq!(look(), None);
     }
 
-    /// Codes no game has, and games with both seats taken, end the attempt with a reason; a
+    /// Codes no game has, and games with every seat taken, end the attempt with a reason; a
     /// joiner who leaves frees the seat for the next, and a host who leaves ends the joiner's.
     #[test]
     fn seats_are_refused_freed_and_closed() {
-        let failed = |g: &mut Guest| match g.poll() {
-            Polled::Failed(why) => why,
-            _ => panic!("not refused"),
-        };
-        let mut host = Host::open("Hoster".into(), offer(false)).unwrap();
-        host.poll();
-        let code = host.code.clone().unwrap();
-        let join = |code: &str, name: &str| Guest::connect(code, name.into(), Pick::plain(Faction::Apa));
-        assert_eq!(failed(&mut join("NONE1", "Lost")), "no such game");
-        let mut first = join(&code, "First");
-        until(&mut host, &mut first, "seated", |h, _| h.guest().is_some());
-        assert_eq!(failed(&mut join(&code, "Late")), "that game is full");
+        let mut host = host("Crater Ridge", false);
+        assert_eq!(failed(&mut Guest::connect("NONE1", "Lost".into(), Pick::plain(Faction::Eu))), "no such game");
+        let mut first = join(&host, "First");
+        until(&mut host, &mut [&mut first], "seated", seated);
+        assert_eq!(failed(&mut join(&host, "Late")), "that game is full");
         drop(first);
         host.poll();
-        assert!(!host.has_guest() && host.guest().is_none());
-        let mut second = join(&code, "Second");
-        until(&mut host, &mut second, "seated", |h, g| h.guest().is_some() && g.offered.is_some());
-        assert_eq!(host.guest().unwrap().name, "Second");
+        assert!(host.guests().is_empty());
+        let mut second = join(&host, "Second");
+        until(&mut host, &mut [&mut second], "seated", seated);
+        assert_eq!(host.guests(), [("Second".into(), false)]);
         drop(host);
         assert_eq!(failed(&mut second), "the host left");
     }
@@ -892,37 +1270,140 @@ mod tests {
     /// match; only an accepted game starts, and then both sides hold the same co-op match.
     #[test]
     fn accepting_and_starting_a_coop_game() {
-        let mut host = Host::open("Hoster".into(), offer(false)).unwrap();
-        host.poll();
-        let mut guest = Guest::connect(host.code.as_ref().unwrap(), "Joiner".into(), Pick::plain(Faction::Apa));
-        until(&mut host, &mut guest, "seated", |h, g| h.guest().is_some() && g.offered.is_some());
+        let mut host = host("Crater Ridge", false);
+        let mut guest = join(&host, "Joiner");
+        until(&mut host, &mut [&mut guest], "seated", seated);
         assert_eq!(host.setup().players[1].faction, Faction::Apa);
-        assert!(host.start().is_err(), "not accepted yet");
+        assert_eq!(host.start(), Err("Joiner isn't ready yet.".into()));
         guest.toggle_ready();
-        until(&mut host, &mut guest, "accepted", |h, _| h.guest_ready());
-        host.change(|o| o.coop = true).unwrap();
-        until(&mut host, &mut guest, "the new offer", |_, g| g.offered.as_ref().is_some_and(|o| o.revision == 1));
-        assert!(!host.guest_ready() && !guest.ready(), "the change cleared the accept");
+        until(&mut host, &mut [&mut guest], "accepted", |h, _| h.all_ready());
+        host.set_mode(true).unwrap();
+        until(&mut host, &mut [&mut guest], "the new offer", |_, g| g[0].offered.as_ref().unwrap().revision == 1);
+        assert!(!host.all_ready() && !guest.ready(), "the change cleared the accept");
         guest.toggle_ready();
-        until(&mut host, &mut guest, "accepted again", |h, _| h.guest_ready());
+        until(&mut host, &mut [&mut guest], "accepted again", |h, _| h.all_ready());
         host.start().unwrap();
-        let (mut a, mut b) = (None, None);
-        let started = Instant::now();
-        while a.is_none() || b.is_none() {
-            assert!(started.elapsed() < Duration::from_secs(10), "never started");
-            if let Polled::Started(s) = guest.poll() {
-                b = Some(s);
-            }
-            if let Polled::Started(s) = host.poll() {
-                a = Some(s);
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let (a, b) = (a.unwrap(), b.unwrap());
+        let sims = all_start(&mut host, &mut [&mut guest]);
+        let [a, b] = sims.as_slice() else { unreachable!() };
         assert_eq!(a.setup.players, b.setup.players);
         assert_eq!(a.setup.players.len(), 3);
         assert_eq!((a.local, b.local), (PlayerId(0), PlayerId(1)));
         assert!(a.world.allied(PlayerId(0), PlayerId(1)) && !a.world.allied(PlayerId(0), PlayerId(2)));
         assert_eq!(a.world.state_hash(), b.world.state_hash());
+    }
+
+    /// Three people and a computer in teams, with a seat closed, one never taken and one player
+    /// sent away: everyone plays the player their row was, and all hold the same match.
+    #[test]
+    fn more_than_two_start_a_match_in_teams() {
+        let mut host = host(&wide_map(), false);
+        assert_eq!(host.game.rows.len(), 8, "a seat a start");
+        host.fill(1, Fill::Computer(AiLevel::Hard)).unwrap();
+        host.fill(7, Fill::Closed).unwrap();
+        let [mut a, mut b, mut c] = ["Ada", "Bo", "Cy"].map(|n| join(&host, n));
+        until(&mut host, &mut [&mut a, &mut b, &mut c], "seated", seated);
+        assert_eq!(host.guests().iter().map(|g| g.0.clone()).collect::<Vec<_>>(), ["Ada", "Bo", "Cy"]);
+        // Ada is row 2, Bo 3, Cy 4.
+        host.fill(2, Fill::Open).unwrap();
+        assert_eq!(failed(&mut a), "the host closed your seat");
+        until(&mut host, &mut [&mut b, &mut c], "seated", seated);
+        for (i, team) in [(0, 1), (1, 1), (3, 2), (4, 2)] {
+            host.set_team(i, team).unwrap();
+        }
+        host.set_side(1, Pick::plain(Faction::Gla)).unwrap();
+        host.set_side(3, Pick::plain(Faction::Gla)).unwrap();
+        let last = host.revision;
+        until(&mut host, &mut [&mut b, &mut c], "the offer", |_, g| {
+            g.iter().all(|g| g.offered.as_ref().unwrap().revision == last)
+        });
+        b.toggle_ready();
+        until(&mut host, &mut [&mut b, &mut c], "one ready", |h, _| h.guests()[0].1);
+        assert_eq!(host.start(), Err("Cy isn't ready yet.".into()));
+        c.toggle_ready();
+        until(&mut host, &mut [&mut b, &mut c], "ready", |h, _| h.all_ready());
+        host.start().unwrap();
+        let sims = all_start(&mut host, &mut [&mut b, &mut c]);
+        assert_eq!(sims.iter().map(|s| s.local.0).collect::<Vec<_>>(), [0, 2, 3]);
+        for s in &sims {
+            let players: Vec<_> = s.setup.players.iter().map(|p| (p.faction, p.ai, p.team)).collect();
+            assert_eq!(
+                players,
+                [
+                    (Faction::Eu, None, 1),
+                    (Faction::Gla, Some(AiLevel::Hard), 1),
+                    (Faction::Apa, None, 2),
+                    (Faction::Apa, None, 2)
+                ]
+            );
+            assert_eq!(s.world.state_hash(), sims[0].world.state_hash());
+        }
+    }
+
+    /// A match of three people, each alone, straight from the lobby.
+    pub(crate) fn three() -> Vec<Sim> {
+        let mut host = host(&wide_map(), false);
+        let (mut a, mut b) = (join(&host, "Ada"), join(&host, "Bo"));
+        until(&mut host, &mut [&mut a, &mut b], "seated", seated);
+        a.toggle_ready();
+        b.toggle_ready();
+        until(&mut host, &mut [&mut a, &mut b], "ready", |h, _| h.all_ready());
+        host.start().unwrap();
+        all_start(&mut host, &mut [&mut a, &mut b])
+    }
+
+    /// People of the same name are told apart by a number, which stays theirs.
+    #[test]
+    fn names_are_told_apart() {
+        let mut host = host(&wide_map(), false);
+        let [mut a, mut b, mut c] = ["Hoster", "Hoster", "Bo"].map(|n| join(&host, n));
+        until(&mut host, &mut [&mut a, &mut b, &mut c], "seated", seated);
+        a.toggle_ready();
+        until(&mut host, &mut [&mut a, &mut b, &mut c], "ready", |h, _| h.guests()[0].1);
+        let names: Vec<_> = host.guests().into_iter().map(|g| g.0).collect();
+        assert_eq!(names, ["Hoster 2", "Hoster 3", "Bo"]);
+        assert_eq!(host.log, ["Hoster 2 joined.", "Hoster 3 joined.", "Bo joined."]);
+    }
+
+    /// Someone who goes while the match is being prepared calls it off: the others are back in
+    /// the lobby, and can start without them.
+    #[test]
+    fn leaving_while_it_starts_calls_it_off() {
+        let mut host = host(&wide_map(), false);
+        let (mut a, mut b) = (join(&host, "Ada"), join(&host, "Bo"));
+        until(&mut host, &mut [&mut a, &mut b], "seated", seated);
+        a.toggle_ready();
+        b.toggle_ready();
+        until(&mut host, &mut [&mut a, &mut b], "ready", |h, _| h.all_ready());
+        host.start().unwrap();
+        until(&mut host, &mut [&mut a], "prepared", |_, g| g[0].prepared.is_some());
+        drop(b);
+        until(&mut host, &mut [&mut a], "called off", |h, g| h.starting.is_none() && g[0].prepared.is_none());
+        assert_eq!(host.log.last().unwrap(), "Bo left.");
+        assert_eq!(host.guests(), [("Ada".into(), true)], "nothing the host changed");
+        host.start().unwrap();
+        assert_eq!(all_start(&mut host, &mut [&mut a])[1].setup.players.len(), 2);
+    }
+
+    /// Seats follow the map and the mode: every start is one, less one of eight for the waves,
+    /// and no player loses theirs to a smaller map.
+    #[test]
+    fn seats_follow_the_map() {
+        let wide = wide_map();
+        let mut host = host("Crater Ridge", false);
+        assert_eq!(host.game.rows.len(), 2);
+        host.set_map(&wide).unwrap();
+        assert_eq!(host.game.rows.len(), 8);
+        host.set_mode(true).unwrap();
+        assert_eq!((host.game.rows.len(), host.setup().players.len()), (7, 8));
+        host.fill(1, Fill::Computer(AiLevel::Easy)).unwrap();
+        let (mut a, mut b) = (join(&host, "Ada"), join(&host, "Bo"));
+        until(&mut host, &mut [&mut a, &mut b], "seated", seated);
+        assert!(host.set_map("Crater Ridge").is_err(), "three people don't fit");
+        assert_eq!(host.game.map, wide);
+        drop(b);
+        until(&mut host, &mut [&mut a], "gone", seated);
+        host.set_map("Crater Ridge").unwrap();
+        assert_eq!(host.guests(), [("Ada".into(), false)]);
+        assert_eq!(host.game.rows.len(), 2, "the computer went first");
     }
 }
