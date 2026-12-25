@@ -1,29 +1,33 @@
-//! Matches between two players: a link carrying `g2_sim::net::Message`s through a room on the
-//! multiplayer server (`wire.rs`), and this client's side of the lockstep. The host picks the
-//! match and plays player 0; the joiner plays player 1, against the host (versus) or beside
-//! them against the Onslaught's waves (co-op, the waves an AI player 2 that runs in both sims).
-//! The lobby (`lobby.rs`) sets the match up.
+//! Online matches: a link carrying `g2_sim::net::Message`s through a room on the multiplayer
+//! server (`wire.rs`), and this client's side of the lockstep. The host picks the match and plays
+//! player 0; up to seven more play against or beside them and the computer, or all together
+//! against the Onslaught's waves. Computer players run in everyone's sim. The lobby (`lobby.rs`)
+//! sets the match up.
 //!
 //! Everything happens on the frame loop, so nothing here waits. Each side sends a `Ping` a
-//! second, which the other's frame loop answers: the round trip it times sets the delay orders
-//! run after (`Online::wish`), and in the lobby a peer silent for `DEAD_AFTER` (a crash, a phone
+//! second, which the others' frame loops answer: the round trips it times set the delay orders
+//! run after (`Online::wish`), and in the lobby a player silent for `DEAD_AFTER` (a crash, a phone
 //! out of reach) is gone.
 //!
 //! In a match a broken connection is no end: the server keeps the seat for `SEAT_HELD`, this side
-//! connects again by itself (`Link`), and the two games settle what was lost (`Online::pump`). A
-//! player whose page went away comes back through `rejoin.rs`. The other one's game waits, as for
-//! any orders that are late, and says why.
+//! connects again by itself (`Link`), and the games settle what was lost (`g2_sim::net`). A player
+//! whose page went away comes back through `rejoin.rs`. The others' games wait, as for any orders
+//! that are late, and say why. Whoever leaves is out, and the others play on.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use bevy::platform::time::Instant;
-use g2_sim::net::{DELAY_TURNS, Lockstep, MAX_DELAY_TURNS, Message, NetError, PROTOCOL, TURN_TICKS, build_id};
+use g2_sim::net::{
+    DELAY_TURNS, Lockstep, MAX_DELAY_TURNS, MAX_PLAYERS, Message, NetError, PROTOCOL, TURN_TICKS, Word, build_id,
+};
 use g2_sim::{CommandKind, Faction, MatchSetup, PlayerId, PlayerSetup, Replay, World};
 
 use crate::wire::{ECHOES, Event, Socket};
 
-/// Fixed steps without the peer's orders before the HUD says so: half a second.
+/// How long the HUD tells that someone left.
+const NEWS_SHOWN: Duration = Duration::from_secs(8);
+/// Fixed steps without everyone's orders before the HUD says so: half a second.
 const WAIT_SHOWN: u32 = 15;
 /// How often each side pings.
 const PING_EVERY: Duration = Duration::from_secs(1);
@@ -31,8 +35,7 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 /// seconds even while its game draws nothing, but a phone setting up the battlefield may be
 /// busy for a good while.
 pub const DEAD_AFTER: Duration = Duration::from_secs(30);
-/// How long an empty seat in a match is kept, as `HOLD_MS` in `server/protocol.js`; a player as
-/// silent as that, though connected, is given up on too.
+/// How long an empty seat in a match is kept, as `HOLD_MS` in `server/protocol.js`.
 pub const SEAT_HELD: Duration = Duration::from_secs(5 * 60);
 /// The server answers a page every five seconds: with two answers missing, the connection is
 /// broken, whatever the browser believes (a phone that changed networks).
@@ -51,17 +54,17 @@ const RTT_WINDOW: Duration = Duration::from_secs(10);
 pub enum Heard {
     /// The host's room is open under this code.
     Code(String),
-    /// The other player came.
-    Peer,
-    /// The other player is gone, and why; a host may get another.
-    Gone(String),
+    /// In the lobby: someone took that seat; to a guest, the host's.
+    Peer(u8),
+    /// In the lobby: someone is gone from that seat, and why.
+    Gone(u8, String),
+    Message(u8, Message),
+    /// The match began: seats are players, and `Word`s follow.
+    Start,
     /// In a match: this side's connection broke; the link is connecting again.
     Lost,
-    /// In a match: the other player's connection broke.
-    Away,
-    /// In a match: both are connected again, for the nth time. What was sent before may be lost.
-    Back(u32),
-    Message(Message),
+    /// In a match: what the others' machines say, and whether they can be reached.
+    Word(Word),
 }
 
 /// A connection being brought back.
@@ -74,18 +77,17 @@ struct Off {
 
 pub struct Link {
     pub(crate) socket: Socket,
-    /// The other player is there.
-    peer: bool,
+    /// Who can be reached, and for how long each hasn't been heard, as far as looks at the link can
+    /// tell.
+    here: BTreeMap<u8, Duration>,
     /// What a `Ping`'s stamp counts from: microseconds since this.
     started: Instant,
     pinged: Option<Instant>,
     looked: Instant,
-    /// How long nothing has been heard, as far as looks at the link can tell.
-    silent: Duration,
     /// Round trips timed, newest last, as long as `RTT_WINDOW` keeps them.
     rtts: VecDeque<(Instant, Duration)>,
     pub(crate) dead_after: Duration,
-    /// How long the server hasn't been heard either, counted alike.
+    /// How long the server hasn't been heard, counted alike.
     deaf: Duration,
     /// What this player comes back to their seat by, once the match began.
     pub(crate) seat: Option<String>,
@@ -99,11 +101,10 @@ impl Link {
         let now = Instant::now();
         Link {
             socket,
-            peer: false,
+            here: BTreeMap::new(),
             started: now,
             pinged: None,
             looked: now,
-            silent: Duration::ZERO,
             rtts: VecDeque::new(),
             dead_after: DEAD_AFTER,
             deaf: Duration::ZERO,
@@ -117,20 +118,14 @@ impl Link {
     pub fn to_seat(seat: String) -> Link {
         let mut l = Link::new(Socket::rejoin(&seat));
         l.seat = Some(seat);
-        l.begin_match();
+        l.in_match = true;
         l
-    }
-
-    /// The match begins: from here on the seat is this player's to come back to.
-    fn begin_match(&mut self) {
-        self.in_match = true;
-        self.dead_after = SEAT_HELD;
     }
 
     /// The connection is broken: tries again at once, then ever more slowly.
     fn lose(&mut self) -> Result<Option<Heard>, String> {
         let now = Instant::now();
-        self.peer = false;
+        self.here.clear();
         self.socket = Socket::closed();
         let first = self.off.is_none();
         let off = self.off.get_or_insert(Off { since: now, tries: 0, retry: None });
@@ -152,8 +147,13 @@ impl Link {
         Link::new(Socket::closed())
     }
 
-    pub fn send(&self, m: &Message) {
-        self.socket.bytes(&m.encode());
+    /// `to`: the seats it is for, a bit each.
+    pub fn send(&self, to: u8, m: &Message) {
+        self.socket.bytes(to, &m.encode());
+    }
+
+    pub fn send_to(&self, seat: u8, m: &Message) {
+        self.send(1 << seat, m);
     }
 
     /// Tells the server something about the game: the lines at the top of `server/protocol.js`.
@@ -167,33 +167,59 @@ impl Link {
     pub fn poll(&mut self) -> Result<Option<Heard>, String> {
         let now = Instant::now();
         let look = (now - self.looked).min(LOOK);
-        (self.silent, self.deaf, self.looked) = (self.silent + look, self.deaf + look, now);
+        (self.deaf, self.looked) = (self.deaf + look, now);
+        self.here.values_mut().for_each(|silent| *silent += look);
         if let (Some(off), Some(seat)) = (&mut self.off, &self.seat)
             && off.retry.is_some_and(|at| now >= at)
         {
             off.retry = None;
             (self.socket, self.deaf) = (Socket::rejoin(seat), Duration::ZERO);
         }
-        if self.peer && self.pinged.is_none_or(|p| now - p >= PING_EVERY) {
+        if !self.here.is_empty() && self.pinged.is_none_or(|p| now - p >= PING_EVERY) {
             self.pinged = Some(now);
-            self.send(&Message::Ping { stamp: (now - self.started).as_micros() as u64 });
+            let all = self.here.keys().fold(0, |to, seat| to | 1 << seat);
+            self.send(all, &Message::Ping { stamp: (now - self.started).as_micros() as u64 });
         }
         while let Some(event) = self.socket.poll() {
             self.deaf = Duration::ZERO;
-            if !matches!(event, Event::Here | Event::Seat(_)) {
-                self.silent = Duration::ZERO;
+            if let Event::Alive(seat) | Event::Bytes(seat, _) = &event
+                && let Some(silent) = self.here.get_mut(seat)
+            {
+                *silent = Duration::ZERO;
             }
+            let word = |w| Ok(Some(Heard::Word(w)));
             match event {
-                Event::Here => {}
+                Event::Here | Event::Alive(_) => {}
                 Event::Seat(seat) => self.seat = Some(seat),
-                Event::Away => {
-                    (self.peer, self.off) = (false, None);
-                    return Ok(Some(Heard::Away));
+                Event::Code(c) => return Ok(Some(Heard::Code(c))),
+                Event::Peer(seat) => {
+                    self.here.insert(seat, Duration::ZERO);
+                    return Ok(Some(Heard::Peer(seat)));
                 }
-                Event::Back(n) => {
-                    (self.peer, self.off) = (true, None);
+                Event::Gone(seat) => {
+                    if self.here.remove(&seat).is_some() {
+                        return Ok(Some(Heard::Gone(seat, crate::lobby::LEFT.into())));
+                    }
+                }
+                // Who is there is the others of the match now, as `Online` knows them.
+                Event::Start => {
+                    self.in_match = true;
+                    self.here.clear();
+                    return Ok(Some(Heard::Start));
+                }
+                Event::Away(p) => {
+                    (self.off, _) = (None, self.here.remove(&p));
+                    return word(Word::Away(PlayerId(p)));
+                }
+                Event::Back(p, n) => {
+                    self.off = None;
+                    self.here.insert(p, Duration::ZERO);
                     self.rtts.clear();
-                    return Ok(Some(Heard::Back(n)));
+                    return word(Word::Back(PlayerId(p), n));
+                }
+                Event::Left(p) => {
+                    (self.off, _) = (None, self.here.remove(&p));
+                    return word(Word::Left(PlayerId(p)));
                 }
                 Event::Lost if self.in_match && self.seat.is_some() => {
                     if let Some(news) = self.lose()? {
@@ -201,23 +227,15 @@ impl Link {
                     }
                 }
                 Event::Lost => {
-                    self.peer = false;
+                    self.here.clear();
                     return Err("the connection to the server was lost".into());
                 }
-                Event::Code(c) => return Ok(Some(Heard::Code(c))),
-                Event::Peer => {
-                    self.peer = true;
-                    self.rtts.clear();
-                    return Ok(Some(Heard::Peer));
-                }
-                Event::Gone => return Ok(Some(self.gone("the other player left".into()))),
                 Event::Closed(why) => {
-                    self.peer = false;
+                    self.here.clear();
                     return Err(why);
                 }
-                Event::Alive => {}
-                Event::Bytes(b) => match Message::decode(&b) {
-                    Ok(Message::Ping { stamp }) => self.send(&Message::Pong { stamp }),
+                Event::Bytes(from, b) => match Message::decode(&b) {
+                    Ok(Message::Ping { stamp }) => self.send_to(from, &Message::Pong { stamp }),
                     Ok(Message::Pong { stamp }) => {
                         // A stamp from the future is no stamp of ours.
                         let sent = Duration::from_micros(stamp).min(now - self.started);
@@ -226,8 +244,10 @@ impl Link {
                             self.rtts.pop_front();
                         }
                     }
-                    Ok(m) => return Ok(Some(Heard::Message(m))),
-                    Err(e) => return Ok(Some(self.gone(format!("bad message from the other player: {e:?}")))),
+                    Ok(m) if self.in_match => return word(Word::Message(PlayerId(from), m)),
+                    Ok(m) => return Ok(Some(Heard::Message(from, m))),
+                    Err(e) if self.in_match => return Err(format!("bad message from another player: {e:?}")),
+                    Err(e) => return Ok(Some(self.gone(from, format!("sent a bad message ({e:?})")))),
                 },
             }
         }
@@ -235,16 +255,23 @@ impl Link {
         if ECHOES && self.in_match && self.seat.is_some() && !waiting && self.deaf > DEAF_AFTER {
             return self.lose();
         }
-        if self.peer && self.silent > self.dead_after {
-            let seconds = self.silent.as_secs();
-            return Ok(Some(self.gone(format!("no word from the other player for {seconds} seconds"))));
+        // In a match the server says when a player is given up on.
+        let dead = self.here.iter().find(|(_, silent)| !self.in_match && **silent > self.dead_after);
+        if let Some((&seat, silent)) = dead {
+            let seconds = silent.as_secs();
+            return Ok(Some(self.gone(seat, format!("hasn't been heard for {seconds} seconds"))));
         }
         Ok(None)
     }
 
-    fn gone(&mut self, why: String) -> Heard {
-        self.peer = false;
-        Heard::Gone(why)
+    fn gone(&mut self, seat: u8, why: String) -> Heard {
+        self.here.remove(&seat);
+        Heard::Gone(seat, why)
+    }
+
+    /// The others of a match that just began.
+    fn meet(&mut self, others: impl Iterator<Item = PlayerId>) {
+        self.here = others.map(|p| (p.0, Duration::ZERO)).collect();
     }
 
     /// The slowest round trip of the last `RTT_WINDOW`, once one has been timed.
@@ -254,21 +281,22 @@ impl Link {
 }
 
 pub fn accept(link: &Link) {
-    link.send(&Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::rules()) });
+    link.send_to(0, &Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::rules()) });
 }
 
-/// The team host and joiner share in co-op; the waves play alone (team 0).
+/// The team all players share in co-op; the waves play alone (team 0).
 pub const COOP_TEAM: u8 = 1;
 
-/// The waves' faction in co-op: the first, in `Faction::ALL` order, that neither defender
-/// plays, so the waves look like neither of them; EU, APA, GLA all taken can't happen with two.
-pub fn wave_faction(defenders: [Faction; 2]) -> Faction {
-    Faction::ALL.into_iter().find(|f| !defenders.contains(f)).unwrap_or(Faction::Gla)
+/// The waves' faction in co-op: the first, in `Faction::ALL` order, that no defender plays, so
+/// the waves look like none of them, if there is one.
+pub fn wave_faction(defenders: impl IntoIterator<Item = Faction>) -> Faction {
+    let taken: BTreeSet<Faction> = defenders.into_iter().collect();
+    Faction::ALL.into_iter().find(|f| !taken.contains(f)).unwrap_or(Faction::Gla)
 }
 
-/// Co-op's third player: the Onslaught AI of `faction`, as a skirmish's Onslaught seat plays
-/// (no general), on no team. Player 2 on a two-start map, so it has no
-/// start: its waves come from `World::onslaught_origin` and split between both bases.
+/// Co-op's last player: the Onslaught AI of `faction`, as a skirmish's Onslaught seat plays (no
+/// general), on no team. Where the map has no start left for it, its waves come from
+/// `World::onslaught_origin`; they split between the bases.
 pub fn waves(faction: Faction) -> PlayerSetup {
     let level = g2_sim::AiLevel::Onslaught;
     PlayerSetup { faction, starting_credits: g2_sim::defs::START_CREDITS, ai: Some(level), general: None, team: 0 }
@@ -286,31 +314,24 @@ pub fn resolve_map(name: &str) -> Result<(g2_sim::MapDef, Option<g2_maps::MapFil
     Ok((map, source))
 }
 
-/// Whether `setup` is a match two machines can play: two humans, host and joiner, against each
-/// other (no teams), or on one team with the Onslaught's waves as a third player of no team.
-/// Missions are played alone.
+/// Whether `setup` is a match to play online: the host as its first player and at least one
+/// more human, not everyone on one team. Missions are played alone.
 pub fn check_shape(setup: &Replay) -> Result<(), String> {
-    if setup.mission.is_some() {
-        return Err("the host offered a mission, and missions are played alone".into());
-    }
     let p = &setup.players;
-    let humans = p.len() >= 2 && p[0].ai.is_none() && p[1].ai.is_none();
-    let versus = humans && p.len() == 2 && p[0].team == 0 && p[1].team == 0;
-    let coop = humans
-        && p.len() == 3
-        && p[0].team != 0
-        && p[0].team == p[1].team
-        && p[2].ai == Some(g2_sim::AiLevel::Onslaught)
-        && p[2].team != p[0].team;
-    if versus || coop {
-        Ok(())
+    let humans = p.iter().filter(|p| p.ai.is_none()).count();
+    if setup.mission.is_some() {
+        Err("the host offered a mission, and missions are played alone".into())
+    } else if humans < 2 || p.len() > MAX_PLAYERS || p[0].ai.is_some() {
+        Err("the host offered a match without two players".into())
+    } else if p[0].team != 0 && p.iter().all(|q| q.team == p[0].team) {
+        Err("Everyone is on one team: there is no one to fight.".into())
     } else {
-        Err("the host offered a match that is neither two players against each other nor two against the waves".into())
+        Ok(())
     }
 }
 
 /// The match `setup` offers, played as `me`: on a map this build has, unchanged, with generals
-/// this build knows, of a shape two machines can play.
+/// this build knows, of a shape to play online.
 pub fn match_sim(setup: &Replay, me: PlayerId) -> Result<crate::sim::Sim, String> {
     let (map, source) = resolve_map(&setup.map)?;
     setup.check(&map, g2_rules::rules())?;
@@ -340,26 +361,27 @@ const STALL_EXTRA: u32 = 2;
 pub struct Online {
     pub(crate) link: Link,
     lockstep: Lockstep,
+    /// The players' names, a player of the match each; empty for the computer's.
+    names: Vec<String>,
     /// Why the match can't go on, once it can't.
     failed: Option<String>,
-    /// Fixed steps in a row spent waiting for the peer.
+    /// Fixed steps in a row spent waiting for the others.
     stalls: u32,
     /// Whether each of the last `STALL_WINDOW` first steps waited.
     recent: VecDeque<bool>,
     /// The delay asked for after stalls, and when.
     raised: Option<(Instant, u32)>,
-    /// The two games agree on which turns each has: `Turn`s count. Not from a broken connection
-    /// until the other's `Resume` or `Lost`; nor are any sent, the peer asks for them then.
-    synced: bool,
-    /// The number of the last `Back`: words about an earlier one are out of date.
-    epoch: u32,
-    /// Since when the other player's connection is broken.
-    away: Option<Instant>,
-    /// The other player lost the match, got it again and is playing through it.
-    returning: bool,
+    /// Whose connection is broken, and since when.
+    away: BTreeMap<PlayerId, Instant>,
+    /// Who lost the match, got it again and is playing through it.
+    returning: BTreeSet<PlayerId>,
+    /// Who left last, and when.
+    news: Option<(Instant, String)>,
     /// When this seat was last noted down for coming back to (`rejoin::keep`).
     kept: Option<Instant>,
-    /// The match is this player's to leave: dropping it says so to the other. Not while it is
+    /// The server knows that this player lost and only watches.
+    beaten: bool,
+    /// The match is this player's to leave: dropping it says so to the others. Not while it is
     /// only being brought back.
     pub(crate) playing: bool,
     /// Off in tests that measure the fixed delay the protocol had before.
@@ -367,29 +389,27 @@ pub struct Online {
 }
 
 impl Online {
-    pub fn new(link: Link, me: PlayerId, peer: PlayerId) -> Online {
-        let mut online = Online::with(link, Lockstep::new(me, peer));
+    /// The match of `players` that just began, played as `me`.
+    pub fn new(mut link: Link, me: PlayerId, players: &[PlayerSetup], names: Vec<String>) -> Online {
+        let humans = players.iter().enumerate().filter(|(_, p)| p.ai.is_none()).map(|(i, _)| PlayerId(i as u8));
+        let lockstep = Lockstep::new(me, humans.filter(|&p| p != me));
+        link.meet(lockstep.others());
+        let mut online = Online::restored(link, lockstep, names);
         online.playing = true;
         online
     }
 
-    /// Goes on with a match that was lost here (`rejoin.rs`).
-    pub(crate) fn restored(link: Link, lockstep: Lockstep, epoch: u32) -> Online {
-        let mut online = Online::with(link, lockstep);
-        online.epoch = epoch;
-        online
-    }
-
-    fn with(mut link: Link, lockstep: Lockstep) -> Online {
-        link.begin_match();
+    /// A match that was lost here and is being brought back (`rejoin.rs`).
+    pub(crate) fn restored(link: Link, lockstep: Lockstep, names: Vec<String>) -> Online {
         Online {
             link,
             lockstep,
-            synced: true,
-            epoch: 0,
-            away: None,
-            returning: false,
+            names,
+            away: BTreeMap::new(),
+            returning: BTreeSet::new(),
+            news: None,
             kept: None,
+            beaten: false,
             playing: false,
             failed: None,
             stalls: 0,
@@ -403,8 +423,20 @@ impl Online {
         self.lockstep.order(kind);
     }
 
-    /// Whether `world` may step now; exchanges turns with the peer. `first`: the first step of
-    /// this frame. Later ones go ahead only to catch up with a peer that is ahead.
+    #[cfg(test)]
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    fn name(&self, p: PlayerId) -> String {
+        match self.names.get(p.0 as usize) {
+            Some(n) if !n.is_empty() => n.clone(),
+            _ => format!("Player {}", p.0 + 1),
+        }
+    }
+
+    /// Whether `world` may step now; exchanges turns with the others. `first`: the first step of
+    /// this frame. Later ones go ahead only to catch up with others who are ahead.
     pub fn ready(&mut self, world: &mut World, setup: &MatchSetup, first: bool) -> bool {
         if self.failed.is_some() {
             return false;
@@ -427,80 +459,114 @@ impl Online {
         }
     }
 
-    /// Keeps up the link while the match itself stands still: it is over here, but the other
-    /// player may have lost their connection just before its end; or it is being brought back.
-    /// Returns why the match can't go on, if it can't.
-    pub fn serve(&mut self, world: &mut World, setup: &MatchSetup) -> Option<&str> {
+    /// Keeps up the link while the match itself stands still: it is over here, but another player
+    /// may have lost their connection just before its end.
+    pub fn serve(&mut self, world: &mut World, setup: &MatchSetup) {
         if self.failed.is_none() {
             self.failed = self.pump(world, setup).err();
         }
-        self.failed.as_deref()
     }
 
-    /// `world` has been played up to `Lockstep::caught_up_at`; it may go on.
-    pub(crate) fn caught_up(&mut self, world: &World) -> Result<(), String> {
+    /// Plays a match being brought back up to tick `until`, or as far as it goes, for `slice` at
+    /// most, against the `hashes` another game took. Whether it is there, and may go on.
+    pub(crate) fn catch_up(
+        &mut self,
+        world: &mut World,
+        setup: &MatchSetup,
+        until: u32,
+        hashes: &[(u32, u64)],
+        slice: Duration,
+    ) -> Result<bool, String> {
+        let started = Instant::now();
+        // The others play on meanwhile, as far as they can without us.
+        self.pump(world, setup)?;
+        while world.tick() < until && self.lockstep.before_step(world).map_err(describe)? {
+            if started.elapsed() > slice {
+                return Ok(false);
+            }
+            world.step();
+            if crate::saves::strayed(world, hashes) {
+                return Err("the match plays differently here: it can't go on".into());
+            }
+        }
         self.playing = true;
-        self.lockstep.caught_up(world).map_err(describe)
+        Ok(true)
     }
 
-    pub(crate) fn caught_up_at(&self) -> u32 {
-        self.lockstep.caught_up_at()
-    }
-
-    /// Takes in what the link brings.
+    /// Takes in what the link brings, and sends what is to be said to it.
     fn pump(&mut self, world: &mut World, setup: &MatchSetup) -> Result<(), String> {
-        if self.playing && self.kept.is_none_or(|t| t.elapsed() > crate::rejoin::KEEP_EVERY) {
+        if self.playing && !self.beaten && world.player(self.lockstep.me()).defeated {
+            // The others needn't wait for a page that closes now, and it has no way back.
+            self.beaten = true;
+            self.link.tell("beaten");
+            crate::rejoin::forget();
+        }
+        if self.playing && !self.beaten && self.kept.is_none_or(|t| t.elapsed() > crate::rejoin::KEEP_EVERY) {
             self.kept = Some(Instant::now());
             if world.winner().is_some() {
                 crate::rejoin::forget();
             } else if let Some(seat) = &self.link.seat {
-                crate::rejoin::keep(seat, self.lockstep.me());
+                crate::rejoin::keep(seat, self.lockstep.me(), &self.names);
             }
         }
         while let Some(heard) = self.link.poll()? {
             match heard {
-                Heard::Message(Message::Turn(t)) if self.synced => {
-                    self.returning = false;
-                    self.lockstep.receive(world, t).map_err(describe)?;
+                Heard::Word(word) => self.hear(world, setup, word)?,
+                Heard::Lost => {
+                    self.lockstep.cut_off();
+                    self.away.clear();
                 }
-                Heard::Message(Message::Turn(_)) => {}
-                Heard::Lost => self.synced = false,
-                Heard::Away => (self.synced, self.away) = (false, Some(Instant::now())),
-                Heard::Back(epoch) => {
-                    (self.synced, self.away, self.epoch) = (false, None, epoch);
-                    self.link.send(&Message::Resume { epoch, next: self.lockstep.next_recv() });
-                }
-                Heard::Message(Message::Resume { epoch, next }) if !self.synced && epoch == self.epoch => {
-                    for t in self.lockstep.again(next).map_err(describe)? {
-                        self.link.send(&Message::Turn(t));
-                    }
-                    self.resynced();
-                }
-                Heard::Message(Message::Lost { protocol, build, epoch }) if !self.synced && epoch == self.epoch => {
-                    let own = build_id(g2_rules::rules());
-                    // Another version is told so by the handover it can't read.
-                    for m in self.lockstep.handover(world, setup, own).messages(epoch) {
-                        self.link.send(&m);
-                    }
-                    if (protocol, build) != (PROTOCOL, own) {
-                        return Err(describe(NetError::Version));
-                    }
-                    self.resynced();
-                    self.returning = true;
-                }
-                // About a connection that is gone by now.
-                Heard::Message(Message::Resume { .. } | Message::Lost { .. } | Message::Match { .. }) => {}
-                Heard::Gone(why) => return Err(why),
-                m => return Err(format!("unexpected message from the other player: {m:?}")),
+                // Of the lobby: long settled.
+                _ => {}
             }
+            self.say();
         }
         Ok(())
     }
 
-    /// The stalls of the break say nothing about the link as it is now.
-    fn resynced(&mut self) {
-        self.synced = true;
-        self.recent.clear();
+    pub(crate) fn hear(&mut self, world: &mut World, setup: &MatchSetup, word: Word) -> Result<(), String> {
+        match &word {
+            Word::Away(p) => {
+                self.away.entry(*p).or_insert_with(Instant::now);
+                self.returning.remove(p);
+            }
+            Word::Back(p, _) => {
+                self.away.remove(p);
+                // The stalls of the break say nothing about the link as it is now.
+                self.recent.clear();
+            }
+            Word::Left(p) => {
+                if self.lockstep.others().any(|q| q == *p) {
+                    self.news = Some((Instant::now(), format!("{} left the match", self.name(*p))));
+                }
+                self.away.remove(p);
+                self.returning.remove(p);
+            }
+            Word::Message(p, Message::Lost { .. }) => {
+                self.returning.insert(*p);
+            }
+            Word::Message(p, Message::Turn(_)) => {
+                self.returning.remove(p);
+            }
+            Word::Message(..) => {}
+        }
+        self.lockstep.hear(world, setup, word).map_err(|e| self.describe(e))
+    }
+
+    fn say(&mut self) {
+        for (to, m) in self.lockstep.take_out() {
+            self.link.send(to.0, &m);
+        }
+    }
+
+    fn describe(&self, e: NetError) -> String {
+        match e {
+            NetError::Desync { player, tick, .. } => {
+                let (name, at) = (self.name(player), crate::hud::clock(tick));
+                format!("Out of sync with {name} at {at}: the match can't go on")
+            }
+            e => describe(e),
+        }
     }
 
     fn exchange(&mut self, world: &mut World, setup: &MatchSetup, first: bool) -> Result<bool, String> {
@@ -513,13 +579,9 @@ impl Online {
             let wish = self.wish(self.lockstep.delay_at(turn));
             self.lockstep.set_wish(wish);
         }
-        let mut out = Vec::new();
-        let go = self.lockstep.before_step(world, &mut out).map_err(describe)?;
-        // Turns that find no peer are kept in `lockstep` for when they are asked for.
-        for t in out.into_iter().filter(|_| self.synced) {
-            self.link.send(&Message::Turn(t));
-        }
-        Ok(go)
+        let go = self.lockstep.before_step(world);
+        self.say();
+        go.map_err(|e| self.describe(e))
     }
 
     /// The delay this side asks for: enough turns for a turn to cross half the slowest recent
@@ -541,26 +603,32 @@ impl Online {
     }
 
     /// What the HUD should say about the link, if anything.
-    pub fn status(&self) -> Option<String> {
-        match &self.failed {
-            Some(e) => Some(e.clone()),
-            None if self.link.is_off() => Some("Connection lost. Reconnecting…".into()),
-            None if self.stalls > WAIT_SHOWN && self.returning => {
-                Some("The other player is back and catching up".into())
-            }
-            None if self.away.is_some() => self.away.map(|since| {
-                let left = SEAT_HELD.saturating_sub(since.elapsed()).as_secs() as u32;
-                let left = crate::hud::clock(left * g2_sim::TICKS_PER_SECOND);
-                format!("The other player lost the connection. Their seat is kept for {left}")
-            }),
-            None if self.stalls > WAIT_SHOWN => Some("Waiting for the other player".into()),
-            None => None,
+    pub fn status(&self, world: &World) -> Option<String> {
+        if let Some(e) = &self.failed {
+            return Some(e.clone());
         }
+        if self.link.is_off() {
+            return Some("Connection lost. Reconnecting…".into());
+        }
+        // Whoever is out of reach the longest is given up on first.
+        if let Some((&p, since)) = self.away.iter().min_by_key(|(_, since)| **since) {
+            let left = SEAT_HELD.saturating_sub(since.elapsed()).as_secs() as u32;
+            let left = crate::hud::clock(left * g2_sim::TICKS_PER_SECOND);
+            return Some(format!("{} lost the connection. Their seat is kept for {left}", self.name(p)));
+        }
+        if self.stalls > WAIT_SHOWN && world.winner().is_none() {
+            return Some(match self.lockstep.waits_for(world).first() {
+                Some(p) if self.returning.contains(p) => format!("{} is back and catching up", self.name(*p)),
+                Some(p) => format!("Waiting for {}", self.name(*p)),
+                None => "Waiting for the others".into(),
+            });
+        }
+        self.news.as_ref().filter(|(at, _)| at.elapsed() < NEWS_SHOWN).map(|(_, news)| news.clone())
     }
 }
 
 impl Drop for Online {
-    /// Leaving a match ends it for good. A page that is closed says nothing, and may come back.
+    /// Leaving a match is for good. A page that is closed says nothing, and may come back.
     fn drop(&mut self) {
         if self.playing {
             self.link.tell("leave");
@@ -571,9 +639,10 @@ impl Drop for Online {
 
 pub(crate) fn describe(e: NetError) -> String {
     match e {
-        NetError::Version => "The other player's game is another version by now: the match can't go on".into(),
+        NetError::Version => "The match is played with another version of the game: there is no way back".into(),
+        NetError::Nobody => "The match is lost: everyone's page was closed".into(),
         NetError::Desync { tick, .. } => {
-            format!("Out of sync with the other player at {}: the match can't go on", crate::hud::clock(tick))
+            format!("Out of sync at {}: the match can't go on", crate::hud::clock(tick))
         }
         NetError::Protocol(s) => format!("Network error: {s}"),
     }
@@ -594,7 +663,7 @@ pub(crate) mod tests {
         let mut joiner = Link::new(Socket::join(&code));
         for l in [&mut host, &mut joiner] {
             let started = Instant::now();
-            while l.poll() != Ok(Some(Heard::Peer)) {
+            while !matches!(l.poll(), Ok(Some(Heard::Peer(_)))) {
                 assert!(started.elapsed() < Duration::from_secs(10), "nobody came");
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -602,12 +671,29 @@ pub(crate) mod tests {
         [host, joiner]
     }
 
+    /// Has the match begin.
+    fn begun(mut links: [Link; 2]) -> [Link; 2] {
+        links[0].tell("started\t0:0,1:1");
+        for l in &mut links {
+            let started = Instant::now();
+            while l.poll() != Ok(Some(Heard::Start)) {
+                assert!(started.elapsed() < Duration::from_secs(10), "never began");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        links
+    }
+
+    fn online(link: Link, sim: &Sim, me: u8) -> Online {
+        Online::new(link, PlayerId(me), &sim.setup.players, vec!["Ada".into(), "Bo".into()])
+    }
+
     /// `sim`, played by its host, and the same match as the joiner has it from the setup alone.
     pub(crate) fn pair(mut host: Sim, one_way: Duration, jitter: Duration) -> [Sim; 2] {
         let mut joiner = match_sim(&host.world.replay(&host.setup), PlayerId(1)).expect("a match two can play");
-        let [a, b] = linked(one_way, jitter);
-        host.online = Some(Online::new(a, PlayerId(0), PlayerId(1)));
-        joiner.online = Some(Online::new(b, PlayerId(1), PlayerId(0)));
+        let [a, b] = begun(linked(one_way, jitter));
+        host.online = Some(online(a, &host, 0));
+        joiner.online = Some(online(b, &joiner, 1));
         [host, joiner]
     }
 
@@ -853,48 +939,48 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// When the other side goes away, the match stops with a message instead of hanging.
-    #[test]
-    fn a_vanished_peer_stops_the_match_with_a_message() {
-        let [near, far] = linked(Duration::ZERO, Duration::ZERO);
+    /// A match against one other player, linked to `link`.
+    fn against(link: Link) -> Sim {
         let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
         let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
-        sim.online = Some(Online::new(near, PlayerId(0), PlayerId(1)));
-        drop(far);
-        let mut stopped = false;
-        for _ in 0..5_000 {
-            if !sim.may_step(true) && sim.online.as_ref().unwrap().failed.is_some() {
-                stopped = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(stopped);
-        assert_eq!(sim.online.as_ref().unwrap().status().as_deref(), Some("the other player left"));
+        sim.online = Some(online(link, &sim, 0));
+        sim
     }
 
-    /// A link with nothing on it, though still open (the other machine frozen, or its network
-    /// gone without a word), ends the match once `dead_after` passes, with a message saying so.
+    /// When the only other player leaves, the match is won; it says who left.
     #[test]
-    fn a_silent_peer_ends_the_match() {
-        // The peer connected and never looks at its link again.
-        let [near, _silent] = linked(Duration::ZERO, Duration::ZERO);
+    fn the_last_one_left_wins() {
+        let [near, far] = begun(linked(Duration::ZERO, Duration::ZERO));
+        let mut sim = against(near);
+        far.tell("leave");
         let started = Instant::now();
-        let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
-        let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
-        sim.online = Some(Online::new(near, PlayerId(0), PlayerId(1)));
-        sim.online.as_mut().unwrap().link.dead_after = Duration::from_millis(700);
-        let watching = Instant::now();
-        while sim.online.as_ref().unwrap().failed.is_none() {
-            assert!(watching.elapsed() < Duration::from_secs(5), "never noticed");
+        while sim.world.winner().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5), "never won");
             if sim.may_step(true) {
                 sim.world.step();
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(started.elapsed() >= Duration::from_millis(700));
-        let status = sim.online.as_ref().unwrap().status().unwrap();
-        assert!(status.starts_with("no word from the other player"), "{status}");
+        assert_eq!(sim.world.winner(), Some(PlayerId(0)));
+        assert_eq!(sim.online.as_ref().unwrap().status(&sim.world).as_deref(), Some("Bo left the match"));
+    }
+
+    /// In the lobby a player nothing comes from, though still connected (their machine frozen, or
+    /// its network gone without a word), is gone once `dead_after` passes.
+    #[test]
+    fn a_silent_player_leaves_the_lobby() {
+        // The other one connected and never looks at its link again.
+        let [mut near, _silent] = linked(Duration::ZERO, Duration::ZERO);
+        near.dead_after = Duration::from_millis(700);
+        let started = Instant::now();
+        let gone = loop {
+            assert!(started.elapsed() < Duration::from_secs(5), "never noticed");
+            if let Some(heard) = near.poll().unwrap() {
+                break heard;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(matches!(&gone, Heard::Gone(1, why) if why.starts_with("hasn't been heard")), "{gone:?}");
     }
 
     /// A live peer keeps the link alive by its pings alone, however long neither side has

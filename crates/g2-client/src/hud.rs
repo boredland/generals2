@@ -1738,10 +1738,14 @@ fn update_fields(
                 // with no menu, so that one needs its label here. A network problem comes
                 // first: the match is stuck until it clears, or for good.
                 let menu_open = ui.as_ref().is_some_and(|u| u.paused || u.screen != crate::menu::Screen::Match);
-                let link = sim.online.as_ref().and_then(|n| n.status());
+                let link = sim.online.as_ref().and_then(|n| n.status(world));
                 t.0 = match (link, world.winner(), sim.speed, placing.0) {
                     (Some(s), _, _, _) => s,
                     (_, Some(_), _, _) => String::new(),
+                    // Against the computer alone that is the end; here the others play on.
+                    _ if sim.online.is_some() && world.player(sim.local).defeated => {
+                        "You are beaten. The others play on".into()
+                    }
                     // The tray says CANCEL, and a phone has no room for more.
                     (_, _, _, Some(_)) if touch.as_ref().is_some_and(|t| t.active) => String::new(),
                     (_, _, _, Some(def)) => format!("Place {}  ·  Esc cancels", rules.def(def).name),

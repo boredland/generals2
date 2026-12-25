@@ -1,6 +1,7 @@
-//! The connection two players' games talk over: a room on the multiplayer server
-//! (`server/index.js`), which gives the host a code, lets one other player in by it and passes
-//! their messages on. In a browser a WebSocket, whose events land in an inbox the frame loop
+//! The connection the players' games talk over: a room on the multiplayer server
+//! (`server/index.js`), which gives the host a code, lets others in by it and passes their
+//! messages on. Each has a seat number: in the lobby the host 0 and the others as they come; in a
+//! match everyone their player's. In a browser a WebSocket, whose events land in an inbox the frame loop
 //! empties. Natively, for tests and headless renders only, the same room inside this process,
 //! with the delays of a long link on request.
 
@@ -9,28 +10,32 @@
 pub enum Event {
     /// The host's room is open: its code.
     Code(String),
-    /// The other player came.
-    Peer,
-    /// The other player left; a host's room stays open for the next one.
-    Gone,
+    /// Someone took that seat; to a guest, the host's.
+    Peer(u8),
+    /// Someone left that seat, in the lobby.
+    Gone(u8),
     /// What this player comes back to their seat by, once the match began (`Socket::rejoin`).
     Seat(String),
-    /// In a match: the other player's connection broke. Their seat is kept for a while.
-    Away,
-    /// In a match: both are there again, for the nth time.
-    Back(u32),
+    /// The match began: seats are players from here on.
+    Start,
+    /// In a match: that player's connection broke. Their seat is kept for a while.
+    Away(u8),
+    /// In a match: that player can be reached again, over a link both know by this number.
+    Back(u8, u32),
+    /// In a match: that player is out for good.
+    Left(u8),
+    /// That player's page is still there, whatever its game does (a tab in the background draws no
+    /// frames).
+    #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
+    Alive(u8),
+    /// A message from that player's game.
+    Bytes(u8, Vec<u8>),
     /// The server answered: this connection works.
     #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
     Here,
     /// The connection broke, without a word from the server.
     #[cfg_attr(not(any(target_arch = "wasm32", test)), expect(dead_code))]
     Lost,
-    /// The other player's page is still there, whatever its game does (a tab in the background
-    /// draws no frames).
-    #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
-    Alive,
-    /// A message from the other player's game.
-    Bytes(Vec<u8>),
     /// The server ended the connection, and why. Nothing follows.
     Closed(String),
 }
@@ -43,9 +48,11 @@ pub struct Listed {
     pub code: String,
     pub name: String,
     pub map: String,
-    pub coop: bool,
-    /// Its other seat is free.
-    pub open: bool,
+    /// Against the Onslaught's waves.
+    pub waves: bool,
+    /// Players there, of how many.
+    pub taken: u8,
+    pub total: u8,
     pub build: String,
 }
 
@@ -53,15 +60,21 @@ impl Listed {
     /// A line of the server's list (`writeGames` in `server/protocol.js`).
     pub fn read(line: &str) -> Option<Listed> {
         let f: Vec<&str> = line.split('\t').collect();
-        let &[code, name, map, coop, open, build] = f.as_slice() else { return None };
+        let &[code, name, map, waves, taken, total, build] = f.as_slice() else { return None };
         Some(Listed {
             code: code.into(),
             name: name.into(),
             map: map.into(),
-            coop: coop == "1",
-            open: open == "1",
+            waves: waves == "1",
+            taken: taken.parse().ok()?,
+            total: total.parse().ok()?,
             build: build.into(),
         })
+    }
+
+    /// A seat is free.
+    pub fn open(&self) -> bool {
+        self.taken < self.total
     }
 }
 
@@ -141,8 +154,10 @@ mod imp {
             SOCKETS.with_borrow(|s| s.get(&self.id).map(|o| o.ws.send_with_str(line).is_ok()));
         }
 
-        pub fn bytes(&self, b: &[u8]) {
-            SOCKETS.with_borrow(|s| s.get(&self.id).map(|o| o.ws.send_with_u8_array(b).is_ok()));
+        /// `to`: the seats it is for, a bit each.
+        pub fn bytes(&self, to: u8, b: &[u8]) {
+            let b = [&[to], b].concat();
+            SOCKETS.with_borrow(|s| s.get(&self.id).map(|o| o.ws.send_with_u8_array(&b).is_ok()));
         }
     }
 
@@ -160,6 +175,29 @@ mod imp {
         }
     }
 
+    /// A line of the server's (`server/protocol.js`).
+    fn read(line: &str) -> Option<Event> {
+        let (kind, rest) = line.split_once('\t').unwrap_or((line, ""));
+        let seat = || rest.parse().ok();
+        match kind {
+            "code" => Some(Event::Code(rest.to_owned())),
+            "seat" => Some(Event::Seat(rest.to_owned())),
+            "peer" => seat().map(Event::Peer),
+            "gone" => seat().map(Event::Gone),
+            "start" => Some(Event::Start),
+            "away" => seat().map(Event::Away),
+            "back" => {
+                let (p, n) = rest.split_once('\t')?;
+                Some(Event::Back(p.parse().ok()?, n.parse().ok()?))
+            }
+            "left" => seat().map(Event::Left),
+            "k" => seat().map(Event::Alive),
+            "s" => Some(Event::Here),
+            "closed" => Some(Event::Closed(rest.to_owned())),
+            _ => None,
+        }
+    }
+
     fn connect(id: u32, path: &str) -> Result<(), JsValue> {
         let window = web_sys::window().ok_or(JsValue::NULL)?;
         // http becomes ws, https wss.
@@ -170,19 +208,11 @@ mod imp {
         let to = inbox.clone();
         let message = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
             let event = match e.data().dyn_into::<js_sys::ArrayBuffer>() {
-                Ok(b) => Some(Event::Bytes(js_sys::Uint8Array::new(&b).to_vec())),
-                Err(text) => match text.as_string().as_deref().map(|t| t.split_once('\t').unwrap_or((t, ""))) {
-                    Some(("code", code)) => Some(Event::Code(code.to_owned())),
-                    Some(("peer", _)) => Some(Event::Peer),
-                    Some(("gone", _)) => Some(Event::Gone),
-                    Some(("seat", seat)) => Some(Event::Seat(seat.to_owned())),
-                    Some(("away", _)) => Some(Event::Away),
-                    Some(("back", n)) => n.parse().ok().map(Event::Back),
-                    Some(("k", _)) => Some(Event::Alive),
-                    Some(("s", _)) => Some(Event::Here),
-                    Some(("closed", why)) => Some(Event::Closed(why.to_owned())),
-                    _ => None,
-                },
+                Ok(b) => {
+                    let b = js_sys::Uint8Array::new(&b).to_vec();
+                    b.split_first().map(|(&from, b)| Event::Bytes(from, b.to_vec()))
+                }
+                Err(text) => text.as_string().and_then(|t| read(&t)),
             };
             to.borrow_mut().extend(event);
         });
@@ -265,16 +295,26 @@ mod imp {
         ROOMS.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// One connection's end of the room.
+    #[derive(Default)]
+    struct End {
+        /// What waits for it, each from its instant on.
+        inbox: VecDeque<(Instant, Event)>,
+        seat: u8,
+        /// Closed, by either side or by the network.
+        shut: bool,
+    }
+
     #[derive(Default)]
     struct Room {
-        /// What waits for the host and the guest, each from its instant on.
-        inbox: [VecDeque<(Instant, Event)>; 2],
-        guest: bool,
+        /// Every connection there ever was.
+        ends: Vec<End>,
+        /// In a match: its players, and who of them left.
+        players: Vec<u8>,
+        left: Vec<u8>,
+        /// Those who only watch.
+        beaten: Vec<u8>,
         started: bool,
-        /// In a match: which connection each seat has, counted up as players come back; whether
-        /// it is there; and how often both were again.
-        seats: [u32; 2],
-        away: [bool; 2],
         epoch: u32,
         game: Option<Listed>,
         /// How long a message takes, and up to how much longer.
@@ -283,35 +323,80 @@ mod imp {
     }
 
     impl Room {
-        fn put(&mut self, to: usize, e: Event) {
+        fn put(&mut self, end: usize, e: Event) {
             for shift in [13i32, -7, 17] {
                 self.rng ^= if shift > 0 { self.rng << shift } else { self.rng >> -shift };
             }
             let extra = self.delay.1.mul_f64((self.rng % 1000) as f64 / 1000.0);
             let at = Instant::now() + self.delay.0 + extra;
             // Never before the ones ahead of it.
-            let at = self.inbox[to].back().map_or(at, |b| at.max(b.0));
-            self.inbox[to].push_back((at, e));
+            let inbox = &mut self.ends[end].inbox;
+            let at = inbox.back().map_or(at, |b| at.max(b.0));
+            inbox.push_back((at, e));
         }
 
-        /// The connection of `who` is gone: what was under way to them is lost.
-        fn lose(&mut self, who: usize) {
-            self.away[who] = true;
-            self.inbox[who].clear();
-            if !self.away[1 - who] {
-                self.put(1 - who, Event::Away);
+        /// The connection in a seat.
+        fn at(&self, seat: u8) -> Option<usize> {
+            self.ends.iter().position(|e| !e.shut && e.seat == seat)
+        }
+
+        fn tell(&mut self, seat: u8, e: Event) {
+            if let Some(end) = self.at(seat) {
+                self.put(end, e);
             }
+        }
+
+        fn tell_others(&mut self, seat: u8, e: Event) {
+            for other in (0..8).filter(|&s| s != seat) {
+                self.tell(other, e.clone());
+            }
+        }
+
+        fn sit(&mut self, seat: u8) -> usize {
+            self.ends.push(End { seat, ..End::default() });
+            self.ends.len() - 1
+        }
+
+        fn taken(&self) -> u8 {
+            self.ends.iter().filter(|e| !e.shut).count() as u8
+        }
+
+        /// The server closes a connection.
+        fn close(&mut self, end: usize, why: &str) {
+            self.put(end, Event::Closed(why.into()));
+            self.ends[end].shut = true;
+        }
+
+        /// A connection is gone; whether the room is closed with it.
+        fn lose(&mut self, end: usize) -> bool {
+            if std::mem::replace(&mut self.ends[end].shut, true) {
+                return false;
+            }
+            let seat = self.ends[end].seat;
+            if self.started && self.beaten.contains(&seat) {
+                self.left.push(seat);
+                self.tell_others(seat, Event::Left(seat));
+            } else if self.started {
+                self.tell_others(seat, Event::Away(seat));
+            } else if seat > 0 {
+                self.tell(0, Event::Gone(seat));
+            } else {
+                for other in (1..8).filter_map(|s| self.at(s)).collect::<Vec<_>>() {
+                    self.close(other, "the host left");
+                }
+                return true;
+            }
+            false
         }
     }
 
     pub struct Socket {
         code: String,
-        /// 0 the host, 1 the guest.
-        me: usize,
-        /// Which connection of its seat this is.
-        nth: u32,
+        /// Its place in `Room::ends`.
+        end: usize,
         room: Option<Shared>,
-        refused: Option<Event>,
+        /// What it says instead of anything from a room.
+        last: Option<Event>,
     }
 
     impl Socket {
@@ -320,75 +405,79 @@ mod imp {
             let mut n = NEXT.lock().unwrap();
             *n += 1;
             let code = format!("T{n:04}");
-            let room = Arc::new(Mutex::new(Room { rng: *n as u64, ..Room::default() }));
-            let mut r = room.lock().unwrap();
-            r.put(0, Event::Seat(format!("{code}/0")));
-            r.put(0, Event::Code(code.clone()));
-            drop(r);
+            let mut room = Room { rng: *n as u64, ..Room::default() };
+            let end = room.sit(0);
+            room.put(end, Event::Seat(format!("{code}/{end}")));
+            room.put(end, Event::Code(code.clone()));
+            let room = Arc::new(Mutex::new(room));
             rooms().insert(code.clone(), room.clone());
-            Socket { code, me: 0, nth: 0, room: Some(room), refused: None }
+            Socket { code, end, room: Some(room), last: None }
         }
 
         pub fn join(code: &str) -> Socket {
-            let refused = |why: &str| Socket::refused(code, why);
-            let Some(room) = rooms().get(code).cloned() else { return refused("no such game") };
+            let Some(room) = rooms().get(code).cloned() else { return Socket::refused(code, "no such game") };
             let mut r = room.lock().unwrap();
-            if r.guest || r.started {
-                return refused("that game is full");
+            if r.started || r.taken() >= r.game.as_ref().map_or(8, |g| g.total) {
+                return Socket::refused(code, "that game is full");
             }
-            r.guest = true;
-            r.inbox[1].clear();
-            r.put(0, Event::Peer);
-            r.put(1, Event::Seat(format!("{code}/1")));
-            r.put(1, Event::Peer);
+            let seat = (1..8).find(|&s| r.at(s).is_none()).expect("fewer than eight");
+            let end = r.sit(seat);
+            r.put(end, Event::Seat(format!("{code}/{end}")));
+            r.put(end, Event::Peer(0));
+            r.tell(0, Event::Peer(seat));
             drop(r);
-            Socket { code: code.into(), me: 1, nth: 0, room: Some(room), refused: None }
+            Socket { code: code.into(), end, room: Some(room), last: None }
         }
 
         fn refused(code: &str, why: &str) -> Socket {
-            let refused = Some(Event::Closed(why.into()));
-            Socket { code: code.into(), me: 1, nth: 0, room: None, refused }
+            Socket { code: code.into(), end: 0, room: None, last: Some(Event::Closed(why.into())) }
         }
 
-        /// Back to the seat of a running match (`Event::Seat`).
-        pub fn rejoin(seat: &str) -> Socket {
-            let (code, me) = seat.split_once('/').unwrap_or((seat, ""));
+        /// Back to the seat of a running match (`Event::Seat`): the code and its first connection.
+        pub fn rejoin(token: &str) -> Socket {
+            let over = |code: &str| Socket::refused(code, "that match is over");
+            let (code, first) = token.split_once('/').unwrap_or((token, ""));
             let room = rooms().get(code).cloned();
-            let (Some(room), Ok(me)) = (room, me.parse::<usize>()) else {
-                return Socket::refused(code, "that match is over");
-            };
+            let (Some(room), Ok(first)) = (room, first.parse::<usize>()) else { return over(code) };
             let mut r = room.lock().unwrap();
-            if !r.started {
-                return Socket::refused(code, "that match is over");
+            let seat = r.ends[first].seat;
+            if !r.started || r.left.contains(&seat) {
+                return over(code);
             }
-            r.seats[me] += 1;
-            r.away[me] = false;
-            r.inbox[me].clear();
-            if r.away[1 - me] {
-                r.put(me, Event::Away);
-            } else {
-                r.epoch += 1;
-                let n = r.epoch;
-                r.put(0, Event::Back(n));
-                r.put(1, Event::Back(n));
+            if let Some(old) = r.at(seat) {
+                r.close(old, "you came back to this match in another window");
             }
-            let nth = r.seats[me];
+            let end = r.sit(seat);
+            let others: Vec<u8> = r.players.iter().copied().filter(|&p| p != seat).collect();
+            for &p in others.iter().filter(|p| !r.left.contains(p)).collect::<Vec<_>>() {
+                if r.at(p).is_some() {
+                    r.epoch += 1;
+                    let n = r.epoch;
+                    r.put(end, Event::Back(p, n));
+                    r.tell(p, Event::Back(seat, n));
+                } else {
+                    r.put(end, Event::Away(p));
+                }
+            }
+            for p in r.left.clone() {
+                r.put(end, Event::Left(p));
+            }
             drop(r);
-            Socket { code: code.into(), me, nth, room: Some(room), refused: None }
+            Socket { code: code.into(), end, room: Some(room), last: None }
         }
 
         /// Breaks this connection, as a network going away does.
         #[cfg(test)]
         pub fn cut(&mut self) {
             if let Some(room) = self.room.take() {
-                room.lock().unwrap().lose(self.me);
-                self.refused = Some(Event::Lost);
+                room.lock().unwrap().lose(self.end);
+                self.last = Some(Event::Lost);
             }
         }
 
         /// Connected to nothing.
         pub fn closed() -> Socket {
-            Socket { code: String::new(), me: 0, nth: 0, room: None, refused: None }
+            Socket { code: String::new(), end: 0, room: None, last: None }
         }
 
         /// Makes every message of this room take `one_way`, and up to `jitter` more.
@@ -398,47 +487,72 @@ mod imp {
         }
 
         pub fn poll(&mut self) -> Option<Event> {
-            if let Some(last) = self.refused.take() {
+            if let Some(last) = self.last.take() {
                 return Some(last);
             }
             let mut r = self.room.as_ref()?.lock().unwrap();
-            if r.seats[self.me] != self.nth {
-                drop(r);
-                self.room = None;
-                return Some(Event::Closed("you came back to this match in another window".into()));
-            }
-            let due = r.inbox[self.me].front().is_some_and(|(at, _)| *at <= Instant::now());
-            due.then(|| r.inbox[self.me].pop_front().unwrap().1)
+            let inbox = &mut r.ends[self.end].inbox;
+            let due = inbox.front().is_some_and(|(at, _)| *at <= Instant::now());
+            due.then(|| inbox.pop_front().unwrap().1)
         }
 
         pub fn text(&self, line: &str) {
             let Some(room) = &self.room else { return };
             let mut r = room.lock().unwrap();
+            if r.ends[self.end].shut {
+                return;
+            }
+            let seat = r.ends[self.end].seat;
             match line.split('\t').collect::<Vec<_>>().as_slice() {
-                ["game", name, map, coop, build] => {
-                    r.game = Listed::read(&[self.code.as_str(), name, map, coop, "1", build].join("\t"));
+                ["game", name, map, waves, total, build] => {
+                    r.game = Listed::read(&[self.code.as_str(), name, map, waves, "0", total, build].join("\t"));
                 }
-                ["started"] => r.started = true,
-                ["leave"] if r.started && r.seats[self.me] == self.nth => {
-                    r.put(1 - self.me, Event::Closed("the other player left".into()));
-                    drop(r);
-                    rooms().remove(&self.code);
+                ["started", players] => {
+                    let pairs = players.split(',').filter_map(|p| p.split_once(':'));
+                    let pairs: Vec<(u8, u8)> = pairs.map(|(s, p)| (s.parse().unwrap(), p.parse().unwrap())).collect();
+                    for end in r.ends.iter_mut() {
+                        match pairs.iter().find(|p| p.0 == end.seat).filter(|_| !end.shut) {
+                            Some(p) => end.seat = p.1,
+                            None => (end.seat, end.shut) = (99, true),
+                        }
+                    }
+                    r.players = pairs.iter().map(|p| p.1).collect();
+                    r.started = true;
+                    r.tell_others(99, Event::Start);
+                    // Gone in the last moment.
+                    let gone: Vec<u8> = r.players.iter().copied().filter(|&p| r.at(p).is_none()).collect();
+                    for p in gone {
+                        r.left.push(p);
+                        r.tell_others(p, Event::Left(p));
+                    }
                 }
-                ["kick"] if r.guest => {
-                    r.guest = false;
-                    r.put(1, Event::Closed("the host closed your seat".into()));
-                    r.put(0, Event::Gone);
+                ["leave"] if r.started => {
+                    r.ends[self.end].shut = true;
+                    r.left.push(seat);
+                    r.tell_others(seat, Event::Left(seat));
+                }
+                ["beaten"] => r.beaten.push(seat),
+                ["kick", who] => {
+                    if let Some(end) = who.parse().ok().and_then(|who| r.at(who)) {
+                        r.close(end, "the host closed your seat");
+                        let who = r.ends[end].seat;
+                        r.tell(0, Event::Gone(who));
+                    }
                 }
                 _ => {}
             }
         }
 
-        pub fn bytes(&self, b: &[u8]) {
-            if let Some(room) = &self.room {
-                let mut r = room.lock().unwrap();
-                if r.seats[self.me] == self.nth && !r.away[1 - self.me] {
-                    r.put(1 - self.me, Event::Bytes(b.to_vec()));
-                }
+        /// `to`: the seats it is for, a bit each.
+        pub fn bytes(&self, to: u8, b: &[u8]) {
+            let Some(room) = &self.room else { return };
+            let mut r = room.lock().unwrap();
+            if r.ends[self.end].shut {
+                return;
+            }
+            let from = r.ends[self.end].seat;
+            for seat in (0..8).filter(|&s| to & (1 << s) != 0 && s != from) {
+                r.tell(seat, Event::Bytes(from, b.to_vec()));
             }
         }
     }
@@ -446,22 +560,8 @@ mod imp {
     impl Drop for Socket {
         fn drop(&mut self) {
             let Some(room) = &self.room else { return };
-            let mut r = room.lock().unwrap();
-            if r.started {
-                if r.seats[self.me] == self.nth {
-                    r.lose(self.me);
-                }
-                return;
-            }
-            drop(r);
-            if self.me == 0 {
+            if room.lock().unwrap().lose(self.end) {
                 rooms().remove(&self.code);
-                room.lock().unwrap().put(1, Event::Closed("the host left".into()));
-            } else {
-                let mut r = room.lock().unwrap();
-                if std::mem::take(&mut r.guest) {
-                    r.put(0, Event::Gone);
-                }
             }
         }
     }
@@ -474,7 +574,7 @@ mod imp {
         pub fn poll(&mut self) -> Option<Result<Vec<Listed>, String>> {
             let open = |r: &Shared| {
                 let r = r.lock().unwrap();
-                r.game.clone().filter(|_| !r.started).map(|g| Listed { open: !r.guest, ..g })
+                r.game.clone().filter(|_| !r.started).map(|g| Listed { taken: r.taken(), ..g })
             };
             Some(Ok(rooms().values().filter_map(open).collect()))
         }

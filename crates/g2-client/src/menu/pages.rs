@@ -540,7 +540,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         ("Missions", "A campaign, each mission opening the next", Act::OpenMissions),
         ("Skirmish", "Any map, up to eight sides, your rules", Act::OpenSetup),
         ("Onslaught", "Hold your base against ten waves", Act::OpenOnslaught),
-        ("Online", "Against a friend, or together", Act::OpenLobby),
+        ("Online", "Up to eight, against each other or together", Act::OpenLobby),
     ];
     for (k, (name, what, act)) in play.into_iter().enumerate() {
         let y = 142.0 + 72.0 * k as f32;
@@ -958,7 +958,7 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
             let state = match &d.trouble {
                 Some(why) => why.as_str(),
                 None if !d.answered => "Asking the server…",
-                None => "No open games right now. Host one, and send the other player its link.",
+                None => "No open games right now. Host one, and send others its link.",
             };
             (d.games.as_slice(), state)
         }
@@ -967,10 +967,10 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
     strong(c, kit, "Open games", rect(88.0, 112.0, 756.0, 146.0), 20.0, TEXT);
     for (i, g) in games.iter().take(10).enumerate() {
         let y = 154.0 + 46.0 * i as f32;
-        let state = match (g.compatible, g.at.open) {
-            (false, _) => "Other version",
-            (_, false) => "Full",
-            _ => "1 of 2",
+        let state = match (g.compatible, g.at.open()) {
+            (false, _) => "Other version".to_owned(),
+            (_, false) => "Full".to_owned(),
+            _ => format!("{} of {}", g.at.taken, g.at.total),
         };
         let on = ui.lobby.picked.as_ref() == Some(&g.at.code);
         let node = Node {
@@ -986,7 +986,7 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
                 kit.text(&map_title(&g.at.map), 15.0, MUTED, false),
                 TextLayout::default().with_no_wrap(),
             ));
-            r.spawn((kit.text(state, 15.0, MUTED, false), TextLayout::default().with_no_wrap()));
+            r.spawn((kit.text(&state, 15.0, MUTED, false), TextLayout::default().with_no_wrap()));
         });
     }
     if games.is_empty() {
@@ -997,8 +997,8 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
             strong(c, kit, &g.at.name, rect(820.0, 290.0, 1192.0, 324.0), 20.0, TEXT);
             let info = [
                 ("Map", map_title(&g.at.map)),
-                ("Mode", (if g.at.coop { "Onslaught together" } else { "Versus" }).to_owned()),
-                ("Players", (if g.at.open { "1 of 2" } else { "2 of 2" }).to_owned()),
+                ("Mode", (if g.at.waves { "Onslaught together" } else { "Versus" }).to_owned()),
+                ("Players", format!("{} of {}", g.at.taken, g.at.total)),
                 ("Code", g.at.code.clone()),
             ];
             stats(c, kit, (820.0, 920.0, 1192.0), 330.0, &info);
@@ -1008,10 +1008,11 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
             kit,
             rect(820.0, 296.0, 1192.0, 490.0),
             &[
-                ("Two players a game", 20.0, TEXT, true),
+                ("Up to eight players", 20.0, TEXT, true),
                 (
-                    "Host opens a game for one more: they take its seat from the list, by its code or by the link \
-                     you send. Join takes the game picked in the list.",
+                    "Host opens a game with a seat for every start of the map. Others take one from the list, by its \
+                     code or by the link you send, and the computer can play too. Join takes the game picked in the \
+                     list.",
                     15.0,
                     MUTED,
                     false,
@@ -1038,8 +1039,9 @@ fn lobby(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, net: &crate::lobby::N
     button(c, kit, "Host game", Act::HostGame, host, action(0), 18.0);
 }
 
-/// A game before it starts: a row a player with a check once they are ready, the map (the host's to
-/// change), the mode, the code it is joined by, and who came and went.
+/// A game before it starts: a row a seat with a check once its player is ready, the map and the
+/// mode, the code it is joined by, and who came and went. The host sets all of it but the others'
+/// sides.
 #[allow(clippy::too_many_arguments)]
 fn net_game(
     c: &mut ChildSpawnerCommands,
@@ -1049,111 +1051,164 @@ fn net_game(
     maps: Option<&[g2_maps::SkirmishMap]>,
     preview: Option<Handle<Image>>,
 ) {
+    use crate::lobby::{Fill, Kind};
+    let game = net.game();
     if ui.map_select.is_some()
-        && let Some((setup, _, true)) = net.game()
+        && let Some(g) = game.as_ref().filter(|g| g.host)
     {
-        map_select(c, kit, ui, maps, preview, &setup.map, Act::NetMap);
+        map_select(c, kit, ui, maps, preview, &g.map, Act::NetMap);
         return;
     }
     header(c, kit, "Game lobby", Act::LeaveGame);
-    card(c, kit, rect(64.0, 100.0, 836.0, 420.0));
-    card(c, kit, rect(64.0, 436.0, 836.0, 628.0));
+    card(c, kit, rect(64.0, 100.0, 836.0, 458.0));
+    card(c, kit, rect(64.0, 474.0, 836.0, 628.0));
     let mut lines = net.log();
-    let Some((setup, rows, host)) = net.game() else {
+    let Some(game) = game else {
         label(c, kit, "Connecting…", rect(88.0, 230.0, 812.0, 290.0), 18.0, MUTED, true);
         lines.extend(ui.lobby.note.clone());
         let lines: Vec<_> = lines.iter().map(|l| (l.as_str(), 15.0, MUTED, false)).collect();
-        prose(c, kit, rect(88.0, 450.0, 812.0, 620.0), &lines);
+        prose(c, kit, rect(88.0, 486.0, 812.0, 620.0), &lines);
         return;
     };
-    // The map: preview, name, the host's button.
-    card(c, kit, rect(852.0, 100.0, 1216.0, 628.0));
-    picture(c, kit, preview, rect(876.0, 124.0, 1192.0, 440.0));
-    strong(c, kit, &map_title(&setup.map), rect(876.0, 452.0, 1192.0, 500.0), 22.0, TEXT);
-    if host {
-        button(c, kit, "Change map", Act::ToggleMapList, Look::Button, rect(876.0, 560.0, 1192.0, 604.0), 16.0);
-    }
+    let host = game.host;
     // The code it is joined by, for the host; who came and went: the newest, as far back as there is room.
-    let mut top = 450.0;
+    let mut top = 484.0;
     if let crate::lobby::Net::Hosting(h) = net {
         match h.code.as_deref() {
             Some(code) => {
-                strong(c, kit, code, rect(88.0, 448.0, 260.0, 500.0), 34.0, ACCENT);
-                let how = "The other player joins with this code, or with the link Invite sends.";
-                label(c, kit, how, rect(270.0, 448.0, 812.0, 500.0), 15.0, MUTED, false);
+                strong(c, kit, code, rect(88.0, 482.0, 260.0, 526.0), 34.0, ACCENT);
+                let how = "Others join with this code, or with the link Invite sends.";
+                label(c, kit, how, rect(270.0, 482.0, 812.0, 526.0), 15.0, MUTED, false);
             }
-            None => label(c, kit, "Opening the game…", rect(88.0, 448.0, 812.0, 500.0), 16.0, MUTED, false),
+            None => label(c, kit, "Opening the game…", rect(88.0, 482.0, 812.0, 526.0), 16.0, MUTED, false),
         }
-        top = 508.0;
+        top = 532.0;
     }
     lines.push(
         (if host {
-            "You can start once the other player is ready. Any change here asks them again."
+            "You can start once everyone is ready. Any change here asks them again; free seats stay empty."
         } else {
             "Press Ready when you are; the host starts the game. If the host changes something, you are asked again."
         })
         .to_owned(),
     );
-    let shown = lines.len().saturating_sub(if host { 4 } else { 6 });
+    let shown = lines.len().saturating_sub(if host { 3 } else { 5 });
     let lines: Vec<_> = lines[shown..].iter().map(|l| (l.as_str(), 15.0, MUTED, false)).collect();
-    prose(c, kit, rect(88.0, top, 812.0, 622.0), &lines);
+    prose(c, kit, rect(88.0, top, 812.0, 624.0), &lines);
 
-    // The mode: the host changes it. Under the rows, whose lists open over it.
-    let coop = setup.players.len() == 3;
-    heading(c, kit, "Mode", rect(88.0, 306.0, 318.0, 330.0));
-    let mode = if coop { "Onslaught together" } else { "Versus" };
+    // The map and the mode: preview, name, the host's button and choice.
+    card(c, kit, rect(852.0, 100.0, 1216.0, 458.0));
+    card(c, kit, rect(852.0, 474.0, 1216.0, 628.0));
+    picture(c, kit, preview, rect(924.0, 116.0, 1144.0, 336.0));
+    strong(c, kit, &map_title(&game.map), rect(876.0, 344.0, 1192.0, 392.0), 18.0, TEXT);
+    if host {
+        button(c, kit, "Change map", Act::ToggleMapList, Look::Button, rect(876.0, 398.0, 1192.0, 442.0), 16.0);
+    }
+    let mode = if game.coop { "Onslaught together" } else { "Versus" };
     if host {
         let modes = [(false, "Versus"), (true, "Onslaught together")]
-            .map(|(m, s)| (s.to_owned(), Act::NetMode(m), m == coop))
+            .map(|(m, s)| (s.to_owned(), Act::NetMode(m), m == game.coop))
             .into();
-        combo(c, kit, ui, mode, Combo::NetMode, modes, (88.0, 332.0, 318.0, 370.0));
+        combo(c, kit, ui, mode, Combo::NetMode, modes, (876.0, 486.0, 1192.0, 522.0));
     } else {
-        fixed(c, kit, mode, rect(88.0, 332.0, 318.0, 370.0), TEXT);
+        strong(c, kit, mode, rect(876.0, 486.0, 1192.0, 522.0), 16.0, TEXT);
     }
-    let about = if coop {
-        "Both players on one team against ten waves from the far side of the map, split between your bases: the \
-         first at 2:30, then one every 75 seconds."
+    let about = if game.coop {
+        "Everyone on one team against ten waves from the far side of the map: the first at 2:30, then one every 75 \
+         seconds."
     } else {
-        "Destroy every base building of the other player; defences don't count."
+        "Destroy every enemy base building; defences don't count. Players on one team win together."
     };
-    label(c, kit, about, rect(336.0, 310.0, 812.0, 392.0), 15.0, MUTED, false);
-    for (s, x) in [("Ready", 88.0), ("Player", 148.0), ("Side", 438.0), ("Team", 700.0)] {
+    prose(c, kit, rect(876.0, 528.0, 1192.0, 624.0), &[(about, 15.0, MUTED, false)]);
+
+    for (s, x) in [("Ready", 82.0), ("Player", 136.0), ("Side", 394.0), ("Team", 676.0)] {
         heading(c, kit, s, rect(x, 108.0, x + 140.0, 134.0));
     }
-    let colours = crate::models::team_slots(&setup.players.iter().map(|p| p.faction).collect::<Vec<_>>());
-    for (i, row) in rows.iter().enumerate() {
-        let y = 138.0 + 46.0 * i as f32;
-        let at = |x0: f32, x1: f32| rect(x0, y, x1, y + 38.0);
+    let colours = crate::models::team_slots(&game.rows.iter().map(|r| r.side.faction).collect::<Vec<_>>());
+    let n = game.rows.len();
+    let seat = |i: usize, now: Option<&Kind>| {
+        let levels = [AiLevel::Easy, AiLevel::Normal, AiLevel::Hard];
+        let mut v: Vec<Choice> = vec![("Open".to_owned(), Act::NetSeat(i, Fill::Open), now == Some(&Kind::Open))];
+        v.extend(
+            levels
+                .map(|l| (ai_name(l).to_owned(), Act::NetSeat(i, Fill::Computer(l)), now == Some(&Kind::Computer(l)))),
+        );
+        if now.is_some() {
+            v.push(("Closed".to_owned(), Act::NetSeat(i, Fill::Closed), false));
+        }
+        v
+    };
+    let row_y = |i: usize| 136.0 + 39.5 * i as f32;
+    for (i, row) in game.rows.iter().enumerate() {
+        let y = row_y(i);
+        let at = |x0: f32, x1: f32| rect(x0, y, x1, y + 35.0);
+        let span = |x0: f32, x1: f32| (x0, y, x1, y + 35.0);
+        let name = match &row.kind {
+            Kind::Open => "Open",
+            Kind::Computer(level) => ai_name(*level),
+            Kind::Waves => "Onslaught",
+            Kind::Player { name, .. } => name,
+        };
         // The mark: filled once ready; the host always is.
-        if !row.waves {
-            let (fill, edge) = if row.ready { (GOOD, GOOD) } else { (Color::NONE, veil(0.4)) };
+        if let Kind::Player { ready, .. } = row.kind {
+            let (fill, edge) = if ready { (GOOD, GOOD) } else { (Color::NONE, veil(0.4)) };
             c.spawn((
                 Node {
                     border: UiRect::all(px(2)),
                     border_radius: BorderRadius::MAX,
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
-                    ..rect(92.0, y + 6.0, 118.0, y + 32.0)
+                    ..rect(90.0, y + 4.5, 116.0, y + 30.5)
                 },
                 BackgroundColor(fill),
                 BorderColor::all(edge),
             ))
             .with_children(|m| {
-                if row.ready {
+                if ready {
                     kit.sign(m, Icon::Check, 15.0, ON_ACCENT);
                 }
             });
         }
-        fixed(c, kit, &row.name, at(148.0, 378.0), if row.own { ACCENT } else { TEXT });
-        swatch(c, kit, crate::models::TEAM_PALETTE[colours[i]], rect(390.0, y + 6.0, 426.0, y + 32.0));
-        let side = side_name(row.faction, row.general);
-        if row.own {
-            let sides = side_choices((row.faction, row.general), Act::NetSide);
-            combo(c, kit, ui, &side, Combo::NetSide, sides, (438.0, y, 688.0, y + 38.0));
+        let waves = row.kind == Kind::Waves;
+        if host && i > 0 && !waves {
+            combo(c, kit, ui, name, Combo::NetSeat(i), seat(i, Some(&row.kind)), span(136.0, 336.0));
         } else {
-            fixed(c, kit, &side, at(438.0, 688.0), TEXT);
+            let ink = match row.kind {
+                _ if row.own => ACCENT,
+                Kind::Open => FAINT,
+                _ => TEXT,
+            };
+            fixed(c, kit, name, at(136.0, 336.0), ink);
         }
-        fixed(c, kit, &team_name(setup.players[i].team), at(700.0, 812.0), TEXT);
+        let now = (row.side.faction, row.side.general);
+        let side = side_name(now.0, now.1);
+        // Whoever takes a free seat brings their own side.
+        if row.kind != Kind::Open {
+            swatch(c, kit, crate::models::TEAM_PALETTE[colours[i]], rect(347.0, y + 4.5, 383.0, y + 30.5));
+        }
+        match row.kind {
+            Kind::Open => {}
+            _ if row.own => {
+                combo(c, kit, ui, &side, Combo::NetSide, side_choices(now, Act::NetSide), span(394.0, 664.0));
+            }
+            Kind::Computer(_) if host => {
+                let sides = side_choices(now, |f, g| Act::NetRowSide(i, f, g));
+                combo(c, kit, ui, &side, Combo::NetRowSide(i), sides, span(394.0, 664.0));
+            }
+            _ => fixed(c, kit, &side, at(394.0, 664.0), TEXT),
+        }
+        if host && !game.coop {
+            let teams = (0..=MAX_TEAMS).map(|t| (team_name(t), Act::NetTeam(i, t), t == row.team)).collect();
+            combo(c, kit, ui, &team_name(row.team), Combo::NetTeam(i), teams, span(676.0, 812.0));
+        } else {
+            fixed(c, kit, &team_name(row.team), at(676.0, 812.0), TEXT);
+        }
+    }
+    if game.more {
+        let y = row_y(n);
+        // The waves' row is none of the host's.
+        let i = n - usize::from(game.coop);
+        combo(c, kit, ui, "Add a seat", Combo::NetSeat(i), seat(i, None), (136.0, y, 336.0, y + 35.0));
     }
     if let Some(note) = &ui.lobby.note {
         footnote(c, kit, note, WARN);
@@ -1162,10 +1217,10 @@ fn net_game(
         if matches!(net, crate::lobby::Net::Hosting(h) if h.code.is_some()) {
             button(c, kit, "Invite", Act::InviteFriend, Look::Button, action(1), 18.0);
         }
-        button(c, kit, "Start match", Act::NetStart, Look::Primary, action(0), 18.0);
+        let s = if game.ready { "Starting…" } else { "Start match" };
+        button(c, kit, s, Act::NetStart, Look::Primary, action(0), 18.0);
     } else {
-        let accepted = rows.get(1).is_some_and(|r| r.ready);
-        let (s, look) = if accepted { ("Not ready", Look::Button) } else { ("Ready", Look::Primary) };
+        let (s, look) = if game.ready { ("Not ready", Look::Button) } else { ("Ready", Look::Primary) };
         button(c, kit, s, Act::NetAccept, look, action(0), 18.0);
     }
 }
