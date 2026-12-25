@@ -56,7 +56,11 @@ jobs:
       # Match-heavy tests (18 recorded matches per AI pairing) take far too long at the
       # dev profile opt-level; the suite is measured in seconds when built optimised.
       - name: Test
-        run: cargo test --workspace --release
+        run: cargo test --workspace --release --no-fail-fast -- --skip a_long_link_stays_in_step
+
+      # Played in real time: on a runner busy with the other tests it stalls for want of a core.
+      - name: Test a slow connection
+        run: cargo test --release -p g2-client -- a_long_link_stays_in_step
 
       - name: Test the multiplayer server
         run: npm test
