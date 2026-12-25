@@ -54,6 +54,7 @@ fn worth(rules: &Rules, unit: DefId, foes: &[(DefId, i64)]) -> i64 {
     // Nobody lasts forever.
     let lasts = hp * 100 / taken.max(hp / 60).max(1);
     let reach = guns(u).map(|w| w.range.floor_int()).max().unwrap_or(0).min(90) + 12;
+    let reach = reach * reach / 50;
     let price = (u.cost.credits / u.batch.max(1) as i64).max(50);
     (kills * lasts / price * reach / price).max(0).isqrt()
 }
@@ -109,8 +110,10 @@ impl Look<'_> {
         self.mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit() == Some(def)).count()
     }
 
+    /// Ours of a kind, those in training and those refitted into another of its versions included.
     fn owned(&self, def: DefId) -> usize {
-        self.mine.iter().filter(|e| e.def == def).count() + self.queued(def)
+        let rules = self.world.rules;
+        self.mine.iter().filter(|e| rules.kind(e.def) == rules.kind(def)).count() + self.queued(def)
     }
 
     /// What the grid would have to spare once every foundation stands.
@@ -372,8 +375,11 @@ impl Ai {
                 (labs(true), 3, 19),
             ]);
         }
-        if hard || (!easy && self.pace.extra_factories) {
+        // A side with more money than one factory can spend.
+        if !easy {
             goals.push((ground.last().copied(), 2, 12));
+        }
+        if hard || (!easy && self.pace.extra_factories) {
             goals.push((ground.last().copied(), 3, 24));
         }
         let core = 2 + ground.len();
@@ -689,6 +695,11 @@ impl Ai {
                     .iter()
                     .copied()
                     .filter(|&u| guns(rules.def(u)).next().is_some())
+                    // One flying transport draws fire off the others; more are too dear for that.
+                    .filter(|&u| {
+                        let carries = rules.def(u).flies() && rules.def(u).garrison.is_some();
+                        !carries || look.owned(u) + chosen.iter().filter(|&&c| c == u).count() == 0
+                    })
                     .map(|u| {
                         let n = look.owned(u) + chosen.iter().filter(|&&c| c == u).count();
                         (worth(rules, u, &foes) * 1_000 / (n as i64 + 1), std::cmp::Reverse(u))
