@@ -8,9 +8,9 @@
 #
 # `missile`: a point defence (a unit's `guard`) can shoot it down; every weapon whose kind is a
 # missile's can be. `mark`: it does no harm but lights its target up for others.
-#
-# Not modelled: shells that scatter against infantry, the wait before a first shot, and blasts
-# that hurt their own side (these spare it).
+# `scatter_infantry`: how far a shot at infantry may go astray. `aim`: the wait before every shot.
+# `spares`: whom of its own side a blast leaves alone, units like the one that fired it (`kin`) or
+# everyone (`side`); without it, nobody.
 
 # The EU's and the GLA's rifles: bursts of three.
 [burst_rifle]
@@ -25,6 +25,7 @@ clip = { shots = 3, reload = 0.7 }
 damage = 40
 kind = "infantry_missile"
 splash = 5
+scatter_infantry = 10
 range = 175
 cooldown = 1
 targets = "both"
@@ -34,5 +35,6 @@ targets = "both"
 damage = 60
 kind = "armour_piercing"
 splash = 5
+scatter_infantry = 10
 range = 150
 cooldown = 2

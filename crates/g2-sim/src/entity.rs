@@ -69,6 +69,10 @@ pub enum Order {
         slot: u8,
         until: u32,
     },
+    /// A drone's: stay with the vehicle `leader`, and go with it. Takes no orders.
+    Escort {
+        leader: EntityId,
+    },
     /// Walk to the building `target` and work there: a constructor mends it while it is
     /// damaged; any other unit is mended itself (`World::repairs_at`). Idle once done.
     Repair {
@@ -138,6 +142,8 @@ pub struct Entity {
     pub income_ticks: u32,
     /// Armed units: ticks until the weapon can fire again.
     pub cooldown: u32,
+    /// What it is taking aim at and the tick it fires (`Weapon::aim_ticks`).
+    pub aim: Option<(EntityId, u32)>,
     /// Shots fired from the current clip (`Weapon::clip`).
     pub clip_spent: u32,
     /// Shots fired in a row (`Weapon::spin`), and the tick they are forgotten.
@@ -181,6 +187,23 @@ pub struct Entity {
     pub second_at: u32,
     /// Planes (`Def::jet`): their airfield and what they are doing about it.
     pub flight: Option<Flight>,
+    /// Switched over (`AbilityKind::Switch`).
+    pub switched: bool,
+    /// What enemies take it for (`Act::Disguise`).
+    pub disguise: Option<DefId>,
+    /// What it is being fitted out as, or with, and the tick that is done.
+    pub fitting: Option<(DefId, u32)>,
+    /// A car with a bomb in it (`Act::Rig`).
+    pub rigged: Option<crate::defs::Blast>,
+    /// The carrier it came out of to storm something (`Act::Storm`) and goes back to.
+    pub carrier: Option<EntityId>,
+    /// Hit points its crew has lost (`Def::crew`), and the tick they are all back.
+    pub crew_lost: i32,
+    pub crew_back: u32,
+    /// A tech lab's plan and the tick it takes hold (`AbilityKind::Plan`).
+    pub plan: Option<(crate::defs::Plan, u32)>,
+    /// The tick from which its superweapon can be used, for a building that launches one.
+    pub launch_at: Option<u32>,
 }
 
 /// A plane's stand and where it is between it and the air.
@@ -198,9 +221,11 @@ pub enum FlightPhase {
     Parked { loaded: u32 },
     /// About to leave its stand, at the tick `at`.
     Leaving { at: u32 },
+    /// On its way over the ground between its stand and the air, on this leg of it (`flight.rs`).
+    Taxi { leg: u8 },
     /// In the air, without anything to do since the tick `idle` (0: it has something to do).
     Aloft { idle: u32 },
-    /// On its way to its stand.
+    /// On its way to its airfield's runway.
     Landing,
 }
 
@@ -442,6 +467,7 @@ mod tests {
             streak: 0,
             streak_until: 0,
             deploy: DeployState::Packed,
+            aim: None,
             last_hit: None,
             experience: 0,
             inside: None,
@@ -457,6 +483,15 @@ mod tests {
             busy_until: 0,
             second_at: 0,
             flight: None,
+            switched: false,
+            disguise: None,
+            fitting: None,
+            rigged: None,
+            carrier: None,
+            crew_lost: 0,
+            crew_back: 0,
+            plan: None,
+            launch_at: None,
         }
     }
 

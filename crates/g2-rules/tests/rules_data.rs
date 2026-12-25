@@ -127,7 +127,7 @@ fn a_mod_may_add_a_unit() {
     let base = g2_rules::rules();
     assert_eq!(r.defs.len(), base.defs.len() + 1);
     let scout = r.find("EU Scout").unwrap();
-    let sides = base.defs.iter().filter(|d| d.like.is_none()).count();
+    let sides = base.defs.len() - base.generals.iter().map(|g| g.changes.len()).sum::<usize>();
     assert_eq!(scout.0 as usize, sides, "after every id the code knows, before the generals' versions");
     let d = r.def(scout);
     assert_eq!((d.build_ticks, d.speed()), (225, g2_sim::Fx::from_ratio(205, 300)));

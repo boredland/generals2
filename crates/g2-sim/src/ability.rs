@@ -7,7 +7,7 @@
 //! (`spring_mines`) and production (`has_or_trains`).
 
 use crate::command::{Aim, CommandKind, Reject};
-use crate::defs::{AbilityAim, AbilityKind, Act, Blast, Burst, DefId, Weapon};
+use crate::defs::{AbilityAim, AbilityKind, Act, Blast, DefId};
 use crate::entity::{EntityId, Order, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::world::{Event, POWER_SOURCE, PendingBlast, SLACK, ShellSource, World};
@@ -45,27 +45,6 @@ impl World {
             .any(|e| (e.def == def && e.hp > 0) || e.queue.iter().any(|q| q.item == Product::Unit(def)))
     }
 
-    /// A splash weapon's hit on `target` at `at` reaches the other enemy ground units and
-    /// buildings around it (`Weapon::splash`), by their edge.
-    pub(crate) fn splash(&mut self, shooter: EntityId, owner: PlayerId, target: EntityId, at: Vec2, w: Weapon) {
-        let burst = Burst { damage: w.damage, radius: w.splash, kind: w.kind, outer: w.outer };
-        let hit: Vec<(EntityId, i32)> = self
-            .entities
-            .iter()
-            .filter(|e| e.id != target && self.hostile(owner, e.owner) && e.hp > 0 && e.inside.is_none())
-            .filter_map(|e| {
-                let d = self.rules.def(e.def);
-                if self.aloft(e) {
-                    return None;
-                }
-                burst.damage_at(d, e.pos.distance(at) - d.radius).map(|damage| (e.id, damage))
-            })
-            .collect();
-        for (e, damage) in hit {
-            self.shots.push((shooter, owner, e, damage, true));
-        }
-    }
-
     /// `CommandKind::Ability`: the units with ability `slot` ready use it at once, or, for one
     /// aimed elsewhere, are sent to (`Order::Cast`). The target must be an
     /// enemy the player may attack and the ability can be done to. Units whose ability
@@ -88,6 +67,7 @@ impl World {
                     && e.ability_at[slot as usize] <= tick
                     && e.inside.is_none()
                     && !e.stunned()
+                    && self.fit_for(e, self.rules.def(e.def).abilities[slot as usize].kind)
             })
             .collect();
         if ready.is_empty() {
@@ -97,7 +77,12 @@ impl World {
             let kind = w.rules.def(w.entities.get(u).unwrap().def).abilities[slot as usize].kind;
             match (kind.aim(), aim) {
                 (AbilityAim::Here, Aim::Here) => true,
+                (AbilityAim::Do(_, act), Aim::Unit(t)) if act.any_side() => {
+                    let seen = w.entity(t).is_some_and(|t| t.id != u && w.sees(player, t));
+                    seen && w.can_do(act, t) && (act == crate::defs::Act::Disguise || w.crewless(t))
+                }
                 (AbilityAim::Do(_, act), Aim::Unit(t)) => w.attackable(player, t) && w.can_do(act, t),
+                (AbilityAim::At(_), Aim::Point(p)) => w.map.contains(p),
                 _ => false,
             }
         };
@@ -107,7 +92,12 @@ impl World {
         }
         for u in fitting {
             let kind = self.rules.def(self.entities.get(u).unwrap().def).abilities[slot as usize].kind;
-            if aim == Aim::Here && !matches!(kind, AbilityKind::Earn { .. }) {
+            // Of several, as many as there is money for.
+            if self.player(player).credits < kind.price() {
+                return Err(Reject::InsufficientFunds);
+            }
+            let distant = matches!(kind, AbilityKind::Scan { .. } | AbilityKind::Act { act: Act::Disguise, .. });
+            if aim == Aim::Here && !matches!(kind, AbilityKind::Earn { .. }) || distant {
                 self.use_ability(u, slot, aim)
             } else {
                 self.send_to_cast(u, slot, aim)
@@ -138,7 +128,16 @@ impl World {
             self.earn_step(id, ticks, credits, every);
             return (pos, order);
         }
+        if let (AbilityKind::Clear { radius, ticks }, Aim::Point(at)) = (a.kind, aim) {
+            let (p, done) = self.clear_step(id, at, radius, ticks, speed);
+            return (p, if done { Order::Idle } else { order });
+        }
         let (at, reach, edge) = match (a.kind.aim(), aim) {
+            (AbilityAim::At(Some(range)), Aim::Point(p)) => (p, range, Fx::ZERO),
+            (AbilityAim::Do(range, act), Aim::Unit(t)) if act.any_side() => {
+                let Some(t) = self.entity(t).filter(|t| self.crewless(t.id)) else { return (pos, Order::Idle) };
+                (t.pos, range, self.rules.def(t.def).radius + self.rules.def(e.def).radius)
+            }
             (AbilityAim::Do(range, act), Aim::Unit(t)) => {
                 let detected = |t: &crate::Entity| self.visions[owner.0 as usize].detected.contains(&t.id);
                 let Some(t) = self.live_enemy(owner, t).filter(|t| !self.hidden(t) || detected(t)) else {
@@ -158,8 +157,20 @@ impl World {
             self.entities.get_mut(id).unwrap().busy_until = 0;
             return (self.approach(id, at, contact, speed).0, order);
         }
+        if let (AbilityKind::Act { act: Act::Storm, .. }, Aim::Unit(t)) = (a.kind, aim) {
+            // Until it is destroyed (`live_enemy`).
+            self.entities.get_mut(id).unwrap().route = crate::entity::Route::default();
+            self.storm(id, t);
+            return (pos, order);
+        }
         if let (AbilityKind::Act { ticks, act, .. }, Aim::Unit(t)) = (a.kind, aim) {
-            if !self.busy(id, ticks) {
+            // A knife isn't seen coming.
+            let shown = self.entity(id).unwrap().revealed_until;
+            let done = self.busy(id, ticks);
+            if matches!(act, Act::Knife { .. }) {
+                self.entities.get_mut(id).unwrap().revealed_until = shown;
+            }
+            if !done {
                 return (pos, order);
             }
             if let Act::Disable { ticks, hold: true, .. } = act {
@@ -182,9 +193,12 @@ impl World {
         let (owner, def, pos) = (e.owner.unwrap(), e.def, e.pos);
         let target = match aim {
             Aim::Unit(t) => self.entities.get(t).map(|t| (t.id, t.pos)),
-            Aim::Here => None,
+            Aim::Here | Aim::Point(_) => None,
         };
-        let at = target.map_or(pos, |t| t.1);
+        let at = match aim {
+            Aim::Point(p) => p,
+            _ => target.map_or(pos, |t| t.1),
+        };
         self.entities.get_mut(id).unwrap().ability_at[slot as usize] = tick + a.cooldown_ticks;
         match a.kind {
             AbilityKind::Detonate { blast } => {
@@ -213,7 +227,8 @@ impl World {
                     b.lands = tick + 1;
                 }
             }
-            AbilityKind::Earn { .. } => unreachable!("earned step by step"),
+            AbilityKind::Earn { .. } | AbilityKind::Clear { .. } => unreachable!("done step by step"),
+            _ => self.use_outfit(id, a, aim, owner),
         }
         self.events.push(Event::AbilityUsed { player: owner, unit: id, def, slot, at });
     }
@@ -229,6 +244,7 @@ impl World {
                 let d = self.rules.def(e.def);
                 d.is_unit()
                     && !d.flies()
+                    && !self.clearing(e)
                     && self.hostile(m.owner, e.owner)
                     && e.hp > 0
                     && e.inside.is_none()

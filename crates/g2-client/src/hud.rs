@@ -1279,8 +1279,14 @@ fn grid_faces(
     let queue = sel.0.first().and_then(|&id| world.entity(id)).map_or(&[][..], |e| &e.queue[..]);
     // An upgrade being researched here is paid for: its button stays lit, whatever the credits.
     let researching = |slot: Slot| matches!(slot, Slot::Upgrade(_)) && queue.iter().any(|p| slot.is(p.item));
+    let focus = sel.0.first().and_then(|&id| world.entity(id));
     let usable = |i: usize| {
         menu.get(i).and_then(Option::as_ref).is_some_and(|&slot| {
+            if let (Slot::Ability(_, n), Some(e)) = (slot, focus)
+                && unready(world, e, n).is_some()
+            {
+                return switched(world, e, n);
+            }
             let open = !matches!(slot, Slot::Def(d) if locked(world, sim.local, d).is_some());
             open && (researching(slot) || slot_cost(&sim, slot) <= credits)
         })
@@ -1298,6 +1304,7 @@ fn grid_faces(
         let face = match slot {
             None => Face::Empty,
             Some(Slot::Def(d)) if placing.0 == Some(d) => Face::Pressed,
+            Some(Slot::Ability(_, n)) if focus.is_some_and(|e| switched(world, e, n)) => Face::Pressed,
             _ if !usable(button.0) => Face::Off,
             _ if over && held => Face::Pressed,
             _ if over => Face::Hover,
@@ -1317,6 +1324,9 @@ fn grid_faces(
         };
         let picture = match (slot, thumbs.as_deref_mut()) {
             (Slot::Def(d), Some(t)) => t.get(crate::thumbs::Key::of(&sim, d, Some(sim.local))),
+            (_, Some(t)) => {
+                slot.ability_icon(world.rules).and_then(|i| t.get(crate::thumbs::Key::of(&sim, i.1?, Some(sim.local))))
+            }
             _ => None,
         };
         let tint = match picture {
@@ -1329,6 +1339,7 @@ fn grid_faces(
             art.icon(match slot {
                 Slot::Def(d) => Icon::of_def(world.rules.def(d)),
                 Slot::Upgrade(_) => Icon::Upgrade,
+                Slot::Ability(..) => slot.ability_icon(world.rules).map_or(Icon::Upgrade, |i| i.0),
                 Slot::Cancel | Slot::Sell => Icon::Building,
             })
         });
@@ -1489,6 +1500,8 @@ pub(crate) enum Slot {
     Def(g2_sim::DefId),
     Upgrade(g2_sim::defs::UpgradeId),
     Cancel,
+    /// What the selected do on command, by the slot of `Def::abilities`.
+    Ability(g2_sim::DefId, u8),
     /// Selling the building, always the last cell of the grid's rows in use; asks for a second click.
     Sell,
 }
@@ -1498,6 +1511,7 @@ impl Slot {
         match self {
             Slot::Def(d) => rules.def(d).name,
             Slot::Upgrade(u) => rules.upgrade(u).name,
+            Slot::Ability(d, n) => rules.def(d).abilities[n as usize].name,
             Slot::Cancel => "Cancel construction",
             Slot::Sell => "Sell building",
         }
@@ -1508,6 +1522,7 @@ impl Slot {
         match self {
             Slot::Def(d) => crate::alpha_hud::icon_for(rules.def(d).name).map(|(icon, _)| icon),
             Slot::Upgrade(u) => crate::alpha_hud::upgrade_icon(rules.upgrade(u).name),
+            Slot::Ability(..) => Some("AbilitiesUpgrades/AdvancedOrdinance"),
             Slot::Cancel | Slot::Sell => None,
         }
     }
@@ -1526,8 +1541,73 @@ impl Slot {
         match self {
             Slot::Def(d) => Some(Product::Unit(d)),
             Slot::Upgrade(u) => Some(Product::Upgrade(u)),
-            Slot::Cancel | Slot::Sell => None,
+            Slot::Ability(..) | Slot::Cancel | Slot::Sell => None,
         }
+    }
+
+    /// The picture of an ability: what comes of it, or what sort of thing it is.
+    fn ability_icon(self, rules: &g2_sim::Rules) -> Option<(Icon, Option<g2_sim::DefId>)> {
+        use g2_sim::defs::{AbilityKind, Act};
+        let Slot::Ability(d, n) = self else { return None };
+        Some(match rules.def(d).abilities[n as usize].kind {
+            AbilityKind::Refit { into: what, .. } | AbilityKind::Drone { drone: what, .. } => {
+                (Icon::of_def(rules.def(what)), Some(what))
+            }
+            AbilityKind::Scan { .. } | AbilityKind::Spy { .. } => (Icon::Recon, None),
+            AbilityKind::Earn { .. } => (Icon::Supply, None),
+            AbilityKind::Switch if rules.def(d).is_building() => (Icon::Power, None),
+            AbilityKind::Switch | AbilityKind::Salvo { .. } => (Icon::Missile, None),
+            AbilityKind::Detonate { .. } | AbilityKind::TouchOff => (Icon::Barrage, None),
+            AbilityKind::Clear { .. } => (Icon::Dozer, None),
+            AbilityKind::Plan(plan) => (
+                match plan {
+                    g2_sim::defs::Plan::Bombardment => Icon::Barrage,
+                    g2_sim::defs::Plan::Hold => Icon::Defense,
+                    g2_sim::defs::Plan::Search => Icon::Recon,
+                },
+                None,
+            ),
+            AbilityKind::Act { act, .. } => (
+                match act {
+                    Act::Capture => Icon::Building,
+                    Act::Disguise => Icon::Cloak,
+                    Act::Steal { .. } => Icon::Supply,
+                    Act::Hijack | Act::Unman | Act::Rig { .. } => Icon::Vehicle,
+                    Act::Disable { .. } => Icon::Power,
+                    Act::Charge { .. } | Act::Sabotage { .. } => Icon::Barrage,
+                    Act::Knife { .. } | Act::Storm => Icon::Infantry,
+                },
+                None,
+            ),
+        })
+    }
+}
+
+/// Whether the ability in `slot` of `e`, one of the local player's, is on: a plan in force or on
+/// its way, a weapon or an overcharge switched to.
+fn switched(world: &g2_sim::World, e: &g2_sim::Entity, slot: u8) -> bool {
+    use g2_sim::defs::AbilityKind;
+    match world.rules.def(e.def).abilities.get(slot as usize).map(|a| a.kind) {
+        Some(AbilityKind::Switch) => e.switched,
+        Some(AbilityKind::Plan(p)) => e.plan.is_some_and(|now| now.0 == p),
+        _ => false,
+    }
+}
+
+/// Why the local player's `e` can't use ability `slot` now, in a word for its button: the upgrade
+/// it takes, the time until it is ready, a dash where it makes no sense. `None`: it can.
+fn unready(world: &g2_sim::World, e: &g2_sim::Entity, slot: u8) -> Option<String> {
+    let a = world.rules.def(e.def).abilities.get(slot as usize)?;
+    if let Some(u) = a.needs.filter(|u| !e.owner.is_some_and(|o| world.player(o).upgrades.contains(u))) {
+        let _ = u;
+        return Some("Research".into());
+    }
+    match world.ability_wait(e, slot) {
+        Some(0) if e.fitting.is_some() && a.kind.price() > 0 => Some("At it".into()),
+        Some(0) if !world.fit_for(e, a.kind) => Some(if switched(world, e, slot) { "On" } else { "Has one" }.into()),
+        Some(0) => None,
+        Some(left) => Some(clock(left.next_multiple_of(TICKS_PER_SECOND))),
+        None => Some(String::new()),
     }
 }
 
@@ -1545,11 +1625,18 @@ pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Option<Slot>> {
     }
     let mut menu: Vec<Option<Slot>> =
         world.offers_of(sim.local, e.def).into_iter().map(|d| Some(Slot::Def(d))).collect();
-    if d.is_constructor() {
+    let can = (0..d.abilities.len() as u8).map(|n| Some(Slot::Ability(e.def, n)));
+    if d.is_unit() {
+        if ours {
+            menu.extend(can);
+        }
         return menu;
     }
     let open = |u| queued_here(e, u) || !world.researched_or_queued(sim.local, u);
     menu.extend(d.researches.iter().filter(|&&u| open(u)).map(|&u| Some(Slot::Upgrade(u))));
+    if ours {
+        menu.extend(can);
+    }
     if ours && world.sale_price(e.id).is_some() {
         let last = if menu.len() < GRID_ROWS_SHOWN { GRID_ROWS_SHOWN } else { GRID_CELLS } - 1;
         menu.resize(menu.len().max(last), None);
@@ -1598,6 +1685,7 @@ fn slot_cost(sim: &Sim, slot: Slot) -> i64 {
     match slot {
         Slot::Def(d) => sim.world.cost_of(d).credits,
         Slot::Upgrade(u) => sim.world.rules.upgrade(u).cost.credits,
+        Slot::Ability(d, n) => sim.world.rules.def(d).abilities[n as usize].kind.price(),
         Slot::Cancel | Slot::Sell => 0,
     }
 }
@@ -1646,13 +1734,23 @@ fn superweapons(world: &g2_sim::World) -> Option<String> {
             if def.role() != Some(g2_sim::BuildingRole::Superweapon) {
                 continue;
             }
-            // `None` without a finished one.
-            if let Some(wait) = world.power_wait(p, slot as u8).filter(|_| !world.player(p).defeated) {
-                lines.push(match wait {
-                    0 => format!("{} ready", def.name),
-                    // Rounded up, as on the power's tile.
-                    t => format!("{} {}", def.name, clock(t.next_multiple_of(TICKS_PER_SECOND))),
-                });
+            if world.player(p).defeated {
+                continue;
+            }
+            // Each stands for itself, the first ready first; those ready are counted.
+            let mut waits: Vec<u32> = world.launchers(p, slot as u8).into_iter().map(|l| l.1).collect();
+            waits.sort_unstable();
+            let ready = waits.iter().filter(|w| **w == 0).count();
+            let ready = match ready {
+                0 => None,
+                1 => Some("ready".to_owned()),
+                n => Some(format!("{n} ready")),
+            };
+            // Rounded up, as on the power's tile.
+            let left = waits.into_iter().filter(|w| *w > 0).map(|t| clock(t.next_multiple_of(TICKS_PER_SECOND)));
+            let all: Vec<String> = ready.into_iter().chain(left).collect();
+            if !all.is_empty() {
+                lines.push(format!("{} {}", def.name, all.join(", ")));
             }
         }
     }
@@ -1662,11 +1760,17 @@ fn superweapons(world: &g2_sim::World) -> Option<String> {
 /// The line shown while an aimed ability of the selection is armed: "Capture: click an enemy".
 /// `None` while a power is armed (its own line says so).
 fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
+    use g2_sim::defs::AbilityAim;
     let world = &sim.world;
     let defs = || sel.0.iter().filter_map(|&id| world.entity(id)).map(|e| world.rules.def(e.def));
     let slot = aim.checked_sub(crate::input::ABILITY)? as usize;
     let a = defs().find_map(|d| d.abilities.get(slot))?;
-    Some(format!("{}: click an enemy", a.name))
+    let at = match a.kind.aim() {
+        AbilityAim::At(_) => "the ground",
+        AbilityAim::Do(_, act) if act.any_side() => "a vehicle",
+        _ => "an enemy",
+    };
+    Some(format!("{}: click {at}", a.name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1792,19 +1896,15 @@ fn update_fields(
                             DeployState::Packing(_) => "  ·  packing up",
                         };
                     }
-                    let ready = |key: &str, name: &str, at: u32| {
-                        let left = at.saturating_sub(world.tick());
-                        if left == 0 {
-                            format!("  ·  {key}: {} ready", name.to_lowercase())
-                        } else {
-                            let secs = left.div_ceil(g2_sim::TICKS_PER_SECOND);
-                            format!("  ·  {} {}:{:02}", name.to_lowercase(), secs / 60, secs % 60)
-                        }
+                    let ready = |name: &str, at: u32| {
+                        let secs = at.saturating_sub(world.tick()).div_ceil(TICKS_PER_SECOND);
+                        format!("  ·  {} {}:{:02}", name.to_lowercase(), secs / 60, secs % 60)
                     };
-                    if e.owner == Some(sim.local) {
-                        for ((a, key), &at) in d.abilities.iter().zip(crate::input::ABILITY_LABELS).zip(&e.ability_at) {
-                            s += &ready(key, a.name, at);
-                        }
+                    if let Some((what, at)) = e.fitting.filter(|_| e.owner == Some(sim.local)) {
+                        s += &ready(rules.def(what).name, at);
+                    }
+                    if let Some((standing, men)) = world.crew(e) {
+                        s += &format!("  ·  crew {standing}/{men}");
                     }
                     s += &crate::fx::status_text(e, world.tick());
                     if let Some(g) = d.garrison {
@@ -1836,7 +1936,7 @@ fn update_fields(
                     let name = slot.name(rules);
                     match slot {
                         Slot::Def(_) => name.split_once(' ').map_or(name, |(_, rest)| rest),
-                        Slot::Upgrade(_) => name,
+                        Slot::Upgrade(_) | Slot::Ability(..) => name,
                         Slot::Cancel => "Cancel",
                         Slot::Sell if sim.selling == focus.map(|e| e.id) => "Sure?",
                         Slot::Sell => "Sell",
@@ -1854,6 +1954,20 @@ fn update_fields(
                 {
                     t.0 = word;
                     color.set_if_neq(TextColor(FAINT));
+                } else if let (Some(Slot::Ability(_, n)), Some(e)) = (slot, focus) {
+                    let price = slot_cost(&sim, slot.unwrap());
+                    let wait = unready(world, e, n);
+                    color.set_if_neq(TextColor(match wait {
+                        Some(_) if switched(world, e, n) => ACCENT,
+                        Some(_) => FAINT,
+                        None if price > me.credits => BAD,
+                        None => MUTED,
+                    }));
+                    t.0 = wait.unwrap_or_else(|| match price {
+                        0 if switched(world, e, n) => "On".into(),
+                        0 => crate::input::ABILITY_LABELS[n as usize].into(),
+                        p => format!("${}", thousands(p)),
+                    });
                 } else {
                     let cost = slot.map(|slot| slot_cost(&sim, slot));
                     t.0 = cost.map_or(String::new(), |c| format!("${}", thousands(c)));
@@ -1863,6 +1977,7 @@ fn update_fields(
             Field::GridTag(i) => {
                 t.0 = match menu.get(*i).and_then(Option::as_ref) {
                     Some(Slot::Cancel | Slot::Sell) => refund(&sim, &sel).map_or(String::new(), |c| format!("+${c}")),
+                    Some(&slot) if slot_cost(&sim, slot) == 0 => slot.name(rules).to_owned(),
                     Some(&slot) => format!("${}", slot_cost(&sim, slot)),
                     None => String::new(),
                 }
@@ -1936,7 +2051,8 @@ fn minimap(
             .iter()
             .filter(|(id, _)| sim.fog && world.entity(**id).is_none())
             .map(|(_, s)| (s.def, Some(s.owner), s.pos));
-        let dots = world.entities().filter(|e| sim.shows(e)).map(|e| (e.def, e.owner, e.pos)).chain(ghosts);
+        let dots =
+            world.entities().filter(|e| sim.shows(e)).map(|e| (sim.looks(e).0, sim.looks(e).1, e.pos)).chain(ghosts);
         for (def_id, owner, pos) in dots {
             let def = world.rules.def(def_id);
             let (color, size) = match (def.class, owner) {
@@ -2002,7 +2118,7 @@ fn overlays(
         Some(Vec2::new(screen.x.clamp(lo, hi), screen.y))
     };
     let world = &sim.world;
-    for e in world.entities().filter(|e| sim.shows(e)) {
+    for e in world.entities().filter(|e| sim.shows(e) && !sim.fooled_by(e)) {
         let anchor = crate::view::overlay_anchor(&sim, e);
         // Raw placement is what decides whether an overlay is drawn at all: the HUD corners
         // (menu and clock along the top, minimap and selection panel at the bottom) would
@@ -2115,6 +2231,30 @@ fn overlays(
                         }
                     });
             }
+        }
+        // How far along one of ours is with what it is busy with.
+        if let Some((left, whole)) = world.progress(e).filter(|_| e.owner == Some(sim.local))
+            && let Some(at) = place(screen, 16.0 * k)
+        {
+            commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(at.x - 14.0 * k),
+                        top: px(at.y - 15.0 * k),
+                        width: px(28.0 * k),
+                        height: px(5.0 * k),
+                        padding: UiRect::all(px(k)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
+                    Overlay,
+                ))
+                .with_children(|b| {
+                    let done = 100.0 * (1.0 - left as f32 / whole as f32);
+                    let bar = Node { width: percent(done), height: percent(100), ..default() };
+                    b.spawn((bar, BackgroundColor(ACCENT)));
+                });
         }
         let selected = sel.0.contains(&e.id);
         let max = world.max_hp(e);

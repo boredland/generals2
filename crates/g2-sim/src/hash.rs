@@ -109,6 +109,9 @@ impl World {
             if p.skill != 0 || p.points != 0 {
                 h.u64(0x736b_0000_0000_0000 | (p.points as u64) << 32 | p.skill as u64);
             }
+            if p.spy_until != 0 {
+                h.u64(0x7370_7900_0000_0000 | p.spy_until as u64);
+            }
             for s in &p.sciences {
                 h.u64(0x7363_0000 | s.0 as u64);
             }
@@ -190,9 +193,30 @@ impl World {
                     Phase::Leaving { at } => (1, at),
                     Phase::Aloft { idle } => (2, idle),
                     Phase::Landing => (3, 0),
+                    Phase::Taxi { leg } => (4, leg as u32),
                 };
                 h.u64(0x666c_0000_0000_0000 | (f.stand as u64) << 40 | (phase as u64) << 32 | at as u64);
                 h.u64(f.field.map_or(u64::MAX, |w| ((w.index as u64) << 32) | w.generation as u64));
+            }
+            if let Some((target, at)) = e.aim {
+                h.u64(0x6169_6d00_0000_0000 | at as u64);
+                id(&mut h, target);
+            }
+            // Only what is so, so matches without any of it hash as before.
+            for (tag, what) in [
+                (1, e.switched.then_some(1)),
+                (2, e.disguise.map(|d| d.0 as u64)),
+                (3, e.fitting.map(|f| (f.0.0 as u64) << 32 | f.1 as u64)),
+                (4, e.rigged.map(|b| (b.damage as u64) << 32 ^ b.radius.0 as u64)),
+                (5, e.carrier.map(|c| (c.index as u64) << 32 | c.generation as u64)),
+                (6, (e.crew_lost != 0).then_some((e.crew_lost as u64) << 32 | e.crew_back as u64)),
+                (7, e.plan.map(|p| (p.0 as u64) << 32 | p.1 as u64)),
+                (8, e.launch_at.map(u64::from)),
+            ] {
+                if let Some(what) = what {
+                    h.u64(0x6f75_7400 | tag);
+                    h.u64(what);
+                }
             }
             if e.guard_at != 0 {
                 h.u64(0x6775_6172_0000_0000 | e.guard_at as u64);
@@ -249,7 +273,7 @@ impl World {
             h.u64(s.lands as u64);
             h.i64(s.damage as i64);
             h.i64(s.radius.0);
-            h.u64(s.kind as u64);
+            h.u64((s.spares as u64) << 32 | s.kind as u64);
             if let Some(o) = s.outer {
                 h.i64(o.damage as i64);
                 h.i64(o.radius.0 << o.fades as u32);
@@ -301,7 +325,7 @@ impl World {
             h.i64(x.cloud_radius.0);
             h.i64(x.cloud_damage as i64);
             h.u64(x.cloud_ticks as u64);
-            h.u64((x.kind as u64) << 8 | x.cloud_kind as u64);
+            h.u64((x.spares as u64) << 32 | (x.kind as u64) << 8 | x.cloud_kind as u64);
             if let Some(o) = x.outer {
                 h.i64(o.damage as i64);
                 h.i64(o.radius.0 << o.fades as u32);
@@ -319,6 +343,14 @@ impl World {
             h.i64(m.blast.damage as i64);
             h.i64(m.blast.radius.0);
         }
+        // Only while something is looked at from above.
+        for p in &self.pings {
+            h.u64(0x7069_6e67_0000 | p.owner.0 as u64);
+            h.i64(p.at.x.0);
+            h.i64(p.at.y.0);
+            h.i64(p.radius.0);
+            h.u64(p.until as u64);
+        }
         // Only while something comes down, so matches without such powers hash as before.
         for d in &self.drops {
             h.u64(0x6472_6f70_0000 | (d.owner.0 as u64) << 8 | d.slot as u64);
@@ -327,6 +359,7 @@ impl World {
             h.u64(d.lands as u64);
             h.u64(match d.cargo {
                 crate::defs::Cargo::Unit(def) => def.0 as u64,
+                crate::defs::Cargo::Supplies(credits) => 2 << 32 | credits as u64,
                 crate::defs::Cargo::Mines { count, .. } => 1 << 32 | count as u64,
                 crate::defs::Cargo::Bomb(_) | crate::defs::Cargo::Field(_) => 2 << 32,
             });
@@ -446,6 +479,10 @@ fn hash_order(h: &mut Fnv, o: Order) {
             h.u64(6);
             id(h, container);
         }
+        Order::Escort { leader } => {
+            h.u64(14);
+            id(h, leader);
+        }
         Order::Repair { target } => {
             h.u64(10);
             id(h, target);
@@ -458,6 +495,11 @@ fn hash_order(h: &mut Fnv, o: Order) {
                 crate::command::Aim::Unit(t) => {
                     h.u64(2);
                     id(h, t);
+                }
+                crate::command::Aim::Point(p) => {
+                    h.u64(1);
+                    h.i64(p.x.0);
+                    h.i64(p.y.0);
                 }
             }
         }

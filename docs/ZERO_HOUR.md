@@ -3,7 +3,7 @@
 Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
 Generals 2. **Status: all seven steps are written**: damage, economy, every unit and building of the
 three sides, aircraft, generals' powers, AI and missions, and the nine generals. The rules after the 2013
-alpha that the game had before are gone. What each step still leaves out is listed with it.
+alpha that the game had before are gone. What is ours instead of Zero Hour's is listed with each step.
 
 Decided:
 
@@ -30,16 +30,17 @@ In the order they were built.
 1. **Damage and weapons (done).** Damage types against armour tables (percent per type) in place of four
    armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
    minimum ranges;
-   veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%).
-   Left out so far: shells that scatter against infantry, the wait before a first shot, and blasts
-   that hurt their own side.
+   veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%);
+   shells that scatter, more so at infantry; the wait before a shot; and blasts that hurt their own side,
+   save those that Zero Hour lets off (`spares`).
 2. **Economy and tech tree (done).** What a building or unit needs before it can be built; power as
    one grid a side: short of it, building and training slow to the share supplied (50 to 80%) and
    turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them;
    a supply center brings its first collector; $10,000, a command center and one constructor to
    start; nine queue slots; Red Guards in pairs; income from drop zones and black markets; selling
    at 50%. Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
-   Left out so far: the drop zone's plane, which pays straight in, and the APA plant's overcharge.
+   The drop zone's crates come by a plane that can be shot down, and the APA's plants overcharge: half as
+   much power again, at a cost in hit points.
 3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
    transports, stealth and detection, salvage crates, GLA holes that rebuild a building, demo traps.
    Done so far: every ground unit and every building, each with a model of its own. With the
@@ -48,30 +49,29 @@ In the order they were built.
    weapon, marked targets that draw faster fire, fields that heal or kill around a unit, craters
    that burn on, units that hide while they stand, carriers that come manned, and a wreck that
    keeps its riders.
-   Left out so far, of the vehicles: the EU APC's hose for toxins, the troop carrier's order to
-   storm a target, the EU Railgun Tank clearing a garrisoned building, the bomb truck's disguise
-   and its better bombs, the artillery's toxin warhead, the radar van's scan, and the drones that
-   follow an EU vehicle.
+   The EU APC washes toxins and fallout away, the troop carrier storms a target with its men, the EU
+   Railgun Tank empties a garrisoned building, the bomb truck passes for an enemy's vehicle and carries
+   better bombs, the artillery changes to a toxin warhead, the radar van scans a spot, and a battle, scout
+   or Hellfire drone follows an EU vehicle.
    With the agents came what is done by hand (`Act`): capturing (by riflemen too, once researched),
    disabling, stealing money and vehicles, sabotage, charges, and vehicles left without a crew,
    which any infantry may take.
-   Left out so far, of the soldiers: the EU Commando's knife, the trooper's flash bangs, the sniper
-   crawling, hacked income rising with rank, the mob's rocks and bottles (its pistols do the damage
-   of all ten) and its thinning out to look at, the terrorist's car bomb, and a saboteur setting
-   back a superweapon. Charges and people at work aren't marked on the screen yet.
+   The EU Commando has a knife, the trooper flash bangs that empty a building, the terrorist makes a
+   bomb of an empty car, a saboteur sets a superweapon's timer back, and what is hacked grows with rank.
+   Ours: a mob is one unit whose damage falls with its numbers, and its stones and bottles are only drawn.
    With the buildings came garrisons that take one kind of unit and earn by it (the APA's network
    center), loudspeakers that mend and speed up fire, a tunnel with its own gun and crew, rocket
    defences, a bunker to build, demo traps that hide until an enemy is near, and a blast from a
    destroyed silo.
-   Left out so far, of the buildings: EU rocket turrets helping each other out and doing less harm
-   to aircraft, the men of a rocket site killed one by one, vehicles in tunnels, men in the GLA's
-   palace, the network center's satellite hacks, the EU tech lab's battle plans and its gun, and a
-   demo trap's blast reaching its own side.
+   EU rocket turrets call each other for help, a rocket site's men fall one by one and come back,
+   vehicles use the tunnels, the GLA's tech lab takes men who fire from it, the network center hacks
+   satellites, and the EU tech lab has its three battle plans and, for one of them, a gun.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm: done, six of
    them. A plane needs a stand on an airfield to be built, goes home when its load is spent, and
    is mended and rearmed there.
-   Left out so far: taxiing to the runway, the Longbow's rocket pods, and the APA Air Transport's
-   passengers and add-ons.
+   Planes roll out one behind the other, take off along the runway, land on it and roll back in; on the
+   ground they are targets like any vehicle. The Longbow has its rocket pods, and the APA Air Transport
+   carries men and one of three add-ons (gatling gun, loudspeakers, bunker), and drops a bomb.
 5. **Generals' points and powers (done).** Five ranks a match from kills (800, 1,500, 2,500 and 5,000
    points), one point each and three at the fifth. A point buys a science: a unit, training that
    makes a unit come out a veteran, a power or a better one, a bounty on kills. All of it is in
@@ -79,10 +79,10 @@ In the order they were built.
    6:00, Scud storm 5:00), which only run while the side has power enough. The planes that bring a
    power's load can be shot down before they let go of it; the orbital cannon's beam and the EU's
    gunship take a new aim while they are at work.
-   Left out so far: the upgrades that make the bombs bigger, a power's harm to its own side,
-   several superweapons of a kind with a timer each (they share one, and a second only stands in
-   for a lost first), what the EU's satellites and the APA's network center see, and workers
-   clearing mines.
+   Every superweapon has a timer of its own. Bombs grow with their upgrades and harm their own side too.
+   The EU's satellites and the APA's network center see what Zero Hour's do, and workers clear mines.
+   Ours: the EU's two satellites are abilities of its command center and tech lab, not powers, so that
+   no general has more than nine powers (F1 to F9).
 6. **AI, training, missions, menus and effects (done).** The AI (`g2-sim/src/ai.rs`, `ai/`) builds,
    expands, trains what works against its enemy, spends points, and uses powers, superweapons, planes and
    specialists. A training course and eight missions, which the Normal AI wins in the player's seat on
@@ -106,30 +106,37 @@ In the order they were built.
    With them came units that draw power and hold their fire without it, units that are veterans from the
    factory, pulses that stop a vehicle, poison and fallout left on the ground by a shot, stealth and parting
    blasts that a player researches, and vehicles hacked from afar.
-   Left out so far: the campaign against them one after the other (Zero Hour's Generals' Challenge), upgrades
-   that only make one general's bombs or mines better, the width of the Pulse Turret's pulse, and the
-   disguises Mirage's vehicles take.
+   Some upgrades make one general's bombs or traps better, the Pulse Turret's pulse has a width, and
+   Mirage's vehicles take disguises.
+   The **Challenge** (`g2-client/src/challenge.rs`) is a general of the player's choice against the eight
+   others in turn, after Zero Hour's Generals' Challenge. Ladder, maps and words are ours; the opponent
+   starts with $2,500 more on every rung.
 
 ## Balance
 
 With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
-its games, the EU 25% and the APA 27%. With three figures of our own, each side against each other from
+its games, the EU 25% and the APA 27%. With the figures of our own below, each side against each other from
 both starts of all 33 two-player maps (198 matches a level):
 
 | | APA | EU | GLA | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|---|---|---|
-| Hard | 46% | 58% | 44% | 29-32 | 29-35 | 41-22 |
-| Normal | 43% | 50% | 55% | 32-29 | 21-40 | 31-26 |
+| Hard | 50% | 57% | 42% | 31-32 | 33-31 | 38-21 |
+| Normal | 47% | 44% | 58% | 38-24 | 21-41 | 28-27 |
 
-Still uneven: the EU against the GLA at Hard, the APA against the GLA at Normal. A weaker Howitzer only
-moves it from the one to the other. The figures:
+Still uneven: the EU against the GLA at Hard, the APA against the GLA at Normal. What moves the one
+moves the other against it. The figures:
 
 | Figure | Zero Hour | Ours |
 |---|---|---|
 | GLA Gun Truck, damage a shot at the ground | 10 | 7 |
 | GLA Rocket Artillery, damage of a rocket | 300 | 200 |
+| EU Howitzer, damage of a missile | 150 | 100 |
+| EU battle plans: more damage, less taken, more range | 20%, 10%, 20% | 10%, 5%, 10% |
+| APA Dragon Tank, cost | $800 | $700 |
 
-A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
+The last three came with the battle plans: at full strength they had the EU win 76% of its games at Hard.
+
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.35 s to
 load makes its income fit. The roster below keeps Zero Hour's figures.
 
 The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
@@ -137,7 +144,7 @@ won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 26-21 | 20-26 | 29-17 | 28-20 | 31-14 | 29-19 | 29-17 | 28-20 | 29-19 |
+| 23-22 | 25-22 | 27-18 | 25-23 | 19-22 | 21-26 | 30-15 | 27-19 | 30-17 |
 
 With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
 marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,

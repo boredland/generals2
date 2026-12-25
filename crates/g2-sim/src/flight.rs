@@ -1,6 +1,6 @@
-//! Planes and their airfields: Zero Hour's `JetAIUpdate` and `ParkingPlaceBehavior`, without
-//! the taxiing. A plane (`Def::jet`) keeps a stand on an airfield (`Def::hangar`), takes off
-//! when it is given something to do, flies its load, and comes back to be filled up and mended.
+//! Planes and their airfields: Zero Hour's `JetAIUpdate` and `ParkingPlaceBehavior`. A plane
+//! (`Def::jet`) keeps a stand on an airfield (`Def::hangar`), rolls out and takes off when it is
+//! given something to do, flies its load, and comes back to be filled up and mended.
 //! It can't stand still in the air: `bank` gives it a course and a turning circle.
 
 use crate::entity::{Entity, EntityId, Flight, FlightPhase, Order, PlayerId};
@@ -18,6 +18,18 @@ const STARVE_PERCENT: i64 = 10;
 const TURN: Fx = Fx::from_ratio(1, 10);
 const CIRCLE: Fx = Fx::from_ratio(1, 20);
 const TURN_IN: Fx = Fx::from_ratio(3, 10);
+/// How far a plane rolls in a tick to and from the runway: ours, about 13 m/s.
+const TAXI: Fx = Fx::from_ratio(9, 20);
+/// How far ahead the next plane out has to be.
+const TAXI_GAP: Fx = Fx::from_int(6);
+/// The legs of a plane's way over the ground (`FlightPhase::Taxi`): out to the runway, along it
+/// to its start, and down it into the air; and back, along the runway to the way in, and in.
+const OUT: u8 = 0;
+const LINE_UP: u8 = 1;
+const ROLL: u8 = 2;
+const OFF: u8 = 3;
+const IN: u8 = 4;
+
 /// Ticks to its full speed, or down from it.
 const SPOOL: i64 = 20;
 
@@ -80,6 +92,63 @@ impl World {
         let f = self.entity(field)?;
         let h = self.rules.def(f.def).hangar?;
         Some(f.pos + h.first + Vec2::new(h.step * Fx::from_int(stand as i64), Fx::ZERO))
+    }
+
+    /// The two ends of `field`'s runway: planes start from the first.
+    pub fn runway(&self, field: EntityId) -> Option<[Vec2; 2]> {
+        let f = self.entity(field)?;
+        let [a, b, y] = self.rules.def(f.def).hangar?.runway;
+        Some([f.pos + Vec2::new(a, y), f.pos + Vec2::new(b, y)])
+    }
+
+    /// Where a plane at `pos` that lands at `field` comes down: the nearer end of the runway.
+    pub fn touchdown(&self, field: EntityId, pos: Vec2) -> Option<Vec2> {
+        self.runway(field)?.into_iter().min_by_key(|e| e.distance(pos))
+    }
+
+    /// Whether the way out of `field` is clear of the plane before `jet`.
+    fn way_out(&self, field: Option<EntityId>, jet: EntityId) -> bool {
+        let Some(from) = self.entity(jet).map(|e| e.pos) else { return true };
+        !self.entities().any(|e| {
+            let out = matches!(e.flight, Some(f) if f.field == field && match f.phase {
+                FlightPhase::Taxi { leg: OUT } => true,
+                FlightPhase::Taxi { leg: LINE_UP } => e.pos.distance(from) < TAXI_GAP + TAXI_GAP,
+                _ => false,
+            });
+            out && e.id != jet && e.hp > 0
+        })
+    }
+
+    /// A tick of the plane `id` on its way over the ground, on `leg`, to or from `stand` of the
+    /// airfield `field`: the leg it is on then, `None` when that is done.
+    fn taxi(&mut self, id: EntityId, field: EntityId, stand: Vec2, leg: u8) -> Option<u8> {
+        let [start, end] = self.runway(field)?;
+        let join = Vec2::new(stand.x, start.y);
+        let to = match leg {
+            OUT | OFF => join,
+            LINE_UP => start,
+            ROLL => end,
+            _ => stand,
+        };
+        let full = self.rules.def(self.entity(id)?.def).speed();
+        let step = full / Fx::from_int(SPOOL);
+        let e = self.entities.get_mut(id)?;
+        let way = to - e.pos;
+        let (left, now) = (way.length(), e.vel.length());
+        let pace = match leg {
+            ROLL => full.min(now + step),
+            // Down to a crawl from the speed it landed with.
+            _ => TAXI.max(now - step),
+        };
+        if left <= pace {
+            e.pos = to;
+            // It turns on the spot at the start of the runway, and takes off with what it has.
+            e.vel = if leg == LINE_UP || leg == IN { Vec2::ZERO } else { e.vel };
+            return (leg != ROLL && leg != IN).then_some(leg + 1);
+        }
+        e.vel = unit(way, Vec2::ZERO).scale(pace);
+        e.pos = e.pos + e.vel;
+        Some(leg)
     }
 
     /// The nearest airfield of `owner`'s with a stand for `jet`.
@@ -146,6 +215,7 @@ impl World {
         let stand = f.field.and_then(|h| self.stand_at(h, f.stand));
         let mends = f.field.and_then(|h| self.rules.def(self.entity(h)?.def).hangar).map_or(0, |h| h.mends);
         let (most, second) = (self.max_hp(e), tick.is_multiple_of(TICKS_PER_SECOND));
+        let clear = matches!(f.phase, FlightPhase::Leaving { at } if tick >= at) && self.way_out(f.field, id);
         let gone = matches!(order, Order::Attack { target } if self.live_enemy(owner, target).is_none());
         let mut free = false;
         let e = self.entities.get_mut(id).unwrap();
@@ -166,11 +236,12 @@ impl World {
                     f.phase = FlightPhase::Leaving { at: tick + LEAVE_TICKS };
                 }
             }
-            FlightPhase::Leaving { at } => {
-                if tick >= at {
-                    f.phase = FlightPhase::Aloft { idle: 0 };
+            FlightPhase::Leaving { .. } => {
+                if clear {
+                    f.phase = FlightPhase::Taxi { leg: OUT };
                 }
             }
+            FlightPhase::Taxi { .. } => {}
             FlightPhase::Aloft { idle } => {
                 let done = order == Order::Idle;
                 let idle = if !done {
@@ -203,20 +274,30 @@ impl World {
         }
         e.order = order;
         e.flight = Some(f);
+        if let (FlightPhase::Taxi { leg }, Some(at), Some(field)) = (f.phase, stand, f.field) {
+            f.phase = match self.taxi(id, field, at, leg) {
+                Some(leg) => FlightPhase::Taxi { leg },
+                None if leg == IN => {
+                    let d = self.rules.def(self.entity(id).unwrap().def);
+                    let reload = d.weapon().and_then(|w| w.clip).filter(|_| short).map_or(0, |c| c.reload_ticks);
+                    FlightPhase::Parked { loaded: tick + reload }
+                }
+                None => FlightPhase::Aloft { idle: 0 },
+            };
+            self.entities.get_mut(id).unwrap().flight = Some(f);
+        }
         if f.phase == FlightPhase::Landing
-            && let Some(at) = stand
+            && let Some(at) = f.field.and_then(|h| self.touchdown(h, pos))
         {
-            let d = self.rules.def(self.entity(id).unwrap().def);
             let to = at - pos;
             let left = to.length();
             if left <= Fx::from_ratio(3, 2) {
-                let reload = d.weapon().and_then(|w| w.clip).filter(|_| short).map_or(0, |c| c.reload_ticks);
-                f.phase = FlightPhase::Parked { loaded: tick + reload };
+                f.phase = FlightPhase::Taxi { leg: OFF };
                 let e = self.entities.get_mut(id).unwrap();
-                (e.pos, e.vel, e.flight) = (at, Vec2::ZERO, Some(f));
+                (e.pos, e.flight) = (at, Some(f));
             } else {
                 // Slower and slower, so it comes down on the spot.
-                let pace = jet.return_speed.min(left / Fx::from_int(12) + Fx::from_ratio(1, 5));
+                let pace = jet.return_speed.min(left / Fx::from_int(12) + TAXI);
                 let turn = if left < Fx::from_int(25) { TURN_IN } else { TURN };
                 let p = self.turn_toward(id, to, pace, turn);
                 self.entities.get_mut(id).unwrap().pos = p;

@@ -88,6 +88,20 @@ pub struct Pose {
     pub wind: f32,
     /// How hard it blows, 0 to 1 (`fx::gust`).
     pub gust: f32,
+    /// How many of a crowd have fallen, of those its model shows.
+    pub fallen: u8,
+    /// On his belly.
+    pub prone: bool,
+}
+
+/// How many people the model of a crowd shows, however many it stands for (`Def::crowd`).
+const CROWD: u8 = 6;
+
+/// How many of a crowd's `CROWD` have fallen with `hp` of `max` hit points left: the last stands
+/// as long as it has any.
+fn fallen(hp: i32, max: i32) -> u8 {
+    let (hp, max) = (hp.max(1) as i64, max.max(1) as i64);
+    CROWD - ((hp * CROWD as i64 + max - 1) / max).clamp(1, CROWD as i64) as u8
 }
 
 /// Radians a second a turret turns at most, as the alpha's (`rig.rs`).
@@ -104,6 +118,8 @@ const STRIDE: f32 = 1.6;
 const LEG_SWING: f32 = 0.5;
 /// Radians a sculpted soldier's gun points down while he isn't firing.
 const LOWERED: f32 = 0.7;
+/// Radians a man on his belly is tipped forward.
+const LYING: f32 = 1.45;
 /// Metres a gun kicks back when it fires, and seconds it takes to run out again.
 const KICK: f32 = 0.35;
 const KICK_SECS: f32 = 0.3;
@@ -126,7 +142,7 @@ pub fn drive(
     let now = crate::rig::sim_seconds(&sim, &fixed);
     let tick_secs = 1.0 / g2_sim::TICKS_PER_SECOND as f32;
     for (r, tf, mut d) in &mut roots {
-        let Some(e) = world.entity(r.0).filter(|e| sim.sees(e)) else { continue };
+        let Some(e) = world.entity(r.0).filter(|e| sim.sees(e) || e.disguise.is_some()) else { continue };
         let def = world.rules.def(e.def);
         let shot = fire.as_ref().and_then(|f| f.0.get(&r.0)).copied();
         let fired = shot.map_or(1e3, |(tick, _)| now - tick as f32 * tick_secs);
@@ -202,6 +218,9 @@ pub fn drive(
             working,
             wind: (-wind.z).atan2(wind.x),
             gust: crate::fx::gust(now),
+            fallen: if def.crowd > 0 { fallen(e.hp, world.max_hp(e)) } else { 0 },
+            // The sniper goes unseen on his belly.
+            prone: pace > 0.0 && def.name == "EU Sniper",
         };
     }
 }
@@ -327,6 +346,9 @@ fn kick(s: f32) -> f32 {
 /// mates step and sway out of time with him.
 fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) -> Transform {
     let t = p.t + k as f32 * 0.37;
+    if k > 0 && k >= CROWD - p.fallen {
+        return Transform { scale: Vec3::ZERO, ..*rest };
+    }
     let leg = matches!(limb, Limb::LeftLeg | Limb::RightLeg);
     let mut tf = *rest;
     // Longer legs take longer steps.
@@ -337,6 +359,25 @@ fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) 
         } else {
             tf = turn(&tf, feet + Vec3::Y * shoulder, Quat::from_rotation_x(LOWERED));
         }
+    }
+    if p.prone {
+        // Along the ground on his belly, a leg drawn up and an arm out in turn, the gun ahead.
+        let reach = 0.16 * stride.sin();
+        match limb {
+            Limb::LeftLeg | Limb::RightLeg => {
+                let side = if limb == Limb::LeftLeg { 1.0 } else { -1.0 };
+                let hip = Vec3::new(rest.translation.x, feet.y + hip, rest.translation.z);
+                tf = turn(rest, hip, Quat::from_rotation_z(side * (0.12 + reach)));
+            }
+            Limb::Arms(shoulder) => {
+                tf = turn(rest, feet + Vec3::Y * shoulder, Quat::from_rotation_x(-LYING + 0.1));
+                tf.translation.y += reach * 0.5;
+            }
+            _ => tf = *rest,
+        }
+        tf = turn(&tf, feet, Quat::from_rotation_x(LYING));
+        tf.translation += Vec3::new(0.0, 0.3, -hip);
+        return tf;
     }
     if p.pace > 0.0 {
         if leg {

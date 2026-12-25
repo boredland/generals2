@@ -204,10 +204,11 @@ impl Targets {
 /// shooter's centre (and at least `min_range` away). Without a `shell` the hit is
 /// instant and deals `damage_to` that target. With one it lobs a shell at the spot
 /// the target stood on when it fired; the shell lands after its flight time and damages every
-/// ground enemy within `radius` of that spot, so a unit that moved away is missed. A `suicidal` weapon is its unit's own
+/// ground unit within `radius` of that spot, so a unit that moved away is missed. A `suicidal` weapon is its unit's own
 /// charge (the Bomb Truck's, the alpha's `Suicidal`): firing it destroys the unit, which sets
 /// off its `Def::blast` instead of dealing the weapon's damage. A direct-fire weapon with a
-/// `splash` also hits the other enemy ground units and buildings around its target.
+/// `splash` also hits the other ground units and buildings around its target, its own side's too
+/// (`spares`).
 ///
 /// Its damage against a target is the share of its `kind` the target's `Def::resists` lets through.
 /// Its `splash` (or its shell's radius) deals full damage throughout, with `outer` beyond.
@@ -238,6 +239,34 @@ pub struct Weapon {
     pub jolt: u32,
     /// What it leaves where it hits, for one that fires no shell (a shell has its own).
     pub residue: Option<Residue>,
+    /// How far from what it is aimed at a shot may go, and how much further at infantry
+    /// (Zero Hour's `ScatterRadius` and `ScatterRadiusVsInfantry`). One that strays harms only
+    /// what its blast reaches.
+    pub scatter: Fx,
+    pub scatter_infantry: Fx,
+    /// How long it takes aim before every shot (`PreAttackDelay`).
+    pub aim_ticks: u32,
+    /// Whom its blast leaves alone.
+    pub spares: Spares,
+    /// Damage to aircraft, where that is another.
+    pub air_damage: Option<i32>,
+    /// Used at a building with a garrison from this near, a shot kills one of those inside
+    /// instead of doing its damage (Zero Hour's `KILL_GARRISONED`).
+    pub clears: Option<Fx>,
+    /// How far around what it hits its `jolt` is felt.
+    pub jolt_radius: Fx,
+}
+
+/// Whom of its own side a blast leaves alone; the enemy it always harms, neutrals never. The
+/// unit that fired it is always spared.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Spares {
+    #[default]
+    Nobody,
+    /// Units like the one that fired it (Zero Hour's `NOT_SIMILAR`).
+    Kin,
+    /// All of its own side.
+    Side,
 }
 
 /// Lasers that shoot down enemy missiles about to hit within `range` of the unit, one every
@@ -278,9 +307,20 @@ impl Weapon {
         self.missile || matches!(self.kind, InfantryMissile | JetMissile | StealthJetMissile)
     }
 
+    /// Its blast, where it hits without a shell.
+    pub fn burst(&self) -> Burst {
+        Burst { damage: self.damage, radius: self.splash, kind: self.kind, outer: self.outer, spares: self.spares }
+    }
+
     /// Its damage to a `def`: 0 if the def is proof against its kind.
     pub fn damage_to(&self, def: &Def) -> i32 {
         resisted(self.damage, self.kind, def.resists)
+    }
+
+    /// `damage_to` one that is in the air or isn't.
+    pub fn damage_at(&self, def: &Def, aloft: bool) -> i32 {
+        let damage = self.air_damage.filter(|_| aloft).unwrap_or(self.damage);
+        resisted(damage, self.kind, def.resists)
     }
 
     /// Whether it can hurt a `def` at all: it reaches its domain (ground or air), and the def
@@ -291,7 +331,8 @@ impl Weapon {
 
     /// `harms`, for one that is in the air or, a plane on its stand, isn't.
     pub fn harms_at(&self, def: &Def, aloft: bool) -> bool {
-        self.targets.hits(aloft) && (self.suicidal || self.mark.is_some() || self.damage_to(def) > 0)
+        let men = def.crew.is_some_and(|c| resisted(self.damage, self.kind, c.resists) > 0);
+        self.targets.hits(aloft) && (self.suicidal || self.mark.is_some() || men || self.damage_to(def) > 0)
     }
 
     /// Its reach against a target that flies or not; `None` if it can't fire at one.
@@ -300,7 +341,7 @@ impl Weapon {
     }
 }
 
-/// An artillery shell. Splash hurts enemies only: friendly fire would need an AI that avoids it.
+/// An artillery shell.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Shell {
     /// Units within this distance of the impact point (edge, not centre) are hit.
@@ -330,8 +371,52 @@ pub struct Garrison {
     pub fires: bool,
     pub heal_ticks: u32,
     pub only: &'static [DefId],
-    pub earn: Option<(i64, u32)>,
+    pub earn: Option<([i64; 4], u32)>,
+    /// How many places a vehicle takes; 0 where only infantry may enter.
+    pub vehicles: u32,
 }
+
+/// The men at a building's weapon (Zero Hour's Stinger Site): `men` of `hp` each, who can be
+/// shot one by one. With each lost it does that much less damage, with the last it falls
+/// silent; everyone is replaced `back_ticks` after the last loss.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Crew {
+    pub men: i32,
+    pub hp: i32,
+    pub back_ticks: u32,
+    pub resists: &'static Resists,
+}
+
+/// Enemy satellites a building listens in on (Zero Hour's `SpyVisionUpdate`): with `first`
+/// researched, its player sees what enemy command centers see; with `second`, everything any
+/// enemy sees, for `ticks` of every `every`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Taps {
+    pub first: UpgradeId,
+    pub second: UpgradeId,
+    pub ticks: u32,
+    pub every: u32,
+}
+
+/// What a tech lab makes its player's army do (Zero Hour's battle plans).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Plan {
+    /// More damage, and the lab's own gun fires.
+    Bombardment,
+    /// They take less, and the lab has twice its hit points.
+    Hold,
+    /// They shoot and see further; the lab sees twice as far, and what is hidden.
+    Search,
+}
+
+/// Ours, half of Zero Hour's effects (`BattlePlanUpdate`, `GameData`: 120% damage, 90% taken, 120%
+/// range and sight), with which the EU's AI won three matches of four. src for the rest: seven seconds to set up a plan and as long to pack up the one before, and the army
+/// stands still for five as one is changed.
+pub const PLAN_DAMAGE: i32 = 110;
+pub const PLAN_TAKEN: i64 = 95;
+pub const PLAN_RANGE: i32 = 110;
+pub const PLAN_TICKS: u32 = 7 * crate::world::TICKS_PER_SECOND;
+pub const PLAN_CHANGE_TICKS: u32 = 5 * crate::world::TICKS_PER_SECOND;
 
 /// What an entity's timed status changes (`entity::Status`), in percent of normal.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -366,8 +451,8 @@ pub struct Ability {
     pub needs: Option<UpgradeId>,
 }
 
-/// The most abilities one unit has (the alpha's heroes have three active ones).
-pub const MAX_ABILITIES: usize = 3;
+/// The most abilities one unit has.
+pub const MAX_ABILITIES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AbilityKind {
@@ -377,11 +462,30 @@ pub enum AbilityKind {
     /// Aimed at one enemy whose edge is within `range` of its own: the unit stands there for `ticks`, in
     /// plain sight even if it is stealthy, and `act` is done.
     Act { range: Fx, ticks: u32, act: Act },
-    /// The unit settles where it stands for `ticks`, then earns `credits` every `every` ticks
+    /// The unit settles where it stands for `ticks`, then earns `credits`, by its rank, every `every` ticks
     /// until it is given another order (Zero Hour's hackers).
-    Earn { ticks: u32, credits: i64, every: u32 },
+    Earn { ticks: u32, credits: [i64; 4], every: u32 },
     /// The charges with no fuse that the unit has set (`Act::Charge`) go off.
     TouchOff,
+    /// Turns what it has one way or the other on, or off again: its `Def::other` weapon in place
+    /// of the first, or a plant's `Def::overcharge`.
+    Switch,
+    /// It is fitted out for `credits` and is an `into` after `ticks`.
+    Refit { into: DefId, credits: i64, ticks: u32 },
+    /// A `drone` of its own for `credits`, there after `ticks` and with it from then on
+    /// (`Order::Escort`); one a vehicle.
+    Drone { drone: DefId, credits: i64, ticks: u32 },
+    /// Everything within `radius` of any point on the map is seen for `ticks`.
+    Scan { radius: Fx, ticks: u32 },
+    /// Its player sees what every enemy sees for `ticks`.
+    Spy { ticks: u32 },
+    /// A constructor digs up the enemy's mines within `radius` of a point, `ticks` for each.
+    Clear { radius: Fx, ticks: u32 },
+    /// The lab's plan from now on; the one it has, put away.
+    Plan(Plan),
+    /// `count` rockets, one every `every_ticks`, at spots within `spread` of a point no further
+    /// than `range` away.
+    Salvo { range: Fx, count: u32, every_ticks: u32, spread: Fx, speed: Fx, blast: Blast },
 }
 
 /// What a unit does to one enemy with its hands (`AbilityKind::Act`).
@@ -405,6 +509,15 @@ pub enum Act {
     /// A charge on a building or vehicle that goes off after `fuse` ticks, or without one at
     /// the unit's `TouchOff`.
     Charge { fuse: Option<u32>, blast: Blast },
+    /// Kills an infantryman, and the unit stays hidden at it.
+    Knife { damage: i32 },
+    /// The unit looks like that vehicle, whosever it is, until it is about to strike.
+    Disguise,
+    /// A carrier's men get out and attack it. Those badly hurt come back to be mended and go out
+    /// again; once it is destroyed all get back in.
+    Storm,
+    /// The unit gets into a vehicle with no crew, which is a bomb of its player's from then on.
+    Rig { blast: Blast },
 }
 
 impl Act {
@@ -421,7 +534,15 @@ impl Act {
             Act::Steal { .. } => matches!(role, Some(BuildingRole::SupplyCenter)),
             Act::Sabotage { .. } => def.is_building() && !fixed,
             Act::Charge { .. } => def.is_building() || vehicle,
+            Act::Knife { .. } => def.is_unit() && def.armour == Armour::Infantry && def.crowd == 0,
+            Act::Disguise | Act::Rig { .. } => vehicle && !def.is_constructor(),
+            Act::Storm => def.is_building() || def.is_unit() && !def.flies(),
         }
+    }
+
+    /// Whether what it is done to need not be an enemy's.
+    pub fn any_side(&self) -> bool {
+        matches!(self, Act::Disguise | Act::Rig { .. })
     }
 }
 
@@ -432,22 +553,40 @@ pub enum AbilityAim {
     Here,
     /// An enemy this can be done to, whose edge is within this distance of the unit's.
     Do(Fx, Act),
+    /// A point no further away than this; anywhere without it.
+    At(Option<Fx>),
 }
 
 impl AbilityKind {
     pub fn aim(&self) -> AbilityAim {
         match *self {
-            AbilityKind::Detonate { .. } | AbilityKind::Earn { .. } | AbilityKind::TouchOff => AbilityAim::Here,
+            AbilityKind::Detonate { .. }
+            | AbilityKind::Earn { .. }
+            | AbilityKind::TouchOff
+            | AbilityKind::Switch
+            | AbilityKind::Refit { .. }
+            | AbilityKind::Drone { .. }
+            | AbilityKind::Spy { .. }
+            | AbilityKind::Plan(_) => AbilityAim::Here,
+            AbilityKind::Scan { .. } | AbilityKind::Clear { .. } => AbilityAim::At(None),
+            AbilityKind::Salvo { range, .. } => AbilityAim::At(Some(range)),
             AbilityKind::Act { range, act, .. } => AbilityAim::Do(range, act),
+        }
+    }
+
+    /// What using it costs.
+    pub fn price(&self) -> i64 {
+        match *self {
+            AbilityKind::Refit { credits, .. } | AbilityKind::Drone { credits, .. } => credits,
+            _ => 0,
         }
     }
 }
 
 /// What goes off where a unit is destroyed, however it dies (the alpha's `PartingShot`
-/// weapons): on the next tick, `damage` to every enemy ground
+/// weapons): on the next tick, `damage` to every ground
 /// unit and building whose edge is within `radius`, then a cloud of `cloud_radius` dealing
-/// `cloud_damage` every second for `cloud_ticks` (none when `cloud_ticks` is 0). Allies are
-/// spared, as by every blast.
+/// `cloud_damage` every second for `cloud_ticks` (none when `cloud_ticks` is 0).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Blast {
     pub damage: i32,
@@ -459,6 +598,8 @@ pub struct Blast {
     pub cloud_damage: i32,
     pub cloud_ticks: u32,
     pub cloud_kind: DamageKind,
+    /// Whom the blast leaves alone (its cloud nobody).
+    pub spares: Spares,
 }
 
 /// What a shell, a blast or a weapon's splash does around the point it bursts at.
@@ -468,12 +609,17 @@ pub struct Burst {
     pub radius: Fx,
     pub kind: DamageKind,
     pub outer: Option<Outer>,
+    pub spares: Spares,
 }
 
 impl Burst {
     /// Its damage to a `def` whose edge is `gap` from the burst; `None` out of its reach or
     /// for a def proof against it.
     pub fn damage_at(&self, def: &Def, gap: Fx) -> Option<i32> {
+        self.damage_to(def.resists, gap)
+    }
+
+    pub fn damage_to(&self, resists: &Resists, gap: Fx) -> Option<i32> {
         let damage = if gap <= self.radius {
             self.damage
         } else {
@@ -481,13 +627,13 @@ impl Burst {
             let lost = (self.damage - o.damage) as i64 * (gap - self.radius).0 / (o.radius - self.radius).0.max(1);
             if o.fades { self.damage - lost as i32 } else { o.damage }
         };
-        Some(resisted(damage, self.kind, def.resists)).filter(|&d| d > 0)
+        Some(resisted(damage, self.kind, resists)).filter(|&d| d > 0)
     }
 }
 
 impl Blast {
     pub fn burst(&self) -> Burst {
-        Burst { damage: self.damage, radius: self.radius, kind: self.kind, outer: self.outer }
+        Burst { damage: self.damage, radius: self.radius, kind: self.kind, outer: self.outer, spares: self.spares }
     }
 }
 
@@ -614,6 +760,25 @@ pub struct Def {
     pub stealth_by: Option<UpgradeId>,
     /// Its `blast` is there only once its player has researched this.
     pub blast_by: Option<UpgradeId>,
+    /// What its `blast` is once its player has researched this.
+    pub better_blast: Option<(UpgradeId, Blast)>,
+    /// The weapon it has in place of the first once switched over (`AbilityKind::Switch`).
+    pub other: Option<Weapon>,
+    /// A plant switched over supplies this percent of its power, and loses this percent of its
+    /// hit points a second.
+    pub overcharge: Option<(i32, i32)>,
+    /// Standing still, it washes away poison and radiation this near; zero for everything else.
+    pub cleans: Fx,
+    pub crew: Option<Crew>,
+    /// The weapon it helps with when one like it fires and it has nothing to shoot at itself.
+    pub assist: Option<Weapon>,
+    /// The plane that brings its `income`, which is paid once the crates are down.
+    pub supplied_by: Option<DefId>,
+    /// What it lets its player see of their enemies, by what they have researched.
+    pub taps: Option<Taps>,
+    /// A drone that follows a vehicle: hit points it gives the vehicle back a second while that has
+    /// less than `World::DRONE_MENDS` percent of its own.
+    pub mends: i32,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
@@ -631,6 +796,8 @@ pub struct Hangar {
     /// Where the first is, from the airfield's centre, and how far it is to the next.
     pub first: Vec2,
     pub step: Fx,
+    /// The runway, which runs along `x`: from where, to where, and its `y`, from the centre.
+    pub runway: [Fx; 3],
     /// Hit points a plane on its stand gets back a second.
     pub mends: i32,
 }
@@ -791,6 +958,8 @@ pub struct Power {
     pub generals: &'static [GeneralId],
     /// What further sciences make of it, the best one owned last.
     pub levels: &'static [(ScienceId, PowerKind)],
+    /// What research makes of it: a bigger bomb.
+    pub better: &'static [(UpgradeId, PowerKind)],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -824,6 +993,8 @@ pub enum Cargo {
     Unit(DefId),
     /// An area effect; its delay counts from when it is let go.
     Field(Field),
+    /// Crates worth this much to whoever they were sent to.
+    Supplies(i64),
     /// Hidden mines strewn within `spread` of where it bursts, each going off once, as `blast`,
     /// when an enemy on the ground comes within `trip` of it.
     Mines {
@@ -1048,16 +1219,21 @@ pub fn powers(
     faction: Faction,
     general: Option<GeneralId>,
     sciences: &[ScienceId],
+    upgrades: &[UpgradeId],
 ) -> Vec<Option<Power>> {
-    rules.support_powers(faction, general).into_iter().map(|&p| bought(p, sciences)).collect()
+    rules.support_powers(faction, general).into_iter().map(|&p| bought(p, sciences, upgrades)).collect()
 }
 
-/// `power` as `sciences` have it: `None` without the one that buys it, else at its best level.
-fn bought(mut power: Power, sciences: &[ScienceId]) -> Option<Power> {
+/// `power` as `sciences` and `upgrades` have it: `None` without the science that buys it, else at
+/// its best.
+fn bought(mut power: Power, sciences: &[ScienceId], upgrades: &[UpgradeId]) -> Option<Power> {
     if power.science.is_some_and(|s| !sciences.contains(&s)) {
         return None;
     }
     if let Some(&(_, kind)) = power.levels.iter().rfind(|(s, _)| sciences.contains(s)) {
+        power.kind = kind;
+    }
+    if let Some(&(_, kind)) = power.better.iter().rfind(|(u, _)| upgrades.contains(u)) {
         power.kind = kind;
     }
     Some(power)

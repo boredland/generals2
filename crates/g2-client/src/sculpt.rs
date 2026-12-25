@@ -20,6 +20,7 @@ mod gla_vehicles;
 mod infantry;
 mod kit;
 mod neutral;
+mod outfits;
 mod own;
 pub mod site;
 mod support;
@@ -52,7 +53,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 115] = [
+static MODELS: [Model; 123] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -168,6 +169,14 @@ static MODELS: [Model; 115] = [
     model("GLA Toxin Tank", 3.5, own::toxin_tank),
     model("GLA Phantom", 1.5, infantry::phantom),
     model("GLA Blast Trap", 1.07, own::blast_trap),
+    model("EU Battle Drone", 1.79, outfits::battle_drone),
+    model("EU Scout Drone", 1.79, outfits::scout_drone),
+    model("EU Hellfire Drone", 1.79, outfits::hellfire_drone),
+    model("APA Air Transport (Gatling)", 6.0, outfits::transport_gatling),
+    model("APA Air Transport (Speaker)", 6.0, outfits::transport_speaker),
+    model("APA Air Transport (Bunker)", 6.0, outfits::transport_bunker),
+    model("GLA Bomb Truck (High Explosive)", 3.5, outfits::bomb_truck_he),
+    model("GLA Bomb Truck (Bio)", 3.5, outfits::bomb_truck_bio),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left

@@ -1,5 +1,5 @@
 # Upgrades. Distances, times and figures: see weapons.toml. So far only what a unit can't do
-# without, and those of single generals (the building that researches one names it).
+# without, better bombs, and those of single generals (the building that researches one names it).
 
 # Arms every Sentry Drone (its `armed_by`).
 [[upgrade]]
@@ -14,6 +14,69 @@ id = "capture"
 name = "Capture Building"
 cost = 1000
 research_time = 30
+
+# The trooper's other weapon ("flash_bangs").
+[[upgrade]]
+id = "flash_bangs"
+name = "Flash Bangs"
+cost = 800
+research_time = 30
+
+# The Longbow's "rocket_pods".
+[[upgrade]]
+id = "longbow_pods"
+name = "Rocket Pods"
+cost = 800
+research_time = 40
+
+# Makes more of the Fuel Air Bomb (powers.toml).
+[[upgrade]]
+id = "moab"
+name = "Heavy Fuel Air Bomb"
+cost = 4000
+research_time = 60
+
+[[upgrade]]
+id = "black_napalm"
+name = "Black Napalm"
+cost = 2000
+research_time = 45
+effects = [{ unit = "apa_dragon", effect = "damage", percent = 125 }, { unit = "apa_fighter", effect = "damage", percent = 125 }]
+
+# The Air Transport's bomb. Ours: once for all of them; in Zero Hour each one's own, for 800.
+[[upgrade]]
+id = "helix_bomb"
+name = "Air Transport Bomb"
+cost = 1500
+research_time = 20
+
+# What the network center listens in on (its `taps`).
+[[upgrade]]
+id = "satellite_hack_1"
+name = "Satellite Hack 1"
+cost = 1000
+research_time = 20
+
+[[upgrade]]
+id = "satellite_hack_2"
+name = "Satellite Hack 2"
+cost = 2500
+research_time = 20
+
+# The Radar Van's "radar_scan".
+[[upgrade]]
+id = "radar_scan"
+name = "Radar Scan"
+cost = 500
+research_time = 20
+
+# Stronger poison, in the Scud storm too (powers.toml).
+[[upgrade]]
+id = "anthrax_beta"
+name = "Anthrax Beta"
+cost = 2500
+research_time = 30
+effects = [{ unit = "gla_mobile_chemist", effect = "damage", percent = 125 }]
 
 # ---- Those of single generals ---------------------------------------------------------------
 
@@ -63,3 +126,11 @@ id = "demolitions"
 name = "Demolitions"
 cost = 2000
 research_time = 30
+
+# Short Fuse's: a bigger charge in every trap. The figures are ours; Zero Hour names the upgrade and gives
+# it to nobody.
+[[upgrade]]
+id = "trap_explosives"
+name = "Trap Explosives"
+cost = 500
+research_time = 5

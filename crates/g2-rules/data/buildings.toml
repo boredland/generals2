@@ -4,7 +4,10 @@
 # while the grid is short; every other building works on. `regen`: its own repair in thousandths
 # of its hit points a second; only the EU's (the USA's) buildings have one. Radii are circles
 # about the size of Zero Hour's boxes. `trip`: it
-# goes off once an enemy is that near.
+# goes off once an enemy is that near. `crew`: the men who fire its weapon, killed one by one, and how
+# long until they are replaced. `assist`: the weapon it helps with when one of its kind near it
+# fires. `overcharge`: percent of its power once switched over, and of its hit points lost a second.
+# `taps`: the enemy satellites it listens in on.
 
 [[building]]
 id = "supply_pile"
@@ -33,6 +36,7 @@ faction = "eu"
 role = "command_center"
 power = 0
 produces = ["eu_dozer"]
+abilities = ["spy_satellite"]
 hp = 5000
 resists = "structure_tough"
 cost = 2000
@@ -78,7 +82,7 @@ name = "EU Barracks"
 faction = "eu"
 role = "factory"
 produces = ["eu_ranger", "eu_rockets", "eu_sniper", "eu_commando"]
-researches = ["capture"]
+researches = ["capture", "flash_bangs"]
 hp = 1000
 resists = "structure"
 cost = 600
@@ -109,7 +113,7 @@ id = "eu_cannon_turret"
 name = "EU Cannon Turret"
 faction = "eu"
 role = "defense"
-weapon = { damage = 75, kind = "explosion", splash = 10, range = 275, min_range = 50, cooldown = 2 }
+weapon = { damage = 75, kind = "explosion", splash = 10, scatter_infantry = 15, range = 275, min_range = 50, cooldown = 2 }
 hp = 1000
 resists = "fire_base"
 cost = 1000
@@ -134,8 +138,13 @@ experience = 250
 power = -2
 needs = [["eu_factory", "eu_airfield"]]
 unique = true
+researches = ["moab"]
+# Three plans for the whole army, one at a time; the gun is part of the first.
+abilities = ["plan_bombardment", "plan_hold", "plan_search", "intelligence"]
+other_weapon = { damage = 200, kind = "explosion", range = 400, cooldown = 7, scatter = 15, scatter_infantry = 15, shell = { radius = 25, speed = 150 } }
 
-# A plane drops six crates of $250 every two minutes: paid straight in until there are planes.
+# A plane drops six crates of $250 every two minutes, paid once they are down.
+
 [[building]]
 id = "eu_drop_zone"
 name = "EU Supply Drop Zone"
@@ -151,9 +160,11 @@ experience = 200
 power = -4
 needs = ["eu_tech_lab"]
 income = { credits = 1500, every = 120 }
+supplied_by = "eu_cargo_plane"
 
-# A runway and four stands, one a plane, where they are filled up and mended. The stands are where
-# our model has its hangars, far enough apart for the widest plane.
+# A runway and four stands, one a plane, where they are filled up and mended. The stands
+# and the runway are where our model has them, the stands far enough apart for the widest plane.
+
 [[building]]
 id = "eu_airfield"
 name = "EU Airfield"
@@ -161,7 +172,7 @@ faction = "eu"
 role = "factory"
 power = -1
 produces = ["eu_longbow", "eu_fighter", "eu_stealth", "eu_bomber"]
-hangar = { stands = 4, first = [-62.7, -7.8], step = 27.4, mends = 10 }
+hangar = { stands = 4, first = [-62.7, -7.8], step = 27.4, runway = [-70, 72, 32], mends = 10 }
 hp = 1500
 resists = "structure"
 cost = 1000
@@ -170,16 +181,17 @@ radius = 90
 regen = 3
 experience = 150
 needs = ["eu_supply"]
+researches = ["longbow_pods"]
 
-# Four missiles, then two seconds to load. That neighbours fire along is left out, and what it
-# hits in the air loses 30 a missile, not 25.
+# Four missiles, then two seconds to load. When another within 200 of it fires at something too far away
+# for it, it helps out.
 [[building]]
 id = "eu_rocket_turret"
 name = "EU Rocket Turret"
 faction = "eu"
 role = "defense"
 power = -3
-weapon = { damage = 30, kind = "explosion", splash = 5, range = 225, air_range = 350, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 2 }, missile = true }
+weapon = { damage = 30, air_damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 225, air_range = 350, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 2 }, missile = true }
 hp = 1000
 resists = "base_defence"
 cost = 1000
@@ -191,8 +203,10 @@ detection = 200
 experience = 200
 needs = ["eu_power"]
 needs_power = true
+assist = { damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 450, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 1 }, missile = true }
 
 # The three sides' superweapons: what they fire is in powers.toml. They charge while they have power.
+
 [[building]]
 id = "eu_orbital_cannon"
 name = "EU Orbital Cannon"
@@ -237,6 +251,8 @@ cost = 1000
 build_time = 10
 radius = 30
 experience = 100
+overcharge = { percent = 150, wear = 3 }
+abilities = ["overcharge"]
 
 [[building]]
 id = "apa_supply"
@@ -282,6 +298,7 @@ build_time = 15
 radius = 58
 experience = 200
 needs = ["apa_supply"]
+researches = ["black_napalm"]
 
 [[building]]
 id = "apa_gatling_turret"
@@ -322,7 +339,7 @@ faction = "apa"
 role = "factory"
 power = -1
 produces = ["apa_fighter", "apa_transport"]
-hangar = { stands = 4, first = [-56, -7.8], step = 26.3, mends = 10 }
+hangar = { stands = 4, first = [-56, -7.8], step = 26.3, runway = [-62, 64, 31], mends = 10 }
 hp = 1500
 resists = "structure"
 cost = 1000
@@ -330,8 +347,10 @@ build_time = 30
 radius = 80
 experience = 150
 needs = ["apa_supply"]
+researches = ["helix_bomb"]
 
 # Loudspeakers: those who hear them mend and fire a quarter faster.
+
 [[building]]
 id = "apa_tower"
 name = "APA Propaganda Tower"
@@ -348,13 +367,14 @@ experience = 50
 needs = ["apa_tech_lab"]
 needs_power = true
 
-# Hackers work faster in here, out of harm's way. What it can listen in on is left out.
+# Hackers work faster in here, out of harm's way, and listen in on the enemy's satellites:
+# first what their command centers see, then for 20 s every four minutes all they see.
 [[building]]
 id = "apa_network"
 name = "APA Network Center"
 faction = "apa"
 role = "lab"
-garrison = { capacity = 8, only = ["apa_saboteur"], earn = { credits = 5, every = 1.8 }, heal_time = 10 }
+garrison = { capacity = 8, only = ["apa_saboteur"], earn = { credits = [5, 6, 8, 10], every = 1.8 }, heal_time = 10 }
 hp = 2500
 resists = "network"
 cost = 2500
@@ -363,6 +383,8 @@ radius = 50
 experience = 200
 needs = ["apa_factory"]
 unique = true
+researches = ["satellite_hack_1", "satellite_hack_2"]
+taps = { first = "satellite_hack_1", second = "satellite_hack_2", lasts = 20, every = 240 }
 
 [[building]]
 id = "apa_bunker"
@@ -379,7 +401,7 @@ sight = 300
 experience = 20
 needs = ["apa_barracks"]
 
-# Not something to have near one's own army when it goes: but its blast spares its own side.
+# Not something to have near one's own army when it goes.
 [[building]]
 id = "apa_silo"
 name = "APA Nuclear Silo"
@@ -466,6 +488,9 @@ build_time = 45
 radius = 50
 experience = 300
 needs = ["gla_factory"]
+researches = ["anthrax_beta"]
+# Those inside fire out, and nothing gets them out but bringing it down.
+garrison = { capacity = 5, fires = true }
 
 [[building]]
 id = "gla_black_market"
@@ -480,15 +505,17 @@ radius = 35
 experience = 200
 needs = ["gla_tech_lab"]
 income = { credits = 20, every = 2 }
+researches = ["radar_scan"]
 
-# Infantry only so far; Zero Hour's takes vehicles too.
+# For men and vehicles, one place each.
+
 [[building]]
 id = "gla_tunnel"
 name = "GLA Tunnel Network"
 faction = "gla"
 role = "tunnel"
 weapon = { damage = 15, kind = "small_arms", range = 175, cooldown = 0.25 }
-garrison = { capacity = 10, heal_time = 5 }
+garrison = { capacity = 10, heal_time = 5, vehicles = 1 }
 payload = { unit = "gla_rpg", count = 2 }
 hp = 1000
 resists = "structure"
@@ -506,7 +533,7 @@ id = "gla_sneak_tunnel"
 name = "GLA Sneak Tunnel"
 faction = "gla"
 role = "tunnel"
-garrison = { capacity = 10, heal_time = 5 }
+garrison = { capacity = 10, heal_time = 5, vehicles = 1 }
 hp = 1000
 resists = "structure"
 radius = 25
@@ -514,8 +541,8 @@ sight = 200
 detection = 150
 experience = 100
 
-# Three men with launchers fire together and load for two seconds. That they can be killed one
-# by one and come back is left out.
+# Three men with launchers fire together and load for two seconds. They are killed one by
+# one, and replaced half a minute after the last loss.
 [[building]]
 id = "gla_rocket_site"
 name = "GLA Rocket Site"
@@ -531,8 +558,10 @@ sight = 600
 detection = 200
 experience = 200
 needs = ["gla_barracks"]
+crew = { men = 3, hp = 100, back = 30, resists = "infantry" }
 
 # Hidden until it goes off: when an enemy comes near, when it is destroyed, or on command.
+
 [[building]]
 id = "gla_demo_trap"
 name = "GLA Demo Trap"

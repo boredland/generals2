@@ -113,7 +113,7 @@ fn a_clip_empties_and_reloads() {
     assert_eq!(gaps[..5], [3, 3, 21, 3, 3], "{ticks:?}");
 }
 
-/// A howitzer shell does its full 150 where it lands and 50 out to its outer radius, and
+/// A howitzer shell does its full 100 where it lands and 50 out to its outer radius, and
 /// nothing beyond; the gun can't fire at what stands within its minimum range.
 #[test]
 fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
@@ -128,7 +128,7 @@ fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
     let (gun, worker, barracks) = (the(&w, P0, "EU Howitzer"), the(&w, P1, "GLA Worker"), the(&w, P1, "GLA Barracks"));
     let mut got: Vec<_> = hits(&mut w, gun, 4 * S).iter().map(|h| (h.1, h.2)).collect();
     got.sort();
-    assert_eq!(got, [(worker, 15_000), (barracks, 5_000)]);
+    assert_eq!(got, [(worker, 10_000), (barracks, 5_000)]);
 
     let mut w = scene(&[(0, "EU Howitzer", 200, 200), (1, "GLA Barracks", 200 + r + 20, 200)]);
     let gun = the(&w, P0, "EU Howitzer");
@@ -390,19 +390,28 @@ fn eu_buildings_mend_themselves_and_sell_for_half() {
     assert_eq!(w.player(P0).credits, 50_000 + 300);
 }
 
-/// The buildings that earn: a black market $20 every 2 s, a drop zone $1,500 every 2 minutes.
+/// The buildings that earn: a black market $20 every 2 s, a drop zone $1,500 every 2 minutes, once
+/// a plane has brought it.
 #[test]
 fn markets_and_drop_zones_pay() {
-    for (name, seconds, credits) in [("GLA Black Market", 10, 100), ("EU Supply Drop Zone", 120, 1_500)] {
-        let mut w = scene(&[(0, name, 200, 200)]);
-        for _ in 0..seconds * S - 1 {
-            w.step();
-        }
-        let short = w.player(P0).credits;
+    let mut w = scene(&[(0, "GLA Black Market", 200, 200)]);
+    for _ in 0..10 * S - 1 {
         w.step();
-        assert_eq!(w.player(P0).credits, 50_000 + credits, "{name}");
-        assert!(short < 50_000 + credits, "{name} paid early");
     }
+    assert!(w.player(P0).credits < 50_100, "paid early");
+    w.step();
+    assert_eq!(w.player(P0).credits, 50_100);
+
+    let mut w = scene(&[(0, "EU Supply Drop Zone", 200, 200)]);
+    for _ in 0..120 * S {
+        w.step();
+    }
+    let plane = |w: &World| w.entities().find(|e| e.def == def("EU Cargo Plane") && e.owner == Some(P0)).map(|e| e.id);
+    assert!(plane(&w).is_some() && w.player(P0).credits == 50_000);
+    for _ in 0..30 * S {
+        w.step();
+    }
+    assert_eq!(w.player(P0).credits, 51_500);
 }
 
 /// Runs `w` for `seconds`.
@@ -939,8 +948,8 @@ fn rocket_defences_fire_in_bursts() {
     assert_eq!(site[..3].iter().sum::<u32>(), 2 * S, "{site:?}");
 }
 
-/// A Demo Trap isn't seen. An enemy who drives up to it is blown up with it, the owner's own
-/// tanks aren't; it goes off when told to, but not while it is being built.
+/// A Demo Trap isn't seen. An enemy who drives up to it is blown up with it, and so is the
+/// owner's own beside it; it goes off when told to, but not while it is being built.
 #[test]
 fn a_demo_trap_waits() {
     let mut w = scene(&[
@@ -958,7 +967,7 @@ fn a_demo_trap_waits() {
     w.submit(P1, CommandKind::Move { units: vec![foe], target: Vec2::from_int(200, 196) });
     run(&mut w, 8);
     assert!(w.entity(trap).is_none() && w.entity(foe).is_none());
-    assert_eq!(count(&w, "GLA Scorpion Tank"), 1);
+    assert_eq!(count(&w, "GLA Scorpion Tank"), 0);
 
     let mut w = scene(&[(0, "GLA Demo Trap", 200, 200), (1, "GLA Black Market", 200, 218)]);
     let (trap, market) = (the(&w, P0, "GLA Demo Trap"), the(&w, P1, "GLA Black Market"));
@@ -1010,7 +1019,8 @@ fn plane(w: &mut World, field: EntityId, name: &str) -> EntityId {
 }
 
 fn landed(w: &World, jet: EntityId) -> bool {
-    !w.aloft(w.entity(jet).unwrap())
+    use g2_sim::entity::FlightPhase;
+    matches!(w.entity(jet).unwrap().flight.unwrap().phase, FlightPhase::Parked { .. } | FlightPhase::Leaving { .. })
 }
 
 /// Runs until `jet` is on its stand again.
@@ -1061,6 +1071,44 @@ fn a_plane_flies_its_load_and_comes_back_for_more() {
     let out = hits(&mut w, jet, 12 * S);
     assert_eq!(out.len(), 4, "{out:?}");
     assert!(out[0].0 >= since + 8 * S - 10);
+}
+
+/// Planes roll out to the runway one behind the other and leave the ground at its far end; back
+/// down, they roll to their stands. On the ground they are no planes in the air.
+#[test]
+fn planes_take_off_and_land_on_the_runway() {
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200)]);
+    let field = the(&w, P0, "EU Airfield");
+    let jets = [plane(&mut w, field, "EU Fighter"), plane(&mut w, field, "EU Fighter")];
+    let [start, end] = w.runway(field).unwrap();
+    let away = CommandKind::Move { units: jets.to_vec(), target: Vec2::from_int(250, 200) };
+    assert_eq!(order(&mut w, away), None);
+    let near = |a: Vec2, b: Vec2, m: i64| a.distance(b) <= g2_sim::Fx::from_int(m);
+    let (mut off, mut down) = ([None; 2], [None; 2]);
+    let mut lined_up = [false; 2];
+    for _ in 0..60 * S {
+        let before = jets.map(|j| w.entity(j).unwrap().pos);
+        w.step();
+        for (k, &j) in jets.iter().enumerate() {
+            let e = w.entity(j).unwrap();
+            lined_up[k] |= e.pos == start;
+            match (w.aloft(e), off[k], down[k]) {
+                (true, None, _) => {
+                    assert!(lined_up[k] && near(before[k], end, 3), "off at {:?}", e.pos);
+                    off[k] = Some(w.tick());
+                }
+                (false, Some(_), None) => {
+                    assert!(near(e.pos, start, 2) || near(e.pos, end, 2), "down at {:?}", e.pos);
+                    down[k] = Some(w.tick());
+                }
+                (false, ..) => assert!(near(before[k], e.pos, 2), "it jumps"),
+                _ => {}
+            }
+        }
+    }
+    let [a, b] = off.map(Option::unwrap);
+    assert!(a.abs_diff(b) >= 10, "both at once");
+    assert!(jets.iter().all(|&j| landed(&w, j)) && down.iter().all(Option::is_some));
 }
 
 /// Four planes an airfield, those on order counted; one shot down makes room for another. The
@@ -1133,7 +1181,7 @@ fn planes_on_the_ground_are_targets() {
     // Up in the air a shell can't be fired at it.
     let kill = CommandKind::Attack { units: vec![tank], target: jet };
     assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(200, 200) }), None);
-    run(&mut w, 2);
+    run(&mut w, 6);
     w.submit(P1, kill.clone());
     let refused = (0..4).any(|_| {
         w.step();
@@ -1155,10 +1203,15 @@ fn planes_on_the_ground_are_targets() {
     let jet = plane(&mut w, field, "EU Fighter");
     assert_eq!(trucks.len(), 2);
     let trucks: Vec<_> = w.entities().filter(|e| e.def == def("GLA Bomb Truck")).map(|e| e.id).collect();
-    w.submit(P1, CommandKind::Move { units: trucks.clone(), target: Vec2::from_int(120, 200) });
+    for (&t, x) in trucks.iter().zip([120, 160]) {
+        w.submit(P1, CommandKind::Move { units: vec![t], target: Vec2::from_int(x, 200) });
+    }
     run(&mut w, 12);
-    w.submit(P1, CommandKind::Attack { units: trucks, target: field });
-    run(&mut w, 8);
+    // One after the other: the first's blast would set off the second.
+    for t in trucks {
+        w.submit(P1, CommandKind::Attack { units: vec![t], target: field });
+        run(&mut w, 8);
+    }
     assert!(w.entity(field).is_none(), "the airfield stands");
     assert!(w.entity(jet).is_none(), "its plane outlived it");
 }

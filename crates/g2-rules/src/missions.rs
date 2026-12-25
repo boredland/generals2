@@ -616,7 +616,6 @@ pub static MISSIONS: [Mission; 8] = [
             f(1, EU_POWER, 292, 120),
             f(1, EU_BARRACKS, 242, 117),
             f(1, EU_FACTORY, 285, 192).tagged(3),
-            f(1, EU_CANNON_TURRET, 230, 160),
             f(1, EU_CANNON_TURRET, 220, 102),
             f(1, EU_CANNON_TURRET, 225, 200),
             f(1, EU_ROCKETS, 215, 132),
@@ -648,9 +647,9 @@ pub static MISSIONS: [Mission; 8] = [
             Trigger {
                 when: When::At(300 * S),
                 then: &[
-                    Action::Say("The villagers have dug up a cache: 5,000 credits and a pair of Scorpions."),
-                    Action::Credits { player: 0, amount: 5_000 },
-                    Action::Spawn { forces: &[f(0, GLA_SCORPION, 30, 230).times(2)], route: &[] },
+                    Action::Say("The villagers have dug up a cache: 8,000 credits and four Scorpions."),
+                    Action::Credits { player: 0, amount: 8_000 },
+                    Action::Spawn { forces: &[f(0, GLA_SCORPION, 30, 230).times(4)], route: &[] },
                 ],
             },
             Trigger {

@@ -177,7 +177,7 @@ impl Ai {
             .filter(|e| rules.def(e.def).is_unit() && rules.def(e.def).weapon().is_some() && e.inside.is_none())
             .filter(|e| !world.scripted(e.id))
             .filter(|e| rules.def(e.def).jet.is_none() && !busy.contains(&e.id))
-            .filter(|e| !matches!(e.order, Order::Cast { .. }))
+            .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. }))
             .collect();
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
@@ -599,7 +599,8 @@ impl Ai {
     /// Unexplored cells are searched outward from the other players' starts, where their last
     /// buildings most likely stand, rather than outward from home. (A cell in a lake may stay
     /// unexplored for good: no unit gets close enough to see it, and scouting it would send
-    /// every wave there forever.) Units engage whatever they meet once they are close anyway.
+    /// every wave there forever.) With all of it explored, it looks where it can't see now, somewhere
+    /// else each time. Units engage whatever they meet once they are close anyway.
     fn enemy_base(&self, world: &World, home: Vec2) -> Option<Vec2> {
         let vision = world.vision(self.player);
         let seen = vision
@@ -626,7 +627,16 @@ impl Ai {
                         .filter(|&p| world.map.walkable(p))
                         .min_by_key(|&p| (near_theirs(p), p.distance(home), p.x, p.y))
                 })
-                .or_else(|| nearest(&mut likely.iter().copied().filter(|&p| !vision.is_visible(p))))
+                // All of it seen once, and still someone hides (a last few workers, say): here
+                // today and there tomorrow, as an army sent to one spot would wait there.
+                .or_else(|| {
+                    let cells = vision.unseen_centres().filter(|&p| world.map.walkable(p));
+                    let unseen: Vec<Vec2> =
+                        likely.iter().copied().filter(|&p| !vision.is_visible(p)).chain(cells).collect();
+                    let turn = (world.tick() / (20 * TICKS_PER_SECOND)) as u64 + self.player.0 as u64;
+                    let k = turn.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 33;
+                    (!unseen.is_empty()).then(|| unseen[k as usize % unseen.len()])
+                })
                 .map(|p| (p, Fx::from_int(5)))
         };
         let (pos, radius) = seen.or_else(scout)?;

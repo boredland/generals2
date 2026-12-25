@@ -333,11 +333,6 @@ fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch) -> Vec<(Tool
     if chosen.iter().any(|e| !world.occupants(e.id).is_empty()) {
         out.push(key(KeyCode::KeyE, "Unload"));
     }
-    for (slot, k) in crate::input::ABILITY_KEYS.into_iter().enumerate() {
-        if let Some(a) = units().find_map(|e| rules.def(e.def).abilities.get(slot)) {
-            out.push(key(k, a.name));
-        }
-    }
     out.push((Tool::Deselect, "Deselect".to_owned(), false));
     out
 }

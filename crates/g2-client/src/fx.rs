@@ -24,12 +24,16 @@ pub enum Look {
     Bullets { heavy: bool },
     /// A tank or cannon round: a bright slug, a big flash with a smoke puff, a spark burst.
     Cannon { heavy: bool },
+    /// What a mob has: pistols, stones and bottles of fire.
+    Mob,
     /// A rocket or missile fired straight: a glowing body with a smoke trail.
     Rocket,
     /// A flamethrower: a cone of fire licking toward the target.
     Flame,
     /// Toxin: a green stream, green bursts and clouds.
     Toxin,
+    /// Water, on toxins and fallout.
+    Hose,
     /// A beam weapon: a laser (`rail: false`) or a railgun's blue line.
     Beam { rail: bool },
     /// A beam held on its target, pulse after pulse: a designator's red line or, with `jam`, the
@@ -51,6 +55,9 @@ impl Look {
 
     pub fn of_def(d: &g2_sim::Def, deployed: bool) -> Look {
         let Some(w) = d.weapon_for(deployed) else { return Look::Bullets { heavy: false } };
+        if d.crowd > 0 {
+            return Look::Mob;
+        }
         let name = d.name;
         let has = |s: &str| name.contains(s);
         if w.mark.is_some() || w.kind.subdues() {
@@ -1026,6 +1033,47 @@ pub fn spawn_shots(
 fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
     let dir = (b - a).normalize_or_zero();
     match look {
+        Look::Mob => {
+            // From somewhere in the crowd, at somewhere on the target.
+            let off = Vec3::new(rng.range(-1.6, 1.6), 0.0, rng.range(-1.6, 1.6));
+            let (from, kind) = (a + off, rng.next());
+            if kind < 0.6 {
+                return direct_fire(s, from, b, Look::Bullets { heavy: false }, rng);
+            }
+            let fire = kind > 0.8;
+            let to = b + off * 0.4 - Vec3::Y * 0.6;
+            let life = (a.distance(b) / 24.0).clamp(0.3, 0.9);
+            let (card, size) = if fire { (Fade::Flame, 0.5) } else { (Fade::Dust, 0.32) };
+            s.c.spawn((
+                crate::menu::MatchEntity,
+                Mesh3d(s.p.card.clone()),
+                MeshMaterial3d(s.p.stage(card, 0.0)),
+                Transform::from_translation(from).with_scale(Vec3::splat(size)),
+                Billboard(0.0),
+                Flight {
+                    age: 0.0,
+                    life,
+                    from,
+                    to,
+                    peak: 1.5 + a.distance(b) * 0.12,
+                    trail: if fire { 0.05 } else { 0.0 },
+                    since_puff: 0.0,
+                    smoke: Fade::Smoke,
+                    puff: 0.25,
+                },
+                NotShadowCaster,
+                NotShadowReceiver,
+            ));
+            if fire {
+                // What the last one set alight.
+                for _ in 0..3 {
+                    let off = Vec3::new(rng.range(-0.8, 0.8), 0.0, rng.range(-0.8, 0.8));
+                    s.puff(to + off, Vec3::Y * 1.6, rng.range(0.7, 1.3), (0.6, 1.3), Fade::Flame, -1.0);
+                }
+            } else {
+                s.puff(to, Vec3::Y * 0.8, 0.5, (0.3, 0.9), Fade::Dust, 0.0);
+            }
+        }
         Look::Bullets { heavy } => {
             s.muzzle(a, dir, if heavy { 1.0 } else { 0.7 }, Fade::Spark);
             // A burst: each round a short glowing dash flying down the line, staggered so the
@@ -1104,6 +1152,15 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
             }
             s.puff(b, Vec3::Y * 1.0, 1.6, (1.2, 3.4), Fade::Fumes, -0.4);
             s.puff(b, Vec3::ZERO, 0.2, (1.0, 2.0), Fade::Toxic, 0.0);
+        }
+        Look::Hose => {
+            let n = (a.distance(b) / 1.2).clamp(5.0, 14.0) as usize;
+            for k in 0..n {
+                let t = (k as f32 + rng.next()) / n as f32;
+                let up = Vec3::Y * 4.0 * t * (1.0 - t) * 1.2;
+                s.puff(a.lerp(b, t) + up, dir * 6.0, rng.range(0.25, 0.4), (0.25 + t * 0.4, 0.5 + t), Fade::Dust, 2.0);
+            }
+            s.puff(b, Vec3::Y, 0.8, (0.8, 2.4), Fade::Dust, 0.5);
         }
         Look::Beam { rail } => {
             let fade = if rail { Fade::Plasma } else { Fade::Fire };

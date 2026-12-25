@@ -12,10 +12,10 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, DamageKind,
-    Def, DefId, Deploy, Effect, Faction, Field, Gains, Garrison, General, GeneralId, Guard, HP_SCALE, Hangar, Jet,
-    MAX_ABILITIES, Outer, Power, PowerKind, Residue, Resists, Rules, Science, ScienceId, Shell, Spin, StatusEffect,
-    StatusKind, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
+    DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Gains, Garrison, General, GeneralId, Guard, HP_SCALE,
+    Hangar, Jet, MAX_ABILITIES, Outer, Plan, Power, PowerKind, Residue, Resists, Rules, Science, ScienceId, Shell,
+    Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -139,11 +139,28 @@ pub fn parse(files: Files) -> Res<Rules> {
         None => Vec::new(),
     };
 
+    let mut def_list = def_list;
+    // Those fitted out from another (`like`) have what that has, but for what they say themselves.
+    let whole: HashMap<_, _> = def_list.iter().map(|o| (o.id, (o.pos >= first_unit, o.entry.fields.clone()))).collect();
+    let mut likes = Vec::with_capacity(def_list.len());
+    for o in &mut def_list {
+        let Some(v) = o.entry.take("like") else {
+            likes.push(None);
+            continue;
+        };
+        let base = v.str()?;
+        let (unit, fields) = whole.get(base).ok_or_else(|| v.err(format!("no unit or building {base:?}")))?;
+        if *unit != (o.pos >= first_unit) || fields.iter().any(|(k, _)| *k == "like") {
+            return Err(v.err("must be of the same kind, and not like another itself"));
+        }
+        o.entry.fill(fields)?;
+        likes.push(Some(ids.defs[base]));
+    }
     let mut defs = Vec::with_capacity(def_list.len());
     let mut bases = Vec::with_capacity(def_list.len());
-    for o in def_list {
+    for (o, like) in def_list.into_iter().zip(likes) {
         bases.push((o.id, o.pos >= first_unit, o.entry.fields.clone()));
-        defs.push(def(o.entry, &ids, o.pos >= first_unit)?);
+        defs.push(Def { like, ..def(o.entry, &ids, o.pos >= first_unit)? });
     }
     let upgrades = upgrade_list.into_iter().map(|o| upgrade(o.entry, &ids)).collect::<Res<Vec<_>>>()?;
     // Their own versions of their side's defs come after all of those, so a def keeps its id
@@ -441,6 +458,17 @@ impl<'a> Entry<'a> {
         Ok(self.get(key, read)?.unwrap_or(default))
     }
 
+    /// Adds those of `base` that this one neither has itself nor names in its `drop`.
+    fn fill(&mut self, base: &Fields<'a>) -> Res<()> {
+        let dropped = self.or("drop", Vec::new(), |v| v.array()?.iter().map(Val::str).collect())?;
+        for (name, value) in base {
+            if !dropped.contains(name) && !self.fields.iter().any(|(k, _)| k == name) {
+                self.fields.push((name, value));
+            }
+        }
+        Ok(())
+    }
+
     fn err(&self, message: impl Into<String>) -> LoadError {
         self.file.err(&self.span, &self.path, message)
     }
@@ -644,6 +672,13 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
         mark: t.get("mark", status_effect)?,
         jolt: t.or("jolt", 0, Val::time)?,
         residue: t.get("cloud", residue)?,
+        scatter: t.or("scatter", Fx::ZERO, Val::dist)?,
+        scatter_infantry: t.or("scatter_infantry", Fx::ZERO, Val::dist)?,
+        aim_ticks: t.or("aim", 0, Val::time)?,
+        spares: t.or("spares", Spares::Nobody, spares)?,
+        air_damage: t.get("air_damage", Val::points)?,
+        clears: t.get("clears", Val::dist)?,
+        jolt_radius: t.or("jolt_radius", Fx::ZERO, Val::dist)?,
     };
     t.done()?;
     Ok(w)
@@ -660,6 +695,10 @@ fn spin(v: &Val) -> Res<Spin> {
     let coast_ticks = t.need("coast", Val::time)?;
     t.done()?;
     Ok(Spin { steps: [(after[0], percent[0]), (after[1], percent[1])], coast_ticks })
+}
+
+fn spares(v: &Val) -> Res<Spares> {
+    v.pick(&[("nobody", Spares::Nobody), ("kin", Spares::Kin), ("side", Spares::Side)])
 }
 
 /// The weaker outer part of a blast.
@@ -685,6 +724,7 @@ fn blast(v: &Val) -> Res<Blast> {
         cloud_damage: 0,
         cloud_ticks: 0,
         cloud_kind: DamageKind::Poison,
+        spares: t.or("spares", Spares::Nobody, spares)?,
     };
     if let Some((radius, damage, ticks, kind)) = t.get("cloud", cloud)? {
         (b.cloud_radius, b.cloud_damage, b.cloud_ticks, b.cloud_kind) = (radius, damage, ticks, kind);
@@ -754,7 +794,22 @@ fn field(t: &mut Entry) -> Res<Field> {
 fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
     let name = t.need("name", Val::str)?;
     let cooldown_ticks = t.need("cooldown", Val::time)?;
-    let kind = t.need("kind", |v| v.pick(&[("detonate", 0), ("touch_off", 1), ("act", 2), ("earn", 3)]))?;
+    let kind = t.need("kind", |v| {
+        v.pick(&[
+            ("detonate", 0),
+            ("touch_off", 1),
+            ("act", 2),
+            ("earn", 3),
+            ("switch", 4),
+            ("refit", 5),
+            ("drone", 6),
+            ("scan", 7),
+            ("clear", 8),
+            ("plan", 9),
+            ("salvo", 10),
+            ("spy", 11),
+        ])
+    })?;
     let kind = match kind {
         0 => AbilityKind::Detonate { blast: t.get("blast", blast)? },
         1 => AbilityKind::TouchOff,
@@ -763,10 +818,38 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
             ticks: t.or("takes", 0, Val::time)?,
             act: t.need("act", act)?,
         },
-        _ => AbilityKind::Earn {
+        3 => AbilityKind::Earn {
             ticks: t.need("takes", Val::time)?,
-            credits: t.need("credits", Val::int)?,
+            credits: t.need("credits", |v| match v.v.get_ref() {
+                DeValue::Array(_) => v.ints(),
+                _ => Ok([v.int()?; 4]),
+            })?,
             every: t.need("every", Val::time)?,
+        },
+        4 => AbilityKind::Switch,
+        5 => AbilityKind::Refit {
+            into: t.need("into", |v| v.def(ids))?,
+            credits: t.need("cost", Val::int)?,
+            ticks: t.need("takes", Val::time)?,
+        },
+        6 => AbilityKind::Drone {
+            drone: t.need("drone", |v| v.def(ids))?,
+            credits: t.need("cost", Val::int)?,
+            ticks: t.need("takes", Val::time)?,
+        },
+        7 => AbilityKind::Scan { radius: t.need("radius", Val::dist)?, ticks: t.need("lasts", Val::time)? },
+        8 => AbilityKind::Clear { radius: t.need("radius", Val::dist)?, ticks: t.need("takes", Val::time)? },
+        9 => AbilityKind::Plan(t.need("plan", |v| {
+            v.pick(&[("bombardment", Plan::Bombardment), ("hold", Plan::Hold), ("search", Plan::Search)])
+        })?),
+        11 => AbilityKind::Spy { ticks: t.need("lasts", Val::time)? },
+        _ => AbilityKind::Salvo {
+            range: t.need("range", Val::dist)?,
+            count: t.or("count", 1, Val::int)?,
+            every_ticks: t.or("every", 0, Val::time)?,
+            spread: t.or("spread", Fx::ZERO, Val::dist)?,
+            speed: t.need("speed", Val::speed)?,
+            blast: t.need("blast", blast)?,
         },
     };
     let needs = t.get("needs", |v| v.upgrade(ids))?;
@@ -787,6 +870,10 @@ fn act(v: &Val) -> Res<Act> {
             ("unman", 5),
             ("sabotage", 6),
             ("charge", 7),
+            ("knife", 8),
+            ("disguise", 9),
+            ("storm", 10),
+            ("rig", 11),
         ])
     })?;
     let a = match what {
@@ -800,6 +887,10 @@ fn act(v: &Val) -> Res<Act> {
         4 => Act::Hijack,
         5 => Act::Unman,
         6 => Act::Sabotage { ticks: t.need("lasts", Val::time)?, credits: t.need("credits", Val::int)? },
+        8 => Act::Knife { damage: t.need("damage", Val::points)? },
+        9 => Act::Disguise,
+        10 => Act::Storm,
+        11 => Act::Rig { blast: t.need("blast", blast)? },
         _ => Act::Charge { fuse: t.get("fuse", Val::time)?, blast: t.need("blast", blast)? },
     };
     t.done()?;
@@ -823,9 +914,18 @@ fn power(mut t: Entry, ids: &Ids) -> Res<Power> {
         };
         Ok(leak(v.array()?.iter().map(level).collect::<Res<_>>()?))
     })?;
+    let better = t.or("better", &[][..], |v| {
+        let one = |v: &Val| {
+            let mut b = v.table()?;
+            let better = (b.need("upgrade", |v| v.upgrade(ids))?, power_kind(&mut b, ids)?);
+            b.done()?;
+            Ok(better)
+        };
+        Ok(leak(v.array()?.iter().map(one).collect::<Res<_>>()?))
+    })?;
     let kind = power_kind(&mut t, ids)?;
     t.done()?;
-    Ok(Power { name, kind, first_ticks, cooldown_ticks, blind, requires, science, generals, levels })
+    Ok(Power { name, kind, first_ticks, cooldown_ticks, blind, requires, science, generals, levels, better })
 }
 
 /// What a science brings besides the powers and units that name it.
@@ -945,7 +1045,19 @@ fn garrison(v: &Val, ids: &Ids) -> Res<Garrison> {
         fires: t.or("fires", false, Val::bool)?,
         heal_ticks: t.or("heal_time", 0, Val::time)?,
         only: t.or("only", &[][..], |v| v.defs(ids))?,
-        earn: t.get("earn", income)?,
+        earn: t.get("earn", |v| {
+            let mut e = v.table()?;
+            let earn = (
+                e.need("credits", |v| match v.v.get_ref() {
+                    DeValue::Array(_) => v.ints(),
+                    _ => Ok([v.int()?; 4]),
+                })?,
+                e.need("every", Val::time)?,
+            );
+            e.done()?;
+            Ok(earn)
+        })?,
+        vehicles: t.or("vehicles", 0, Val::int)?,
     };
     t.done()?;
     Ok(g)
@@ -1112,6 +1224,11 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
                 stands: h.need("stands", Val::int)?,
                 first: g2_sim::Vec2::new(x, y),
                 step: h.need("step", Val::dist)?,
+                runway: h.need("runway", |v| {
+                    let at = v.array()?;
+                    let [a, b, y] = at.as_slice() else { return Err(v.err("expected [from x, to x, y]")) };
+                    Ok([a.dist()?, b.dist()?, y.dist()?])
+                })?,
                 mends: h.need("mends", Val::points)?,
             };
             h.done()?;
@@ -1126,6 +1243,45 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         veteran: t.or("veteran", false, Val::bool)?,
         stealth_by: t.get("stealth_by", |v| v.upgrade(ids))?,
         blast_by: t.get("blast_by", |v| v.upgrade(ids))?,
+        better_blast: t.get("better_blast", |v| {
+            let mut b = v.table()?;
+            let better = (b.need("upgrade", |v| v.upgrade(ids))?, b.need("blast", blast)?);
+            b.done()?;
+            Ok(better)
+        })?,
+        other: t.get("other_weapon", |v| weapon(v, ids))?,
+        overcharge: t.get("overcharge", |v| {
+            let mut o = v.table()?;
+            let over = (o.need("percent", percent)?, o.need("wear", percent)?);
+            o.done()?;
+            Ok(over)
+        })?,
+        cleans: t.or("cleans", Fx::ZERO, Val::dist)?,
+        crew: t.get("crew", |v| {
+            let mut c = v.table()?;
+            let crew = Crew {
+                men: c.need("men", Val::int)?,
+                hp: c.need("hp", Val::points)?,
+                back_ticks: c.need("back", Val::time)?,
+                resists: c.need("resists", |v| v.lookup(&ids.resists, "armour table"))?,
+            };
+            c.done()?;
+            Ok(crew)
+        })?,
+        assist: t.get("assist", |v| weapon(v, ids))?,
+        supplied_by: t.get("supplied_by", |v| v.def(ids))?,
+        taps: t.get("taps", |v| {
+            let mut a = v.table()?;
+            let taps = Taps {
+                first: a.need("first", |v| v.upgrade(ids))?,
+                second: a.need("second", |v| v.upgrade(ids))?,
+                ticks: a.need("lasts", Val::time)?,
+                every: a.need("every", Val::time)?,
+            };
+            a.done()?;
+            Ok(taps)
+        })?,
+        mends: t.or("mends", 0, Val::points)?,
     };
     t.done()?;
     Ok(d)
@@ -1183,14 +1339,9 @@ fn general<'a>(mut t: Entry<'a>, ids: &Ids, bases: &[(&str, bool, Fields<'a>)], 
                 return Err(v.err("isn't of this general's side"));
             }
             let mut own = v.table()?;
-            let dropped = own.or("drop", Vec::new(), |v| v.array()?.iter().map(Val::str).collect())?;
-            for (name, value) in &bases[base].2 {
-                if !dropped.contains(name) && !own.fields.iter().any(|(k, _)| k == name) {
-                    own.fields.push((name, value));
-                }
-            }
+            own.fill(&bases[base].2)?;
             let mut d = def(own, ids, bases[base].1)?;
-            d.like = Some(DefId(base as u16));
+            d.like = defs[base].like.or(Some(DefId(base as u16)));
             changes.push((DefId(base as u16), DefId(defs.len() as u16)));
             defs.push(d);
         }

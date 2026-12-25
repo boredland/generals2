@@ -26,12 +26,12 @@ pub enum Gun {
 impl Gun {
     fn of(look: Look) -> Gun {
         match look {
-            Look::Bullets { heavy: false } => Gun::Rifle,
+            Look::Bullets { heavy: false } | Look::Mob => Gun::Rifle,
             Look::Bullets { heavy: true } => Gun::Machine,
             Look::Cannon { .. } | Look::Shell { .. } | Look::Strike { .. } => Gun::Cannon,
             Look::Rocket => Gun::Rocket,
             Look::Flame => Gun::Flame,
-            Look::Toxin => Gun::Spray,
+            Look::Toxin | Look::Hose => Gun::Spray,
             Look::Beam { .. } => Gun::Laser,
             Look::Ray { .. } => Gun::Pulse,
         }
@@ -203,6 +203,9 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
             Event::Learnt { player, .. } if player == me => out.push((Cue::Ready, None)),
             Event::Bounty { player, at, .. } if player == me => out.push((Cue::Cash, Some(at))),
             Event::Garrisoned { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
+            Event::Fitted { player, at, .. } if player == me => out.push((Cue::Ready, Some(at))),
+            Event::Cleared { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
+            Event::Washed { at, .. } if seen(at) => out.push((Cue::Shot(Gun::Spray), Some(at))),
             _ => {}
         }
     }

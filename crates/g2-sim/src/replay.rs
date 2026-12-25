@@ -11,7 +11,7 @@ use crate::map::{AiLevel, PlayerSetup};
 const MAGIC: &[u8; 4] = b"G2RP";
 /// Only this version decodes: a replay plays by the rules it was recorded with, and those of
 /// the versions before 23 are gone.
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
 /// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
 /// Encodes "no mission" .
@@ -297,6 +297,10 @@ impl Writer {
                         self.u8(2);
                         self.id(*t);
                     }
+                    Aim::Point(p) => {
+                        self.u8(1);
+                        self.pos(*p);
+                    }
                 }
             }
             CommandKind::AttackBridge { units, bridge } => {
@@ -425,6 +429,7 @@ impl Reader<'_> {
                 let slot = self.u8()?;
                 let aim = match self.u8()? {
                     0 => Aim::Here,
+                    1 => Aim::Point(self.pos()?),
                     2 => Aim::Unit(self.id()?),
                     t => return Err(DecodeError::BadTag(t)),
                 };

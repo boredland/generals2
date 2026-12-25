@@ -98,7 +98,7 @@ Every element shows live sim data, and there are no EA trademarks in the UI. The
 - Every page is a 1280×720 canvas, as large as fits the window, over the battlefield behind a dark scrim. Type is a fifth bigger in windows as low as a phone's.
 - A page has its title at the top with the way back at its left, cards, and its actions along the bottom: the main one at the right, filled with the accent, the others beside it. Refusals and hints stand at the left of the actions, refusals in amber.
 - **Fields** hold a value and open a list under them (over them near the bottom of the page), the value checked; a click on a row picks it; a click anywhere else, or Esc, closes it. Text fields have an accent edge and a caret while typed in.
-- **Main**: the name and, at the left of the clear battlefield, the ways to play as big rows with a line on each (Training, Missions, Skirmish, Onslaught, Online); under them the rest, small.
+- **Main**: the name and, at the left of the clear battlefield, the ways to play as big rows with a line on each (Training, Missions, Challenge, Skirmish, Onslaught, Online); under them the rest, small.
 - **Skirmish**: a row a side with who plays it, its colour, its faction or general and its team; as many rows as the map has starts, the first free one adding an AI at the level picked. The map with its preview beside them; starting money, fog of war, seed and the player's general under them; and how the match is won.
 - **Maps**: two columns of maps with how many each is for, a page at a time, and the picked one large beside them; going back restores the map from before.
 - **Online**: the open games, the picked one's details, the player's name and side, and a code to join by. **Game lobby**: a row a seat, up to eight, laid out as on the Skirmish page with a check in front once its player is ready; the host's cells open lists (who sits there, the computer's side, the team), everyone else's are fixed but for their own side. Beside it the map and mode, below the code in the accent, and who came and went.
@@ -106,6 +106,7 @@ Every element shows live sim data, and there are no EA trademarks in the UI. The
 - **Options**: display and sound, and mouse settings, each a field; under them what the mouse (or a finger) does as they are set.
 - **Score**: the outcome large (accent for a win, red for a loss), a row of totals a player, and the mission's objectives or the experience earned.
 - **Missions**: the campaign down the left, a mission a row with its state (its side, what it was won on, or locked), and the picked one's briefing, objectives, map, forces and difficulty.
+- **Challenge**: laid out as Missions: the eight opponents down the left in the order the player's general meets them, and the picked one's emblem, a word from them, what is theirs, map, money, the player's general and difficulty.
 - **Generals**: the nine in a list, each with an emblem in their side's colour (`hud/art.rs`), and beside it the picked one's picture (the emblem), pictures of what only they have, and what they do otherwise than their side, worked out from the rules (`dossier.rs`). **Controls**: a line a gesture or key.
 
 ## Combat effects (`fx.rs`)

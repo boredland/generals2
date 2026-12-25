@@ -131,11 +131,15 @@ impl World {
         }
     }
 
-    /// `player`'s first finished building that `power` requires, and where it stands.
+    /// `player`'s first finished building that `power` requires, and where it stands; of several
+    /// superweapons, the one that is ready first.
     pub(crate) fn power_site(&self, player: PlayerId, power: &Power) -> Option<(EntityId, Vec2)> {
         let def = power.requires?;
-        let mut all = self.entities.iter().filter(|e| e.owner == Some(player) && self.rules.kind(e.def) == def);
-        all.find(|e| e.hp > 0 && e.is_complete()).map(|e| (e.id, e.pos))
+        self.entities
+            .iter()
+            .filter(|e| e.owner == Some(player) && self.rules.kind(e.def) == def && e.hp > 0 && e.is_complete())
+            .min_by_key(|e| (e.launch_at.unwrap_or(0), e.id))
+            .map(|e| (e.id, e.pos))
     }
 
     /// Whether `player`'s power in `slot` is at work and would take a new aim: using it again
@@ -267,7 +271,7 @@ impl World {
     }
 
     /// A spot drawn at random within `r` of `at`, on the map.
-    fn scatter(&mut self, at: Vec2, r: Fx) -> Vec2 {
+    pub(crate) fn scatter(&mut self, at: Vec2, r: Fx) -> Vec2 {
         if r <= Fx::ZERO {
             return at;
         }
@@ -319,6 +323,12 @@ impl World {
                 continue;
             }
             match d.cargo {
+                Cargo::Supplies(credits) => {
+                    let Some(depot) = self.supplied(d.owner, d.at) else { continue };
+                    self.players[d.owner.0 as usize].credits += credits;
+                    self.stats[d.owner.0 as usize].earned += credits;
+                    self.events.push(Event::Delivered { player: d.owner, depot, credits });
+                }
                 Cargo::Unit(def) if self.rules.def(def).is_building() => {
                     if self.check_placement(def, d.at).is_ok() {
                         let id = self.spawn_owned(def, d.owner, d.at);
@@ -381,7 +391,7 @@ impl World {
     fn burn(&mut self, b: Beam, damage: i32, kind: DamageKind) {
         for e in self.entities.iter() {
             let d = self.rules.def(e.def);
-            let near = self.hostile(b.owner, e.owner) && e.hp > 0 && e.inside.is_none() && !self.aloft(e);
+            let near = e.owner.is_some() && e.hp > 0 && e.inside.is_none() && !self.aloft(e);
             if near && e.pos.distance(b.foot) - d.radius <= b.radius {
                 let damage = crate::defs::resisted(damage, kind, d.resists);
                 if damage > 0 {
@@ -462,6 +472,7 @@ impl World {
                 radius: shell.radius,
                 kind: w.kind,
                 outer: w.outer,
+                spares: w.spares,
                 source,
             });
             self.events.push(Event::Fired { shooter: id, from: pos, at: tpos, lands, source });

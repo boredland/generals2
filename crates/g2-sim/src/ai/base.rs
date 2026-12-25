@@ -4,7 +4,8 @@
 use super::{Ai, find_spot, find_spot_toward, near_base, other_starts, stand_off, strength};
 use crate::command::{Aim, CommandKind};
 use crate::defs::{
-    AbilityKind, Act, BuildingRole, Cargo, Class, Def, DefId, Power, PowerKind, Rules, ScienceId, Weapon,
+    AbilityKind, Act, Blast, BuildingRole, Cargo, Class, Def, DefId, Power, PowerKind, Rules, ScienceId, UpgradeId,
+    Weapon,
 };
 use crate::entity::{Entity, EntityId, FlightPhase, Order};
 use crate::fixed::{Fx, Vec2};
@@ -134,14 +135,15 @@ fn supplied(world: &World, c: &Entity) -> bool {
     })
 }
 
-/// Whether money still comes in: something that earns by itself, a collector, or a supply
-/// center at a pile and the price of a collector for it.
+/// Whether money still comes in: something that earns by itself, a collector while there is a
+/// pile left, or a supply center at a pile and the price of a collector for it.
 pub(super) fn earning(world: &World, player: crate::entity::PlayerId, mine: &[&Entity]) -> bool {
     let rules = world.rules;
+    let piles = world.entities().any(|p| matches!(rules.def(p.def).class, Class::SupplyPile) && p.resource > 0);
     mine.iter().any(|e| {
         let d = rules.def(e.def);
         let collector = d.produces.iter().map(|&u| rules.def(u)).find(|u| u.collector().is_some());
-        d.collector().is_some()
+        (d.collector().is_some() && (piles || e.cargo > 0))
             || d.income.is_some()
             || collector
                 .is_some_and(|u| is_supply(d) && world.player(player).credits >= u.cost.credits && supplied(world, e))
@@ -176,6 +178,7 @@ impl Ai {
         let trained = mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit());
         let fighters: Vec<&Def> = mine
             .iter()
+            .filter(|e| !matches!(e.order, Order::Escort { .. }))
             .map(|e| e.def)
             .chain(trained)
             .map(|d| world.rules.def(d))
@@ -187,6 +190,7 @@ impl Ai {
         self.call_powers(&look, out);
         let (mut credits, busy) = self.build(&look, fleeing, out);
         self.staff(&look, &mut credits, out);
+        self.fit_out(&look, &mut credits, out);
         self.sell_up(&look, out);
         self.train(&look, credits, out);
         let at_it = self.specialists(&look, out);
@@ -652,7 +656,8 @@ impl Ai {
             }
             if self.level != AiLevel::Easy
                 && credits >= RESERVE
-                && let Some(&upgrade) = fd.researches.iter().find(|&&u| !world.researched_or_queued(me, u))
+                && let Some(&upgrade) =
+                    fd.researches.iter().find(|&&u| !world.researched_or_queued(me, u) && self.has_use(look, u))
                 && credits >= rules.upgrade(upgrade).cost.credits + RESERVE
             {
                 credits -= rules.upgrade(upgrade).cost.credits;
@@ -671,10 +676,11 @@ impl Ai {
             let special = offers.iter().copied().find(|&u| {
                 let d = rules.def(u);
                 let earns = d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Earn { .. }));
-                let most = if earns { 4 } else { 1 };
+                let hands =
+                    d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Act { act, .. } if act != Act::Storm));
+                let most = if earns { 4 } else { hands as usize };
                 self.level != AiLevel::Easy
                     && d.weapon().is_none()
-                    && !d.abilities.is_empty()
                     && look.owned(u) + chosen.iter().filter(|&&c| c == u).count() < most
                     && credits >= world.cost_of(u).credits + RESERVE
             });
@@ -737,6 +743,15 @@ impl Ai {
             if d.abilities.is_empty() || !matches!(u.order, Order::Idle | Order::AttackMove { .. }) {
                 continue;
             }
+            // A charge is about to go off beside it.
+            let reach = |b: &Blast| b.outer.map_or(b.radius, |o| o.radius) + d.radius;
+            let charge = world.blasts().iter().filter(|b| b.on.is_some() && b.lands != u32::MAX);
+            if let Some(c) = charge.into_iter().find(|b| b.at.distance(u.pos) <= reach(&b.blast)) {
+                let to = world.map.clamp(stand_off(c.at, reach(&c.blast) + Fx::from_int(4), look.home));
+                out.push(CommandKind::Move { units: vec![u.id], target: to });
+                sent.push(u.id);
+                continue;
+            }
             for (slot, a) in d.abilities.iter().enumerate() {
                 if u.ability_at[slot] > tick || a.needs.is_some_and(|n| !world.player(me).upgrades.contains(&n)) {
                     continue;
@@ -754,6 +769,7 @@ impl Ai {
                             None => CommandKind::Ability { units: vec![u.id], slot, aim: Aim::Here },
                         })
                     }
+                    AbilityKind::Act { act: Act::Disguise, .. } if u.disguise.is_some() => None,
                     AbilityKind::Act { act, .. } => {
                         // How far it goes for it: those with a gun take what they pass.
                         let far = if d.weapon().is_some() { Fx::from_int(40) } else { Fx::from_int(1_000) };
@@ -788,6 +804,76 @@ impl Ai {
             }
         }
         sent
+    }
+
+    /// Whether it would make anything of `upgrade`: not of another weapon to switch to, nor of what
+    /// only units it hasn't got can do.
+    fn has_use(&self, look: &Look, upgrade: UpgradeId) -> bool {
+        let rules = look.world.rules;
+        let mut needy = rules.defs.iter().enumerate().flat_map(|(i, d)| d.abilities.iter().map(move |a| (i, a)));
+        let first = needy.clone().find(|(_, a)| a.needs == Some(upgrade));
+        first.is_none()
+            || needy.any(|(i, a)| {
+                a.needs == Some(upgrade) && a.kind != AbilityKind::Switch && look.owned(DefId(i as u16)) > 0
+            })
+    }
+
+    /// What things are fitted out with and switched over to: a plan for the tech lab, plants
+    /// overcharged while the grid is short, drones and better bombs while there is money to
+    /// spare, looks from above at where it wants to go, rockets at whoever is near.
+    fn fit_out(&self, look: &Look, credits: &mut i64, out: &mut Vec<CommandKind>) {
+        if self.level == AiLevel::Easy {
+            return;
+        }
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let tick = world.tick();
+        let vision = world.vision(me);
+        let near = |p: Vec2| {
+            let seen = world.entities().filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.sees(me, e));
+            let ground = seen.filter(|e| !world.aloft(e));
+            ground.min_by_key(|e| (e.pos.distance(p), e.id)).map(|e| e.pos)
+        };
+        let short = look.spare_power() < 0;
+        for u in look.mine.iter().filter(|e| e.is_complete() && e.inside.is_none() && !e.stunned() && e.hp > 0) {
+            let abilities = rules.def(u.def).abilities.iter().enumerate();
+            let order = abilities
+                .filter(|&(slot, a)| {
+                    u.ability_at[slot] <= tick
+                        && a.needs.is_none_or(|n| world.player(me).upgrades.contains(&n))
+                        && world.fit_for(u, a.kind)
+                })
+                .find_map(|(slot, a)| {
+                    let aim = match a.kind {
+                        AbilityKind::Plan(_) if u.plan.is_none() => Aim::Here,
+                        AbilityKind::Spy { .. } if tick >= self.pace.first_attack => Aim::Here,
+                        AbilityKind::Switch if rules.def(u.def).overcharge.is_some() => {
+                            let whole = world.max_hp(u) as i64;
+                            let (least, on) = if u.switched { (30, short) } else { (70, short) };
+                            let run = on && u.hp as i64 * 100 >= whole * least;
+                            (run != u.switched).then_some(Aim::Here)?
+                        }
+                        AbilityKind::Drone { credits: price, .. } | AbilityKind::Refit { credits: price, .. }
+                            if *credits >= price + RESERVE =>
+                        {
+                            *credits -= price;
+                            Aim::Here
+                        }
+                        AbilityKind::Scan { .. } if tick >= self.pace.first_attack => {
+                            let known =
+                                vision.memory.values().filter(|s| world.hostile(me, Some(s.owner))).map(|s| s.pos);
+                            let there = known.min_by_key(|p| (p.distance(look.home), p.x, p.y));
+                            let start = || other_starts(world, me, look.home).into_iter().next();
+                            Aim::Point(there.or_else(start)?)
+                        }
+                        AbilityKind::Salvo { range, .. } => {
+                            Aim::Point(near(u.pos).filter(|p| p.distance(u.pos) <= range + Fx::from_int(10))?)
+                        }
+                        _ => return None,
+                    };
+                    Some(CommandKind::Ability { units: vec![u.id], slot: slot as u8, aim })
+                });
+            out.extend(order);
+        }
     }
 
     /// Planes wait on their stands for a target worth the trip: an intruder at once, else, two
@@ -860,11 +946,18 @@ impl Ai {
             .filter(|s| world.hostile(me, Some(s.owner)))
             .map(|s| (s.pos, rules.def(s.def).cost.credits))
             .collect();
-        let best = |things: &[(Vec2, i64)], radius: Fx, least: i64| {
+        // What of its own side stands near `p`: a bomb doesn't choose.
+        let own = |p: Vec2, radius: Fx| {
+            let near = |e: &&Entity| e.pos.distance(p) <= radius && e.hp > 0 && e.inside.is_none() && !world.aloft(e);
+            let ours = world.entities().filter(|e| e.owner.is_some_and(|o| !world.hostile(me, Some(o))));
+            ours.filter(near).map(|e| rules.def(e.def).cost.credits).sum::<i64>()
+        };
+        let best = |things: &[(Vec2, i64)], radius: Fx, least: i64, harms: bool| {
             things
                 .iter()
                 .filter(|t| world.map.contains(t.0) && (power.blind || vision.is_explored(t.0)))
                 .map(|&(p, _)| (things.iter().filter(|t| t.0.distance(p) <= radius).map(|t| t.1).sum::<i64>(), p))
+                .map(|(w, p)| (if harms { w - own(p, radius) } else { w }, p))
                 .filter(|b| b.0 >= least)
                 .max_by_key(|&(w, p)| (w, p.x, p.y))
                 .map(|b| b.1)
@@ -887,19 +980,19 @@ impl Ai {
         match power.kind {
             PowerKind::Shelling { spread, blast, .. } => {
                 let reach = spread.max(blast.radius).max(blast.outer.map_or(Fx::ZERO, |o| o.radius));
-                best(if weapon { &buildings } else { &all }, reach, if weapon { 1 } else { least })
+                best(if weapon { &buildings } else { &all }, reach, if weapon { 1 } else { least }, true)
             }
-            PowerKind::Beam { length, .. } => best(&buildings, length, 1),
-            PowerKind::Gunship { area, .. } => best(&all, area, least),
+            PowerKind::Beam { length, .. } => best(&buildings, length, 1, true),
+            PowerKind::Gunship { area, .. } => best(&all, area, least, true),
             PowerKind::Flyby { cargo: Cargo::Bomb(b), spacing, count, .. } => {
                 let run = spacing * Fx::from_int(count as i64) / Fx::from_int(3);
-                best(&all, b.radius.max(b.cloud_radius).max(run), least)
+                best(&all, b.radius.max(b.cloud_radius).max(run), least, true)
             }
-            PowerKind::Flyby { cargo: Cargo::Field(f), .. } => best(&units, f.radius, least),
+            PowerKind::Flyby { cargo: Cargo::Field(f), .. } => best(&units, f.radius, least, false),
             PowerKind::Flyby { cargo: Cargo::Unit(_), .. } => landing(),
             PowerKind::Ambush { def, .. } if rules.def(def).weapon().is_some() => landing(),
             // The drone looks at what an attack would head for.
-            PowerKind::Ambush { .. } => best(&buildings, Fx::from_int(50), 1).or(front),
+            PowerKind::Ambush { .. } => best(&buildings, Fx::from_int(50), 1, false).or(front),
             PowerKind::Flyby { cargo: Cargo::Mines { .. }, .. } => front
                 .map(|f| look.home.step_toward(f, Fx::from_int(65)))
                 .filter(|&p| vision.is_explored(p) && !near_base(world, look.mine, p)),
@@ -911,7 +1004,7 @@ impl Ai {
             PowerKind::Scramble { radius } => {
                 let ours: Vec<(Vec2, i64)> =
                     look.mine.iter().filter(|e| strength(world, e) > 0 && !e.scrambled).map(|e| (e.pos, 1)).collect();
-                best(&ours, radius, 6)
+                best(&ours, radius, 6, false)
             }
             PowerKind::Field(f) => self.field_target(world, look.mine, f),
             _ => None,

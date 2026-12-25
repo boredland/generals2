@@ -39,11 +39,12 @@ impl World {
     }
 
     /// One tick of `AbilityKind::Earn`.
-    pub(crate) fn earn_step(&mut self, id: EntityId, ticks: u32, credits: i64, every: u32) {
+    pub(crate) fn earn_step(&mut self, id: EntityId, ticks: u32, credits: [i64; 4], every: u32) {
         if !self.busy(id, ticks + every) {
             return;
         }
         let tick = self.tick;
+        let credits = credits[self.rank(self.entities.get(id).unwrap()) as usize];
         let e = self.entities.get_mut(id).unwrap();
         e.busy_until = tick + every;
         let owner = e.owner.unwrap().0 as usize;
@@ -69,7 +70,7 @@ impl World {
     /// in one tick both fail, so that it doesn't matter who was asked first.
     pub(crate) fn resolve_acts(&mut self) {
         let acts = core::mem::take(&mut self.acts);
-        let taking = |a: &Act| matches!(a, Act::Capture | Act::Hijack | Act::Unman);
+        let taking = |a: &Act| matches!(a, Act::Capture | Act::Hijack | Act::Unman | Act::Rig { .. });
         let owner = |w: &World, id: EntityId| w.entities.get(id).and_then(|e| e.owner);
         let owners: Vec<Option<PlayerId>> = acts.iter().map(|a| owner(self, a.0)).collect();
         let contested = |k: usize| {
@@ -84,7 +85,7 @@ impl World {
                 continue;
             };
             let victim = owner(self, target);
-            let free = act == Act::Hijack && self.crewless(target);
+            let free = act == Act::Hijack && self.crewless(target) || act.any_side();
             if !free && !self.hostile(player, victim) || !self.can_do(act, target) {
                 continue;
             }
@@ -108,6 +109,14 @@ impl World {
                 self.spend(unit);
             }
             Act::Unman => self.hand_over(target, None),
+            Act::Rig { .. } if !self.crewless(target) => return,
+            Act::Rig { .. } => {
+                self.outfit_done(unit, player, target, act);
+                self.hand_over(target, Some(player));
+                self.spend(unit);
+            }
+            Act::Knife { .. } | Act::Disguise => self.outfit_done(unit, player, target, act),
+            Act::Storm => {}
             Act::Disable { ticks, .. } => self.stun(target, ticks),
             Act::Steal { credits } => {
                 self.steal(player, victim, credits);
@@ -127,6 +136,15 @@ impl World {
                             .collect();
                         for p in plants {
                             self.stun(p, ticks);
+                        }
+                    }
+                    // It has to start over.
+                    Some(BuildingRole::Superweapon) => {
+                        let kind = self.rules.kind(def);
+                        let powers = victim.map_or(Vec::new(), |v| self.powers_of(v));
+                        let wait = powers.iter().flatten().find(|p| p.requires == Some(kind)).map(|p| p.cooldown_ticks);
+                        if let Some(wait) = wait {
+                            self.entities.get_mut(target).unwrap().launch_at = Some(tick + wait);
                         }
                     }
                     _ => self.stun(target, ticks),
@@ -165,9 +183,11 @@ impl World {
         self.stats[player.0 as usize].earned += taken;
     }
 
-    /// `unit` is used up in what it did: gone, but not lost to anyone.
+    /// `unit` is used up in what it did: gone, but not lost to anyone, and without the blast it
+    /// may have in it.
     fn spend(&mut self, unit: EntityId) {
-        self.entities.get_mut(unit).unwrap().hp = 0;
+        let e = self.entities.get_mut(unit).unwrap();
+        (e.hp, e.owner) = (0, None);
     }
 
     /// `id` changes sides: whoever is in it gets out, what it was making or doing is dropped.
