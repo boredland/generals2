@@ -1,8 +1,8 @@
-//! The AI playing by Zero Hour's rules (`g2_rules::zero_hour`).
+//! The AI's levels against each other, what they get to, and the three sides' balance.
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use g2_rules::zero_hour;
+use g2_rules::rules;
 use g2_sim::world::Event;
 use g2_sim::{AiLevel, DefId, Faction, MatchSetup, PlayerId, PlayerSetup, World, record, verify_replay};
 
@@ -10,15 +10,7 @@ const S: u32 = g2_sim::TICKS_PER_SECOND;
 const MAPS: [&str; 3] = ["zh:Tournament Desert", "gen:Alpine Assault", "zh:Winding River"];
 
 fn seat(faction: Faction, level: AiLevel) -> PlayerSetup {
-    PlayerSetup {
-        faction,
-        starting_credits: zero_hour().economy.credits,
-        ai: Some(level),
-        general: None,
-        perks: Vec::new(),
-        rank: 1,
-        team: 0,
-    }
+    PlayerSetup { faction, starting_credits: g2_sim::defs::START_CREDITS, ai: Some(level), general: None, team: 0 }
 }
 
 fn setup(map: &str, seats: [(Faction, AiLevel); 2]) -> MatchSetup {
@@ -27,7 +19,7 @@ fn setup(map: &str, seats: [(Faction, AiLevel); 2]) -> MatchSetup {
 }
 
 fn game(map: &str, seats: [(Faction, AiLevel); 2]) -> World {
-    World::new(&setup(map, seats), zero_hour())
+    World::new(&setup(map, seats), rules())
 }
 
 /// Runs `job` for every one of `jobs`, shared out over half the machine's cores; the results in
@@ -103,7 +95,7 @@ fn line(w: &World, id: PlayerId) -> String {
     let p = w.player(id);
     let mut count = std::collections::BTreeMap::new();
     for e in w.entities().filter(|e| e.owner == Some(id) && e.hp > 0) {
-        let name = w.rules.def(e.def).name.split_once(' ').unwrap().1;
+        let name = w.rules.def(e.def).name.split_once(' ').map_or("house", |n| n.1);
         *count.entry(if e.is_complete() { name.to_string() } else { format!("({name})") }).or_insert(0) += 1;
     }
     let count: Vec<String> = count.iter().map(|(n, k)| format!("{n} {k}")).collect();
@@ -146,15 +138,79 @@ fn each_level_beats_the_one_below() {
     }
 }
 
-/// Two Hard AIs of each side: they get to every building they are after, spend their points,
-/// call on what those bring, launch their superweapon, and the match replays exactly.
+/// Against a player who builds nothing, Easy and Normal hold their first attack until their
+/// pace allows it, and Easy keeps its army small: measured on Crater Ridge, nothing has come from
+/// Easy after six minutes, the first hit lands at 284-295 s from Normal as from Hard, and at 6:00
+/// Easy has 6-13 armed units, Normal 21-29 and Hard, whose waves are at it, 21-25.
+#[test]
+fn easy_and_normal_give_a_new_player_time() {
+    let r = rules();
+    for level in [AiLevel::Easy, AiLevel::Normal, AiLevel::Hard] {
+        for f in Faction::ALL {
+            let s = MatchSetup {
+                map: g2_rules::crater_ridge(),
+                seed: 1,
+                players: vec![
+                    PlayerSetup { ai: None, ..seat(Faction::Eu, level) },
+                    PlayerSetup { team: 1, ..seat(f, level) },
+                ],
+            };
+            let mut w = World::new(&s, r);
+            let mut first_hit = None;
+            while w.tick() < 30 * 60 * 6 {
+                w.step();
+                let hit_ours = w.events().iter().any(|e| matches!(*e, Event::Hit { victim: Some(PlayerId(0)), .. }));
+                if hit_ours && first_hit.is_none() {
+                    first_hit = Some(w.tick());
+                }
+            }
+            let army = w
+                .entities()
+                .filter(|e| e.owner == Some(PlayerId(1)) && r.def(e.def).is_unit() && r.def(e.def).weapon().is_some())
+                .count();
+            let pace = level.pace();
+            assert!(
+                first_hit.is_none_or(|t| t >= pace.first_attack),
+                "{level:?} {f:?} hit us at {first_hit:?}, before its first attack at {}",
+                pace.first_attack
+            );
+            match level {
+                AiLevel::Easy => assert!(army <= 15, "{f:?} Easy has {army} armed units at 6:00"),
+                AiLevel::Normal => assert!(army <= 32, "{f:?} Normal has {army} armed units at 6:00"),
+                _ => assert!(army >= 19 && first_hit.is_some(), "{f:?} Hard: {army} units, first hit {first_hit:?}"),
+            }
+        }
+    }
+}
+
+/// The Onslaught's waves are a real threat that can be held: a Hard AI of every side against
+/// every side's waves (measured: 7 of 9 held here, 27 of 54 over six maps).
+#[test]
+fn hard_holds_some_onslaughts() {
+    let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
+    let held = share(&pairs, |&(f, g)| {
+        let mut w = game("gen:Heartland Shield", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
+        while w.winner().is_none() && w.tick() < 30 * 60 * S {
+            w.step();
+        }
+        w.winner().expect("a match without end") == PlayerId(0)
+    });
+    let held = held.iter().filter(|&&h| h).count();
+    assert!((2..=8).contains(&held), "held {held} of 9");
+}
+
+/// Two Hard AIs of each side on three maps: between them they get to every building they are after,
+/// spend their points, call on what those bring and launch their superweapon, and each match
+/// replays exactly.
 #[test]
 fn hard_plays_the_whole_game() {
-    share(&Faction::ALL, |&f| {
-        // A long way apart: the match lasts until a superweapon is charged.
-        let s = setup("zh:Killing Fields", [(f, AiLevel::Hard); 2]);
+    // A long way apart: the matches last until a superweapon is charged.
+    let maps = ["zh:Killing Fields", "gen:Heartland Shield", "gen:Dark Mountain"];
+    let jobs: Vec<_> = Faction::ALL.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
+    let seen = share(&jobs, |&(f, map)| {
+        let s = setup(map, [(f, AiLevel::Hard); 2]);
         let mut seen = std::collections::BTreeSet::new();
-        let (end, replay) = record(World::new(&s, zero_hour()), &s, 20 * 60 * S, |w| {
+        let (end, replay) = record(World::new(&s, rules()), &s, 20 * 60 * S, |w| {
             for ev in w.events() {
                 match *ev {
                     Event::Completed { def, .. } => {
@@ -171,15 +227,52 @@ fn hard_plays_the_whole_game() {
                 }
             }
         });
-        for what in ["Factory", "Lab", "Defense", "Superweapon", "launch", "science", "power"] {
-            assert!(seen.contains(what), "{f:?} never got to {what}: {seen:?}");
-        }
-        assert_eq!(verify_replay(&replay, s.map.clone(), zero_hour()), Ok(end.state_hash()), "{f:?}");
+        assert_eq!(verify_replay(&replay, s.map.clone(), rules()), Ok(end.state_hash()), "{f:?}");
+        seen
     });
+    for (f, seen) in Faction::ALL.iter().zip(seen.chunks(maps.len())) {
+        for what in ["Factory", "Lab", "Defense", "Superweapon", "launch", "science", "power"] {
+            assert!(seen.iter().any(|s| s.contains(what)), "{f:?} never got to {what}: {seen:?}");
+        }
+    }
+}
+
+/// A Hard AI under each general against its own side without one: it trains and builds the
+/// general's own, researches what is theirs, nothing it orders is out of reach, and the match
+/// replays exactly.
+#[test]
+fn hard_plays_every_general() {
+    let r = rules();
+    let generals: Vec<_> = (0..r.generals.len() as u16).map(g2_sim::GeneralId).collect();
+    let lacking = share(&generals, |&g| {
+        let mut s = setup(MAPS[0], [(r.general(g).faction, AiLevel::Hard); 2]);
+        s.players[0].general = Some(g);
+        let mut made = std::collections::BTreeSet::new();
+        let mut upgrades = 0;
+        let (end, replay) = record(World::new(&s, r), &s, 15 * 60 * S, |w| {
+            for ev in w.events() {
+                match *ev {
+                    Event::Produced { player: PlayerId(0), def, .. }
+                    | Event::Completed { player: PlayerId(0), def, .. } => {
+                        assert!(!r.general(g).changes.iter().any(|c| c.0 == def), "the side's {}", r.def(def).name);
+                        assert!(!r.general(g).without.contains(&def), "{}", r.def(def).name);
+                        made.insert(def);
+                    }
+                    Event::Researched { player: PlayerId(0), .. } => upgrades += 1,
+                    _ => {}
+                }
+            }
+        });
+        assert_eq!(verify_replay(&replay, s.map.clone(), r), Ok(end.state_hash()), "{}", r.general(g).name);
+        let own = made.iter().filter(|&&d| r.def(d).like.is_some()).count();
+        (own < 3).then(|| format!("{}: {own} of their own, {upgrades} upgrades", r.general(g).name))
+    });
+    let lacking: Vec<String> = lacking.into_iter().flatten().collect();
+    assert!(lacking.is_empty(), "{}", lacking.join("\n"));
 }
 
 /// Prints how matches go. `LEVELS="Hard,Hard"`, `DETAIL=1` for what each side has every two
-/// minutes: `cargo test -p g2-maps --test zero_hour_ai survey -- --ignored --nocapture`.
+/// minutes: `cargo test -p g2-maps --test ai_balance survey -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints, doesn't check"]
 fn survey() {
@@ -240,7 +333,7 @@ fn survey() {
 /// docs/ZERO_HOUR.md): each against each other, equal levels, from both starts of
 /// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `G2_RULES_DIR` for
 /// figures to try:
-/// `cargo test -p g2-maps --test zero_hour_ai balance -- --ignored --nocapture`.
+/// `cargo test -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints, doesn't check"]
 fn balance() {

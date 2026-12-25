@@ -232,7 +232,7 @@ mod tests {
     use g2_rules::ids::*;
     use g2_sim::{CommandKind, Vec2};
 
-    /// A GLA rabble squad attack-moving into the EU base: the first hit on a building
+    /// GLA rebels attack-moving into the EU base: the first hit on a building
     /// notifies at once, no second base alert comes within 30 s however many hits land, and
     /// the next one comes once 30 s have passed; V then centres the camera there. Hits on our
     /// own stuff by ourselves never count.
@@ -253,12 +253,12 @@ mod tests {
             }
         };
         for _ in 0..5 {
-            w.submit(them, CommandKind::Train { producer: barracks, def: GLA_RABBLE });
+            w.submit(them, CommandKind::Train { producer: barracks, def: GLA_REBEL });
         }
-        while w.entities().filter(|e| e.def == GLA_RABBLE).count() < 5 {
+        while w.entities().filter(|e| e.def == GLA_REBEL).count() < 5 {
             w.step();
         }
-        let squads = w.entities().filter(|e| e.def == GLA_RABBLE).map(|e| e.id).collect();
+        let squads = w.entities().filter(|e| e.def == GLA_REBEL).map(|e| e.id).collect();
         let cc = w.entities().find(|e| e.owner == Some(me) && e.def == EU_CC).unwrap().pos;
         w.submit(them, CommandKind::AttackMove { units: squads, target: cc });
 

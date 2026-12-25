@@ -316,3 +316,61 @@ microwave = 0
 sniper = 0
 melee = 0
 stun = 0
+
+# ---- Those of single generals ---------------------------------------------------------------
+
+# Ten Thousand's.
+[infantry_drilled]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+poison = 60
+radiation = 60
+microwave = 60
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Green Wind's rebels, who wear masks.
+[infantry_masked]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+poison = 5
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Short Fuse's terrorists.
+[infantry_padded]
+small_arms = 80
+gatling = 80
+vulcan = 80
+armour_piercing = 10
+infantry_missile = 10
+poison = 50
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+
+# Ten Thousand's Assault Carrier.
+[assault_carrier]
+jet_missile = 60
+stealth_jet_missile = 60
+bomb = 80
+small_arms = 25
+gatling = 25
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100

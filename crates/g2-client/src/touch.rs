@@ -327,18 +327,15 @@ fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch) -> Vec<(Tool
     if units().next().is_some() {
         out.push(key(KeyCode::KeyH, "Stop"));
     }
-    if chosen.iter().any(|e| rules.def(e.def).deploy.is_some() || rules.def(e.def).becomes.is_some()) {
+    if chosen.iter().any(|e| rules.def(e.def).deploy.is_some()) {
         out.push(key(KeyCode::KeyT, "Deploy"));
     }
     if chosen.iter().any(|e| !world.occupants(e.id).is_empty()) {
         out.push(key(KeyCode::KeyE, "Unload"));
     }
     for (slot, k) in crate::input::ABILITY_KEYS.into_iter().enumerate() {
-        let ability = units().find_map(|e| rules.def(e.def).abilities.get(slot));
-        if let Some(a) = ability {
+        if let Some(a) = units().find_map(|e| rules.def(e.def).abilities.get(slot)) {
             out.push(key(k, a.name));
-        } else if slot == 0 && units().any(|e| rules.def(e.def).special.is_some()) {
-            out.push(key(k, "Special"));
         }
     }
     out.push((Tool::Deselect, "Deselect".to_owned(), false));

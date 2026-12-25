@@ -1,6 +1,5 @@
-//! How the AI plays by Zero Hour's rules (`Economy::grid`): its base, its economy, what it
-//! trains, what its general's points buy and what it does with them. How its army fights is
-//! the same as ever (`Ai::waves`, `Ai::command_army`).
+//! How the AI runs its base: its economy, what it builds and trains, what its general's points buy
+//! and what it does with them. How its army fights is in `super`.
 
 use super::{Ai, find_spot, find_spot_toward, near_base, other_starts, stand_off, strength};
 use crate::command::{Aim, CommandKind};
@@ -32,7 +31,7 @@ pub(super) fn per_second(d: &Def, w: &Weapon, damage: i32) -> i64 {
 /// The weapons `d` fights with: not a marker or a jammer, nor its own charge.
 fn guns(d: &Def) -> impl Iterator<Item = Weapon> {
     let main = d.weapon().or(d.deploy.map(|p| p.weapon));
-    main.into_iter().chain(d.second).filter(|w| !w.suicidal && w.mark.is_none() && !w.kind.is_some_and(|k| k.subdues()))
+    main.into_iter().chain(d.second).filter(|w| !w.suicidal && w.mark.is_none() && !w.kind.subdues())
 }
 
 /// The damage a second `a` does to `b` with its better gun.
@@ -150,7 +149,7 @@ pub(super) fn earning(world: &World, player: crate::entity::PlayerId, mine: &[&E
 }
 
 fn is_supply(d: &Def) -> bool {
-    matches!(d.role(), Some(BuildingRole::SupplyCenter { .. }))
+    d.role() == Some(BuildingRole::SupplyCenter)
 }
 
 /// How many collectors keep a supply center busy: big loads need few, small ones many.
@@ -216,8 +215,10 @@ impl Ai {
         }
         let rules = world.rules;
         let value = |s: ScienceId| {
-            let brings = rules.support.iter().filter(|(f, _)| *f == world.player(me).faction).map(|(_, p)| p);
-            let power = brings
+            let p = world.player(me);
+            let power = rules
+                .support_powers(p.faction, p.general)
+                .into_iter()
                 .filter_map(|p| {
                     if p.science == Some(s) {
                         return Some(match p.kind {
@@ -280,7 +281,7 @@ impl Ai {
         }
         let plan = self.plan(look);
         let Some(def) = plan.want else { return (credits, busy) };
-        let price = world.cost_for(me, def).credits;
+        let price = world.cost_of(def).credits;
         if credits < price {
             return (if plan.first { 0 } else { credits }, busy);
         }
@@ -288,7 +289,7 @@ impl Ai {
         let front = other_starts(world, me, look.home).into_iter().min_by_key(|&s| (s.distance(look.home), s.x, s.y));
         let pos = match (plan.pile, d.role()) {
             (Some(pile), _) => find_spot_toward(world, def, pile, look.home),
-            (None, Some(BuildingRole::SupplyCenter { .. })) => {
+            (None, Some(BuildingRole::SupplyCenter)) => {
                 let pile = world.nearest_pile(look.home).and_then(|p| world.entity(p)).map_or(look.home, |p| p.pos);
                 find_spot_toward(world, def, look.home, pile)
             }
@@ -333,7 +334,7 @@ impl Ai {
         let airfield = factories.iter().copied().find(|&b| rules.def(b).hangar.is_some());
         let ground: Vec<DefId> = factories.iter().copied().filter(|&b| Some(b) != airfield).collect();
         // A tech building is one that others wait for; the rest of the labs bring money.
-        let needed = |b: DefId| offers.iter().any(|&o| rules.def(o).needs.iter().any(|g| g.contains(&b)));
+        let needed = |b: DefId| offers.iter().any(|&o| rules.def(o).needs.iter().any(|g| rules.names(g, b)));
         let labs = |money: bool| {
             offers.iter().copied().find(|&b| {
                 let d = rules.def(b);
@@ -396,14 +397,17 @@ impl Ai {
             // What it needs first; nothing while that is on its way.
             let mut want = goal;
             let mut waits = false;
-            while let Some(group) =
-                rules.def(want).needs.iter().find(|g| !look.mine.iter().any(|e| e.is_complete() && g.contains(&e.def)))
+            while let Some(group) = rules
+                .def(want)
+                .needs
+                .iter()
+                .find(|g| !look.mine.iter().any(|e| e.is_complete() && rules.names(g, e.def)))
             {
-                if look.mine.iter().any(|e| group.contains(&e.def)) {
+                if look.mine.iter().any(|e| rules.names(group, e.def)) {
                     waits = true;
                     break;
                 }
-                want = group[0];
+                want = rules.own(world.player(me).general, group[0]);
             }
             if waits || rules.def(want).science.is_some_and(|_| !world.unlocked(me, want)) {
                 continue;
@@ -482,7 +486,7 @@ impl Ai {
     fn staff(&self, look: &Look, credits: &mut i64, out: &mut Vec<CommandKind>) {
         let (world, me, rules) = (look.world, self.player, look.world.rules);
         let mut train = |producer: &Entity, def: DefId| {
-            let price = world.cost_for(me, def).credits;
+            let price = world.cost_of(def).credits;
             // The first constructor and whoever earns come before everything saved for.
             let last = !look.mine.iter().any(|e| rules.def(e.def).is_constructor());
             let collects = rules.def(def).collector().is_some();
@@ -504,7 +508,7 @@ impl Ai {
             && let Some(maker) = look.mine.iter().find(|e| {
                 e.is_complete() && e.queue.is_empty() && rules.def(e.def).role() == Some(BuildingRole::CommandCenter)
             })
-            && let Some(&def) = rules.def(maker.def).produces.iter().find(|&&u| rules.def(u).is_constructor())
+            && let Some(def) = world.offers_of(me, maker.def).into_iter().find(|&u| rules.def(u).is_constructor())
         {
             train(maker, def);
         }
@@ -519,7 +523,8 @@ impl Ai {
             if !is_supply(d) {
                 continue;
             }
-            let Some(&collector) = d.produces.iter().find(|&&u| rules.def(u).collector().is_some()) else { continue };
+            let offers = world.offers_of(me, center.def);
+            let Some(collector) = offers.into_iter().find(|&u| rules.def(u).collector().is_some()) else { continue };
             // Workers build as well as they gather.
             let both = if rules.def(collector).is_constructor() { wanted } else { 0 };
             if hands >= crew(rules.def(collector)) as usize * paying + both {
@@ -565,7 +570,7 @@ impl Ai {
             // The last center stays, for what needs one; one at an empty pile is spare.
             let kept = match rules.def(e.def).role() {
                 Some(BuildingRole::CommandCenter) => true,
-                Some(BuildingRole::SupplyCenter { .. }) => supplied(world, e) || centers().count() < 2,
+                Some(BuildingRole::SupplyCenter) => supplied(world, e) || centers().count() < 2,
                 _ => false,
             };
             !kept && !named(e) && world.sale_price(e.id).is_some()
@@ -591,11 +596,13 @@ impl Ai {
             .filter(|(i, p)| !p.defeated && world.hostile(self.player, Some(crate::entity::PlayerId(*i as u8))))
         {
             for (b, d) in rules.defs.iter().enumerate() {
-                if d.faction != Some(p.1.faction) || d.role() != Some(BuildingRole::Factory) || d.hangar.is_some() {
+                let theirs = d.faction == Some(p.1.faction) && d.like.is_none();
+                if !theirs || d.role() != Some(BuildingRole::Factory) || d.hangar.is_some() {
                     continue;
                 }
-                add(DefId(b as u16), 1);
-                for &u in d.produces {
+                let b = rules.own(p.1.general, DefId(b as u16));
+                add(b, 1);
+                for u in rules.offers_for(p.1.general, b) {
                     let ud = rules.def(u);
                     if ud.needs.is_empty() && ud.science.is_none() && ud.weapon().is_some() {
                         add(u, 1);
@@ -619,7 +626,7 @@ impl Ai {
     /// later on it is the economy that decides: held to the clock alone, a side that lives by a
     /// big one got nothing for it, and the GLA won 84% of `Normal`'s games.
     fn army_limit(&self, world: &World) -> i64 {
-        if self.pace.unit_every == 0 {
+        if !self.pace.limited {
             return i64::MAX;
         }
         let seconds = (world.tick() / TICKS_PER_SECOND) as i64;
@@ -640,7 +647,7 @@ impl Ai {
         let mut chosen: Vec<DefId> = Vec::new();
         for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
             let fd = rules.def(f.def);
-            if fd.role() != Some(BuildingRole::Factory) {
+            if !matches!(fd.role(), Some(BuildingRole::Factory | BuildingRole::Lab)) {
                 continue;
             }
             if self.level != AiLevel::Easy
@@ -669,7 +676,7 @@ impl Ai {
                     && d.weapon().is_none()
                     && !d.abilities.is_empty()
                     && look.owned(u) + chosen.iter().filter(|&&c| c == u).count() < most
-                    && credits >= world.cost_for(me, u).credits + RESERVE
+                    && credits >= world.cost_of(u).credits + RESERVE
             });
             let fights = || {
                 offers
@@ -688,7 +695,7 @@ impl Ai {
                 room.then(fights).flatten()
             });
             let Some(unit) = pick else { continue };
-            let price = world.cost_for(me, unit).credits;
+            let price = world.cost_of(unit).credits;
             if credits >= price {
                 credits -= price;
                 chosen.push(unit);

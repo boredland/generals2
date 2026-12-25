@@ -53,7 +53,7 @@ impl Look {
         let Some(w) = d.weapon_for(deployed) else { return Look::Bullets { heavy: false } };
         let name = d.name;
         let has = |s: &str| name.contains(s);
-        if w.mark.is_some() || w.kind.is_some_and(|k| k.subdues()) {
+        if w.mark.is_some() || w.kind.subdues() {
             return Look::Ray { jam: w.mark.is_none() };
         }
         if w.shell.is_some() {
@@ -68,7 +68,7 @@ impl Look {
         if has("Railgun") {
             return Look::Beam { rail: true };
         }
-        if has("Laser") || has("Assault APC") && w.kind.is_some() {
+        if has("Laser") || has("Assault APC") {
             return Look::Beam { rail: false };
         }
         // Rockets: anything that can fire at aircraft and hits hard per shot, or a rocket unit.
@@ -76,7 +76,7 @@ impl Look {
             return Look::Rocket;
         }
         // Machine guns fire often for little; guns fire seldom for a lot.
-        let per_shot = if w.kind.is_some() { w.damage / 100 } else { w.damage };
+        let per_shot = w.damage / g2_sim::defs::HP_SCALE;
         if per_shot >= 35 {
             Look::Cannon { heavy: per_shot >= 80 }
         } else {
@@ -98,27 +98,12 @@ impl Look {
                     Look::Strike { toxic: false, nuke: name.contains("Sunstorm"), missile: false }
                 }
             }
-            // A hero's thrown grenades: fire for the incendiary one (it leaves a burn), else a
-            // shell's burst; a trap goes off as a flak burst.
-            ShellSource::Ability { def, slot } => {
-                use g2_sim::defs::AbilityKind;
-                match world.rules.def(def).abilities.get(slot as usize).map(|a| a.kind) {
-                    Some(AbilityKind::Throw { blast, .. }) => {
-                        Look::Shell { toxic: false, napalm: blast.cloud_ticks > 0 }
-                    }
-                    Some(AbilityKind::Trap { .. }) => Look::Cannon { heavy: true },
-                    _ => Look::Strike { toxic: false, nuke: false, missile: false },
-                }
-            }
             ShellSource::Power { player, slot } => {
                 let name = world.power_in(player, slot).map_or("", |p| p.name);
                 let missile = matches!(
                     world.power_in(player, slot).map(|p| p.kind),
                     // Shells from the edge of the map are no missiles; what a superweapon sends is.
-                    Some(
-                        g2_sim::defs::PowerKind::Missiles { .. }
-                            | g2_sim::defs::PowerKind::Shelling { shells: ..=9, .. }
-                    )
+                    Some(g2_sim::defs::PowerKind::Shelling { shells: ..=9, .. })
                 );
                 Look::Strike {
                     toxic: name.contains("Toxin") || name.contains("Scud"),
@@ -1423,9 +1408,6 @@ pub fn stacks(def: &g2_sim::Def, alpha: bool) -> Vec<Vec3> {
             // gs_warfactory: the chimney on its rear corner (7.9).
             "GLA War Factory" => vec![Vec3::new(7.6, 7.9, -5.6)],
             // The derricks' flare stacks.
-            "EU Oil Derrick" => vec![Vec3::new(0.2, 8.4, -5.6)],
-            "APA Oil Derrick" => vec![Vec3::new(-4.4, 10.2, 5.0)],
-            "GLA Oil Derrick" => vec![Vec3::new(-3.6, 10.9, 4.2)],
             _ => Vec::new(),
         };
     }
@@ -1670,32 +1652,22 @@ struct Source {
 }
 
 /// A cue each status on an entity shows (`g2_sim::entity::Status`), cheap enough for a whole
-/// army under one power: a toughness buff a pale blue shimmer around it, a stun sparks
-/// crackling over it, a speed boost exhaust fire at its back and a slow dark sputter, a damage
-/// buff a glow of embers over its gun and a damage cut grey soot, a sight boost a pale ring
-/// sweeping out from it.
+/// army under one power: a stun sparks crackling over it, a damage buff a glow of embers over
+/// its gun and a damage cut grey soot.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cue {
-    Shield,
     Stun,
-    Boost,
-    Sputter,
     Fury,
     Weak,
-    Scan,
 }
 
 impl Cue {
     fn of(s: &g2_sim::entity::Status) -> Option<Cue> {
         use g2_sim::defs::StatusKind;
         Some(match (s.kind, s.raises()) {
-            (StatusKind::Toughness, false) => Cue::Shield,
             (StatusKind::Stun, _) => Cue::Stun,
-            (StatusKind::Speed, true) => Cue::Boost,
-            (StatusKind::Speed, false) => Cue::Sputter,
             (StatusKind::Damage | StatusKind::Rate, true) => Cue::Fury,
             (StatusKind::Damage, false) => Cue::Weak,
-            (StatusKind::Sight, true) => Cue::Scan,
             _ => return None,
         })
     }
@@ -1703,19 +1675,15 @@ impl Cue {
     /// Puffs a second, and how long each lives.
     fn rate(self) -> (f32, f32) {
         match self {
-            Cue::Shield => (7.0, 0.7),
             Cue::Stun => (8.0, 0.3),
-            Cue::Boost => (10.0, 0.35),
-            Cue::Sputter => (3.0, 1.6),
             Cue::Fury => (4.0, 0.6),
             Cue::Weak => (2.5, 1.4),
-            Cue::Scan => (0.8, 1.2),
         }
     }
 
-    /// One puff on a unit of radius `r` standing at `at` (its centre on the ground), facing
-    /// `back` from behind, `age` seconds into its life.
-    fn emit(self, s: &mut Spawner, at: Vec3, r: f32, back: Vec3, age: f32, rng: &mut Rng) {
+    /// One puff on a unit of radius `r` standing at `at` (its centre on the ground), `age` seconds
+    /// into its life.
+    fn emit(self, s: &mut Spawner, at: Vec3, r: f32, age: f32, rng: &mut Rng) {
         let (_, life) = self.rate();
         let mote = |vel: Vec3, size: (f32, f32), fade: Fade, gravity: f32| Particle {
             age: 0.0,
@@ -1733,23 +1701,6 @@ impl Cue {
             Vec3::new(a.cos(), 0.0, a.sin()) * r * k
         };
         match self {
-            Cue::Shield => {
-                // Bright motes rising around the hull and, now and then, a ring of light at its
-                // feet, so a shielded group reads from the default zoom.
-                let side = around(rng, 1.1);
-                let p = mote(Vec3::Y * 1.6 + side * 0.15, (1.5, 0.5), Fade::Plasma, 0.0);
-                s.card(at + side + Vec3::Y * rng.range(0.3, r + 1.0), p, age);
-                if rng.next() < 0.35 {
-                    let ring = Particle {
-                        age,
-                        drag: 0.0,
-                        spin: 0.0,
-                        size: (Vec3::new(r * 1.2, 0.5, r * 1.2), Vec3::new(r * 1.6, 0.1, r * 1.6)),
-                        ..mote(Vec3::Y * 0.6, (0.0, 0.0), Fade::Plasma, 0.0)
-                    };
-                    s.particle(&s.p.ring.clone(), at + Vec3::Y * 0.3, Quat::IDENTITY, ring);
-                }
-            }
             Cue::Stun => {
                 // Electric crackle over it: forked white streaks and a hot spark at their root.
                 let top = at + Vec3::Y * (r + 1.4) + around(rng, 0.6);
@@ -1762,14 +1713,6 @@ impl Cue {
                 }
                 s.card(top, mote(rng.dir(0.5) * 1.5, (1.2, 0.3), Fade::Plasma, 0.0), age);
             }
-            Cue::Boost => {
-                let p = mote(back * 6.0 + Vec3::Y * 0.5, (0.8, 0.2), Fade::Flame, -0.5);
-                s.card(at + back * r * 1.1 + Vec3::Y * 0.9 + around(rng, 0.25), p, age);
-            }
-            Cue::Sputter => {
-                let p = mote(Vec3::Y * 1.4 + back, (0.6, 2.0), Fade::Smoke, -0.4);
-                s.card(at + back * r * 0.8 + Vec3::Y * 1.2, p, age);
-            }
             Cue::Fury => {
                 let p = mote(Vec3::Y * 2.0 + around(rng, 0.3), (0.35, 0.1), Fade::Flame, -1.0);
                 s.card(at + Vec3::Y * (r * 0.6 + 1.2) + around(rng, 0.5), p, age);
@@ -1777,18 +1720,6 @@ impl Cue {
             Cue::Weak => {
                 let p = mote(Vec3::Y * 1.0, (0.5, 1.6), Fade::Soot, -0.3);
                 s.card(at + Vec3::Y * (r * 0.6 + 1.0) + around(rng, 0.4), p, age);
-            }
-            Cue::Scan => {
-                let ring = Particle {
-                    life,
-                    drag: 0.0,
-                    size: (Vec3::new(r, 0.08, r), Vec3::new(r * 9.0, 0.02, r * 9.0)),
-                    ..mote(Vec3::ZERO, (0.0, 0.0), Fade::Plasma, 0.0)
-                };
-                let mut ring = ring;
-                ring.age = age;
-                ring.spin = 0.0;
-                s.particle(&s.p.ring.clone(), at + Vec3::Y * 0.4, Quat::IDENTITY, ring);
             }
         }
     }
@@ -1809,8 +1740,7 @@ fn status_cues(
     for e in world.entities().filter(|e| !e.statuses.is_empty() && e.inside.is_none() && sim.sees(e)) {
         let def = world.rules.def(e.def);
         let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(sim, e);
-        let (at, rot) = roots(e.id).unwrap_or((ground, Quat::IDENTITY));
-        let back = heading(sim, e.id).map_or(rot * Vec3::Z, |(dir, _)| -dir).with_y(0.0).normalize_or(Vec3::Z);
+        let at = roots(e.id).map_or(ground, |(at, _)| at);
         let r = def.radius.to_f32();
         let mut rng = Rng(e.id.index.wrapping_mul(0x2c1b_3c6d) ^ tick.wrapping_mul(0x297a_2d39) ^ dt.to_bits());
         for cue in e.statuses.iter().filter_map(Cue::of) {
@@ -1820,11 +1750,11 @@ fn status_cues(
                     if *budget == 0 {
                         return;
                     }
-                    cue.emit(s, at, r, back, (k as f32 + rng.next()) / rate, &mut rng);
+                    cue.emit(s, at, r, (k as f32 + rng.next()) / rate, &mut rng);
                     *budget -= 1;
                 }
             } else if *budget > 0 && rng.next() < rate * dt {
-                cue.emit(s, at, r, back, 0.0, &mut rng);
+                cue.emit(s, at, r, 0.0, &mut rng);
                 *budget -= 1;
             }
         }
@@ -1837,14 +1767,8 @@ pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
     let mut out = String::new();
     for st in &e.statuses {
         let what = match (st.kind, st.raises()) {
-            (StatusKind::Toughness, false) => "shielded",
-            (StatusKind::Toughness, true) => "exposed",
             (StatusKind::Damage, true) => "damage up",
             (StatusKind::Damage, false) => "damage down",
-            (StatusKind::Speed, true) => "boosted",
-            (StatusKind::Speed, false) => "slowed",
-            (StatusKind::Sight, true) => "scanning",
-            (StatusKind::Sight, false) => "blinded",
             (StatusKind::Stun, _) => "stunned",
             (StatusKind::Marked, _) => "marked",
             (StatusKind::Rate, true) => "firing faster",
@@ -1884,9 +1808,8 @@ fn sources(sim: &Sim, alpha: &dyn Fn(&str) -> bool) -> Vec<Source> {
                 emitters.push((em, Vec3::Y * 1.5));
             }
         }
-        // Stacks steam while the building stands finished and powered (a derrick always pumps).
-        let derrick = matches!(def.role(), Some(g2_sim::BuildingRole::OilDerrick { .. }));
-        let running = e.is_complete() && (e.powered || derrick);
+        // Stacks steam while the building stands finished and powered.
+        let running = e.is_complete() && e.powered;
         if building && running && harm != Harm::Burning {
             emitters.extend(stacks(def, alpha(def.name)).into_iter().map(|p| (Emitter::Plume, p)));
         }
@@ -2335,7 +2258,7 @@ mod tests {
     use super::*;
 
     fn def(name: &str) -> &'static g2_sim::Def {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         rules.def(rules.find(name).unwrap_or_else(|| panic!("no {name}")))
     }
 
@@ -2383,8 +2306,8 @@ mod tests {
         assert_eq!(Gait::of(def("EU Howitzer")), Gait::Tracked);
         assert_eq!(Gait::of(def("GLA Technical")), Gait::Wheeled);
         assert_eq!(Gait::of(def("APA Harvester")), Gait::Wheeled);
-        assert_eq!(Gait::of(def("EU Recon Squad")), Gait::Foot);
-        assert_eq!(Gait::of(def("EU Valkyrie")), Gait::Airborne);
+        assert_eq!(Gait::of(def("EU Recon Trooper")), Gait::Foot);
+        assert_eq!(Gait::of(def("EU Stealth Helicopter")), Gait::Airborne);
         for g in [Gait::Tracked, Gait::Wheeled, Gait::Foot, Gait::Airborne] {
             assert_eq!(dust_rate(g, 0.0), 0.0);
             assert!(dust_rate(g, 1e6) <= 8.0, "capped");
@@ -2402,8 +2325,6 @@ mod tests {
         assert_eq!(stacks(def("APA Power Plant"), true).len(), 1);
         assert_eq!(stacks(def("GLA War Factory"), false).len(), 2);
         assert_eq!(stacks(def("GLA War Factory"), true).len(), 1);
-        assert_eq!(stacks(def("EU Oil Derrick"), false).len(), 1);
-        assert_eq!(stacks(def("EU Oil Derrick"), true).len(), 1);
         for name in ["EU Barracks", "EU Command Center", "GLA Barracks", "EU Aegis Tank"] {
             assert!(stacks(def(name), false).is_empty() && stacks(def(name), true).is_empty(), "{name}");
         }

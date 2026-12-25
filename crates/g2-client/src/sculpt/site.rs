@@ -642,7 +642,7 @@ mod tests {
     /// the crane reaches far off its slab. None costs more triangles than a big building does.
     #[test]
     fn every_building_has_a_site_that_fits() {
-        for def in g2_rules::zero_hour().defs.iter().chain(g2_rules::rules().defs.iter()).filter(|d| d.is_building()) {
+        for def in g2_rules::rules().defs.iter().filter(|d| d.is_building()) {
             let Some(model) = model_of(def.name) else { continue };
             let own: Vec<Piece> = cast(model as usize, false).into_iter().map(|(_, p)| p).collect();
             let relief = Relief::of(&own).scaled(def.radius.to_f32() / radius(model));

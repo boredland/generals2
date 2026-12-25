@@ -16,7 +16,7 @@ use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 use g2_sim::entity::DeployState;
-use g2_sim::{BuildingRole, EntityId, Order};
+use g2_sim::{EntityId, Order};
 
 use crate::alpha::Action;
 use crate::models::{Limb, Motion, SOLDIER_HIP};
@@ -187,14 +187,7 @@ pub fn drive(
         } else {
             (0.0, false)
         };
-        let working = e.owner.is_some()
-            && e.is_complete()
-            && match def.role() {
-                Some(BuildingRole::OilDerrick { .. }) => {
-                    e.on_well.and_then(|w| world.entity(w)).is_some_and(|w| w.resource > 0)
-                }
-                _ => e.powered,
-            };
+        let working = e.owner.is_some() && e.is_complete() && e.powered;
         let wind = tf.rotation.inverse() * crate::fx::WIND;
         d.pose = Pose {
             t: now + d.phase,
@@ -281,14 +274,6 @@ pub fn place(motion: Motion, rest: &Transform, p: &Pose) -> Transform {
         Motion::Spin { .. } => *rest,
         Motion::Prop { pivot, rate } => turn(rest, pivot, Quat::from_rotation_z((p.t * rate).rem_euclid(TAU))),
         Motion::Slew { pivot, swing, rate } => turn(rest, pivot, Quat::from_rotation_y(swing * (p.t * rate).sin())),
-        Motion::Nod { pivot, swing, rate } if p.working => {
-            turn(rest, pivot, Quat::from_rotation_z(swing * (p.t * rate).sin()))
-        }
-        Motion::Ride { pivot, swing, rate } if p.working => {
-            let lift = (rest.translation.x - pivot.x) * (swing * (p.t * rate).sin()).sin();
-            Transform { translation: rest.translation + Vec3::Y * lift, ..*rest }
-        }
-        Motion::Nod { .. } | Motion::Ride { .. } => *rest,
         Motion::Turret(pivot) => turn(rest, pivot, Quat::from_rotation_y(p.turret)),
         Motion::Barrel { pivot, trunnion } => {
             // Back along the bore, then laid about the trunnion, then turned with the turret.
@@ -460,7 +445,7 @@ mod tests {
     /// Every part of every model, at rest transform.
     fn all_parts() -> Vec<Part> {
         let mut out = Vec::new();
-        for def in g2_rules::rules().defs.iter().chain(g2_rules::zero_hour().defs.iter()) {
+        for def in g2_rules::rules().defs {
             out.extend(crate::models::parts_for(def));
             out.extend(crate::models::scaffold(def.radius.to_f32() * 1.75, 7.0));
         }
@@ -545,14 +530,14 @@ mod tests {
     /// than its shortest, and a howitzer's longest is the steep lob the footage shows.
     #[test]
     fn barrel_elevation_rises_with_range_within_limits() {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         let mut guns = 0;
         for def in rules.defs.iter() {
             let Some(shell) = def.weapon_for(true).and_then(|w| w.shell.map(|s| (w, s))) else { continue };
             let (w, s) = shell;
             let v = Some(s.speed.to_f32());
             let mut last = 0.0;
-            let near = s.min_range.to_f32().max(4.0);
+            let near = w.min_range.to_f32().max(4.0);
             for k in 0..=10 {
                 let run = near + (w.range.to_f32() - near) * k as f32 / 10.0;
                 let e = elevation(run, 0.0, v);
@@ -563,7 +548,7 @@ mod tests {
             assert!(elevation(w.range.to_f32(), 0.0, v) > elevation(near, 0.0, v) + 0.2, "{}", def.name);
             guns += 1;
         }
-        assert!(guns >= 5, "the howitzers, Thunderfist, Sunstorm, toxin and rocket artillery: {guns}");
+        assert!(guns >= 4, "the howitzer, Thunderfist, Sunstorm and rocket artillery: {guns}");
         let howitzer = rules.def(rules.find("EU Howitzer").unwrap()).weapon().unwrap();
         let lob = elevation(howitzer.range.to_f32(), 0.0, howitzer.shell.map(|s| s.speed.to_f32()));
         assert!((0.6..=MAX_ELEVATION).contains(&lob), "a howitzer lobs its longest shot: {lob}");
@@ -642,31 +627,6 @@ mod tests {
         let at = |t: f32| place(flag.motion, &flag.transform(), &Pose { t, gust: 0.5, ..Pose::default() });
         assert_ne!(at(1.0), at(1.3), "it waves");
         assert_eq!(at(1.0), at(1.0));
-    }
-
-    /// A derrick's pumpjack stands still unless its well is paying, and nodding, the rod rides
-    /// with the horse head above it.
-    #[test]
-    fn a_derrick_nods_only_while_it_pumps() {
-        let def = g2_rules::rules().defs.iter().find(|d| d.name == "EU Oil Derrick").unwrap();
-        let parts = crate::models::parts_for(def);
-        let moving: Vec<&Part> =
-            parts.iter().filter(|p| matches!(p.motion, Motion::Nod { .. } | Motion::Ride { .. })).collect();
-        assert!(moving.len() >= 3, "beam, head and rod");
-        for t in [0.0, 0.4, 1.3, 7.9] {
-            let idle = Pose { t, ..Pose::default() };
-            for p in &moving {
-                assert_eq!(place(p.motion, &p.transform(), &idle), p.transform(), "still without oil or power");
-            }
-        }
-        let working = Pose { t: 0.6, working: true, ..Pose::default() };
-        let lift = |p: &Part| place(p.motion, &p.transform(), &working).translation.y - p.at.y;
-        let nods = moving.iter().filter(|p| matches!(p.motion, Motion::Nod { .. }));
-        let head = nods.max_by(|a, b| a.at.x.total_cmp(&b.at.x)).unwrap();
-        let rides = moving.iter().filter(|p| matches!(p.motion, Motion::Ride { .. }));
-        let rod = rides.max_by(|a, b| a.at.x.total_cmp(&b.at.x)).unwrap();
-        assert!(lift(head).abs() > 0.2, "the head nods: {}", lift(head));
-        assert!((lift(rod) - lift(head)).abs() < 0.05, "the rod rides with it: {} {}", lift(rod), lift(head));
     }
 
     /// The mirror of a match at one tick shows every moving part in the same place however

@@ -10,15 +10,7 @@ const JOINER: PlayerId = PlayerId(1);
 
 fn setup() -> MatchSetup {
     let players = [Faction::Eu, Faction::Gla]
-        .map(|faction| PlayerSetup {
-            faction,
-            starting_credits: 5_000,
-            ai: None,
-            general: None,
-            perks: Vec::new(),
-            rank: 1,
-            team: 0,
-        })
+        .map(|faction| PlayerSetup { faction, starting_credits: 10_000, ai: None, general: None, team: 0 })
         .to_vec();
     MatchSetup { map: crater_ridge(), seed: 7, players }
 }
@@ -282,16 +274,12 @@ fn messages_round_trip_and_garbage_is_refused() {
             name: "Joiner".into(),
             faction: g2_sim::Faction::Gla,
             general: Some(g2_sim::GeneralId(2)),
-            perks: vec![g2_sim::defs::PerkId(1), g2_sim::defs::PerkId(3)],
-            rank: 3,
             ready: Some(4),
         }),
         Message::Seat(g2_sim::net::Seat {
             name: String::new(),
             faction: g2_sim::Faction::Eu,
             general: None,
-            perks: vec![],
-            rank: 1,
             ready: None,
         }),
     ];
@@ -316,16 +304,9 @@ fn the_build_id_follows_the_rules() {
     assert_eq!(build_id(base), build_id(base));
     let leak = |defs: Vec<g2_sim::Def>, upgrades: Vec<g2_sim::defs::Upgrade>| -> &'static g2_sim::Rules {
         Box::leak(Box::new(g2_sim::Rules {
-            hp_scale: 1,
-            economy: g2_sim::defs::Economy::OLD,
             defs: Box::leak(defs.into_boxed_slice()),
-            generals: base.generals,
             upgrades: Box::leak(upgrades.into_boxed_slice()),
-            perks: base.perks,
-            support: base.support,
-            sciences: base.sciences,
-            ranks: base.ranks,
-            missions: base.missions,
+            ..*base
         }))
     };
     let mut defs = base.defs.to_vec();

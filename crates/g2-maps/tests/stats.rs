@@ -21,11 +21,9 @@ fn stats_agree_with_the_match() {
                 .enumerate()
                 .map(|(i, &faction)| PlayerSetup {
                     faction,
-                    starting_credits: 5_000,
+                    starting_credits: 10_000,
                     ai: Some(if i == 0 { AiLevel::Hard } else { AiLevel::Easy }),
                     general: None,
-                    perks: Vec::new(),
-                    rank: 1,
                     team: 0,
                 })
                 .collect(),
@@ -35,6 +33,7 @@ fn stats_agree_with_the_match() {
         let owner_of: std::collections::BTreeMap<g2_sim::EntityId, PlayerId> =
             w.entities().filter_map(|e| Some((e.id, e.owner?))).collect();
         let mut owner_of = owner_of;
+        let mut sold = vec![0i64; n];
         let (mut earned, mut kills, mut lost, mut gone) = (vec![0i64; n], vec![0u32; n], vec![0u32; n], vec![None; n]);
         // Units inside a building or vehicle as of the last tick, and those that died with it
         // (a loss with no kill).
@@ -46,6 +45,7 @@ fn stats_agree_with_the_match() {
             for e in w.events() {
                 match *e {
                     Event::Delivered { player, credits, .. } => earned[player.0 as usize] += credits,
+                    Event::Sold { player, credits, .. } => sold[player.0 as usize] += credits,
                     Event::Hit { shooter, target, killed: true, .. } => {
                         if let Some(&by) = owner_of.get(&shooter) {
                             kills[by.0 as usize] += 1;
@@ -90,7 +90,11 @@ fn stats_agree_with_the_match() {
                 s.earned,
                 earned[p]
             );
-            assert_eq!(w.player(id).credits, 5_000 + s.earned - s.spent, "{name} p{p}: credits don't balance");
+            assert_eq!(
+                w.player(id).credits,
+                10_000 + s.earned + sold[p] - s.spent,
+                "{name} p{p}: credits don't balance"
+            );
             assert_eq!(s.units_built, seen_units[p], "{name} p{p}: units built");
             assert_eq!(s.units_lost + s.buildings_lost, lost[p], "{name} p{p}: losses");
             assert!(s.kills >= kills[p], "{name} p{p}: kills {} vs tallied {}", s.kills, kills[p]);

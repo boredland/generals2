@@ -12,6 +12,7 @@ use crate::theme::{
     ACCENT, BAD, FAINT, Fonts, GOOD, HAIRLINE, MUTED, ON_ACCENT, RAISED, ROUND, ROUND_SMALL, SCRIM, SURFACE, TEXT,
     TRACK, WARN, veil,
 };
+use crate::thumbs::Key;
 
 /// What a clickable element looks like and how it lights up under the cursor.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +195,7 @@ pub(super) fn rebuild(
     // the campaign page's picked mission's, or the network game's as offered.
     let shown = match ui.screen {
         Screen::Setup => Some(ui.config.map.clone()),
-        Screen::Missions => Some(g2_rules::played().mission(ui.mission).map.to_owned()),
+        Screen::Missions => Some(g2_rules::rules().mission(ui.mission).map.to_owned()),
         Screen::NetGame => net.offered_map(),
         _ => None,
     };
@@ -244,16 +245,16 @@ pub(super) fn rebuild(
             |c| match ui.screen {
                 Screen::Main => main_menu(c, &kit),
                 Screen::Controls => controls(c, &kit),
-                Screen::Setup => setup(c, &kit, &ui, &profile, maps, map_image),
+                Screen::Setup => setup(c, &kit, &ui, maps, map_image),
                 Screen::Match => pause(c, &kit, &sim, &ui),
                 Screen::Files => files(c, &kit, &ui.files),
                 Screen::Loading => loading(c, &kit, ui.loading),
                 Screen::End => end_screen(c, &kit, &sim, &ui),
-                Screen::Generals => generals(c, &kit, &ui, &profile),
+                Screen::Generals => generals(c, &kit, &ui),
                 Screen::Options => options(c, &kit, &ui, &settings),
                 Screen::Missions => missions(c, &kit, &ui, &profile, map_image),
                 Screen::Lobby => lobby(c, &kit, &ui, &net),
-                Screen::NetGame => net_game(c, &kit, &ui, &net, &profile, maps, map_image),
+                Screen::NetGame => net_game(c, &kit, &ui, &net, maps, map_image),
             },
         );
     });
@@ -516,7 +517,12 @@ fn portrait(c: &mut ChildSpawnerCommands, kit: &Kit, faction: Faction, general: 
             ColorStop::auto(colour.with_alpha(0.12)),
         ])),
     ))
-    .with_child(kit.text(faction_tag(faction), 34.0, TEXT, true));
+    .with_children(|t| match general {
+        Some(g) => kit.sign(t, Icon::of_general(g), 96.0, TEXT),
+        None => {
+            t.spawn(kit.text(faction_tag(faction), 34.0, TEXT, true));
+        }
+    });
 }
 
 // ---- pages --------------------------------------------------------------------------------------
@@ -559,8 +565,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     let here = |a: &Act| match a {
         Act::ImportAlpha => crate::platform::WEB,
         Act::QuitGame => !crate::platform::WEB,
-        // Zero Hour's rules have no generals to choose yet.
-        Act::OpenGenerals => !g2_rules::played().generals.is_empty(),
+        Act::OpenGenerals => !g2_rules::rules().generals.is_empty(),
         _ => true,
     };
     for (k, (name, act)) in rest.into_iter().filter(|(_, a)| here(a)).enumerate() {
@@ -572,11 +577,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
 
 fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
     header(c, kit, "Controls", Act::BackToMain);
-    let powers = if g2_rules::played().sciences.is_empty() {
-        ("G, F1–F6", "General's power, faction support powers, perk powers")
-    } else {
-        ("F1–F8, B", "Powers and superweapons; spend general's points")
-    };
+    let powers = ("F1–F9, B", "Powers and superweapons; spend general's points");
     let touch = [
         ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
         ("Double tap", "Select every one of its kind on screen"),
@@ -673,7 +674,7 @@ fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
         let on = f.picked == Some(i);
         button(c, kit, "", Act::PickFile(i), Look::Row { on }, rect(74.0, y, 1206.0, y + 41.0), 12.0);
         let r = &e.replay_of;
-        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::played().missions.get(id.0 as usize)?, d))) {
+        let what = match r.mission.and_then(|(id, d)| Some((g2_rules::rules().missions.get(id.0 as usize)?, d))) {
             Some((m, d)) => format!("{} ({})", m.name, d.name()),
             None => map_title(&r.map),
         };
@@ -802,7 +803,6 @@ fn setup(
     c: &mut ChildSpawnerCommands,
     kit: &Kit,
     ui: &Ui,
-    profile: &Profile,
     maps: Option<&[g2_maps::SkirmishMap]>,
     preview: Option<Handle<Image>>,
 ) {
@@ -810,7 +810,6 @@ fn setup(
         map_select(c, kit, ui, maps, preview, &ui.config.map, Act::MapPick);
         return;
     }
-    let rules = g2_rules::played();
     let onslaught = ui.config.slots.iter().any(|s| s.ai == Some(AiLevel::Onslaught));
     header(c, kit, if onslaught { "Onslaught" } else { "Skirmish" }, Act::BackToMain);
     card(c, kit, rect(64.0, 100.0, 836.0, 458.0));
@@ -829,23 +828,6 @@ fn setup(
     combo(c, kit, ui, &on(ui.config.fog), Combo::Fog, fog, (334.0, 510.0, 564.0, 548.0));
     let seeds = (1..=SEEDS).map(|s| (s.to_string(), Act::SetSeed(s), s == ui.config.seed)).collect();
     combo(c, kit, ui, &ui.config.seed.to_string(), Combo::Seed, seeds, (580.0, 510.0, 812.0, 548.0));
-    let yours = match ui.config.slots[0].general {
-        Some(g) => {
-            let p = profile.progress(g);
-            format!(
-                "Your general: {}, rank {} of {MAX_RANK}, {} XP, {} of {} perks slotted",
-                rules.general(g).name,
-                p.rank,
-                thousands(p.xp.into()),
-                p.slotted.len(),
-                p.rank
-            )
-        }
-        None if rules.generals.is_empty() => String::new(),
-        None => "Pick a general under Side to earn experience and bring perks.".to_owned(),
-    };
-    label(c, kit, &yours, rect(88.0, 564.0, 812.0, 612.0), 15.0, MUTED, false);
-
     for (s, x) in [("Player", 88.0), ("Side", 378.0), ("Team", 666.0)] {
         heading(c, kit, s, rect(x, 108.0, x + 140.0, 134.0));
     }
@@ -1054,7 +1036,6 @@ fn net_game(
     kit: &Kit,
     ui: &Ui,
     net: &crate::lobby::Net,
-    profile: &Profile,
     maps: Option<&[g2_maps::SkirmishMap]>,
     preview: Option<Handle<Image>>,
 ) {
@@ -1082,9 +1063,7 @@ fn net_game(
     if host {
         button(c, kit, "Change map", Act::ToggleMapList, Look::Button, rect(876.0, 560.0, 1192.0, 604.0), 16.0);
     }
-    // The code it is joined by, for the host; who came and went, and the rank the local general
-    // plays at: the newest, as far back as there is room.
-    let own = rows.iter().find(|r| r.own);
+    // The code it is joined by, for the host; who came and went: the newest, as far back as there is room.
     let mut top = 450.0;
     if let crate::lobby::Net::Hosting(h) = net {
         match h.code.as_deref() {
@@ -1096,15 +1075,6 @@ fn net_game(
             None => label(c, kit, "Opening the game…", rect(88.0, 448.0, 812.0, 500.0), 16.0, MUTED, false),
         }
         top = 508.0;
-    }
-    if let Some(g) = own.and_then(|r| r.general) {
-        let p = profile.progress(g);
-        lines.push(format!(
-            "You play {} at rank {} with {} perks slotted.",
-            g2_rules::played().general(g).name,
-            p.rank,
-            p.slotted.len()
-        ));
     }
     lines.push(
         (if host {
@@ -1263,9 +1233,6 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
         let why = "The replay stops here: it was recorded by another version of the game, whose rules differ.";
         lines.push((why.to_owned(), WARN, false));
     }
-    if let Some((g, xp)) = ui.earned {
-        lines.push((format!("{} earned {xp} XP", world.rules.general(g).name), TEXT, true));
-    }
     if let Some(run) = world.mission() {
         let outcome = match run.result {
             Some(true) => "accomplished",
@@ -1302,86 +1269,90 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
     button(c, kit, "Play again", again, Look::Primary, action(0), 18.0);
 }
 
-/// The Generals page: one general's picture and progress on the left, the eight perks on the right,
-/// each with what it does, its rank and price, and the one thing it can do now.
-fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile) {
-    let rules = g2_rules::played();
-    let g = ui.shown_general;
-    let general = rules.general(g);
-    let me = profile.progress(g);
-    header(c, kit, "Generals", Act::BackToMain);
-    card(c, kit, rect(64.0, 100.0, 424.0, 628.0));
-    portrait(c, kit, general.faction, Some(g), rect(84.0, 120.0, 404.0, 340.0));
-    icon_button(c, kit, Icon::Left, Act::CycleShownGeneral(-1), rect(84.0, 354.0, 126.0, 396.0));
-    icon_button(c, kit, Icon::Right, Act::CycleShownGeneral(1), rect(362.0, 354.0, 404.0, 396.0));
-    c.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::Center,
-        ..rect(126.0, 350.0, 362.0, 400.0)
-    })
-    .with_children(|t| {
-        t.spawn((kit.text(general.name, 22.0, TEXT, true), LineHeight::RelativeToFont(1.1)));
-        t.spawn((kit.text(faction_name(general.faction), 14.0, MUTED, false), LineHeight::RelativeToFont(1.1)));
-    });
-    let promotion = if me.rank < MAX_RANK {
-        format!("{} XP", thousands(promotion_cost(me.rank).into()))
-    } else {
-        "Highest rank".to_owned()
-    };
-    let lines = [
-        ("Rank", format!("{} of {MAX_RANK}", me.rank)),
-        ("Experience", format!("{} XP", thousands(me.xp.into()))),
-        ("Perk slots", format!("{} of {} used", me.slotted.len(), me.rank)),
-        ("Next rank", promotion),
-        ("Power", general.power.map_or("None".to_owned(), |p| p.name.to_owned())),
-    ];
-    stats(c, kit, (88.0, 200.0, 404.0), 414.0, &lines);
-    card(c, kit, rect(440.0, 100.0, 1216.0, 628.0));
-    for (k, &perk_id) in general.perks.iter().enumerate() {
-        let perk = rules.perk(perk_id);
-        let y = 106.0 + 64.5 * k as f32;
-        if k > 0 {
-            c.spawn((Node { height: px(1), ..rect(460.0, y, 1196.0, y) }, BackgroundColor(HAIRLINE)));
+/// Waits for the picture of a unit (`thumbs.rs`) and then shows it.
+#[derive(Component)]
+pub(super) struct Picture(Key);
+
+pub(super) fn pictures(
+    mut commands: Commands,
+    thumbs: Option<ResMut<crate::thumbs::Thumbs>>,
+    waiting: Query<(Entity, &Picture), Without<ImageNode>>,
+) {
+    let Some(mut thumbs) = thumbs else { return };
+    for (e, p) in &waiting {
+        if let Some(image) = thumbs.get(p.0) {
+            commands.entity(e).insert(ImageNode::new(image));
         }
-        let (color, act, verb) = if me.slotted.contains(&perk_id) {
-            (ACCENT, Act::UnslotPerk(perk_id), "Remove")
-        } else if me.bought.contains(&perk_id) {
-            (TEXT, Act::SlotPerk(perk_id), "Use")
-        } else {
-            (MUTED, Act::BuyPerk(perk_id), "Buy")
+    }
+}
+
+/// The Generals page: the nine down the left under their sides' colours, and beside them the
+/// picked one's picture and what they do otherwise than their side.
+fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
+    let rules = g2_rules::rules();
+    header(c, kit, "Generals", Act::BackToMain);
+    let Some(general) = rules.generals.get(ui.shown_general.0 as usize) else { return };
+    card(c, kit, rect(64.0, 100.0, 364.0, 628.0));
+    let pitch = 512.0 / rules.generals.len() as f32;
+    for (i, g) in rules.generals.iter().enumerate() {
+        let id = GeneralId(i as u16);
+        let y = 108.0 + pitch * i as f32;
+        let node = Node {
+            padding: UiRect::horizontal(kit.u(12.0)),
+            column_gap: kit.u(14.0),
+            ..rect(74.0, y, 354.0, y + pitch - 4.0)
         };
-        c.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            ..rect(464.0, y, 920.0, y + 64.0)
-        })
-        .with_children(|t| {
-            t.spawn((kit.text(perk.name, 17.0, color, true), LineHeight::RelativeToFont(1.15)));
-            t.spawn((kit.text(perk.description, 14.0, MUTED, false), LineHeight::RelativeToFont(1.15)));
+        let on = id == ui.shown_general;
+        c.spawn(clickable(kit, Act::ShowGeneral(id), Look::Row { on }, node)).with_children(|r| {
+            kit.sign(r, Icon::of_general(id), 34.0, crate::hud::trim(g.faction));
+            r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
+                t.spawn((kit.text(g.name, 17.0, TEXT, true), LineHeight::RelativeToFont(1.15)));
+                t.spawn((kit.text(faction_name(g.faction), 13.0, MUTED, false), LineHeight::RelativeToFont(1.15)));
+            });
         });
-        let price = format!("Rank {}  ·  {} XP", perk.rank, thousands(perk.price.into()));
-        label(c, kit, &price, rect(930.0, y, 1080.0, y + 64.0), 14.0, MUTED, false);
-        button(c, kit, verb, act, Look::Button, rect(1092.0, y + 13.0, 1196.0, y + 51.0), 15.0);
     }
-    match ui.refused {
-        Some(why) => footnote(c, kit, refusal(why), WARN),
-        None => footnote(
-            c,
-            kit,
-            "Play a skirmish as this general: 100 XP a match, 400 more for a win, 1 a kill. Each rank opens a perk slot.",
-            MUTED,
-        ),
+    card(c, kit, rect(380.0, 100.0, 1216.0, 628.0));
+    portrait(c, kit, general.faction, Some(ui.shown_general), rect(400.0, 120.0, 530.0, 250.0));
+    // Pictures of what only they have, from the right.
+    let own = crate::dossier::own(rules, ui.shown_general);
+    let left = 1196.0 - own.len() as f32 * 118.0;
+    for (k, &def) in own.iter().enumerate() {
+        let x = left + 8.0 + k as f32 * 118.0;
+        let team = general.faction as usize;
+        let node = Node { border_radius: kit.round(ROUND_SMALL), ..rect(x, 120.0, x + 110.0, 230.0) };
+        c.spawn((node, BackgroundColor(veil(0.09)), Picture(Key { def, faction: Some(general.faction), team })));
+        let name = rules.def(def).name.split_once(' ').map_or("", |n| n.1);
+        label(c, kit, name, rect(x - 4.0, 231.0, x + 114.0, 252.0), 12.0, MUTED, true);
     }
-    if me.rank < MAX_RANK {
-        button(c, kit, "Promote", Act::Promote, Look::Primary, action(0), 18.0);
-    }
+    strong(c, kit, general.name, rect(552.0, 118.0, left, 152.0), 26.0, TEXT);
+    prose(
+        c,
+        kit,
+        rect(552.0, 154.0, left, 256.0),
+        &[(faction_name(general.faction), 14.0, MUTED, false), (general.text, 16.0, TEXT, false)],
+    );
+    let column = Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: kit.u(8.0),
+        overflow: Overflow::clip(),
+        ..rect(400.0, 268.0, 1196.0, 622.0)
+    };
+    c.spawn(column).with_children(|t| {
+        for (kind, what) in crate::dossier::lines(rules, ui.shown_general) {
+            t.spawn(Node { column_gap: kit.u(12.0), flex_shrink: 0.0, ..default() }).with_children(|r| {
+                r.spawn(Node { width: kit.u(150.0), flex_shrink: 0.0, ..default() })
+                    .with_child((kit.text(kind, 14.0, MUTED, true), LineHeight::RelativeToFont(1.25)));
+                r.spawn(Node { flex_grow: 1.0, flex_basis: px(0), ..default() })
+                    .with_child((kit.text(&what, 14.0, TEXT, false), LineHeight::RelativeToFont(1.25)));
+            });
+        }
+    });
 }
 
 /// The campaign: the missions down the left, the picked one's map, briefing and objectives beside
 /// them, and the difficulty to play it at. A mission opens once the one before it is won.
 fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile, preview: Option<Handle<Image>>) {
-    let rules = g2_rules::played();
+    let rules = g2_rules::rules();
     let picked = rules.mission(ui.mission);
     header(c, kit, "Missions", Act::BackToMain);
     let won = rules.missions.iter().filter(|m| profile.won(m.key)).count();

@@ -749,7 +749,7 @@ pub(super) fn shadow(c: &mut Clay) -> Finish {
 }
 
 /// A bus-long hull on `zs` wheels for the APA's carriers: `y0` to `y1` and the cab forward.
-fn coach(c: &mut Clay, zs: &[f32], y1: f32) {
+pub(super) fn coach(c: &mut Clay, zs: &[f32], y1: f32) {
     for &z in zs {
         axle(c, 1.42, z, 0.54, 0.44, red());
     }

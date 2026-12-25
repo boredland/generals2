@@ -74,8 +74,9 @@ impl World {
         if p.sciences.contains(&science) {
             return Err(Reject::AlreadyResearched);
         }
-        let early = self.match_rank(player) < s.rank || s.after.is_some_and(|a| !p.sciences.contains(&a));
-        if early || s.faction.is_some_and(|f| f != p.faction) {
+        let rank = self.rules.science_rank(science, p.general);
+        let early = self.match_rank(player) < rank || s.after.is_some_and(|a| !p.sciences.contains(&a));
+        if early || !self.rules.science_open(science, p.faction, p.general) {
             return Err(Reject::Locked);
         }
         if p.points == 0 { Err(Reject::NoPoint) } else { Ok(()) }
@@ -100,7 +101,7 @@ impl World {
 
     /// Units `player` trains as veterans (`Science::trains`).
     pub(crate) fn trained(&self, player: PlayerId, def: DefId) -> bool {
-        self.player(player).sciences.iter().any(|&s| self.rules.science(s).trains.contains(&def))
+        self.player(player).sciences.iter().any(|&s| self.rules.names(self.rules.science(s).trains, def))
     }
 
     /// `by` destroyed `victim`'s finished `def`, of veterancy `rank`: its worth is their skill,
@@ -115,7 +116,7 @@ impl World {
         }
         let before = self.match_rank(by);
         let percent = self.player(by).sciences.iter().map(|&s| self.rules.science(s).bounty).max().unwrap_or(0);
-        let bounty = (self.cost_for(victim, def).credits * percent + 99) / 100;
+        let bounty = (self.cost_of(def).credits * percent + 99) / 100;
         let worth = self.rules.def(def).experience[rank as usize];
         let p = &mut self.players[by.0 as usize];
         p.skill = p.skill.saturating_add(worth).min(most);
@@ -133,8 +134,8 @@ impl World {
     /// `player`'s first finished building that `power` requires, and where it stands.
     pub(crate) fn power_site(&self, player: PlayerId, power: &Power) -> Option<(EntityId, Vec2)> {
         let def = power.requires?;
-        let mut all = self.entities.iter().filter(|e| e.owner == Some(player) && e.def == def && e.is_complete());
-        all.find(|e| e.hp > 0).map(|e| (e.id, e.pos))
+        let mut all = self.entities.iter().filter(|e| e.owner == Some(player) && self.rules.kind(e.def) == def);
+        all.find(|e| e.hp > 0 && e.is_complete()).map(|e| (e.id, e.pos))
     }
 
     /// Whether `player`'s power in `slot` is at work and would take a new aim: using it again
@@ -235,7 +236,7 @@ impl World {
                     .iter()
                     .filter(|e| {
                         let d = self.rules.def(e.def);
-                        matches!(d.role(), Some(BuildingRole::SupplyCenter { .. }))
+                        d.role() == Some(BuildingRole::SupplyCenter)
                             && self.hostile(player, e.owner)
                             && e.hp > 0
                             && e.pos.distance(at) <= d.radius
@@ -247,7 +248,7 @@ impl World {
                 self.steal(player, victim, credits);
             }
             PowerKind::Raise { def, delay_ticks } => {
-                let (at, _) = self.check_placement(def, at).map_err(|_| Reject::InvalidTarget)?;
+                self.check_placement(def, at).map_err(|_| Reject::InvalidTarget)?;
                 let lands = tick + delay_ticks;
                 self.drops.push(PendingDrop { owner: player, slot, at, lands, cargo: Cargo::Unit(def) });
             }
@@ -320,31 +321,25 @@ impl World {
             match d.cargo {
                 Cargo::Unit(def) if self.rules.def(def).is_building() => {
                     if self.check_placement(def, d.at).is_ok() {
-                        self.spawn_owned(def, d.owner, d.at);
+                        let id = self.spawn_owned(def, d.owner, d.at);
+                        let def = self.entities.get(id).unwrap().def;
                         self.stats[d.owner.0 as usize].buildings_built += 1;
                         self.events.push(Event::Completed { player: d.owner, def, at: d.at });
                     }
                 }
                 Cargo::Unit(def) => {
                     let at = self.nav.free_point(d.at);
-                    self.spawn_owned(def, d.owner, at);
+                    let id = self.spawn_owned(def, d.owner, at);
+                    let def = self.entities.get(id).unwrap().def;
                     self.stats[d.owner.0 as usize].units_built += 1;
                     self.events.push(Event::Produced { player: d.owner, def, at });
                 }
                 Cargo::Mines { count, spread, trip, blast } => {
-                    let source = ShellSource::Power { player: d.owner, slot: d.slot };
                     for _ in 0..count {
                         let at = self.scatter(d.at, spread);
                         if self.map.walkable(at) {
-                            self.traps.push(crate::ability::Trap {
-                                shooter: POWER_SOURCE,
-                                owner: d.owner,
-                                source,
-                                at,
-                                radius: trip,
-                                damage: 0,
-                                blast: Some(blast),
-                            });
+                            let (owner, slot) = (d.owner, d.slot);
+                            self.mines.push(crate::ability::Mine { owner, slot, at, radius: trip, blast });
                         }
                     }
                 }
@@ -388,7 +383,7 @@ impl World {
             let d = self.rules.def(e.def);
             let near = self.hostile(b.owner, e.owner) && e.hp > 0 && e.inside.is_none() && !self.aloft(e);
             if near && e.pos.distance(b.foot) - d.radius <= b.radius {
-                let damage = d.resists.map_or(damage, |r| crate::defs::resisted(damage, kind, r));
+                let damage = crate::defs::resisted(damage, kind, d.resists);
                 if damage > 0 {
                     self.shots.push((POWER_SOURCE, b.owner, e.id, damage, true));
                 }
@@ -464,9 +459,7 @@ impl World {
                 fired: tick,
                 lands,
                 damage: w.damage,
-                bonus: w.bonus,
                 radius: shell.radius,
-                garrison_bonus: 0,
                 kind: w.kind,
                 outer: w.outer,
                 source,

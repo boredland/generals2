@@ -9,31 +9,12 @@ use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, PlayerSetup};
 
 const MAGIC: &[u8; 4] = b"G2RP";
-/// v2 added `map_fingerprint`, v3 each player's general, v4 the AI level (0 human, 1 + level;
-/// before v4 the byte was a flag, and an AI player was the original, now `Easy`, AI), v5 the
-/// `Power` command (tag 11), v6 the `Onslaught` level (AI byte 3), v7 the `Research` command
-/// (tag 12), v8 the `Garrison` and `Evacuate` commands (tags 13, 14), v9 each player's slotted
-/// perks, v10 the power slot (`Power` is tag 15; tag 11 still decodes, as slot 0), v11 each
-/// player's general rank (1 before), v12 the `Transform` and `Special` commands (tags 16, 17),
-/// v13 each player's team (0, alone, before), v14 the mission played (`MISSION_VERSION`), v15
-/// its difficulty (`DIFFICULTY_VERSION`; `Normal` before), v16 the `Ability` command (tag 19),
-/// v17 the `AttackBridge` and `RepairBridge` commands (tags 20, 21), v18 the `Ability`
-/// command's slot and aim (tag 22; tag 19 still decodes, as the first slot used in place), v19
-/// the `Hard` level (AI byte 4; `Normal`, byte 2, before it was what is now `Hard`, and decodes
-/// as that), v20 the `CancelItem` and `CancelConstruction` commands (tags 23, 24), v21 the
-/// `Sell` and `Repair` commands (tags 25, 26), v22 the `BuyScience` command (tag 27). Older
-/// replays still decode.
-pub const VERSION: u16 = 22;
-/// The first version whose `Normal` is the slower one, not today's `Hard`.
-const HARD_VERSION: u16 = 19;
-/// The first version with the mission field: a u16 after the players, `NO_MISSION` for none.
-/// Read only from this version on, so it composes with fields earlier versions add.
-const MISSION_VERSION: u16 = 14;
-/// The first version with the mission's difficulty: a u8 after the mission, only with one.
-const DIFFICULTY_VERSION: u16 = 15;
-/// Encodes "no general" in v3+.
+/// Only this version decodes: a replay plays by the rules it was recorded with, and those of
+/// the versions before 23 are gone.
+pub const VERSION: u16 = 23;
+/// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
-/// Encodes "no mission" in v14+.
+/// Encodes "no mission" .
 const NO_MISSION: u16 = u16::MAX;
 /// Hash checkpoint spacing in ticks.
 pub const HASH_INTERVAL: u32 = 30;
@@ -41,16 +22,15 @@ pub const HASH_INTERVAL: u32 = 30;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replay {
     pub map: String,
-    /// `MapDef::fingerprint` at recording time; `None` for v1 replays.
-    pub map_fingerprint: Option<u64>,
+    /// `MapDef::fingerprint` at recording time.
+    pub map_fingerprint: u64,
     pub seed: u64,
     pub players: Vec<PlayerSetup>,
     pub length_ticks: u32,
     pub commands: Vec<Command>,
     /// `(tick, hash)` taken before stepping `tick`, every `HASH_INTERVAL` ticks.
     pub hashes: Vec<(u32, u64)>,
-    /// The mission played (`World::with_mission`) and its difficulty; `None` for a skirmish,
-    /// and before v14.
+    /// The mission played (`World::with_mission`) and its difficulty; `None` for a skirmish.
     pub mission: Option<(crate::mission::MissionId, crate::mission::Difficulty)>,
 }
 
@@ -69,7 +49,7 @@ impl Replay {
         w.0.extend_from_slice(MAGIC);
         w.u16(VERSION);
         w.bytes(self.map.as_bytes());
-        w.u64(self.map_fingerprint.unwrap_or(0));
+        w.u64(self.map_fingerprint);
         w.u64(self.seed);
         w.u32(self.players.len() as u32);
         for p in &self.players {
@@ -82,11 +62,6 @@ impl Replay {
                 AiLevel::Hard => 4,
             }));
             w.u16(p.general.map_or(NO_GENERAL, |g| g.0));
-            w.u8(p.perks.len() as u8);
-            for k in &p.perks {
-                w.u16(k.0);
-            }
-            w.u8(p.rank);
             w.u8(p.team);
         }
         w.u16(self.mission.map_or(NO_MISSION, |(m, _)| m.0));
@@ -114,56 +89,34 @@ impl Replay {
             return Err(DecodeError::BadMagic);
         }
         let version = r.u16()?;
-        if !(1..=VERSION).contains(&version) {
+        if version != VERSION {
             return Err(DecodeError::UnsupportedVersion(version));
         }
         let map = String::from_utf8(r.bytes()?.to_vec()).map_err(|_| DecodeError::BadUtf8)?;
-        let map_fingerprint = if version >= 2 { Some(r.u64()?) } else { None };
+        let map_fingerprint = r.u64()?;
         let seed = r.u64()?;
         let mut players = Vec::new();
         for _ in 0..r.u32()? {
             let faction = r.faction()?;
             let starting_credits = r.i64()?;
-            let ai = match (version, r.u8()?) {
-                (_, 0) => None,
-                (..=3, _) => Some(AiLevel::Easy),
-                (_, 1) => Some(AiLevel::Easy),
-                (..HARD_VERSION, 2) => Some(AiLevel::Hard),
-                (_, 2) => Some(AiLevel::Normal),
-                (6.., 3) => Some(AiLevel::Onslaught),
-                (HARD_VERSION.., 4) => Some(AiLevel::Hard),
-                (_, t) => return Err(DecodeError::BadTag(t)),
+            let ai = match r.u8()? {
+                0 => None,
+                1 => Some(AiLevel::Easy),
+                2 => Some(AiLevel::Normal),
+                3 => Some(AiLevel::Onslaught),
+                4 => Some(AiLevel::Hard),
+                t => return Err(DecodeError::BadTag(t)),
             };
-            let general = match version {
-                3.. => Some(r.u16()?).filter(|&g| g != NO_GENERAL).map(crate::defs::GeneralId),
-                _ => None,
-            };
-            let perks = match version {
-                9.. => {
-                    let n = r.u8()? as usize;
-                    if n > crate::defs::PERK_SLOTS {
-                        return Err(DecodeError::BadTag(n as u8));
-                    }
-                    (0..n).map(|_| r.u16().map(crate::defs::PerkId)).collect::<Result<Vec<_>, _>>()?
-                }
-                _ => Vec::new(),
-            };
-            let rank = if version >= 11 { r.u8()? } else { 1 };
-            let team = if version >= 13 { r.u8()? } else { 0 };
-            players.push(PlayerSetup { faction, starting_credits, ai, general, perks, rank, team });
+            let general = Some(r.u16()?).filter(|&g| g != NO_GENERAL).map(crate::defs::GeneralId);
+            players.push(PlayerSetup { faction, starting_credits, ai, general, team: r.u8()? });
         }
-        let mission = match version {
-            MISSION_VERSION.. => Some(r.u16()?).filter(|&m| m != NO_MISSION).map(crate::mission::MissionId),
-            _ => None,
-        };
-        let mission = match mission {
-            Some(id) if version >= DIFFICULTY_VERSION => {
+        let mission = match r.u16()? {
+            NO_MISSION => None,
+            id => {
                 let d = r.u8()?;
                 let d = *crate::mission::Difficulty::ALL.get(d as usize).ok_or(DecodeError::BadTag(d))?;
-                Some((id, d))
+                Some((crate::mission::MissionId(id), d))
             }
-            Some(id) => Some((id, crate::mission::Difficulty::Normal)),
-            None => None,
         };
         let length_ticks = r.u32()?;
         let mut commands = Vec::new();
@@ -185,17 +138,15 @@ impl Replay {
 
 impl Replay {
     /// Whether this replay can be simulated on `map` with `rules`: the map is the one it was
-    /// recorded on (v1 replays carry no fingerprint and pass), the map has enough player starts,
-    /// every general exists and belongs to its player's faction, and every perk exists, is one
-    /// of its player's general's, and is slotted once. Replay files are untrusted
+    /// recorded on and has enough player starts, and every general exists and belongs to its
+    /// player's faction. Replay files are untrusted
     /// input; call this before `verify_replay` or `World::new`, which assume a valid setup.
     pub fn check(&self, map: &crate::map::MapDef, rules: &crate::defs::Rules) -> Result<(), String> {
-        if let Some(f) = self.map_fingerprint
-            && f != map.fingerprint()
-        {
+        if self.map_fingerprint != map.fingerprint() {
             return Err(format!(
-                "map {:?} changed since this replay was recorded (fingerprint {f:016x}, now {:016x})",
+                "map {:?} changed since this replay was recorded (fingerprint {:016x}, now {:016x})",
                 self.map,
+                self.map_fingerprint,
                 map.fingerprint()
             ));
         }
@@ -211,29 +162,6 @@ impl Replay {
                 rules.generals.get(g.0 as usize).ok_or_else(|| format!("player {i}: unknown general id {}", g.0))?;
             if general.faction != p.faction {
                 return Err(format!("player {i}: general {} does not belong to {:?}", general.name, p.faction));
-            }
-            if !(1..=crate::defs::PERK_SLOTS as u8).contains(&p.rank) {
-                return Err(format!("player {i}: general rank {} is not 1-{}", p.rank, crate::defs::PERK_SLOTS));
-            }
-            if p.perks.len() > crate::defs::PERK_SLOTS {
-                return Err(format!(
-                    "player {i}: {} perks slotted, at most {}",
-                    p.perks.len(),
-                    crate::defs::PERK_SLOTS
-                ));
-            }
-            for (j, k) in p.perks.iter().enumerate() {
-                if !general.perks.contains(k) || p.perks[..j].contains(k) {
-                    return Err(format!(
-                        "player {i}: perk id {} is not one of {}'s, or is slotted twice",
-                        k.0, general.name
-                    ));
-                }
-            }
-        }
-        for (i, p) in self.players.iter().enumerate() {
-            if p.general.is_none() && !p.perks.is_empty() {
-                return Err(format!("player {i}: perks without a general"));
             }
         }
         if let Some((id, _)) = self.mission {
@@ -354,15 +282,6 @@ impl Writer {
                 self.u8(14);
                 self.id(*container);
             }
-            CommandKind::Transform { units } => {
-                self.u8(16);
-                self.ids(units);
-            }
-            CommandKind::Special { units, target } => {
-                self.u8(17);
-                self.ids(units);
-                self.id(*target);
-            }
             CommandKind::SetRally { producer, at } => {
                 self.u8(18);
                 self.id(*producer);
@@ -374,10 +293,6 @@ impl Writer {
                 self.u8(*slot);
                 match aim {
                     Aim::Here => self.u8(0),
-                    Aim::Point(p) => {
-                        self.u8(1);
-                        self.pos(*p);
-                    }
                     Aim::Unit(t) => {
                         self.u8(2);
                         self.id(*t);
@@ -498,15 +413,11 @@ impl Reader<'_> {
             8 => CommandKind::Attack { units: self.ids()?, target: self.id()? },
             9 => CommandKind::AttackMove { units: self.ids()?, target: self.pos()? },
             10 => CommandKind::Deploy { units: self.ids()?, deployed: self.u8()? != 0 },
-            11 => CommandKind::Power { slot: 0, at: self.pos()? },
             12 => CommandKind::Research { producer: self.id()?, upgrade: crate::defs::UpgradeId(self.u16()?) },
             13 => CommandKind::Garrison { units: self.ids()?, container: self.id()? },
             14 => CommandKind::Evacuate { container: self.id()? },
             15 => CommandKind::Power { slot: self.u8()?, at: self.pos()? },
-            16 => CommandKind::Transform { units: self.ids()? },
-            17 => CommandKind::Special { units: self.ids()?, target: self.id()? },
             18 => CommandKind::SetRally { producer: self.id()?, at: self.pos()? },
-            19 => CommandKind::Ability { units: self.ids()?, slot: 0, aim: Aim::Here },
             20 => CommandKind::AttackBridge { units: self.ids()?, bridge: self.u16()? },
             21 => CommandKind::RepairBridge { units: self.ids()?, bridge: self.u16()? },
             22 => {
@@ -514,7 +425,6 @@ impl Reader<'_> {
                 let slot = self.u8()?;
                 let aim = match self.u8()? {
                     0 => Aim::Here,
-                    1 => Aim::Point(self.pos()?),
                     2 => Aim::Unit(self.id()?),
                     t => return Err(DecodeError::BadTag(t)),
                 };

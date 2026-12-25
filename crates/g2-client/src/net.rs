@@ -149,7 +149,7 @@ impl Link {
 }
 
 pub fn accept(link: &Link) {
-    link.send(&Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::played()) });
+    link.send(&Message::Join { protocol: PROTOCOL, build: build_id(g2_rules::rules()) });
 }
 
 /// The team host and joiner share in co-op; the waves play alone (team 0).
@@ -162,19 +162,11 @@ pub fn wave_faction(defenders: [Faction; 2]) -> Faction {
 }
 
 /// Co-op's third player: the Onslaught AI of `faction`, as a skirmish's Onslaught seat plays
-/// (`ai_perks`, `ai_rank`, no general), on no team. Player 2 on a two-start map, so it has no
+/// (no general), on no team. Player 2 on a two-start map, so it has no
 /// start: its waves come from `World::onslaught_origin` and split between both bases.
 pub fn waves(faction: Faction) -> PlayerSetup {
     let level = g2_sim::AiLevel::Onslaught;
-    PlayerSetup {
-        faction,
-        starting_credits: 5_000,
-        ai: Some(level),
-        general: None,
-        perks: g2_sim::ai::ai_perks(g2_rules::played(), None, level),
-        rank: g2_sim::ai::ai_rank(level),
-        team: 0,
-    }
+    PlayerSetup { faction, starting_credits: g2_sim::defs::START_CREDITS, ai: Some(level), general: None, team: 0 }
 }
 
 /// The original map files or the built-in map by name, as a match on it needs: the sim's map
@@ -216,7 +208,7 @@ pub fn check_shape(setup: &Replay) -> Result<(), String> {
 /// this build knows, of a shape two machines can play.
 pub fn match_sim(setup: &Replay, me: PlayerId) -> Result<crate::sim::Sim, String> {
     let (map, source) = resolve_map(&setup.map)?;
-    setup.check(&map, g2_rules::played())?;
+    setup.check(&map, g2_rules::rules())?;
     check_shape(setup)?;
     let mut sim = crate::sim::Sim::new(map, source, setup.seed, setup.players.clone());
     sim.local = me;
@@ -395,15 +387,7 @@ mod tests {
     #[test]
     fn host_and_joiner_play_the_same_match_through_a_room() {
         let players: Vec<PlayerSetup> = [Faction::Apa, Faction::Eu]
-            .map(|faction| PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: 0,
-            })
+            .map(|faction| PlayerSetup { faction, starting_credits: 5_000, ai: None, general: None, team: 0 })
             .to_vec();
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 5, players);
         let mut sims = pair(host_sim, Duration::ZERO, Duration::ZERO);
@@ -444,15 +428,7 @@ mod tests {
     #[test]
     fn coop_onslaught_runs_to_the_end_in_sync_through_a_room() {
         let mut players: Vec<PlayerSetup> = [Faction::Eu, Faction::Gla]
-            .map(|faction| PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: COOP_TEAM,
-            })
+            .map(|faction| PlayerSetup { faction, starting_credits: 5_000, ai: None, general: None, team: COOP_TEAM })
             .to_vec();
         players.push(waves(wave_faction([Faction::Eu, Faction::Gla])));
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 7, players);
@@ -500,7 +476,7 @@ mod tests {
         assert!(log.iter().any(|c| c.player == PlayerId(0)) && log.iter().any(|c| c.player == PlayerId(1)));
         let replay = a.world.replay(&a.setup);
         assert_eq!(
-            g2_sim::verify_replay(&replay, g2_rules::crater_ridge(), g2_rules::played()),
+            g2_sim::verify_replay(&replay, g2_rules::crater_ridge(), g2_rules::rules()),
             Ok(a.world.state_hash())
         );
     }
@@ -513,15 +489,7 @@ mod tests {
         use bevy::prelude::*;
         use bevy::time::TimeUpdateStrategy;
         let players: Vec<PlayerSetup> = [Faction::Gla, Faction::Apa]
-            .map(|faction| PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: 0,
-            })
+            .map(|faction| PlayerSetup { faction, starting_credits: 5_000, ai: None, general: None, team: 0 })
             .to_vec();
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 2, players.clone());
         let [host_sim, joiner] = pair(host_sim, Duration::ZERO, Duration::ZERO);
@@ -583,15 +551,7 @@ mod tests {
         use bevy::prelude::*;
         use bevy::time::TimeUpdateStrategy;
         let players: Vec<PlayerSetup> = [Faction::Eu, Faction::Gla]
-            .map(|faction| PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: 0,
-            })
+            .map(|faction| PlayerSetup { faction, starting_credits: 5_000, ai: None, general: None, team: 0 })
             .to_vec();
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 3, players);
         let [host_sim, joiner] = pair(host_sim, Duration::ZERO, Duration::ZERO);
@@ -651,10 +611,7 @@ mod tests {
         let replays: Vec<g2_sim::Replay> =
             paths.iter().map(|p| g2_sim::Replay::decode(&std::fs::read(p).expect("replay saved")).unwrap()).collect();
         for r in &replays {
-            assert!(
-                g2_sim::verify_replay(r, g2_rules::crater_ridge(), g2_rules::played()).is_ok(),
-                "stagger {stagger}"
-            );
+            assert!(g2_sim::verify_replay(r, g2_rules::crater_ridge(), g2_rules::rules()).is_ok(), "stagger {stagger}");
         }
         let n = replays[0].length_ticks.min(replays[1].length_ticks);
         // The host quits after 400 frames of 16 ms: about 190 ticks of play.
@@ -742,15 +699,7 @@ mod tests {
     /// Then the one behind catches up to the other, and both must hold the same state.
     fn play_over(rtt: Duration, jitter: Duration, adaptive: bool, secs: u32, settle: u32) -> Played {
         let players: Vec<PlayerSetup> = [Faction::Apa, Faction::Gla]
-            .map(|faction| PlayerSetup {
-                faction,
-                starting_credits: 5_000,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: 0,
-            })
+            .map(|faction| PlayerSetup { faction, starting_credits: 5_000, ai: None, general: None, team: 0 })
             .to_vec();
         let host_sim = Sim::new(g2_rules::crater_ridge(), None, 11, players);
         let [host_sim, joiner] = pair(host_sim, rtt / 2, jitter);

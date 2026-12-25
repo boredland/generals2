@@ -143,7 +143,7 @@
     <div class="copy">
       <h1>Half Past Zero <span class="glow">— the war runs late.</span></h1>
       <p>A deterministic real-time strategy engine written in Rust, in the spirit of the cancelled
-        <em>Generals 2</em>. Pick one of fourteen generals, build an economy, field an army, and take on the AI,
+        <em>Generals 2</em>. It plays by the rules of <em>Zero Hour</em>. Pick one of nine generals, build an economy, field an army, and take on the AI,
         the Onslaught's waves alone or with a friend, or a short campaign, on the original Generals and Zero Hour maps.</p>
       <div class="cta">
         <a class="btn" href="play/">Play in your browser</a>
@@ -190,12 +190,16 @@
     </div>
     <div class="card">
       <h3>Three factions</h3>
-      <p>EU, APA and GLA, each with its own economy shape, armour and generals, combat units
-        from rifles to artillery and helicopters, a hero, a base defence, upgrades and veteran ranks.
-        Units have abilities (Nitro, self-destructs, grenades, stuns); GLA tunnels and hides. Numbers
-        come from the 2013 alpha's own data where the archive has it; the rest are placeholders
-        tuned by measured matches, so every faction wins 47–55% of them. The rules are plain data
-        files you can edit.</p>
+      <p>EU, APA and GLA, each with every unit and building of its Zero Hour counterpart: tech trees,
+        a power grid, planes that live on an airfield, garrisons, tunnels, stealth, agents, and a
+        superweapon a side. The figures are Zero Hour's, with a few of our own where measured
+        matches came out lopsided. The rules are plain data files you can edit.</p>
+    </div>
+    <div class="card">
+      <h3>Nine generals</h3>
+      <p>Three a side, for superweapons, lasers and air power; tanks, infantry and nuclear arms; toxins,
+        stealth and demolition. Each has <b>units, powers and research of their own</b> and does without
+        others. Kills raise your rank in a match, and points buy units, airstrikes and drops.</p>
     </div>
     <div class="card">
       <h3>Fog of war</h3>
@@ -252,20 +256,16 @@
       <figcaption>The skirmish page: up to eight players in teams, factions, generals and AI levels, 86 maps, cash, fog.</figcaption>
     </figure>
     <figure>
-      <img src="img/generals.png" alt="The Generals screen: EU Bulldog at rank 1, its eight perks with prices and ranks">
-      <figcaption>The Generals screen: fourteen generals, each with a rank you earn by playing and eight perks to buy and slot.</figcaption>
+      <img src="img/generals.png" alt="The Generals page: the nine generals down the left with their emblems, and what the picked one does otherwise than the rest of the side">
+      <figcaption>The Generals page: nine generals, and what each does otherwise than their side.</figcaption>
     </figure>
     <figure>
-      <img src="img/base.png" alt="A GLA base under General Junkyard at three minutes with the war factory selected: six vehicles in the build tray, the Ambush power counting down">
-      <figcaption>GLA under Junkyard at three minutes: the war factory trains the Shrapnel Tank in place of the Scorpion, plus the Battle Bus and Black Market Artillery. G arms the general's Ambush, F3 Sabotage; the GPS Scrambler comes at general rank 5.</figcaption>
+      <img src="img/base.png" alt="An APA base under General Iron Tide with the war factory selected, the Colossus Tank among its buttons">
+      <figcaption>The APA under Iron Tide: the war factory trains the Colossus Tank in place of the Heavy Tank.</figcaption>
     </figure>
     <figure>
       <img src="img/battle.png" alt="Six APA Warlord Tanks and their infantry in front of a walled GLA command center at 6:30, a tank shell on its way">
       <figcaption>APA against GLA at 6:30: a column of Warlord Tanks and infantry closes on the GLA command center.</figcaption>
-    </figure>
-    <figure>
-      <img src="img/thrax.png" alt="A GLA base under General Thrax at six minutes with the command center selected, the Toxin Bomb recharging">
-      <figcaption>GLA under Thrax at six minutes, the command center selected: the Toxin Bomb recharging beside Sabotage.</figcaption>
     </figure>
     <figure>
       <img src="img/maps.png" alt="Zero Hour's Tournament Desert imported into Half Past Zero, whole map revealed">
@@ -290,7 +290,7 @@
       <b>Z</b> selects everything on screen, <b>X</b> every unit of the selected kinds, <b>V</b> jumps to the latest alert</td></tr>
     <tr><th>Camera</th><td>WASD / arrows / screen edge to pan, wheel zooms, Q/E rotates, click the minimap to jump</td></tr>
     <tr><th>Game</th><td>Space pauses, <b>+ / −</b> or the buttons top left set the game speed, Esc or the button top left opens the menu, F10 surrenders, <b>M</b> mutes</td></tr>
-    <tr><th>Extras</th><td><b>G</b> arms your general's power, <b>F1–F6</b> your support powers (click to aim), <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
+    <tr><th>Extras</th><td><b>F1–F9</b> arm your powers (click to aim), <b>B</b> opens the sheet general's points are spent on, <b>R / F / C</b> a unit's abilities, <b>T</b> deploys artillery, <b>E</b> empties a garrison, <b>Tab</b> selects the next collector, <b>N</b> the next idle constructor</td></tr>
   </table>
 
   <p>On a phone or tablet, <a href="play/">in the browser</a>: tap to select and to give orders, drag to look
@@ -318,14 +318,13 @@ cargo test --workspace</pre>
       <p>Skirmish vs AI or other players in teams, two players over the internet, co-op and solo
         Onslaught modes of scheduled waves, an eight-mission campaign with three difficulties, on 86
         maps (85 original, one built in) with destructible bridges and hills that block fire, three
-        factions with a hero each, fog, stealth, tunnels, artillery, helicopters, garrisons,
-        upgrades, veterancy, unit abilities, synthesized sound, fourteen generals with their own
-        units, powers and a perk tree you rank up by playing, a training match, saved games, replays, music, moddable rules and a
+        factions with nine generals between them, fog, stealth, tunnels, artillery, aircraft, garrisons,
+        superweapons, generals' powers, upgrades, veterancy, agents, synthesized sound, a training match, saved games, replays, music, moddable rules and a
         deterministic core.</p>
     </div>
     <div class="card">
       <h3>What is not</h3>
-      <p>More than two players online, rejoining a match, the heroes' passive abilities; the alpha's music and voices only
+      <p>More than two players online, rejoining a match, and some of what Zero Hour's units can do; the alpha's music and voices only
         play from an imported copy. The balance is measured, not designed: placeholders are tuned
         until the AIs' matches come out even. It has seen
         little play on real phones so far.</p>

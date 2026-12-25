@@ -119,8 +119,8 @@ impl Wardrobe {
 
 /// How far `e` is, 0 to 1, or `None` if it stands.
 fn progress(sim: &Sim, e: &g2_sim::Entity) -> Option<f32> {
-    let (done, owner) = (e.construction?, e.owner?);
-    Some((done as f32 / sim.world.build_ticks_for(owner, e.def).max(1) as f32).clamp(0.0, 1.0))
+    let done = e.construction?;
+    Some((done as f32 / sim.world.build_ticks_of(e.def).max(1) as f32).clamp(0.0, 1.0))
 }
 
 /// Opens a site for every building that has begun, moves them on, and clears them away.

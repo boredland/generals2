@@ -344,7 +344,7 @@ pub(in crate::sculpt) fn rocket_trooper(c: &mut Clay) -> Finish {
 }
 
 /// Torn strips of cloth hung at the places given: `(at, yaw, length)`.
-fn rags(c: &mut Clay, tints: [Vec3; 3], at: impl Iterator<Item = (Vec3, f32, f32)>) {
+pub(super) fn rags(c: &mut Clay, tints: [Vec3; 3], at: impl Iterator<Item = (Vec3, f32, f32)>) {
     for (k, (p, yaw, long)) in at.enumerate() {
         let (a, w) = (scatter(k as u32 * 3 + 1), 0.06 + 0.05 * scatter(k as u32 * 5 + 2));
         c.matte(tints[k % 3]);
@@ -562,112 +562,6 @@ pub(in crate::sculpt) fn eu_commando(c: &mut Clay) -> Finish {
         c.cuboid(v(0.0, 0.11, 0.5), v(0.05, 0.05, 0.4));
         c.cuboid(v(0.0, 0.16, 0.58), v(0.07, 0.07, 0.11));
         c.matte(eu::orange()).cuboid(v(0.0, 0.17, 0.64), v(0.04, 0.035, 0.012));
-    });
-    done(eu::finish())
-}
-
-/// The shock trooper: plated all over, his face behind a lit visor, a pack of cells on his back
-/// that feeds a gun of coils. Only in the rules played by until step 6 of docs/ZERO_HOUR.md.
-pub(in crate::sculpt) fn shock_trooper(c: &mut Clay) -> Finish {
-    let (dark, pale, light) = (eu::dark(), eu::pale(), rgb(0.35, 0.80, 0.95));
-    stand(c, legs());
-    for (s, limb) in [(1.0, Limb::LeftLeg), (-1.0, Limb::RightLeg)] {
-        c.moving(on(limb));
-        c.matte(pale);
-        against(c, v(s * 0.21, 0.95, 0.165), s * 0.2, 0.08, |c| {
-            c.bevel = 0.025;
-            c.plan(
-                0.0,
-                0.065,
-                0.035,
-                &[(-0.11, -0.17), (0.11, -0.17), (0.12, 0.05), (0.07, 0.16), (-0.07, 0.16), (-0.12, 0.05)],
-            );
-        });
-    }
-    hips(c, cloth(), dark);
-    pouches(c, pouch(), &[(0.8, 0.16), (-0.8, 0.16), (2.4, 0.15), (-2.4, 0.15)]);
-    c.set(Vec3::ZERO, chest(), |c| {
-        ribs(c, cloth(), 16, 0.012);
-        c.matte(web());
-        rounds(c, &[(1.42, 0.0, 0.32, 0.235), (1.6, 0.0, 0.345, 0.25), (1.74, 0.0, 0.36, 0.25)], 16, 2.9, 0.0);
-        // A cuirass of two plates with a cell in the middle of it.
-        c.bevel = 0.025;
-        c.matte(pale);
-        against(c, v(0.0, 1.77, 0.2), 0.0, 0.08, |c| {
-            c.plan(
-                0.0,
-                0.13,
-                0.05,
-                &[
-                    (-0.13, -0.24),
-                    (0.13, -0.24),
-                    (0.28, -0.12),
-                    (0.27, 0.12),
-                    (0.12, 0.2),
-                    (-0.12, 0.2),
-                    (-0.27, 0.12),
-                    (-0.28, -0.12),
-                ],
-            );
-        });
-        c.matte(eu::grey());
-        for (y, w) in [(1.5, 0.36), (1.41, 0.3)] {
-            c.cuboid(v(0.0, y, 0.27), v(w, 0.075, 0.07));
-        }
-        c.matte(dark).turned(v(0.0, 1.79, 0.32), Vec3::Z, &[(0.0, 0.075), (0.03, 0.075), (0.035, 0.05)], 12);
-        c.matte(light).turned(v(0.0, 1.79, 0.352), Vec3::Z, &[(0.0, 0.045), (0.012, 0.035)], 10);
-        lames(c, false);
-        // The pack: a hull of plates, three cells standing in it, fins to cool them.
-        c.matte(web());
-        c.plan(1.36, 2.02, 0.05, &oct_(0.27, 0.15, 0.07, -0.4));
-        for x in [-0.15, 0.0, 0.15] {
-            c.matte(dark).turned(
-                v(x, 1.42, -0.54),
-                Vec3::Y,
-                &[(0.0, 0.055), (0.02, 0.07), (0.6, 0.07), (0.64, 0.05)],
-                10,
-            );
-            c.matte(light);
-            for y in [1.55, 1.7, 1.85] {
-                c.turned(v(x, y, -0.54), Vec3::Y, &[(0.0, 0.074), (0.05, 0.074)], 10);
-            }
-        }
-        c.matte(pale);
-        c.both(|c| c.cuboid(v(0.31, 1.7, -0.4), v(0.05, 0.42, 0.2)));
-        c.matte(dark);
-        c.wire(&[v(-0.24, 1.5, -0.42), v(-0.44, 1.42, -0.2), v(-0.42, 1.5, 0.15), v(-0.28, 1.7, 0.4)], 0.032, 6);
-    });
-    head(c);
-    // A faceplate from brow to chin, a slot of light across it.
-    c.matte(eu::grey());
-    let mask =
-        [(2.12, 0.06, 0.11, 0.15), (2.18, 0.065, 0.145, 0.18), (2.3, 0.05, 0.168, 0.2), (2.42, 0.03, 0.185, 0.21)];
-    rounds(c, &mask, 14, 2.5, 0.0);
-    c.matte(light);
-    rounds(c, &[(2.31, 0.05, 0.166, 0.208), (2.36, 0.045, 0.17, 0.21)], 14, 2.5, 0.0);
-    gun(c, sleeves(), |c| {
-        c.matte(eu::grey() * 0.8);
-        c.slab(-0.055, 0.055, &[(-0.02, -0.12), (0.35, -0.1), (0.7, -0.08), (0.7, 0.08), (0.15, 0.1), (-0.02, 0.05)]);
-        c.matte(steel());
-        c.slab(-0.03, 0.03, &[(0.38, -0.1), (0.48, -0.1), (0.45, -0.3), (0.37, -0.3)]);
-        c.slab(-0.035, 0.035, &[(0.78, -0.06), (0.9, -0.06), (0.88, -0.2), (0.8, -0.2)]);
-        c.rod(v(0.0, 0.0, 0.68), v(0.0, 0.0, 1.35), 0.045, 9);
-        for k in 0..4 {
-            c.matte(eu::orange()).turned(
-                v(0.0, 0.0, 0.76 + k as f32 * 0.13),
-                Vec3::Z,
-                &[(0.0, 0.075), (0.07, 0.075)],
-                11,
-            );
-        }
-        // Three prongs round the muzzle.
-        c.matte(pale);
-        for k in 0..3 {
-            let (s, w) = (k as f32 * TAU / 3.0).sin_cos();
-            c.wire(&[v(s * 0.05, w * 0.05, 1.28), v(s * 0.11, w * 0.11, 1.4), v(s * 0.06, w * 0.06, 1.66)], 0.02, 5);
-        }
-        c.matte(light).lump(v(0.0, 0.0, 1.44), FLAT, v(0.09, 0.09, 0.12), 8);
-        c.matte(dark).cuboid(v(0.0, 0.125, 0.4), v(0.05, 0.06, 0.24));
     });
     done(eu::finish())
 }

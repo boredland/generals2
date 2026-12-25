@@ -44,7 +44,7 @@ fn banner(c: &mut Clay, x: f32, y0: f32, y1: f32, w: f32, z: f32) {
 }
 
 /// A cast dome on a drum: a gun position or a radar house.
-fn dome(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
+pub(super) fn dome(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
     c.paint(deep()).turned(at, Vec3::Y, &[(0.0, r * 1.1), (0.4, r * 1.08), (0.42, r)], 20);
     c.paint(tint);
     c.turned(
@@ -56,7 +56,7 @@ fn dome(c: &mut Clay, at: Vec3, r: f32, tint: Vec3) {
 }
 
 /// Four loudspeaker horns pointing outward from `at`.
-fn horns(c: &mut Clay, at: Vec3, r: f32) {
+pub(super) fn horns(c: &mut Clay, at: Vec3, r: f32) {
     for k in 0..4 {
         c.set(at, turn((k as f32 + 0.5) * PI / 2.0, 0.12, 0.0), |c| {
             c.paint(bone());
@@ -1431,9 +1431,8 @@ pub(super) fn network(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The bunker: a cast pillbox under a roof of earth, guns in deep splayed slits all round, an
-/// armoured lookout on top, bags and wire before it.
-pub(super) fn bunker(c: &mut Clay) -> Finish {
+/// The bunker's walls, its slits and guns, the earth on its roof and what lies about it.
+pub(super) fn casemate(c: &mut Clay) {
     pad(c, 3.2, 0.9);
     let ring = |w: f32| oct([-w, w, -w, w], w * 0.586);
     let cast = |c: &mut Clay, shade: f32| {
@@ -1523,25 +1522,6 @@ pub(super) fn bunker(c: &mut Clay) -> Finish {
             );
         }
     }
-    // The lookout: a cast cupola with sights all round under a lid in the owner's colour.
-    let at = v(0.0, 2.7, -0.1);
-    c.paint(deep()).turned(at, Vec3::Y, &[(0.0, 1.16), (0.2, 1.1), (0.22, 0.98)], 20);
-    c.paint(steel()).turned(at + Vec3::Y * 0.2, Vec3::Y, &[(0.0, 1.0), (0.18, 0.96), (0.2, 0.8)], 20);
-    c.glow().turned(at + Vec3::Y * 0.38, Vec3::Y, &[(0.0, 0.8), (0.22, 0.8)], 16);
-    c.paint(deep());
-    for k in 0..8 {
-        let a = k as f32 * TAU / 8.0;
-        c.set(at + v(a.sin() * 0.84, 0.48, a.cos() * 0.84), turn(a, 0.0, 0.0), |c| {
-            c.cuboid(Vec3::ZERO, v(0.26, 0.26, 0.2))
-        });
-    }
-    c.paint(steel());
-    c.turned(at + Vec3::Y * 0.58, Vec3::Y, &[(0.0, 1.0), (0.05, 1.08), (0.14, 1.06), (0.3, 0.78), (0.31, 0.0)], 20);
-    c.team().turned(at + Vec3::Y * 0.74, Vec3::Y, &[(0.0, 1.02), (0.16, 0.76), (0.2, 0.6), (0.2, 0.0)], 20);
-    hatch(c, at + v(0.0, 0.92, 0.0), 0.36, steel());
-    c.paint(steel()).cuboid(at + v(0.62, 1.12, 0.3), v(0.2, 0.55, 0.24));
-    c.glow().cuboid(at + v(0.62, 1.28, 0.43), v(0.13, 0.13, 0.05));
-    aerial(c, v(-1.15, 2.7, -1.35), 2.0);
     // Colours hung either side of the slit in front.
     for a in [-1.0, 1.0] {
         c.set(Vec3::ZERO, turn(a * PI / 4.0, 0.0, 0.0), |c| {
@@ -1582,6 +1562,34 @@ pub(super) fn bunker(c: &mut Clay) -> Finish {
     }
     crate_(c, v(-2.75, G, -2.2), 0.5, 0.6, rgb(0.29, 0.33, 0.22));
     crate_(c, v(2.8, G, -2.1), -0.4, 0.55, rgb(0.29, 0.33, 0.22));
+}
+
+/// The lookout on it: a cast cupola with sights all round under a lid in the owner's colour.
+pub(super) fn lookout(c: &mut Clay, at: Vec3) {
+    c.paint(deep()).turned(at, Vec3::Y, &[(0.0, 1.16), (0.2, 1.1), (0.22, 0.98)], 20);
+    c.paint(steel()).turned(at + Vec3::Y * 0.2, Vec3::Y, &[(0.0, 1.0), (0.18, 0.96), (0.2, 0.8)], 20);
+    c.glow().turned(at + Vec3::Y * 0.38, Vec3::Y, &[(0.0, 0.8), (0.22, 0.8)], 16);
+    c.paint(deep());
+    for k in 0..8 {
+        let a = k as f32 * TAU / 8.0;
+        c.set(at + v(a.sin() * 0.84, 0.48, a.cos() * 0.84), turn(a, 0.0, 0.0), |c| {
+            c.cuboid(Vec3::ZERO, v(0.26, 0.26, 0.2))
+        });
+    }
+    c.paint(steel());
+    c.turned(at + Vec3::Y * 0.58, Vec3::Y, &[(0.0, 1.0), (0.05, 1.08), (0.14, 1.06), (0.3, 0.78), (0.31, 0.0)], 20);
+    c.team().turned(at + Vec3::Y * 0.74, Vec3::Y, &[(0.0, 1.02), (0.16, 0.76), (0.2, 0.6), (0.2, 0.0)], 20);
+    hatch(c, at + v(0.0, 0.92, 0.0), 0.36, steel());
+    c.paint(steel()).cuboid(at + v(0.62, 1.12, 0.3), v(0.2, 0.55, 0.24));
+    c.glow().cuboid(at + v(0.62, 1.28, 0.43), v(0.13, 0.13, 0.05));
+    aerial(c, at + v(-1.15, 0.0, -1.25), 2.0);
+}
+
+/// The bunker: a cast pillbox under a roof of earth, guns in deep splayed slits all round, an
+/// armoured lookout on top, bags and wire before it.
+pub(super) fn bunker(c: &mut Clay) -> Finish {
+    casemate(c);
+    lookout(c, v(0.0, 2.7, -0.1));
     done(finish())
 }
 

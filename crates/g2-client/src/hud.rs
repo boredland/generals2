@@ -34,12 +34,12 @@ use crate::theme::{
     ACCENT, BAD, FAINT, GOOD, MUTED, ON_ACCENT, RAISED, ROUND_SMALL, SURFACE, TEXT, TRACK, WARN, shadow, veil,
 };
 use art::Face;
-pub(crate) use art::{HudArt, Icon};
+pub(crate) use art::{HudArt, Icon, trim};
 
 pub(crate) const TEAL: Color = Color::srgb(0.18, 0.78, 0.86);
 const MINIMAP: f32 = 196.0;
 /// The keys that arm each power slot (`input::POWER_KEYS`), as the tiles label them.
-const POWER_LABELS: [&str; crate::input::POWER_KEYS.len()] = ["G", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"];
+const POWER_LABELS: [&str; crate::input::POWER_KEYS.len()] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"];
 
 #[derive(Component)]
 pub(crate) enum Field {
@@ -50,10 +50,10 @@ pub(crate) enum Field {
     /// The same without a colour of its own, for the alpha's power slot; "-" for the GLA.
     PowerFigures,
     Money,
-    /// The general's power: "G <name>" when ready, else its countdown; hidden without one.
-    GeneralPower,
+    /// Every power with its key and countdown, a line each, for the alpha bar.
+    Powers,
     /// What an armed power or special shot waits for ("click to aim"); empty otherwise. The
-    /// power tiles show the rest of what `GeneralPower` says.
+    /// power tiles show the rest of what `Powers` says.
     Aim,
     /// Countdown to the next Onslaught wave; empty without an Onslaught opponent.
     Waves,
@@ -1082,14 +1082,14 @@ fn alpha_power_icons(
 }
 
 /// What the alpha bar has no slot for, placed where its own debug and message windows sat:
-/// the menu key top-left, the general's power and Onslaught waves above the minimap, the
+/// the menu key top-left, the powers and Onslaught waves above the minimap, the
 /// status line top-centre, and the selection's name, state and training queue in the
 /// bottom-right panel's unit area.
 fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
     let mut corner = abs(px(8.0 * k), auto(), auto(), percent(36));
     corner.flex_direction = FlexDirection::Column;
     commands.spawn((root(), corner)).with_children(|p| {
-        p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::GeneralPower));
+        p.spawn((text("", 13.0 * k, TEXT), shadow(), Field::Powers));
         p.spawn((text("", 13.0 * k, WARN), shadow(), Field::Waves));
     });
     let mut status = abs(percent(50), auto(), px(58.0 * k), auto());
@@ -1212,8 +1212,8 @@ fn meters(sim: Res<Sim>, sel: Res<Selection>, mut bars: Query<(&Meter, &mut Node
     let me = world.player(sim.local);
     let focus = sel.0.first().and_then(|&id| world.entity(id));
     let training = focus
-        .and_then(|e| e.queue.first().zip(e.owner))
-        .map(|(p, owner)| (p.item, p.progress_halves as f32 / (world.item_ticks(owner, p.item) * 2).max(1) as f32));
+        .and_then(|e| e.queue.first())
+        .map(|p| (p.item, p.progress as f32 / world.item_ticks(p.item).max(1) as f32));
     let menu = build_menu(&sim, &sel);
     for (meter, mut node, mut color) in &mut bars {
         let frac = match *meter {
@@ -1596,7 +1596,7 @@ pub(crate) fn queued_here(building: &g2_sim::Entity, upgrade: g2_sim::defs::Upgr
 /// What a slot costs the local player (a cancel pays back instead: 0 here).
 fn slot_cost(sim: &Sim, slot: Slot) -> i64 {
     match slot {
-        Slot::Def(d) => sim.world.cost_for(sim.local, d).credits,
+        Slot::Def(d) => sim.world.cost_of(d).credits,
         Slot::Upgrade(u) => sim.world.rules.upgrade(u).cost.credits,
         Slot::Cancel | Slot::Sell => 0,
     }
@@ -1609,7 +1609,7 @@ pub(crate) fn refund(sim: &Sim, sel: &Selection) -> Option<i64> {
     if e.construction.is_none() {
         return sim.world.sale_price(e.id);
     }
-    Some(sim.world.cost_for(sim.local, e.def).credits)
+    Some(sim.world.cost_of(e.def).credits)
 }
 
 pub(crate) fn clock(ticks: u32) -> String {
@@ -1643,7 +1643,7 @@ fn superweapons(world: &g2_sim::World) -> Option<String> {
         let p = g2_sim::PlayerId(i as u8);
         for (slot, power) in world.powers_of(p).into_iter().enumerate() {
             let Some(def) = power.and_then(|p| p.requires).map(|d| rules.def(d)) else { continue };
-            if !rules.economy.grid || def.role() != Some(g2_sim::BuildingRole::Superweapon) {
+            if def.role() != Some(g2_sim::BuildingRole::Superweapon) {
                 continue;
             }
             // `None` without a finished one.
@@ -1659,23 +1659,14 @@ fn superweapons(world: &g2_sim::World) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("  ·  "))
 }
 
-/// The line shown while the selection's special shot or an aimed ability is armed:
-/// "Grenade volley: click the ground", "Particle accelerator: click an enemy". `None` while a
-/// power is armed (its own line says so).
+/// The line shown while an aimed ability of the selection is armed: "Capture: click an enemy".
+/// `None` while a power is armed (its own line says so).
 fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
     let world = &sim.world;
     let defs = || sel.0.iter().filter_map(|&id| world.entity(id)).map(|e| world.rules.def(e.def));
-    if aim == crate::input::SPECIAL {
-        let name = defs().find_map(|d| d.special).map_or("Special", |s| s.name);
-        return Some(format!("{name}: click an enemy"));
-    }
     let slot = aim.checked_sub(crate::input::ABILITY)? as usize;
     let a = defs().find_map(|d| d.abilities.get(slot))?;
-    let what = match a.kind.aim() {
-        g2_sim::defs::AbilityAim::Unit(_) | g2_sim::defs::AbilityAim::Do(..) => "click an enemy",
-        _ => "click the ground",
-    };
-    Some(format!("{}: {what}", a.name))
+    Some(format!("{}: click an enemy", a.name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1713,7 +1704,7 @@ fn update_fields(
                     if me.faction.uses_power() { format!("{}/{}", me.power_drain, me.power_supply) } else { "-".into() }
             }
             Field::Money => t.0 = format!("${}", thousands(me.credits)),
-            Field::GeneralPower => {
+            Field::Powers => {
                 // One line per power, its key first: ready, recharging, or being aimed.
                 let lines: Vec<String> = sim
                     .powers()
@@ -1771,13 +1762,13 @@ fn update_fields(
                 t.0 = focus.map_or(String::new(), |e| {
                     let d = rules.def(e.def);
                     // A last sliver still counts as one.
-                    let shown = |hp: i32| (hp + rules.hp_scale - 1) / rules.hp_scale;
+                    let shown = |hp: i32| (hp + g2_sim::defs::HP_SCALE - 1) / g2_sim::defs::HP_SCALE;
                     let mut s = format!("{}/{}", shown(e.hp), shown(world.max_hp(e)));
                     if d.veterancy.is_some() {
                         s += &format!("  ·  {}", rank_label(world.rank(e)));
                     }
-                    if let (Some(done), Some(owner)) = (e.construction, e.owner) {
-                        s += &format!("  ·  building {}%", done * 100 / world.build_ticks_for(owner, e.def));
+                    if let Some(done) = e.construction {
+                        s += &format!("  ·  building {}%", done * 100 / world.build_ticks_of(e.def));
                     }
                     if let Class::Building { power, .. } = d.class
                         && power < 0
@@ -1797,9 +1788,6 @@ fn update_fields(
                             DeployState::Packing(_) => "  ·  packing up",
                         };
                     }
-                    if d.becomes.is_some() && e.owner == Some(sim.local) {
-                        s += "  ·  T: become a bunker";
-                    }
                     let ready = |key: &str, name: &str, at: u32| {
                         let left = at.saturating_sub(world.tick());
                         if left == 0 {
@@ -1809,18 +1797,10 @@ fn update_fields(
                             format!("  ·  {} {}:{:02}", name.to_lowercase(), secs / 60, secs % 60)
                         }
                     };
-                    if let (Some(sp), true) = (d.special, e.owner == Some(sim.local)) {
-                        s += &ready("R", sp.name, e.special_at);
-                    }
                     if e.owner == Some(sim.local) {
                         for ((a, key), &at) in d.abilities.iter().zip(crate::input::ABILITY_LABELS).zip(&e.ability_at) {
                             s += &ready(key, a.name, at);
                         }
-                    }
-                    // Only its owner learns it is a hologram, and how long it has left.
-                    if let (Some(until), true) = (e.decoy_until, e.owner == Some(sim.local)) {
-                        let secs = until.saturating_sub(world.tick()).div_ceil(g2_sim::TICKS_PER_SECOND);
-                        s += &format!("  ·  hologram {}:{:02}", secs / 60, secs % 60);
                     }
                     s += &crate::fx::status_text(e, world.tick());
                     if let Some(g) = d.garrison {
@@ -2042,13 +2022,10 @@ fn overlays(
             let at = corner(y);
             !under_hud(&panels, Rect::from_corners(at, at + Vec2::new(112.0, 16.0) * k))
         });
-        if let (Some((n, cap)), Some(label_y)) = (crate::view::depot_label(&sim, e), label_y) {
-            // Zero Hour's supply centers take as many as come.
-            let count = if cap == u32::MAX { format!("Collectors {n}") } else { format!("Collectors {n}/{cap}") };
-            let color = if n >= cap { BAD } else { TEXT };
+        if let (Some(n), Some(label_y)) = (crate::view::depot_label(&sim, e), label_y) {
             commands.spawn((
                 abs(px(screen.x - 50.0 * k), auto(), px(label_y), auto()),
-                text(&count, 14.0 * k, color),
+                text(&format!("Collectors {n}"), 14.0 * k, TEXT),
                 shadow(),
                 WorldLabel,
             ));
@@ -2215,7 +2192,7 @@ mod tests {
     /// whichever general the player has.
     #[test]
     fn sell_always_has_the_last_cell_to_itself() {
-        for rules in [g2_rules::rules(), g2_rules::zero_hour()] {
+        for rules in [g2_rules::rules(), g2_rules::rules()] {
             for (i, d) in rules.defs.iter().enumerate() {
                 let maker = g2_sim::DefId(i as u16);
                 let generals = std::iter::once(None)
@@ -2233,7 +2210,7 @@ mod tests {
     /// Both sides' superweapons are counted down for everyone to see, and only finished ones.
     #[test]
     fn every_superweapon_is_counted_down() {
-        use g2_rules::zero_hour_ids::*;
+        use g2_rules::ids::*;
         use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
         use g2_sim::{Faction, Rules, World};
         static SIDES: [Side; 2] = [
@@ -2262,11 +2239,9 @@ mod tests {
                 objectives: &GOAL,
                 triggers: &[],
             };
-            let rules: &'static Rules = Box::leak(Box::new(Rules {
-                missions: Box::leak(vec![m].into_boxed_slice()),
-                ..*g2_rules::zero_hour()
-            }));
-            let setup = rules.missions[0].setup(rules, g2_rules::crater_ridge(), 1, None);
+            let rules: &'static Rules =
+                Box::leak(Box::new(Rules { missions: Box::leak(vec![m].into_boxed_slice()), ..*g2_rules::rules() }));
+            let setup = rules.missions[0].setup(g2_rules::crater_ridge(), 1, None);
             World::with_mission(&setup, rules, MissionId(0), Difficulty::Normal)
         };
         assert_eq!(super::superweapons(&start(&ALONE)), None);
@@ -2292,7 +2267,7 @@ mod tests {
             sim.world.step();
         }
         let e = sim.world.entity(barracks).unwrap();
-        assert!(e.queue.first().is_some_and(|p| fuses.is(p.item) && p.progress_halves > 0), "researching");
+        assert!(e.queue.first().is_some_and(|p| fuses.is(p.item) && p.progress > 0), "researching");
         assert!(super::build_menu(&sim, &sel).contains(&Some(fuses)), "still on the grid while researching");
         while !sim.world.player(sim.local).upgrades.contains(&upgrade) {
             sim.world.step();

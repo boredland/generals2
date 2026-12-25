@@ -80,7 +80,7 @@ pub struct Summary {
 impl Library {
     /// The folder saves are kept in for a real game.
     pub fn at_home() -> Library {
-        Library(std::env::var_os("G2_SAVES").map(PathBuf::from).or_else(|| crate::profile::home(g2_rules::played())))
+        Library(std::env::var_os("G2_SAVES").map(PathBuf::from).or_else(g2_frostbite::import::data_dir))
     }
 
     fn folder(&self, kind: Kind) -> Option<PathBuf> {
@@ -169,7 +169,7 @@ fn read(path: &Path) -> Result<(Replay, bool), String> {
 /// The match of `replay` at its first tick, seen by its first human player.
 fn begin(replay: &Replay) -> Result<Sim, String> {
     let (map, source) = crate::net::resolve_map(&replay.map)?;
-    replay.check(&map, g2_rules::played())?;
+    replay.check(&map, g2_rules::rules())?;
     let setup = g2_sim::MatchSetup { map, seed: replay.seed, players: replay.players.clone() };
     let mut sim = Sim::start(setup, source, replay.mission);
     sim.local = PlayerId(replay.players.iter().position(|p| p.ai.is_none()).unwrap_or(0) as u8);

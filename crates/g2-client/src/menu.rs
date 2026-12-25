@@ -20,14 +20,11 @@ use std::sync::mpsc;
 
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use g2_sim::defs::PerkId;
 use g2_sim::mission::Difficulty;
 use g2_sim::{AiLevel, CommandKind, Faction, GeneralId, PlayerId, PlayerSetup};
 
 use crate::hud::clock;
-use g2_sim::ai::{ai_perks, ai_rank};
-
-use crate::profile::{MAX_RANK, Profile, Refused, match_experience, promotion_cost};
+use crate::profile::Profile;
 use crate::saves;
 use crate::settings::Settings;
 use crate::sim::Sim;
@@ -91,11 +88,7 @@ pub enum Act {
     QuitToMenu,
     /// The Generals screen, on the general it shows.
     OpenGenerals,
-    CycleShownGeneral(i32),
-    Promote,
-    BuyPerk(PerkId),
-    SlotPerk(PerkId),
-    UnslotPerk(PerkId),
+    ShowGeneral(GeneralId),
     /// Opens the page's panel for importing the player's copy of the 2013 alpha.
     ImportAlpha,
     /// The options page, from the main menu or the in-game menu (it returns to either).
@@ -245,7 +238,7 @@ impl Default for SkirmishConfig {
                 Slot { faction: Faction::Eu, general: None, ai: None, team: 0 },
                 Slot { faction: Faction::Gla, general: None, ai: Some(AiLevel::Normal), team: 0 },
             ],
-            credits: g2_rules::played().economy.credits,
+            credits: g2_sim::defs::START_CREDITS,
             fog: true,
             seed: 1,
         }
@@ -253,10 +246,9 @@ impl Default for SkirmishConfig {
 }
 
 impl SkirmishConfig {
-    /// Builds the match this config describes. Slot 0 is the human player (`Sim::local`), who
-    /// plays their general at `rank` with `perks` slotted (from their profile); AI slots pick
-    /// their own. Refused when every player is on one team: there would be no one to fight.
-    pub fn build(&self, perks: &[PerkId], rank: u8) -> Result<Sim, String> {
+    /// Builds the match this config describes. Slot 0 is the human player (`Sim::local`),. Refused
+    /// when every player is on one team: there would be no one to fight.
+    pub fn build(&self) -> Result<Sim, String> {
         if self.slots[0].team != 0 && self.slots.iter().all(|s| s.team == self.slots[0].team) {
             return Err("Every player is on one team: there is no one to fight.".to_owned());
         }
@@ -275,22 +267,11 @@ impl SkirmishConfig {
         let players: Vec<PlayerSetup> = self
             .slots
             .iter()
-            .enumerate()
-            .map(|(i, s)| PlayerSetup {
+            .map(|s| PlayerSetup {
                 faction: s.faction,
                 starting_credits: self.credits,
                 ai: s.ai,
                 general: s.general,
-                perks: match s.ai {
-                    Some(level) => ai_perks(g2_rules::played(), s.general, level),
-                    None if i == 0 && s.general.is_some() => perks.to_vec(),
-                    None => Vec::new(),
-                },
-                rank: match s.ai {
-                    Some(level) => ai_rank(level),
-                    None if i == 0 && s.general.is_some() => rank,
-                    None => 1,
-                },
                 team: s.team,
             })
             .collect();
@@ -338,12 +319,8 @@ pub struct Ui {
     pub map_select: Option<(String, Vec<Slot>)>,
     /// The general the Generals screen shows.
     pub shown_general: GeneralId,
-    /// The last Generals screen refusal, shown until the next action there.
-    pub refused: Option<Refused>,
     /// Why Start match was last refused on the skirmish page, shown until the next action.
     pub start_refused: Option<String>,
-    /// The experience the finished match earned, for the end screen; set once per match.
-    pub earned: Option<(GeneralId, u32)>,
     /// The settings as they were when the options page opened, for going back.
     pub options_before: Option<Settings>,
     /// The mission the campaign page shows, and the one PLAY AGAIN replays after a mission.
@@ -390,9 +367,7 @@ impl Default for Ui {
             map_page: 0,
             map_select: None,
             shown_general: GeneralId(0),
-            refused: None,
             start_refused: None,
-            earned: None,
             options_before: None,
             mission: g2_sim::MissionId(0),
             difficulty: g2_sim::mission::Difficulty::Normal,
@@ -462,7 +437,7 @@ impl Plugin for MenuPlugin {
             });
         }
         if !app.world().contains_resource::<Profile>() {
-            app.insert_resource(Profile::load(Profile::default_path(), g2_rules::played()));
+            app.insert_resource(Profile::load(Profile::default_path(), g2_rules::rules()));
         }
         if !app.world().contains_resource::<Settings>() {
             app.insert_resource(Settings::load(Settings::default_path()));
@@ -487,9 +462,10 @@ impl Plugin for MenuPlugin {
                     poll_loading,
                     saves::autosave,
                     watch_winner,
-                    award_experience,
+                    save_win,
                     pages::rebuild,
                     pages::hover,
+                    pages::pictures,
                     hide_hud,
                 )
                     .chain()
@@ -623,7 +599,7 @@ fn apply_one(world: &mut World, act: Act) {
         // and never a silent resume of the frozen one.
         Act::StartMission => {
             let (id, difficulty) = (world.resource::<Ui>().mission, world.resource::<Ui>().difficulty);
-            let unlocked = world.resource::<Profile>().unlocked(g2_rules::played(), id.0 as usize);
+            let unlocked = world.resource::<Profile>().unlocked(g2_rules::rules(), id.0 as usize);
             if !unlocked {
                 return;
             }
@@ -637,15 +613,12 @@ fn apply_one(world: &mut World, act: Act) {
             if let Some(starts) = map_starts(world, &config.map) {
                 config.clamp_slots(starts);
             }
-            let profile = world.resource::<Profile>();
-            let general = config.slots[0].general;
-            let (perks, rank) = (profile.slotted(general), general.map_or(1, |g| profile.progress(g).rank));
-            match config.build(&perks, rank) {
+            match config.build() {
                 Ok(sim) => enter(world, sim, |ui| ui.config = config),
                 Err(e) => world.resource_mut::<Ui>().start_refused = Some(e),
             }
         }
-        Act::StartTraining => match crate::training::config().build(&[], 1) {
+        Act::StartTraining => match crate::training::config().build() {
             Ok(sim) => {
                 enter(world, sim, |ui| ui.in_training = true);
                 world.insert_resource(crate::training::Training::begin());
@@ -837,36 +810,11 @@ fn apply_one(world: &mut World, act: Act) {
             Act::OpenGenerals => {
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Generals;
-                ui.refused = None;
                 if let Some(g) = ui.config.slots[0].general {
                     ui.shown_general = g;
                 }
             }
-            Act::CycleShownGeneral(d) => {
-                let n = g2_rules::played().generals.len() as i32;
-                let mut ui = world.resource_mut::<Ui>();
-                ui.shown_general = GeneralId((ui.shown_general.0 as i32 + d).rem_euclid(n) as u16);
-                ui.refused = None;
-            }
-            Act::Promote | Act::BuyPerk(_) | Act::SlotPerk(_) | Act::UnslotPerk(_) => {
-                let g = world.resource::<Ui>().shown_general;
-                let rules = g2_rules::played();
-                let mut profile = world.resource_mut::<Profile>();
-                let done = match act {
-                    Act::Promote => profile.promote(g),
-                    Act::BuyPerk(k) => profile.buy(rules, g, k),
-                    Act::SlotPerk(k) => profile.slot(g, k),
-                    _ => {
-                        let Act::UnslotPerk(k) = act else { unreachable!() };
-                        profile.unslot(g, k);
-                        Ok(())
-                    }
-                };
-                if done.is_ok() {
-                    profile.save(rules);
-                }
-                world.resource_mut::<Ui>().refused = done.err();
-            }
+            Act::ShowGeneral(g) => world.resource_mut::<Ui>().shown_general = g,
             Act::OpenOptions => {
                 let before = world.resource::<Settings>().clone();
                 let mut ui = world.resource_mut::<Ui>();
@@ -878,7 +826,7 @@ fn apply_one(world: &mut World, act: Act) {
             // leads on to the next one.
             Act::OpenMissions => {
                 world.resource_mut::<Sim>().speed = 0;
-                let rules = g2_rules::played();
+                let rules = g2_rules::rules();
                 let profile = world.resource::<Profile>();
                 let next = rules.missions.iter().position(|m| !profile.won(m.key)).unwrap_or(0);
                 let mut ui = world.resource_mut::<Ui>();
@@ -941,7 +889,7 @@ pub(crate) fn enter(world: &mut World, sim: Sim, set: impl FnOnce(&mut Ui)) {
     swap_world(world, sim);
     world.resource_mut::<Sim>().speed = 1;
     let mut ui = world.resource_mut::<Ui>();
-    (ui.in_mission, ui.in_training, ui.earned) = (false, false, None);
+    (ui.in_mission, ui.in_training) = (false, false);
     (ui.screen, ui.paused, ui.notice) = (Screen::Match, false, None);
     set(&mut ui);
 }
@@ -1021,25 +969,18 @@ fn watch_winner(sim: Res<Sim>, mut ui: ResMut<Ui>, library: Res<saves::Library>)
     }
 }
 
-/// A finished match earns the local human's general experience in their profile, once.
-/// Watching AIs, or playing without a general, earns nothing.
-fn award_experience(sim: Res<Sim>, mut ui: ResMut<Ui>, mut profile: ResMut<Profile>) {
+/// A mission won is saved, with its difficulty, so the next one opens. Watching it earns nothing.
+fn save_win(sim: Res<Sim>, ui: Res<Ui>, mut profile: ResMut<Profile>) {
     let watched = sim.world.is_ai(sim.local) || sim.playback.is_some();
-    if ui.screen != Screen::End || ui.earned.is_some() || watched {
+    if ui.screen != Screen::End || watched {
         return;
     }
-    // A mission won is saved, with its difficulty, so the next one opens.
     if let Some(run) = sim.world.mission().filter(|r| r.result == Some(true) && ui.in_mission)
         && !profile.won_at(run.def.key, run.difficulty)
     {
         profile.win(run.def.key, run.difficulty);
-        profile.save(g2_rules::played());
+        profile.save();
     }
-    let Some(g) = sim.world.player(sim.local).general else { return };
-    let xp = match_experience(sim.world.won(sim.local), sim.world.stats(sim.local).kills);
-    profile.earn(g, xp);
-    profile.save(g2_rules::played());
-    ui.earned = Some((g, xp));
 }
 
 /// Two columns of twelve.
@@ -1069,7 +1010,7 @@ const SEEDS: u64 = 10;
 /// A side cell's list: each faction, then its generals; `now` is
 /// lit, and `act` is what picking a side does.
 fn side_choices(now: (Faction, Option<GeneralId>), act: impl Fn(Faction, Option<GeneralId>) -> Act) -> Vec<Choice> {
-    let rules = g2_rules::played();
+    let rules = g2_rules::rules();
     let mut out = Vec::new();
     for f in Faction::ALL {
         out.push((faction_name(f).to_owned(), act(f, None), now == (f, None)));
@@ -1173,7 +1114,7 @@ fn team_name(team: u8) -> String {
 /// A side as the menus name it: the faction, or the general with its faction's tag.
 fn side_name(faction: Faction, general: Option<GeneralId>) -> String {
     match general {
-        Some(g) => format!("{} {}", faction_tag(faction), g2_rules::played().general(g).name),
+        Some(g) => format!("{} {}", faction_tag(faction), g2_rules::rules().general(g).name),
         None => faction_name(faction).to_owned(),
     }
 }
@@ -1212,19 +1153,6 @@ fn faction_name(f: Faction) -> &'static str {
         Faction::Eu => "European Union",
         Faction::Apa => "Asia-Pacific Alliance",
         Faction::Gla => "Global Liberation Army",
-    }
-}
-
-fn refusal(r: Refused) -> &'static str {
-    match r {
-        Refused::MaxRank => "Already at the highest rank.",
-        Refused::NotEnoughXp => "Not enough XP.",
-        Refused::RankTooLow => "This perk needs a higher rank.",
-        Refused::NeedsLowerTier => "Buy the lower tier first.",
-        Refused::NotThisGenerals => "That perk belongs to another general.",
-        Refused::NotBought => "Buy the perk before slotting it.",
-        Refused::NoFreeSlot => "No free slot: unslot a perk or promote.",
-        Refused::AlreadySlotted => "Already slotted.",
     }
 }
 
@@ -1290,7 +1218,7 @@ mod tests {
         act(&mut app, Act::OpenSetup);
         assert_eq!(screen(&app), Screen::Setup);
         let first_gla =
-            g2_rules::played().generals.iter().position(|g| g.faction == Faction::Gla).map(|i| GeneralId(i as u16));
+            g2_rules::rules().generals.iter().position(|g| g.faction == Faction::Gla).map(|i| GeneralId(i as u16));
         act(&mut app, Act::SetSide(1, Faction::Gla, first_gla));
         act(&mut app, Act::SetCredits(10_000));
         act(&mut app, Act::Start);
@@ -1375,7 +1303,7 @@ mod tests {
     /// current side lit, as Zero Hour's list.
     #[test]
     fn the_side_list_groups_generals_under_their_faction() {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         let list = side_choices((Faction::Apa, None), |f, g| Act::SetSide(0, f, g));
         let mut faction = None;
         for (label, act, on) in &list {
@@ -1463,7 +1391,7 @@ mod tests {
         assert!(!playing_now(&mut app));
     }
 
-    /// Esc with the general's power armed (or a building being placed) cancels that and opens
+    /// Esc with a power armed (or a building being placed) cancels that and opens
     /// no menu, whichever order the input and menu systems run in; a new match never starts
     /// with a power still armed from the last one.
     #[test]
@@ -1503,68 +1431,6 @@ mod tests {
         act(&mut app, Act::Surrender);
         act(&mut app, Act::Start);
         assert_eq!(app.world().resource::<crate::input::PowerAim>().0, None, "the new match starts unarmed");
-    }
-
-    /// The Generals screen promotes, buys and slots on the general it shows; refusals are
-    /// shown and change nothing.
-    #[test]
-    fn the_generals_screen_spends_experience() {
-        use g2_rules::generals::{BULLDOG, JUNKYARD};
-        use g2_rules::perks::*;
-        let (mut app, _) = app();
-        app.world_mut().resource_mut::<Profile>().earn(JUNKYARD, 2_000);
-        act(&mut app, Act::OpenGenerals);
-        assert_eq!(screen(&app), Screen::Generals);
-        assert_eq!(app.world().resource::<Ui>().shown_general, BULLDOG);
-        act(&mut app, Act::CycleShownGeneral(-1));
-        let last = GeneralId(g2_rules::played().generals.len() as u16 - 1);
-        assert_eq!(app.world().resource::<Ui>().shown_general, last, "wraps around");
-        act(&mut app, Act::CycleShownGeneral(JUNKYARD.0 as i32 + 1));
-        assert_eq!(app.world().resource::<Ui>().shown_general, JUNKYARD);
-        act(&mut app, Act::BuyPerk(JY_LEADERSHIP));
-        assert_eq!(app.world().resource::<Ui>().refused, Some(Refused::RankTooLow));
-        act(&mut app, Act::BuyPerk(JY_DISCIPLINE));
-        act(&mut app, Act::SlotPerk(JY_DISCIPLINE));
-        act(&mut app, Act::Promote);
-        assert_eq!(app.world().resource::<Ui>().refused, None);
-        let p = app.world().resource::<Profile>().progress(JUNKYARD);
-        let price = g2_rules::played().perk(JY_DISCIPLINE).price;
-        assert_eq!((p.rank, p.xp, p.slotted), (2, 2_000 - price - promotion_cost(1), vec![JY_DISCIPLINE]));
-    }
-
-    /// A match started as a general carries the profile's slotted perks for the human and the
-    /// AI's own for an AI general; finishing it earns the human's general experience once.
-    #[test]
-    fn matches_use_slotted_perks_and_earn_experience() {
-        use g2_rules::generals::{BULLDOG, JUNKYARD};
-        use g2_rules::perks::*;
-        let (mut app, _) = app();
-        {
-            let mut profile = app.world_mut().resource_mut::<Profile>();
-            profile.earn(BULLDOG, 1_000);
-            profile.buy(g2_rules::played(), BULLDOG, BD_INSOURCED).unwrap_err();
-            profile.buy(g2_rules::played(), BULLDOG, BD_PROTECTOR_I).unwrap();
-            profile.slot(BULLDOG, BD_PROTECTOR_I).unwrap();
-        }
-        let xp = app.world().resource::<Profile>().progress(BULLDOG).xp;
-        act(&mut app, Act::SetSide(0, Faction::Eu, Some(BULLDOG)));
-        act(&mut app, Act::SetSide(1, Faction::Gla, Some(JUNKYARD)));
-        act(&mut app, Act::Start);
-        let w = &app.world().resource::<Sim>().world;
-        assert_eq!(w.player(PlayerId(0)).perks, vec![BD_PROTECTOR_I]);
-        assert_eq!(w.player(PlayerId(1)).general, Some(JUNKYARD));
-        assert_eq!(w.player(PlayerId(1)).perks, ai_perks(g2_rules::played(), Some(JUNKYARD), AiLevel::Normal));
-        assert!(!w.player(PlayerId(1)).perks.is_empty());
-        act(&mut app, Act::Surrender);
-        for _ in 0..8 {
-            app.world_mut().resource_mut::<Sim>().world.step();
-        }
-        app.update();
-        app.update();
-        assert_eq!(screen(&app), Screen::End);
-        let earned = match_experience(false, 0);
-        assert_eq!(app.world().resource::<Ui>().earned, Some((BULLDOG, earned)));
-        assert_eq!(app.world().resource::<Profile>().progress(BULLDOG).xp, xp + earned, "earned once");
     }
 
     /// Updates both apps, until `done` holds.
@@ -1702,7 +1568,7 @@ mod tests {
     #[test]
     fn missions_start_and_a_win_opens_the_next() {
         let (mut app, _) = app();
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         act(&mut app, Act::OpenMissions);
         assert_eq!(screen(&app), Screen::Missions);
         act(&mut app, Act::PickMission(1));

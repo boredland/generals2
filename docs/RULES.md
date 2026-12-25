@@ -1,23 +1,23 @@
 # Rules files
 
-The game's units, buildings, weapons, abilities, upgrades, generals, perks and support powers are data: eight TOML files in `crates/g2-rules/data/`. They are compiled into every binary (`include_str!`), so a release needs nothing beside it, and parsed once at startup by `crates/g2-rules/src/data.rs` into the `Rules` the simulation reads. Parsing all eight takes about 2 ms (release build). The campaign (`crates/g2-rules/src/missions.rs`) and the built-in Crater Ridge map stay Rust.
+The game's units, buildings, weapons, armour, abilities, upgrades, generals, sciences and powers are data: eight TOML files in `crates/g2-rules/data/`. They are compiled into every binary (`include_str!`), so a release needs nothing beside it, and parsed once at startup by `crates/g2-rules/src/data.rs` into the `Rules` the simulation reads. The campaign (`crates/g2-rules/src/missions.rs`) and the built-in Crater Ridge map stay Rust.
 
 | File | Holds |
 |---|---|
+| `armour.toml` | armour tables: what share of each kind of damage gets through, one `[name]` table each |
 | `weapons.toml` | named weapons several units share, one `[name]` table each |
 | `abilities.toml` | unit abilities, one `[name]` table each |
 | `buildings.toml` | `[[building]]`: buildings, map features (supply pile, oil well), civilian buildings |
-| `units.toml` | `[[unit]]`, and `ranks`, the veterancy rules every ranked unit shares |
-| `powers.toml` | `[[support]]`: each faction's support powers, in slot order |
+| `units.toml` | `[[unit]]`, and `ranks`, what a veteran's three ranks bring |
+| `powers.toml` | `[[science]]`, `[[support]]` (powers and superweapons), and `ranks`, a player's ranks within a match |
 | `upgrades.toml` | `[[upgrade]]` |
-| `perks.toml` | `[[perk]]` |
-| `generals.toml` | `[[general]]`, each with its power and power levels |
+| `generals.toml` | `[[general]]`: the nine generals and their own versions of their side's units and buildings |
 
-Comments (`#`) say where a number comes from: `src:` marks a value from the archived reference material, everything else is a placeholder, often with how it was measured.
+Comments (`#`) say where a number comes from: `src:` marks one read from Zero Hour 1.04 ([ZERO_HOUR.md](ZERO_HOUR.md) says how), "ours" one that isn't.
 
 ## Ids
 
-Every unit, building, upgrade, perk and general has an `id` (`eu_recon`, `hollow_point`, `bd_double_shifts`, `bulldog`). Entries refer to each other by id (`produces = ["eu_dozer"]`, `requires = "bd_protector_i"`), in any order and across files. The game's own code names many of them too, through the constants in `crates/g2-rules/src/lib.rs` (`ids::EU_RECON` is `eu_recon`): each of those must be present, and keeps its number whatever the file order. An entry with a new id goes after them. Weapons and abilities are referred to by their table name (`weapon = "rifles"`, `abilities = ["nitro"]`).
+Every unit, building, science, upgrade and general has an `id` (`eu_recon`, `repair_1`, `capture`, `iron_tide`). Entries refer to each other by id (`produces = ["eu_dozer"]`, `after = "repair_1"`), in any order and across files. The game's own code names many of them too, through the constants in `crates/g2-rules/src/lib.rs` (`ids::EU_RECON` is `eu_recon`): each of those must be present, and keeps its number whatever the file order. An entry with a new id goes after them, and the generals' own versions after all of those. Weapons, armour tables and abilities are named by their table.
 
 Names (`name`) are what the player sees. The game looks a few up by name too (`"EU Howitzer"` in the client's animation code), so renaming one may need a code change.
 
@@ -25,39 +25,53 @@ Names (`name`) are what the player sees. The game looks a few up by name too (`"
 
 | Kind | Written as | Read as |
 |---|---|---|
-| distance, radius, range | world units: `25`, `3.5` | exact fixed point (16 fractional bits) |
-| speed | world units per second: `9`, `45` | per tick, `units / 30`, exact fixed point |
-| time | seconds: `6`, `0.9`, `24.44`; or ticks: `"1 tick"`, `"4 ticks"` | ticks (30 a second), rounded down |
-| damage, hit points, credits | whole numbers | |
+| distance, radius, range | Zero Hour's units: `150`, `7.5` | the sim's, four of Zero Hour's each, exact fixed point (16 fractional bits) |
+| speed | the same per second: `30`, `45` | per tick, exact fixed point |
+| time | seconds: `6`, `0.9`, `24.44`; or ticks: `"1 tick"`, `"4 ticks"` | ticks (30 a second), rounded up |
+| damage, hit points | down to hundredths: `60`, `12.5` | hundredths |
+| credits | whole numbers | |
 | percent | whole numbers: `125` is 125% of normal | |
 
-Decimals are read as exact ratios (`3.5` is 7/2), never as floats, so a value gives the same bits on every machine and the simulation stays deterministic. Exponents (`1e3`), `inf` and `nan` are refused. Damage `bonus` tables list extra damage per armour class (`infantry`, `light`, `heavy`, `structure`); a class left out gets 0, and a bonus may be negative.
+Decimals are read as exact ratios (`3.5` is 7/2), never as floats, so a value gives the same bits on every machine and the simulation stays deterministic. Exponents (`1e3`), `inf` and `nan` are refused.
 
 ## Fields
 
 A field left out takes the default shown; one without a default is required. A field the reader doesn't know is an error, so a misspelt name doesn't pass silently.
 
-**Weapon** (in `weapons.toml`, or in place: `weapon = { damage = 46, range = 45, cooldown = 2.25 }`): `damage`, `range`, `cooldown` (time between shots), `bonus` ({}), `targets` (`"ground"`; `"air"`, `"both"`), `air_range` (the range against aircraft, else `range`), `shell` (an artillery shell: `{ radius, speed, min_range }`), `garrison_bonus` (0, extra damage to a building with units inside), `suicidal` (false: firing destroys the unit, its `blast` deals the damage), `splash` (0: radius hit around a direct-fire target), `structure_percent` (100: the share, 0-100, of a hit's damage, bonus included, that buildings and bridges take; direct fire only, a shell refuses it; infantry guns and rockets set 50, as Zero Hour's structure armour takes small arms).
+**Armour** (`armour.toml`): a percentage a kind of damage, `default` (100) for those not named. The kinds: `small_arms`, `vulcan`, `gatling`, `sniper`, `armour_piercing`, `infantry_missile`, `jet_missile`, `stealth_jet_missile`, `explosion`, `bomb`, `mine`, `crush`, `flame`, `molotov`, `poison`, `radiation`, `laser`, `particle_beam`, `microwave`, `melee`, `stun`, and `subdual_vehicle` and `subdual_building`, which stop what they hit instead of harming it and are 0 unless named.
 
-**Blast** (`blast` of a unit, special, ability): `damage`, `radius`, `bonus` ({}), `cloud` (none: `{ radius, damage, duration }`, damage a second).
+**Weapon** (in `weapons.toml`, or in place: `weapon = { damage = 60, kind = "armour_piercing", range = 150, cooldown = 2 }`): `damage`, `kind`, `range`, `cooldown` (time between shots), `min_range` (0), `splash` (0: the radius that gets the full damage), `outer` (none: `{ damage, radius, fades }`, the weaker ring round that), `targets` (`"ground"`; `"air"`, `"both"`), `air_range` (the range against aircraft, else `range`), `clip` (none: `{ shots, reload }`), `spin` (none: `{ after = [shots, shots], percent = [rate, rate], coast }`, a gun that speeds up), `shell` (none: `{ radius, speed, cloud }`, flies to the spot its target stood on), `missile` (false: point defences can shoot it down), `mark` (none: a status put on the target), `jolt` (0: how long it stops the vehicle it hits), `cloud` (none: `{ radius, damage, duration, kind }`, what it leaves on the ground, a second), `suicidal` (false: firing destroys the unit, whose `blast` does the damage).
 
-**Building**: `id`, `name`, `role`, `hp`, `radius`, `faction` (none), `armour` (`"structure"`), `cost` (0), `build_time` (0), `power` (0: positive supplies, negative draws), `power_radius` (0), `produces` ([]), `researches` ([] upgrade ids), `detection` (0, reveals stealth within it), `garrison` (none: `{ capacity, fires, range_bonus, heal_time }`), `weapon` (none, a defence's). Roles: `command_center`, `supply_center` (with `collector_cap`), `power_plant`, `oil_derrick` (with `credits_per_second`), `factory`, `lab`, `civilian`, `defense`, `superweapon`, `bunker`, `tunnel`, and the map features `supply_pile` and `oil_well`.
+**Blast** (of a unit, an ability, a power): `damage`, `kind`, `radius`, `outer`, `cloud`.
 
-**Unit**: `id`, `name`, `hp`, `armour`, `radius`, `speed`, `faction` (none), `cost` (0), `build_time` (0), `flies` (false), `constructor` (false), `builds` ([] building ids), `collector` (none: `{ capacity, load_time, unload_time }`), `weapon` (none), `deploy` (none: `{ time, weapon }`, set up to fire this instead), `special` (none: `{ name, cooldown, weapon, blast }`, one aimed shot on command; with a `blast` it is a projectile bursting where the target stood), `abilities` ([], at most three), `ranks` (none: `{ health, cooldown_percent }`, plus `at` and `idle_regen` to differ from the file's `ranks`), `experience` (1, given to its killer), `garrison`, `becomes` (none, a def id it turns into), `stealth` (false), `detection` (0), `unique` (false: one per player, a hero), `blast` (none, set off where it dies).
+**Building and unit**, both: `id`, `name`, `hp`, `radius`, `resists` (an armour table), `faction` (none), `armour` (`infantry`, `light`, `heavy` or `structure`, what the AI and the tooltips call it), `cost` (0), `build_time` (0), `needs` ([]: what must stand first; a list within the list means any of those), `science` (none: the one its player must have bought), `unique` (false: one a player), `experience` (what its killer earns: one number or four by its rank), `produces`, `builds`, `researches` ([]), `weapon`, `second_weapon`, `second_leads` (false: the second is the main one while its clip lasts), `armed_by` (none: the upgrade without which it has no weapon), `garrison` (none: `{ capacity, fires, heal_time, only, earn }`), `payload` (none: `{ unit, count }`, who is inside from the start), `stealth` (false), `still` (false: hidden only while it stands), `stealth_by` (none: the upgrade that hides it), `detection` (0), `sight` (0: its weapon's range), `abilities` ([], at most three), `blast` (none: what goes off where it is destroyed), `blast_by` (none: the upgrade that takes), `trip` (0: it sets itself off once an enemy is this near), `aura` (none: `{ radius, infantry, vehicles, share, rate, damage, kind }`, healing and faster fire for its own side round it, harm to others), `guard` (none: `{ range, every }`, shoots down missiles), `income` (none: `{ credits, every }`), `regen` (0: thousandths of its health a second), `wreck` (none: what it leaves standing), `batch` (1: how many an order trains), `ranks` (none: `{ at = [a, b, c] }`, the experience each takes), `veteran` (false: it starts with the first).
 
-**Ability**: `name`, `kind`, `cooldown`, and by kind: `boost` (`statuses`: up to two `{ status, percent, duration }`; `radius` 0, `infantry` false, `cloak` 0), `detonate`, `throw` (`range`, `blast`, `shells`, `every`, `spread`, `speed`), `area` (`range`, `field`: a power field's fields), `shot` (`weapon`), `trap` (`range`, `radius`, `damage`), `sacrifice` (`range`, `radius`, `blast`). Statuses: `toughness`, `damage`, `speed`, `sight`, `stun`.
+**Building** also: `role`, `power` (0: positive supplies, negative draws), `needs_power` (false: stops while the grid is short), `comes_with` (none: a supply center's first collector), `hangar` (none: `{ stands, first, step, mends }`). Roles: `command_center`, `supply_center`, `power_plant`, `factory`, `lab`, `defense`, `superweapon`, `bunker`, `tunnel`, `civilian`, and the map's `supply_pile` and `oil_well`.
 
-**Power** (`[[support]]` with a `faction`, a general's `power` and `power_levels`, a perk's `adds_power`): `name`, `kind`, `recharge`, `first` (`recharge`: the wait for the first use), `blind` (false: may be aimed into the fog), `requires` (none, a building id that launches it: the power charges from the first finished one, the starting command center included, and is gone with the last), `rank` (1: the general rank a support power needs; the slot stays, empty, below it), and by kind: `barrage` (`shells`, `delay`, `every`, `damage`, `bonus`, `radius`), `field` (`radius`, `delay`, `damage`, `hp`, `ranks`, `duration`, `allies`, `enemies`: up to two `{ status, percent }`, `vehicles`), `ambush` (`unit`, `count`), `airstrike` (`aircraft`, `jets`, `spread`, `bombs`, `spacing`, `damage`, `bonus`, `radius`), `recon` (`aircraft`), `missiles` (`missiles`, `delay`, `every`, `speed`, `spread`, `damage`, `radius`, `cloud`), `cloak` (`radius`, `duration`), `sabotage` (`damage`), `decoys` (`radius`, `duration`).
+**Unit** also: `speed`, `flies` (false), `jet` (none: `{ attack_speed, return_speed }`, a plane that lives on an airfield), `constructor` (false), `collector` (none: `{ capacity, load_time, unload_time }`), `deploy` (none: `{ time, weapon }`), `crowd` (0: how many people the unit is), `drain` (0: power it draws; it holds its fire while the grid is short).
 
-Zero Hour's rules (`data/zh/powers.toml`) add to a power: `science` (none, the science id that brings it), `[[support.levels]]` (each a `science` and a whole kind of its own, used instead once that is bought), and the kinds `shelling` (`shells`, `delay`, `every`, `speed` 0 = straight down, `spread`, `blast`), `flyby` (`aircraft`, `planes`, `gap`, `count`, `every`, `spacing`, `fall`, `cargo`: `{ bomb = <blast> }`, `{ field = <field> }`, `{ unit }` or `{ mines, spread, trip, blast }`), `beam` (`delay`, `duration`, `pulses`, `damage`, `damage_kind`, `radius`, `length`, `sway`, `speed`), `gunship` (`aircraft`, `duration`, `area`, `orbit`, `speed`), `cash_hack` (`credits`), `raise` (`building`, `delay`) and `scramble` (`radius`). A `field` there may be an `emp`, and a `blast`'s `outer` part `fades` with the distance. A building with `needs_power` charges its power only while its side has power enough. Distances and hit points are Zero Hour's own; `src/data.rs` scales them.
+**Ability**: `name`, `kind`, `cooldown`, `needs` (none: an upgrade), and by kind: `act` (`range`, `takes`, `act = { do, ... }` with `do` one of `capture`, `disable_building`, `disable_vehicle`, `steal`, `hijack`, `unman`, `sabotage`, `charge`), `earn` (`takes`, `credits`, `every`), `touch_off`, `detonate` (`blast`, else the unit's own).
 
-**Science** (`[[science]]`, same file): `id`, `name`, `faction` (none: every side's), `rank` (1-5, the rank in the match it takes), `after` (none, the science before it), `trains` (unit ids that come out as veterans), `bounty` (0, percent of a victim's cost). `ranks` at the top of the file is what each rank of a match takes in kills and brings in points. A unit or building with a `science` can't be had without it.
+**Science**: `id`, `name`, `text`, `rank` (1, 3 or 5: the rank in the match it takes), `faction` (none: every side's), `generals` (none: everyone's of the side), `after` (none: the one before it), `trains` ([]: units that come out as veterans), `bounty` (0: percent of a victim's cost).
 
-**Upgrade**: `id`, `name`, `cost`, `research_time`, `effects`: `{ unit, effect, ... }` with `effect` one of `damage` (`percent`, `against` an armour class or all), `shell_damage` (`percent`), `cooldown` (`percent`), `toughness` (`percent`), `health` (`add`), `repair` (`hp` a second, after `calm` without a hit), `experience` (`percent`).
+**Power** (`[[support]]`): `faction`, `name`, `kind`, `recharge`, `first` (the wait for the first use), `science` (none), `[[support.levels]]` (each a `science` and a kind of its own, used instead once that is bought), `requires` (none: the building that launches it), `blind` (false: may be aimed into the fog), `generals` (none: a power of theirs alone, or, under the name of one of the side's, theirs in its place). The kinds: `field`, `ambush`, `shelling`, `flyby` (`cargo`: a `bomb`, a `field`, a `unit` or `mines`), `beam`, `gunship`, `cash_hack`, `raise`, `scramble`; `power_kind` in `data.rs` has the fields of each.
 
-**Perk**: `id`, `name`, `description`, `rank` (1-5), `price` (experience), `requires` (none, a perk id), `effects` (as an upgrade's), `modifiers` (`{ unit, cost_percent }` or `{ unit, build_time_percent }`), `power_tuning` (`{ cooldown_percent }` or `{ strength_percent }`, on the general's power), `adds_power` (a power).
+**Upgrade**: `id`, `name`, `cost`, `research_time`, `effects` ([]): `{ unit, effect, ... }` with `effect` one of `damage`, `rate`, `range` (`percent`) and `health` (`add`). One without effects is there for what names it: an `armed_by`, a `stealth_by`, an ability's `needs`.
 
-**General**: `id`, `name`, `faction`, `modifiers`, `power`, `power_levels` (from general ranks 3 and 5), `units` (`{ unit, at, replaces }`: offered by `at`, in place of `replaces` if given), `perks` (perk ids).
+**General**: `id`, `name`, `faction`, `text`, `without` ([]: units and buildings of the side they don't get), `without_sciences` ([]), `ranks` (`{ science = rank }`, sciences they get at another one), and `change.<id>`, their own version of the side's unit or building of that id: the fields that are different, and in `drop` the ones it doesn't have.
+
+```toml
+[[general]]
+id = "iron_tide"
+name = "Iron Tide"
+faction = "apa"
+text = "..."
+without = ["apa_thunderfist"]
+change.apa_warlord = { cost = 700, veteran = true }
+change.apa_heavy_tank = { name = "APA Colossus Tank", cost = 1900 }   # a new name needs a model (sculpt/own.rs)
+```
+
+Whatever names the side's unit counts for theirs as well: a building that needs it, a factory that trains it, an upgrade that improves it. The Generals page writes its lists from these fields.
 
 ## Modding
 
@@ -68,6 +82,6 @@ mkdir mymod && cp crates/g2-rules/data/units.toml mymod/
 G2_RULES_DIR=$PWD/mymod cargo run -p g2-client --release
 ```
 
-Files missing from the folder come from the built-in set. Zero Hour's rules (`--zero-hour`) read theirs from the folder's `zh/`, laid out as `crates/g2-rules/data/zh/`. A bad file stops the game at startup with its name, line and field: `mymod/units.toml:212: eu_recon.hp: expected a whole number`.
+Files missing from the folder come from the built-in set. A bad file stops the game at startup with its name, line and field: `mymod/units.toml:212: eu_recon.hp: expected a whole number`.
 
 Rules decide the match, so both machines of a network game must run the same ones. The lobby compares a hash of the rules (`build_id` in `crates/g2-sim/src/net.rs`): it covers every value in these files, so a modded game refuses to play an unmodded one, or one with another mod. Replays carry no rules, so a replay recorded under a mod replays correctly only under the same mod.

@@ -89,8 +89,7 @@ pub enum CommandKind {
         units: Vec<EntityId>,
         deployed: bool,
     },
-    /// Use the player's power in `slot` at `at`: slot 0 their general's, 1 and up their
-    /// faction's support powers (`World::powers_of`).
+    /// Use the player's power in `slot` at `at` (`World::powers_of`).
     Power {
         slot: u8,
         at: Vec2,
@@ -109,24 +108,13 @@ pub enum CommandKind {
     Evacuate {
         container: EntityId,
     },
-    /// Units that turn into something where they stand (`Def::becomes`: the Battle Bus into
-    /// its bunker) do so now, occupants and all.
-    Transform {
-        units: Vec<EntityId>,
-    },
-    /// Units with a ready special shot (`Def::special`) close on `target` and fire it once.
-    Special {
-        units: Vec<EntityId>,
-        target: EntityId,
-    },
     /// From now on, units that `producer` (a building that trains units) finishes walk to
     /// `at` (OpenRA's `SetRallyPoint`); collectors from a supply center still go gathering.
     SetRally {
         producer: EntityId,
         at: Vec2,
     },
-    /// Units whose ability `slot` (`Def::abilities`: Nitro, Radar Pulse, a self-destruct, a
-    /// hero's) is ready use it: one used where they stand at once, one aimed at a point or an
+    /// Units whose ability `slot` (`Def::abilities`) is ready use it: one used where they stand at once, one aimed at an
     /// enemy (`aim`) once they have walked within its reach. An aim that doesn't fit the
     /// ability is refused.
     Ability {
@@ -157,19 +145,14 @@ pub enum Reject {
     CannotProduce,
     InsufficientFunds,
     InvalidPlacement,
-    NotACollector,
     NotAConstructor,
     /// The units can't fire, or the target is not an enemy.
     CannotAttack,
-    /// Every reachable supply center is at its faction's collector cap.
-    DepotFull,
+    /// The collector has no supply center to bring anything to.
+    NoDepot,
     QueueFull,
     /// None of the units can deploy.
     CannotDeploy,
-    /// None of the units can turn into anything.
-    CannotTransform,
-    /// None of the units has a special shot ready, or the target is not an enemy.
-    SpecialNotReady,
     /// None of the units has an ability ready in that slot.
     AbilityNotReady,
     /// The player already has the one of it they may have (`Def::unique`), standing or in
@@ -204,6 +187,5 @@ pub enum Reject {
 pub enum Aim {
     /// Nothing: used where the unit stands.
     Here,
-    Point(Vec2),
     Unit(EntityId),
 }

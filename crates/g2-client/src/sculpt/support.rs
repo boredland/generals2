@@ -1,4 +1,4 @@
-//! What generals' powers call in (`data/zh/powers.toml`): the planes that bring men, bombs and
+//! What generals' powers call in (`data/powers.toml`): the planes that bring men, bombs and
 //! mines, the EU's gunship and strike jet, and the tunnel a sneak attack digs.
 
 use super::aircraft::*;
@@ -518,4 +518,45 @@ pub(super) fn sneak_tunnel(c: &mut Clay) -> Finish {
     goods(c, v(-3.0, G, 1.9), 3, 91);
     barrel(c, 2.9, 1.9, rust());
     done(finish())
+}
+
+/// The spy drone: a small flying wing with a ball of lenses under its chin and a propeller
+/// behind.
+pub(super) fn spy_drone(c: &mut Clay) -> Finish {
+    use eu::*;
+    c.speck = 0.22;
+    c.bevel = 0.04;
+    c.paint(pale());
+    hull(c, &[(1.7, 0.08, 1.0, 1.12), (1.25, 0.32, 0.86, 1.32), (0.2, 0.38, 0.84, 1.36), (-1.2, 0.2, 0.95, 1.2)], 0.5);
+    c.paint(dark());
+    grille(c, v(0.0, 1.36, 0.0), 0.35, 0.6, 5, slate());
+    c.team().cuboid(v(0.0, 1.34, 0.72), v(0.3, 0.05, 0.6));
+    c.both(|c| {
+        c.paint(pale());
+        wing(c, (0.28, 1.1, 0.6, -0.75), (2.9, 1.16, -0.5, -0.95), 0.13);
+        c.team();
+        c.set(v(1.75, 1.18, -0.42), turn(0.0, 0.0, 0.02), |c| {
+            c.plan(0.0, 0.03, 0.0, &[(-0.3, 0.3), (0.3, 0.05), (0.3, -0.25), (-0.3, -0.3)])
+        });
+        c.paint(orange());
+        c.slab(2.86, 2.93, &[(-0.45, 1.1), (-0.98, 1.05), (-1.1, 1.62), (-0.85, 1.62)]);
+        // Two booms back to the tail.
+        c.paint(grey()).rod(v(0.75, 1.1, -0.5), v(0.75, 1.15, -2.5), 0.06, 8);
+        c.slab(0.71, 0.79, &[(-2.1, 1.15), (-2.55, 1.15), (-2.7, 1.8), (-2.42, 1.8)]);
+        leg(c, v(0.4, 0.9, -0.2), 0.14, slate());
+    });
+    c.paint(orange()).cuboid(v(0.0, 1.76, -2.57), v(1.5, 0.05, 0.3));
+    leg(c, v(0.0, 0.9, 1.0), 0.13, slate());
+    c.paint(dark()).turned(v(0.0, 0.9, 1.0), Vec3::NEG_Y, &[(0.0, 0.2), (0.08, 0.22), (0.1, 0.12)], 12);
+    c.paint(slate()).lump(v(0.0, 0.68, 1.0), FLAT, v(0.42, 0.42, 0.42), 14);
+    glass(c).turned(v(0.0, 0.66, 1.12), v(0.0, -0.25, 1.0), &[(0.0, 0.12), (0.1, 0.11), (0.12, 0.0)], 10);
+    gunmetal(c).turned(v(0.0, 1.08, -1.15), Vec3::NEG_Z, &[(0.0, 0.12), (0.2, 0.09), (0.3, 0.0)], 10);
+    c.prop(v(0.0, 1.08, -1.28), SPIN, |c| {
+        for k in 0..3 {
+            c.set(v(0.0, 1.08, -1.28), Quat::from_rotation_z(k as f32 * TAU / 3.0 + 0.3), |c| {
+                c.metal(rgb(0.12, 0.12, 0.13)).cuboid(v(0.0, 0.34, 0.0), v(0.09, 0.6, 0.025));
+            });
+        }
+    });
+    Finish { dusty: 0.08, grain: 0.8, ..finish() }
 }

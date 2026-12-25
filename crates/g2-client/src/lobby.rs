@@ -20,7 +20,6 @@ use g2_sim::{Faction, GeneralId, MapDef, PlayerId, PlayerSetup, Replay};
 
 use crate::menu::{Act, Screen, Ui};
 use crate::net::{COOP_TEAM, Heard, Link, Online};
-use crate::profile::Profile;
 use crate::sim::Sim;
 use crate::wire::{self, Socket};
 
@@ -108,12 +107,6 @@ impl Form {
     }
 }
 
-/// The side as the profile plays it: its perks slotted on the general, at its rank.
-fn pick(world: &World, faction: Faction, general: Option<GeneralId>) -> Pick {
-    let profile = world.resource::<Profile>();
-    Pick { faction, general, perks: profile.slotted(general), rank: general.map_or(1, |g| profile.progress(g).rank) }
-}
-
 /// Carries out the lobby pages' acts. `maps`: every map a game may be hosted on.
 pub fn apply(world: &mut World, act: Act, maps: &[String]) {
     let mut ui = world.resource_mut::<Ui>();
@@ -162,8 +155,12 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
         }
         Act::HostGame => {
             let seed = world.resource::<Ui>().config.seed;
-            let offer =
-                Offer { map: form.map.clone(), coop: form.coop, seed, own: pick(world, form.faction, form.general) };
+            let offer = Offer {
+                map: form.map.clone(),
+                coop: form.coop,
+                seed,
+                own: Pick { faction: form.faction, general: form.general },
+            };
             match Host::open(form.name_or_default(), offer) {
                 Ok(h) => {
                     net = Net::Hosting(Box::new(h));
@@ -188,7 +185,7 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
             };
             match code {
                 Ok(code) => {
-                    let own = pick(world, form.faction, form.general);
+                    let own = Pick { faction: form.faction, general: form.general };
                     net = Net::Joined(Box::new(Guest::connect(&code, form.name_or_default(), own)));
                     world.resource_mut::<Ui>().screen = Screen::NetGame;
                 }
@@ -207,7 +204,7 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 Act::NetSide(f, g) => (f, g),
                 _ => (form.faction, form.general),
             };
-            let side = pick(world, faction, general);
+            let side = Pick { faction, general };
             let done = match (&mut net, act) {
                 (Net::Hosting(h), Act::NetMode(coop)) => h.change(|o| o.coop = coop),
                 (Net::Hosting(h), Act::NetMap(i)) => match maps.get(i) {
@@ -378,7 +375,7 @@ const ASK_EVERY: Duration = Duration::from_secs(4);
 
 /// This build as the server lists it: only games of the same build can be joined.
 fn build() -> String {
-    format!("{:x}-{PROTOCOL}", build_id(g2_rules::played()))
+    format!("{:x}-{PROTOCOL}", build_id(g2_rules::rules()))
 }
 
 /// Where a browser keeps the player's name between visits.
@@ -480,28 +477,24 @@ impl Discovery {
 }
 
 /// What a player picks for their own seat: a faction and, optionally, one of its generals, as
-/// Zero Hour's faction list holds each general; perks and rank come from their profile.
+/// Zero Hour's faction list holds each general.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
     pub faction: Faction,
     pub general: Option<GeneralId>,
-    pub perks: Vec<g2_sim::defs::PerkId>,
-    pub rank: u8,
 }
 
 impl Pick {
     pub fn plain(faction: Faction) -> Pick {
-        Pick { faction, general: None, perks: Vec::new(), rank: 1 }
+        Pick { faction, general: None }
     }
 
     fn player(&self, team: u8) -> PlayerSetup {
         PlayerSetup {
             faction: self.faction,
-            starting_credits: g2_rules::played().economy.credits,
+            starting_credits: g2_sim::defs::START_CREDITS,
             ai: None,
             general: self.general,
-            perks: self.perks.clone(),
-            rank: self.rank,
             team,
         }
     }
@@ -611,7 +604,7 @@ impl Host {
     pub fn setup(&self) -> Replay {
         let team = if self.offer.coop { COOP_TEAM } else { 0 };
         let joiner = match self.guest() {
-            Some(s) => Pick { faction: s.faction, general: s.general, perks: s.perks.clone(), rank: s.rank },
+            Some(s) => Pick { faction: s.faction, general: s.general },
             None => joiner_default(self.offer.own.faction),
         };
         let mut players = vec![self.offer.own.player(team), joiner.player(team)];
@@ -620,7 +613,7 @@ impl Host {
         }
         Replay {
             map: self.offer.map.clone(),
-            map_fingerprint: Some(self.map.fingerprint()),
+            map_fingerprint: self.map.fingerprint(),
             seed: self.offer.seed,
             players,
             length_ticks: 0,
@@ -638,7 +631,7 @@ impl Host {
         }
         let setup = self.setup();
         crate::net::check_shape(&setup)?;
-        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::played()), setup });
+        self.link.send(&Message::Hello { protocol: PROTOCOL, build: build_id(g2_rules::rules()), setup });
         self.starting = true;
         Ok(())
     }
@@ -647,7 +640,7 @@ impl Host {
         if self.here {
             self.link.send(&Message::Lobby {
                 protocol: PROTOCOL,
-                build: build_id(g2_rules::played()),
+                build: build_id(g2_rules::rules()),
                 setup: self.setup(),
                 revision: self.revision,
                 name: self.name.clone(),
@@ -672,7 +665,7 @@ impl Host {
                 Ok(Some(Heard::Message(Message::Seat(mut s)))) => {
                     s.name = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
                     let before = self.seat.replace(s.clone());
-                    if let Err(e) = self.setup().check(&self.map, g2_rules::played()) {
+                    if let Err(e) = self.setup().check(&self.map, g2_rules::rules()) {
                         // A seat this build can't play (a mod's general): the old one stays.
                         self.seat = before;
                         self.log.push(format!("{} picked a seat this game can't use: {e}", s.name));
@@ -681,7 +674,7 @@ impl Host {
                     }
                 }
                 Ok(Some(Heard::Message(Message::Join { protocol, build }))) if self.starting => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         self.lose("the other player runs a different game version".into());
                         return Polled::Changed;
                     }
@@ -731,14 +724,7 @@ pub struct Guest {
 impl Guest {
     /// Joins the game with `code`; what comes of it comes with later polls.
     pub fn connect(code: &str, name: String, pick: Pick) -> Guest {
-        let seat = Seat {
-            name,
-            faction: pick.faction,
-            general: pick.general,
-            perks: pick.perks,
-            rank: pick.rank,
-            ready: None,
-        };
+        let seat = Seat { name, faction: pick.faction, general: pick.general, ready: None };
         Guest { code: code.to_owned(), link: Link::new(Socket::join(code)), offered: None, seat }
     }
 
@@ -758,14 +744,7 @@ impl Guest {
 
     /// A new seat: the accept goes with it, as in Generals.
     pub fn pick(&mut self, pick: Pick) {
-        self.seat = Seat {
-            faction: pick.faction,
-            general: pick.general,
-            perks: pick.perks,
-            rank: pick.rank,
-            ready: None,
-            ..self.seat.clone()
-        };
+        self.seat = Seat { faction: pick.faction, general: pick.general, ready: None, ..self.seat.clone() };
         self.send_seat();
     }
 
@@ -782,7 +761,7 @@ impl Guest {
                 Ok(Some(Heard::Gone(why))) => return Polled::Failed(why.replace("the other player", "the host")),
                 Ok(Some(Heard::Code(_))) => {}
                 Ok(Some(Heard::Message(Message::Lobby { protocol, build, setup, revision, name }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
                     if let Err(e) = crate::net::check_shape(&setup) {
@@ -792,7 +771,7 @@ impl Guest {
                     changed = true;
                 }
                 Ok(Some(Heard::Message(Message::Hello { protocol, build, setup }))) => {
-                    if protocol != PROTOCOL || build != build_id(g2_rules::played()) {
+                    if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         return Polled::Failed("the host runs a different game version".into());
                     }
                     let link = std::mem::replace(&mut self.link, Link::closed());

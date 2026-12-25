@@ -331,12 +331,12 @@ pub(crate) mod tests {
             }
         };
         for _ in 0..3 {
-            sim.world.submit(me, g2_sim::CommandKind::Train { producer: barracks, def: GLA_RABBLE });
+            sim.world.submit(me, g2_sim::CommandKind::Train { producer: barracks, def: GLA_REBEL });
         }
-        while sim.world.entities().filter(|e| e.def == GLA_RABBLE).count() < 3 {
+        while sim.world.entities().filter(|e| e.def == GLA_REBEL).count() < 3 {
             sim.world.step();
         }
-        let squads = sim.world.entities().filter(|e| e.def == GLA_RABBLE).map(|e| e.id).collect();
+        let squads = sim.world.entities().filter(|e| e.def == GLA_REBEL).map(|e| e.id).collect();
         (sim, squads)
     }
 

@@ -1,8 +1,7 @@
 //! What a model on the battlefield is: a list of parts, each a primitive, a material slot and a
 //! local transform relative to the entity's ground footprint (origin on the ground, Y up). The
 //! sim radius sets the scale, so the footprint matches what the sim collides with. The models
-//! themselves are sculpted (`sculpt.rs`, docs/STYLE.md); here are the parts, the colours and how
-//! a squad stands.
+//! themselves are sculpted (`sculpt.rs`, docs/STYLE.md); here are the parts and the colours.
 //!
 //! Every part is its own entity, so the tests cap the counts (120 per building, 30 per unit).
 //! Parts that move say how (`Motion`); `procanim.rs` moves them.
@@ -123,19 +122,6 @@ pub enum Motion {
         swing: f32,
         rate: f32,
     },
-    /// Rocks by up to `swing` about the model's Z axis through `pivot`: a pumpjack's beam.
-    Nod {
-        pivot: Vec3,
-        swing: f32,
-        rate: f32,
-    },
-    /// Rides up and down with the point of a `Nod` (same pivot, swing and rate) above it:
-    /// the rod a pumpjack's horse head pulls.
-    Ride {
-        pivot: Vec3,
-        swing: f32,
-        rate: f32,
-    },
     /// Turns with the turret, toward the target, about a vertical axis through this point.
     Turret(Vec3),
     /// A gun barrel lying level at rest: it pitches up about a horizontal axis across the
@@ -158,7 +144,7 @@ pub enum Motion {
     Tread,
     /// A wheel of this radius, rolling with the distance the vehicle covers.
     Wheel(f32),
-    /// Part `limb` of soldier `k` of a squad, who stands at `feet` on legs `hip` high.
+    /// Part `limb` of man `k` of a model, who stands at `feet` on legs `hip` high.
     Soldier {
         k: u8,
         feet: Vec3,
@@ -174,8 +160,6 @@ impl Motion {
             Motion::Spin { pivot, rate } => Motion::Spin { pivot: pivot * s, rate },
             Motion::Prop { pivot, rate } => Motion::Prop { pivot: pivot * s, rate },
             Motion::Slew { pivot, swing, rate } => Motion::Slew { pivot: pivot * s, swing, rate },
-            Motion::Nod { pivot, swing, rate } => Motion::Nod { pivot: pivot * s, swing, rate },
-            Motion::Ride { pivot, swing, rate } => Motion::Ride { pivot: pivot * s, swing, rate },
             Motion::Turret(pivot) => Motion::Turret(pivot * s),
             Motion::Barrel { pivot, trunnion } => Motion::Barrel { pivot: pivot * s, trunnion: trunnion * s },
             Motion::Flag { pole, k, len } => Motion::Flag { pole: pole * s, k, len: len * s },
@@ -333,34 +317,10 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
     }
 }
 
-/// Where the three men of a squad stand, and how big: smaller than a hero, who has the same feet
-/// of ground to himself. Zero Hour's infantry are a man each; so are workers and heroes here.
-const SQUAD: [Vec3; 3] = [Vec3::new(0.0, 0.0, 0.95), Vec3::new(-1.0, 0.0, -0.55), Vec3::new(1.0, 0.0, -0.55)];
-const SQUAD_SCALE: f32 = 0.85;
-
-fn squad(def: &Def) -> bool {
-    def.armour == g2_sim::Armour::Infantry
-        && !def.unique
-        && def.weapon().is_some()
-        && g2_rules::played().defs.iter().any(|d| std::ptr::eq(d, def))
-}
-
 /// `def`'s model, which is sculpted (`sculpt.rs`).
 pub fn parts_for(def: &Def) -> Vec<Part> {
     let Some(model) = crate::sculpt::model_of(def.name) else { return Vec::new() };
-    if !squad(def) {
-        return crate::sculpt::parts_for(model, def.radius.to_f32());
-    }
-    let man = crate::sculpt::parts_for(model, crate::sculpt::radius(model) * SQUAD_SCALE);
-    let stood = |k: usize, part: &Part| {
-        let mut part = *part;
-        part.at += SQUAD[k];
-        if let Motion::Soldier { k: place, feet, .. } = &mut part.motion {
-            (*place, *feet) = (k as u8, SQUAD[k]);
-        }
-        part
-    };
-    (0..SQUAD.len()).flat_map(|k| man.iter().map(move |p| stood(k, p))).collect()
+    crate::sculpt::parts_for(model, def.radius.to_f32())
 }
 
 #[cfg(test)]
@@ -369,7 +329,7 @@ mod tests {
 
     #[test]
     fn every_def_has_a_model_that_stays_inside_its_footprint() {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         for def in rules.defs.iter() {
             let parts = parts_for(def);
             assert!(!parts.is_empty(), "{} has no model", def.name);
@@ -386,7 +346,7 @@ mod tests {
     /// style choice.
     #[test]
     fn every_model_stays_inside_its_part_budget() {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         for def in rules.defs.iter() {
             let parts = parts_for(def);
             let cap = if def.is_building() { 120 } else { 30 };

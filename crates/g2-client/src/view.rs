@@ -37,11 +37,6 @@ struct Outriggers;
 #[derive(Component)]
 struct StealthHalo;
 
-/// A glowing double ring under an own hologram (Misdirection's), so its owner tells copies
-/// from the real units; the enemy sees a unit like any other.
-#[derive(Component)]
-struct DecoyHalo;
-
 /// What a kill leaves behind: it sits on the ground for `life` seconds, then sinks out of sight
 /// over the last `SINK_SECS` and goes.
 #[derive(Component)]
@@ -80,7 +75,7 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 /// deploy. UVs in metres for the part's size, so the surface maps keep their scale.
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
-    for def in g2_rules::played().defs.iter().filter(|d| d.deploy.is_some()) {
+    for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
         for p in models::outriggers(def.radius.to_f32()) {
             let key = crate::surface::key(&p);
             out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
@@ -304,7 +299,7 @@ impl Plugin for ViewPlugin {
                 crate::fx::face_camera,
                 age_wrecks,
                 sync_clouds,
-                sync_traps,
+                sync_mines,
             )
                 .chain()
                 .in_set(ViewSet)
@@ -596,15 +591,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                         Transform::from_xyz(0.0, 0.08, 0.0).with_scale(Vec3::new(r, 1.0, r)),
                     ));
                 }
-                // A squad is three soldiers in the procedural model's wedge; a hero stands alone.
-                let spots: &[Vec3] = if def.armour == g2_sim::Armour::Infantry && !def.unique {
-                    &[Vec3::new(0.0, 0.0, 0.7), Vec3::new(-0.8, 0.0, -0.4), Vec3::new(0.8, 0.0, -0.4)]
-                } else {
-                    &[Vec3::ZERO]
-                };
-                for &at in spots {
-                    b.spawn((WorldAssetRoot(scene.clone()), Transform::from_translation(at + *offset)));
-                }
+                b.spawn((WorldAssetRoot(scene.clone()), Transform::from_translation(*offset)));
             }
             None => spawn_parts(b, assets, Some(owner), faction, team, vehicle, &parts),
         });
@@ -631,19 +618,6 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                 Transform::from_xyz(0.0, 0.12, 0.0).with_scale(Vec3::new(r, 1.0, r)),
                 Visibility::Hidden,
             ));
-            // Only a hologram of ours shows it: built hidden for everything else, and an
-            // entity is never turned into one.
-            let mine = e.decoy_until.is_some() && e.owner == Some(sim.local);
-            for (k, scale) in [(0, 1.35), (1, 1.75)] {
-                let r = def.radius.to_f32() * scale;
-                c.spawn((
-                    DecoyHalo,
-                    Mesh3d(assets.ring.clone()),
-                    MeshMaterial3d(assets.materials[&(Some(Faction::Eu), SlotKey::from(Slot::Glow))].clone()),
-                    Transform::from_xyz(0.0, 0.14 + 0.02 * k as f32, 0.0).with_scale(Vec3::new(r, 1.0, r)),
-                    if mine { Visibility::Inherited } else { Visibility::Hidden },
-                ));
-            }
         }
     });
     root.id()
@@ -661,7 +635,7 @@ fn alpha_models(
 ) -> BTreeMap<&'static str, (Handle<WorldAsset>, Vec3)> {
     let bounds = cache.bounds();
     let mut out = BTreeMap::new();
-    for def in g2_rules::played().defs {
+    for def in g2_rules::rules().defs {
         let Some((path, (lo, hi))) = cache.model(def, &bounds) else { continue };
         let centre = (lo + hi) / 2.0;
         let offset = Vec3::new(-centre.x, 0.0, -centre.z);
@@ -728,11 +702,11 @@ fn sync_entities(
         }
         let Ok(children) = roots.get(root) else { continue };
         // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); supply piles shrink as they deplete.
-        let rise = match (def.class, e.construction, e.owner) {
-            (_, Some(done), Some(owner)) if !assets.sculpted_look() => {
-                (done as f32 / world.build_ticks_for(owner, e.def) as f32).clamp(0.04, 1.0)
+        let rise = match (def.class, e.construction) {
+            (_, Some(done)) if !assets.sculpted_look() => {
+                (done as f32 / world.build_ticks_of(e.def) as f32).clamp(0.04, 1.0)
             }
-            (Class::SupplyPile, _, _) => (e.resource as f32 / 6000.0).clamp(0.3, 1.4),
+            (Class::SupplyPile, _) => (e.resource as f32 / 25_000.0).clamp(0.3, 1.2),
             _ => 1.0,
         };
         // Outriggers: 0 packed, 1 deployed, in between while setting up or packing up.
@@ -994,13 +968,13 @@ fn sync_clouds(
 }
 
 #[derive(Component)]
-struct TrapMark(g2_sim::Vec2);
+struct MineMark(g2_sim::Vec2);
 
-/// The local player's own traps lying in wait (a hero's flak trap): a low hazard-striped
+/// The local player's own mines lying in wait (`Cargo::Mines`): a low hazard-striped
 /// canister where each was set, so its owner knows the cover is there. Nobody else sees one.
-fn sync_traps(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &TrapMark)>) {
+fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &MineMark)>) {
     let Some(assets) = assets else { return };
-    let mine: Vec<_> = sim.world.traps().iter().filter(|t| t.owner == sim.local).collect();
+    let mine: Vec<_> = sim.world.mines().iter().filter(|t| t.owner == sim.local).collect();
     if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.iter().any(|t| t.at == m.0)) {
         return;
     }
@@ -1020,7 +994,7 @@ fn sync_traps(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d
         for (material, size, y) in parts {
             commands.spawn((
                 crate::menu::MatchEntity,
-                TrapMark(t.at),
+                MineMark(t.at),
                 Mesh3d(assets.cylinder.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(base + Vec3::Y * y).with_scale(size),
@@ -1069,14 +1043,11 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
     sim.to_world(e.pos) + Vec3::Y * (height + flight_height(sim, e))
 }
 
-/// Whether the local player should see a collector-count label on this entity.
-pub fn depot_label(sim: &Sim, e: &g2_sim::Entity) -> Option<(u32, u32)> {
-    match sim.world.rules.def(e.def).role() {
-        Some(BuildingRole::SupplyCenter { collector_cap }) if e.owner == Some(sim.local) && e.is_complete() => {
-            Some((sim.world.depot_load(e.id), collector_cap))
-        }
-        _ => None,
-    }
+/// How many collectors bring their loads to `e`, for the label over the local player's supply
+/// centers.
+pub fn depot_label(sim: &Sim, e: &g2_sim::Entity) -> Option<u32> {
+    let depot = sim.world.rules.def(e.def).role() == Some(BuildingRole::SupplyCenter);
+    (depot && e.owner == Some(sim.local) && e.is_complete()).then(|| sim.world.depot_load(e.id))
 }
 
 #[cfg(test)]

@@ -28,25 +28,25 @@
 use std::collections::BTreeMap;
 
 use crate::command::{Command, CommandKind};
-use crate::defs::{Faction, GeneralId, PerkId};
+use crate::defs::{Faction, GeneralId};
 use crate::entity::PlayerId;
 use crate::replay::{DecodeError, HASH_INTERVAL, Reader, Replay, Writer};
 use crate::world::World;
 
 /// Bumped on any change to `Message` or to how turns are scheduled.
-pub const PROTOCOL: u16 = 6;
+pub const PROTOCOL: u16 = 7;
 /// Bumped on any change to simulation logic that the rules tables don't show (AI, combat,
 /// movement): two machines must run the same sim, or they drift apart within a second.
-pub const SIM_VERSION: u32 = 31;
+pub const SIM_VERSION: u32 = 32;
 
 /// What both machines must agree on before a match: `SIM_VERSION` and the rules tables
-/// (every unit, building, weapon, general, upgrade, perk, support power and science). Two different
+/// (every unit, building, weapon, general, upgrade, support power and science). Two different
 /// releases, or two sets of modded rules, almost always differ here, so they are refused at the
 /// handshake instead of failing with "out of sync".
 pub fn build_id(rules: &crate::defs::Rules) -> u64 {
     let text = format!(
-        "{SIM_VERSION} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-        rules.defs, rules.generals, rules.upgrades, rules.perks, rules.support, rules.sciences, rules.ranks
+        "{SIM_VERSION} {:?} {:?} {:?} {:?} {:?} {:?}",
+        rules.defs, rules.generals, rules.upgrades, rules.support, rules.sciences, rules.ranks
     );
     // FNV-1a, as `state_hash`.
     text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
@@ -115,8 +115,6 @@ pub struct Seat {
     pub name: String,
     pub faction: Faction,
     pub general: Option<GeneralId>,
-    pub perks: Vec<PerkId>,
-    pub rank: u8,
     /// Ready for the host's offer of this `revision`; `None` while not ready.
     pub ready: Option<u32>,
 }
@@ -181,11 +179,6 @@ impl Message {
                 w.bytes(s.name.as_bytes());
                 w.u8(s.faction as u8);
                 w.u16(s.general.map_or(u16::MAX, |g| g.0));
-                w.u8(s.perks.len() as u8);
-                for k in &s.perks {
-                    w.u16(k.0);
-                }
-                w.u8(s.rank);
                 match s.ready {
                     Some(rev) => {
                         w.u8(1);
@@ -240,18 +233,12 @@ impl Message {
                 let name = r.text()?;
                 let faction = r.faction()?;
                 let general = Some(r.u16()?).filter(|&g| g != u16::MAX).map(GeneralId);
-                let n = r.u8()? as usize;
-                if n > crate::defs::PERK_SLOTS {
-                    return Err(DecodeError::BadTag(n as u8));
-                }
-                let perks = (0..n).map(|_| r.u16().map(PerkId)).collect::<Result<_, _>>()?;
-                let rank = r.u8()?;
                 let ready = match r.u8()? {
                     0 => None,
                     1 => Some(r.u32()?),
                     t => return Err(DecodeError::BadTag(t)),
                 };
-                Message::Seat(Seat { name, faction, general, perks, rank, ready })
+                Message::Seat(Seat { name, faction, general, ready })
             }
             5 => Message::Ping { stamp: r.u64()? },
             6 => Message::Pong { stamp: r.u64()? },

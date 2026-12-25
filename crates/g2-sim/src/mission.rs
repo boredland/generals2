@@ -17,7 +17,7 @@
 //! and triggers are checked once a tick, after combat, so what died this tick counts; their
 //! state is part of the state hash, only in a mission, so other matches hash as before.
 
-use crate::defs::{BuildingRole, DefId, Faction, GeneralId, Rules};
+use crate::defs::{DefId, Faction, GeneralId, Rules};
 use crate::entity::{EntityId, Order, PlayerId};
 use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, MapDef, MatchSetup, PlayerSetup};
@@ -326,14 +326,10 @@ impl Run {
 
 impl Mission {
     /// The match this mission is played as: its seats, the player's played by `player` (a
-    /// human for `None`), the enemies by their own AI levels (or idle) with what an AI general
-    /// slots. With two enemies or more they are one team, so they fight only the player. The
-    /// difficulty is applied when the match starts (`World::with_mission`). Every seat plays
-    /// at the top general rank, so it has all its faction's support powers: Zero Hour's
-    /// campaign grants each mission its sciences by script (`PLAYER_GRANT_SCIENCE`), and ours
-    /// were built and measured with every power (no side has a general, whose power and perks
-    /// the rank would also change).
-    pub fn setup(&self, rules: &Rules, map: MapDef, seed: u64, player: Option<AiLevel>) -> MatchSetup {
+    /// human for `None`), the enemies by their own AI levels (or idle). With two enemies or more
+    /// they are one team, so they fight only the player. The difficulty is applied when the match
+    /// starts (`World::with_mission`).
+    pub fn setup(&self, map: MapDef, seed: u64, player: Option<AiLevel>) -> MatchSetup {
         let players = self
             .sides
             .iter()
@@ -345,8 +341,6 @@ impl Mission {
                     starting_credits: s.credits,
                     ai,
                     general: s.general,
-                    perks: ai.map_or_else(Vec::new, |level| crate::ai::ai_perks(rules, s.general, level)),
-                    rank: crate::defs::PERK_SLOTS as u8,
                     team: if i != PLAYER.0 as usize && self.sides.len() > 2 { ENEMY_TEAM } else { 0 },
                 }
             })
@@ -735,9 +729,6 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         let room = clear(at, r, &buildings) && clear(at, r, &statics);
         if !inside || !room || map.terrain_within(at, r) || f.count != 1 {
             return Err(format!("{}: {} at {:?} can't stand there", m.name, d.name, f.at));
-        }
-        if matches!(d.role(), Some(BuildingRole::OilDerrick { .. })) {
-            return Err(format!("{}: derricks need a well; leave them to the players", m.name));
         }
         buildings.push((at, r));
     }

@@ -14,18 +14,19 @@ use crate::theme::*;
 /// The levels of one thing to buy, first to last: a power's, or a single one for the rest.
 type Chain = Vec<ScienceId>;
 
-/// What `player`'s side can ever buy, by the rank it takes, in the rules' order.
+/// What `player` can ever buy under their general, by the rank it takes, in the rules' order.
 fn chains(world: &World, player: PlayerId) -> Vec<(u8, Vec<Chain>)> {
-    let faction = world.player(player).faction;
-    let all = world.rules.sciences;
-    let ours = |i: usize| all[i].faction.is_none_or(|f| f == faction);
+    let rules = world.rules;
+    let p = world.player(player);
+    let open = |s: ScienceId| rules.science_open(s, p.faction, p.general);
+    let ours: Vec<ScienceId> = (0..rules.sciences.len() as u16).map(ScienceId).filter(|&s| open(s)).collect();
     let mut out: Vec<(u8, Vec<Chain>)> = Vec::new();
-    for first in (0..all.len()).filter(|&i| ours(i) && all[i].after.is_none()) {
-        let mut chain = vec![ScienceId(first as u16)];
-        while let Some(next) = all.iter().position(|s| s.after == chain.last().copied()) {
-            chain.push(ScienceId(next as u16));
+    for &first in ours.iter().filter(|&&s| rules.science(s).after.is_none()) {
+        let mut chain = vec![first];
+        while let Some(&next) = ours.iter().find(|&&s| rules.science(s).after == chain.last().copied()) {
+            chain.push(next);
         }
-        let rank = all[first].rank;
+        let rank = rules.science_rank(first, p.general);
         match out.iter_mut().find(|(r, _)| *r == rank) {
             Some((_, column)) => column.push(chain),
             None => out.push((rank, vec![chain])),
@@ -42,9 +43,10 @@ fn title(world: &World, chain: &Chain) -> &'static str {
 }
 
 /// The picture for what `chain` brings.
-fn icon(world: &World, chain: &Chain) -> Icon {
+fn icon(world: &World, me: PlayerId, chain: &Chain) -> Icon {
     let r = world.rules;
-    if let Some((_, p)) = r.support.iter().find(|(_, p)| p.science == Some(chain[0])) {
+    let p = world.player(me);
+    if let Some(p) = r.support_powers(p.faction, p.general).into_iter().find(|p| p.science == Some(chain[0])) {
         return Icon::of_power(&p.kind);
     }
     let unit = r.defs.iter().find(|d| d.science == Some(chain[0]));
@@ -290,7 +292,7 @@ fn card(c: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, world: &World, me
         let side = pen.px(if compact { 20.0 } else { 30.0 });
         r.spawn((
             Node { width: side, height: side, flex_shrink: 0.0, ..default() },
-            ImageNode::new(art.icon(icon(world, chain))).with_color(ink),
+            ImageNode::new(art.icon(icon(world, me, chain))).with_color(ink),
         ));
         r.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: px(0), ..default() })
             .with_children(|t| {
@@ -326,34 +328,27 @@ fn card(c: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, world: &World, me
 mod tests {
     use super::*;
 
-    /// Every science of a side is on its sheet, once, in one of the three columns, with a text;
-    /// the levels of a power share a card.
+    /// Every science of a side, and of each of its generals, is on their sheet once, in one of the
+    /// three columns, with a text; the levels of a power share a card.
     #[test]
     fn the_sheet_offers_everything_once() {
         use g2_sim::{Faction, MatchSetup, PlayerSetup};
-        let r = g2_rules::zero_hour();
-        for faction in Faction::ALL {
-            let p = PlayerSetup {
-                faction,
-                starting_credits: 0,
-                ai: None,
-                general: None,
-                perks: Vec::new(),
-                rank: 1,
-                team: 0,
-            };
+        let r = g2_rules::rules();
+        let generals = r.generals.iter().zip(0..).map(|(g, i)| (g.faction, Some(g2_sim::defs::GeneralId(i))));
+        for (faction, general) in Faction::ALL.map(|f| (f, None)).into_iter().chain(generals) {
+            let p = PlayerSetup { faction, starting_credits: 0, ai: None, general, team: 0 };
             let setup = MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: vec![p.clone(), p] };
             let w = World::new(&setup, r);
+            let who = general.map_or(faction.name(), |g| r.general(g).name);
             let all = chains(&w, PlayerId(0));
-            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 3, 5]);
+            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 3, 5], "{who}");
             let mut listed: Vec<_> = all.iter().flat_map(|c| c.1.iter().flatten().copied()).collect();
             listed.sort();
-            let ours = |s: &&g2_sim::defs::Science| s.faction.is_none_or(|f| f == faction);
-            assert_eq!(listed.len(), r.sciences.iter().filter(ours).count());
-            listed.dedup();
-            assert_eq!(listed.len(), r.sciences.iter().filter(ours).count());
-            assert!(all.iter().all(|c| c.1.len() <= 7), "more than a phone has room for");
-            assert!(r.sciences.iter().all(|s| !s.text.is_empty()));
+            let ours: Vec<_> = (0..r.sciences.len() as u16).map(ScienceId).collect();
+            let ours: Vec<_> = ours.into_iter().filter(|&s| r.science_open(s, faction, general)).collect();
+            assert_eq!(listed, ours, "{who}");
+            assert!(all.iter().all(|c| c.1.len() <= 7), "{who}: more than a phone has room for");
         }
+        assert!(r.sciences.iter().all(|s| !s.text.is_empty()));
     }
 }

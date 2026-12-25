@@ -117,13 +117,12 @@ pub(super) fn rope(c: &mut Clay, path: &[Vec3]) {
     }
 }
 
-pub(super) fn aegis(c: &mut Clay) -> Finish {
+/// The Aegis up to its ring: running gear, hull, skirts and engine deck.
+pub(super) fn aegis_hull(c: &mut Clay) {
     let grey = rgb(0.50, 0.53, 0.55);
     let pale = rgb(0.66, 0.69, 0.70);
     let slate = rgb(0.27, 0.30, 0.325);
-    let dark = rgb(0.17, 0.18, 0.19);
     let orange = rgb(0.86, 0.45, 0.08);
-    let white = rgb(0.85, 0.85, 0.82);
 
     // Running gear.
     let zs: Vec<f32> = (0..7).map(|k| -2.35 + k as f32 * 0.78).collect();
@@ -241,6 +240,16 @@ pub(super) fn aegis(c: &mut Clay) -> Finish {
     for (k, z) in [0.9, 0.2, -0.6].into_iter().enumerate() {
         c.cuboid(v(1.6, 1.58, z), v(0.3, 0.14 + 0.03 * k as f32, 0.55));
     }
+}
+
+pub(super) fn aegis(c: &mut Clay) -> Finish {
+    let grey = rgb(0.50, 0.53, 0.55);
+    let pale = rgb(0.66, 0.69, 0.70);
+    let slate = rgb(0.27, 0.30, 0.325);
+    let dark = rgb(0.17, 0.18, 0.19);
+    let orange = rgb(0.86, 0.45, 0.08);
+    let white = rgb(0.85, 0.85, 0.82);
+    aegis_hull(c);
 
     // The turret.
     let ring = v(0.0, 1.56, -0.25);

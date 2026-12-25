@@ -31,7 +31,7 @@ pub mod sight;
 pub mod world;
 
 pub use command::{Command, CommandKind, Reject};
-pub use defs::{Armour, BuildingRole, Class, Cost, Def, DefId, Faction, General, GeneralId, Modifier, Rules, Weapon};
+pub use defs::{Armour, BuildingRole, Class, Cost, Def, DefId, Faction, General, GeneralId, Rules, Weapon};
 pub use entity::{Entity, EntityId, GatherPhase, Order, PlayerId};
 pub use fixed::{Fx, Vec2};
 pub use map::{AiLevel, MapDef, MatchSetup, PlayerSetup};

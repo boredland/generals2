@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use g2_maps::MapFile;
-use g2_rules::played as rules;
+use g2_rules::rules;
 use g2_sim::{CommandKind, MapDef, MatchSetup, PlayerId, PlayerSetup, TICKS_PER_SECOND, World};
 
 #[derive(Resource)]
@@ -71,7 +71,7 @@ impl Sim {
             Some(file) => file.to_map_def(m.map),
             None => g2_maps::resolve(m.map)?,
         };
-        Ok(Sim::start(m.setup(rules(), map, seed, player), source, Some((id, difficulty))))
+        Ok(Sim::start(m.setup(map, seed, player), source, Some((id, difficulty))))
     }
 
     pub(crate) fn start(
@@ -109,7 +109,7 @@ impl Sim {
         crate::models::TEAM_PALETTE[self.teams[player.0 as usize]]
     }
 
-    /// The local player's powers by slot, as their perks tune them (`World::powers_of`).
+    /// The local player's powers by slot (`World::powers_of`).
     pub fn powers(&self) -> Vec<Option<g2_sim::defs::Power>> {
         self.world.powers_of(self.local)
     }
@@ -183,8 +183,6 @@ impl Sim {
                 starting_credits: 5_000,
                 ai: spectate.then_some(g2_sim::AiLevel::Easy),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: 0,
             },
             PlayerSetup {
@@ -192,8 +190,6 @@ impl Sim {
                 starting_credits: 5_000,
                 ai: Some(g2_sim::AiLevel::Easy),
                 general: None,
-                perks: Vec::new(),
-                rank: 1,
                 team: 0,
             },
         ]
@@ -289,9 +285,7 @@ impl Fire {
         let tick = world.tick();
         for e in world.events() {
             match *e {
-                Event::Hit { shooter, at, splash: false, .. }
-                | Event::Fired { shooter, at, .. }
-                | Event::SpecialFired { shooter, at, .. } => {
+                Event::Hit { shooter, at, splash: false, .. } | Event::Fired { shooter, at, .. } => {
                     self.0.insert(shooter, (tick, at));
                 }
                 _ => {}
@@ -423,27 +417,16 @@ fn step_sim(
 }
 
 /// Turns the last step's combat events into `Shot`s for the view. A shell's blast is drawn at
-/// its landing, so its hits get no tracer of their own. A special shot's hit is drawn as the
-/// special (a particle accelerator's beam), not as the shooter's gun; a unit turning into a
-/// bunker throws up dust where it digs in.
+/// its landing, so its hits get no tracer of their own. A bus that ends as a wreck throws up dust
+/// where it comes to rest.
 pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
     let tick = world.tick();
-    let specials: Vec<(g2_sim::EntityId, g2_sim::EntityId)> = world
-        .events()
-        .iter()
-        .filter_map(|e| match *e {
-            g2_sim::world::Event::SpecialFired { shooter, target, .. } => Some((shooter, target)),
-            _ => None,
-        })
-        .collect();
     for e in world.events() {
         match *e {
             g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
-                let look = if specials.contains(&(shooter, target)) {
-                    Some(crate::fx::Look::Beam { rail: true })
-                } else if s.is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some()) {
+                let look = if s.is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some()) {
                     Some(crate::fx::Look::Ray { jam: false })
                 } else {
                     s.map(|s| crate::fx::Look::of_unit(world, s))
@@ -498,18 +481,8 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
             g2_sim::world::Event::FieldLanded { at, radius, hostile, .. } => {
                 hits.0.push(Shot::Field { at, radius, hostile })
             }
-            // A rally (a hero's status shared with the units around it) pulses over its reach
-            // as a buffing power does; the statuses then show on each unit (`fx::status_cues`).
-            g2_sim::world::Event::AbilityUsed { def, slot, at, .. } => {
-                if let Some(g2_sim::defs::AbilityKind::Boost { radius, .. }) =
-                    world.rules.def(def).abilities.get(slot as usize).map(|a| a.kind)
-                    && radius > g2_sim::Fx::ZERO
-                {
-                    hits.0.push(Shot::Field { at, radius, hostile: false })
-                }
-            }
             g2_sim::world::Event::BridgeHit { from, at, damage, .. } => {
-                let look = crate::fx::Look::Cannon { heavy: damage >= 80 };
+                let look = crate::fx::Look::Cannon { heavy: damage >= 80 * g2_sim::defs::HP_SCALE };
                 hits.0.push(Shot::Hit {
                     from,
                     at,

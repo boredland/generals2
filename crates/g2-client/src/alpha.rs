@@ -232,6 +232,7 @@ impl Action {
 /// alpha has no clip for it, or none worth playing: ground vehicles' `Mov` clips only rock
 /// the chassis, and their wheels and turrets already follow the sim in `rig.rs`.
 pub fn clip_for(def: &str, action: Action) -> Option<&'static str> {
+    let def = stands_for(def);
     use Action::*;
     let rifle = |a: Action| match a {
         Moving => Some("RifleShared_RunFwd"),
@@ -244,26 +245,26 @@ pub fn clip_for(def: &str, action: Action) -> Option<&'static str> {
         _ => None,
     };
     Some(match (def, action) {
-        ("EU Recon Squad", Idle) => "EU_RifleSoldier_AtnA",
-        ("EU Recon Squad", Attacking) => "EU_RifleSoldier_AtkA",
-        ("EU Recon Squad", a) => rifle(a)?,
-        ("EU Rocket Squad", Idle) => "EU_RocketSoldier_AtnA",
-        ("EU Rocket Squad", Attacking) => "EU_RocketSoldier_AtkA",
-        ("EU Rocket Squad", a) => rocket(a)?,
+        ("EU Recon Trooper", Idle) => "EU_RifleSoldier_AtnA",
+        ("EU Recon Trooper", Attacking) => "EU_RifleSoldier_AtkA",
+        ("EU Recon Trooper", a) => rifle(a)?,
+        ("EU Rocket Trooper", Idle) => "EU_RocketSoldier_AtnA",
+        ("EU Rocket Trooper", Attacking) => "EU_RocketSoldier_AtkA",
+        ("EU Rocket Trooper", a) => rocket(a)?,
         ("APA Red Guard", Idle) => "AU_RifleSoldier_AtnA",
         ("APA Red Guard", Attacking) => "AU_RifleSoldier_AtkA",
         ("APA Red Guard", a) => rifle(a)?,
         ("APA Tank Hunter", Idle) => "AU_RocketSoldier_AtnA",
         ("APA Tank Hunter", Attacking) => "AU_RocketSoldier_AtkA",
         ("APA Tank Hunter", a) => rocket(a)?,
-        ("GLA Rabble Squad", Idle) => "GU_RebelSoldier_AtnA",
-        ("GLA Rabble Squad", Moving) => "GU_RebelSoldier_RunFwd1",
-        ("GLA Rabble Squad", Attacking) => "GU_RebelSoldier_AtkA",
-        ("GLA Rabble Squad", a) => rifle(a)?,
-        ("GLA RPG Squad", Idle) => "GU_LightRPGTrooper_AtnB",
-        ("GLA RPG Squad", Moving) => "GU_LightRPGTrooper_RunFwd1",
-        ("GLA RPG Squad", Attacking) => "GU_LightRPGTrooper_AtkA",
-        ("GLA RPG Squad", a) => rocket(a)?,
+        ("GLA Rebel", Idle) => "GU_RebelSoldier_AtnA",
+        ("GLA Rebel", Moving) => "GU_RebelSoldier_RunFwd1",
+        ("GLA Rebel", Attacking) => "GU_RebelSoldier_AtkA",
+        ("GLA Rebel", a) => rifle(a)?,
+        ("GLA RPG Trooper", Idle) => "GU_LightRPGTrooper_AtnB",
+        ("GLA RPG Trooper", Moving) => "GU_LightRPGTrooper_RunFwd1",
+        ("GLA RPG Trooper", Attacking) => "GU_LightRPGTrooper_AtkA",
+        ("GLA RPG Trooper", a) => rocket(a)?,
         ("EU Commando", Idle) => "EU_Commando_AtnA",
         ("EU Commando", Moving) => "EU_Commando_RunFwdA",
         ("EU Commando", Attacking) => "EU_Commando_AtkA",
@@ -276,30 +277,14 @@ pub fn clip_for(def: &str, action: Action) -> Option<&'static str> {
         ("GLA Agent", Moving) => "GU_Commando_RunFwd",
         ("GLA Agent", Attacking) => "GU_Commando_AtkA",
         ("GLA Agent", Dying) => "GU_Commando_DieA",
-        ("EU Shock Troopers", Idle) => "EU_ShockTrooper_AtnA",
-        ("EU Shock Troopers", Moving) => "EU_ShockTrooper_RunFwdA_HoldingGun",
-        ("EU Shock Troopers", Attacking) => "EU_ShockTrooper_AtkA",
-        ("EU Shock Troopers", Dying) => "EU_ShockTrooper_DieA",
-        ("EU Sniper Team", Idle) => "EU_EliteSniperSoldier_AtnA",
-        ("EU Sniper Team", Moving) => "EU_EliteSniperSoldier_Run0A",
-        ("EU Sniper Team", Attacking) => "EU_EliteSniperSoldier_AtkA",
-        ("EU Sniper Team", Dying) => "EU_EliteSniperSoldier_DieA",
-        ("APA Inferno Squad", Idle) => "AU_EliteFlame_AtnA",
-        ("APA Inferno Squad", Moving) => "EliteShared_RunFwdA",
-        ("APA Inferno Squad", Attacking) => "AU_EliteFlame_AtkA",
-        ("APA Inferno Squad", Dying) => "EliteShared_DieA",
-        ("APA Napalm Mortar Squad", Idle) => "AU_EliteNapalm_Shoot_AtnA",
-        ("APA Napalm Mortar Squad", Moving) => "AU_EliteNapalm_Shoot_RunA",
-        ("APA Napalm Mortar Squad", Attacking) => "AU_EliteNapalm_Shoot_AtkA",
-        ("APA Napalm Mortar Squad", Dying) => "AU_EliteNapalm_Shoot_DieA",
-        ("APA Saboteurs", Idle) => "AU_Saboteur_AtnB",
-        ("APA Saboteurs", Moving) => "AU_Saboteur_RunFwd",
-        ("APA Saboteurs", Attacking) => "AU_Saboteur_AtkA",
-        ("APA Saboteurs", Dying) => "AU_Saboteur_DieA",
-        ("APA Urban Assault Squad", Idle) => "AU_UrbanAssaultTrooper_AtnA",
-        ("APA Urban Assault Squad", Moving) => "AU_UrbanAssaultTrooper_Run0A",
-        ("APA Urban Assault Squad", Attacking) => "AU_UrbanAssaultTrooper_AtkA",
-        ("APA Urban Assault Squad", Dying) => "AU_UrbanAssaultTrooper_DieA",
+        ("EU Sniper", Idle) => "EU_EliteSniperSoldier_AtnA",
+        ("EU Sniper", Moving) => "EU_EliteSniperSoldier_Run0A",
+        ("EU Sniper", Attacking) => "EU_EliteSniperSoldier_AtkA",
+        ("EU Sniper", Dying) => "EU_EliteSniperSoldier_DieA",
+        ("APA Saboteur", Idle) => "AU_Saboteur_AtnB",
+        ("APA Saboteur", Moving) => "AU_Saboteur_RunFwd",
+        ("APA Saboteur", Attacking) => "AU_Saboteur_AtkA",
+        ("APA Saboteur", Dying) => "AU_Saboteur_DieA",
         ("GLA Worker", Idle) => "GU_ConstructionUnit_AtnA",
         ("GLA Worker", Moving) => "GU_ConstructionUnit_MovA",
         ("GLA Worker", Attacking) => "GU_ConstructionUnit_BldA",
@@ -308,16 +293,10 @@ pub fn clip_for(def: &str, action: Action) -> Option<&'static str> {
         ("APA Crane", Attacking) => "AU_ConstructionUnit_BldA",
         ("EU Harvester", Idle | Moving) => "EU_Harvester_Hvr1",
         ("EU Harvester", Attacking) => "EU_Harvester_PicA",
-        ("EU Valkyrie", Idle | Moving) => "EU_HeavyRocketHelo_Hvr1",
-        ("EU Valkyrie", Attacking) => "EU_HeavyRocketHelo_Atka",
+        ("EU Stealth Helicopter", Idle | Moving) => "EU_HeavyRocketHelo_Hvr1",
+        ("EU Stealth Helicopter", Attacking) => "EU_HeavyRocketHelo_Atka",
         ("EU Longbow", Idle | Moving) => "EU_LightRocketHelo_HvrA",
         ("EU Longbow", Attacking) => "EU_LightRocketHelo_Atka",
-        ("APA Mantis", Idle | Moving | Attacking) => "AU_LightGunHelo_Hvr1",
-        ("GLA Toxin Chopper", Idle | Moving) => "GU_LightChemicalHelo_Hvr1",
-        ("GLA Toxin Chopper", Attacking) => "GU_LightChemicalHelo_Atka",
-        ("EU Oil Derrick", Idle) => "ES_OilDerrick_Looping",
-        ("APA Oil Derrick", Idle) => "AS_OilDerrick_Looping",
-        ("GLA Oil Derrick", Idle) => "GS_OilDerrick_Looping",
         ("EU Power Plant", Idle) => "ES_PowerPlant_IdlA",
         ("APA Power Plant", Idle) => "AS_Powerplant_IdlA",
         ("APA Command Center", Idle) => "AS_CommandCenter_IdleMainRadar",
@@ -332,31 +311,41 @@ pub fn clip_for(def: &str, action: Action) -> Option<&'static str> {
         ("APA Barracks", Idle) => "AS_Barracks_IdlA",
         ("GLA Barracks", Idle) => "GS_Barracks_IdlA",
         ("EU Tech Lab", Idle) => "ES_TechStructureA_IdlA",
-        ("EU Advanced Tech Lab", Idle) => "ES_TechStructureB_IdlA",
-        ("GLA Salvage Bay", Idle) => "GS_TechStructureB_IdlA",
         ("EU Airfield", Idle) => "ES_Airfield_IdleA",
         ("APA Airfield", Idle) => "AS_Airfield_IdlA",
-        ("GLA Battle Bus" | "GLA Battle Bunker", Idle) => "GU_BattleBus_Radar",
+        ("GLA Battle Bus", Idle) => "GU_BattleBus_Radar",
         ("APA Sunstorm", Idle | Moving | Attacking) => "AU_HeavyNukeArtillery_CoreSpin",
         _ => return None,
     })
 }
 
+/// What the alpha knows the def called `name` as: a general's own version under a name of its own
+/// goes by the side's it stands in for.
+pub(crate) fn stands_for(name: &str) -> &str {
+    use std::sync::OnceLock;
+    static RENAMED: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    let renamed = RENAMED.get_or_init(|| {
+        let r = g2_rules::rules();
+        let own = r.defs.iter().filter_map(|d| Some((d.name, r.def(d.like?).name)));
+        own.filter(|(own, base)| own != base).collect()
+    });
+    renamed.iter().find(|(own, _)| *own == name).map_or(name, |&(_, base)| base)
+}
+
 /// Our defs' look-alikes in the alpha, by role: each faction's own building or the unit of
 /// the same job (an Aegis Tank is the EU medium cannon tank). Infantry use one soldier;
 /// the client places it three times as a squad.
-fn model_for(def: &str) -> Option<&'static str> {
-    Some(match def {
+pub(crate) fn model_for(def: &str) -> Option<&'static str> {
+    Some(match stands_for(def) {
         "EU Command Center" => "_eur/es_commandcenter/es_commandcenter_mesh",
         "EU Bulldozer" => "_eur/eu_constructionunit/eu_constructionunit_skn_mesh",
         "EU Supply Center" => "_eur/es_supplycenter/es_supplycenter_mesh",
         "EU Harvester" => "_eur/eu_harvester/eu_harvester_skn_mesh",
         "EU Power Plant" => "_eur/es_powerplant/es_powerplant_mesh",
-        "EU Oil Derrick" => "_eur/es_oilderrick/es_oilderrick_mesh",
         "EU Barracks" => "_eur/es_barracks/es_barracks_mesh",
         "EU War Factory" => "_eur/es_warfactory/es_warfactory_mesh",
-        "EU Recon Squad" => "_eur/eu_riflesoldier/eu_riflesoldier_skn_mesh",
-        "EU Rocket Squad" => "_eur/eu_rocketsoldier/eu_rocketsoldier_skn_mesh",
+        "EU Recon Trooper" => "_eur/eu_riflesoldier/eu_riflesoldier_skn_mesh",
+        "EU Rocket Trooper" => "_eur/eu_rocketsoldier/eu_rocketsoldier_skn_mesh",
         "EU Aegis Tank" => "_eur/eu_mediumcannontank/eu_mediumcannontank_skn_mesh",
         "EU Howitzer" => "_eur/eu_mediumrocketvehicle/eu_mediumrocketvehicle_skn_mesh",
         "EU APC" => "_eur/eu_apc/eu_apc_skn_mesh",
@@ -365,7 +354,6 @@ fn model_for(def: &str) -> Option<&'static str> {
         "APA Supply Center" => "_asia/as_supplycenter/as_supplycenter_mesh",
         "APA Harvester" => "_asia/au_harvester/au_harvester_skn_mesh",
         "APA Power Plant" => "_asia/as_powerplant/as_powerplant_mesh",
-        "APA Oil Derrick" => "_asia/as_oilderrick/as_oilderrick_mesh",
         "APA Barracks" => "_asia/as_barracks/as_barracks_mesh",
         "APA War Factory" => "_asia/as_warfactory/as_warfactory_mesh",
         "APA Red Guard" => "_asia/au_riflesoldier/au_riflesoldier01_skn_mesh",
@@ -376,51 +364,36 @@ fn model_for(def: &str) -> Option<&'static str> {
         "GLA Command Center" => "_gla/gs_commandcenter/gs_commandcenter_mesh",
         "GLA Worker" => "_gla/gu_constructionunit/gu_constructionunit01_skn_mesh",
         "GLA Supply Stash" => "_gla/gs_supplycenter/gs_supplycenter_mesh",
-        "GLA Oil Derrick" => "_gla/gs_oilderrick/gs_oilderrick_mesh",
         "GLA Barracks" => "_gla/gs_barracks/gs_barracks_mesh",
         "GLA War Factory" => "_gla/gs_warfactory/gs_warfactory_mesh",
-        "GLA Rabble Squad" => "_gla/gu_rebelsoldier/gu_rebelsoldier01_skn_mesh",
-        "GLA RPG Squad" => "_gla/gu_rocketsoldier/gu_rocketsoldier01_skn_mesh",
+        "GLA Rebel" => "_gla/gu_rebelsoldier/gu_rebelsoldier01_skn_mesh",
+        "GLA RPG Trooper" => "_gla/gu_rocketsoldier/gu_rocketsoldier01_skn_mesh",
         "GLA Scorpion Tank" => "_gla/gu_mediumcannontank/gu_mediumcannontank_skn_mesh",
-        "GLA Toxin Artillery" => "_gla/gu_heavytoxinartillery/gu_heavytoxinartillery_skn_mesh",
         "GLA Technical" => "_gla/gu_lightreconvehicle/gu_lightreconvehicle_skn_mesh",
         "EU Tech Lab" => "_eur/es_techstructurea/es_techstructurea_mesh",
-        "EU Advanced Tech Lab" => "_eur/es_techstructureb/es_techstructureb_mesh",
-        "GLA Salvage Bay" => "_gla/gs_techstructureb/gs_techstructureb_mesh",
         "EU Airfield" => "_eur/es_airfield/es_airfield_mesh",
         "APA Airfield" => "_asia/as_airfield/as_airfield_mesh",
-        "EU Valkyrie" => "_eur/eu_heavyrockethelo/eu_heavyrockethelo_skn_mesh",
-        "APA Mantis" => "_asia/au_lightgunhelo/au_lightgunhelo_skn_mesh",
-        "GLA Toxin Chopper" => "_gla/gu_lightchemicalhelo/gu_lightchemicalhelo_skn_mesh",
+        "EU Stealth Helicopter" => "_eur/eu_heavyrockethelo/eu_heavyrockethelo_skn_mesh",
         "EU Bomber" => "_eur/eu_airbomber/eu_airbomber_airraid_mesh",
         "APA Bomber" => "_asia/au_airbomber/au_airbomber_mesh",
         "APA Fighter" => "_asia/au_airfighter/au_airfighter_spysortie2_mesh",
         "EU Spy Drone" => "_eur/eu_spydrone/eu_spydrone_skn_mesh",
-        "APA Sortie Fighter" => "_asia/au_airfighter/au_airfighter_sortie2_mesh",
         "GLA Scud Storm" => "_gla/gs_scudstorm/gs_scudstorm_mesh",
         "EU Fox LRV" => "_eur/eu_lightreconvehicle/eu_lightreconvehicle_skn_mesh",
         "EU Longbow" => "_eur/eu_lightrockethelo/eu_lightrockethelo_skn_mesh",
-        "EU Sniper Team" => "_eur/eu_elitesnipersoldier/eu_elitesnipersoldier_skn_mesh",
+        "EU Sniper" => "_eur/eu_elitesnipersoldier/eu_elitesnipersoldier_skn_mesh",
         "EU Assault APC" => "_eur/eu_apcassault/eu_apcassault_skn_mesh",
-        "EU Shock Troopers" => "_eur/eu_shocktrooper/eu_shocktrooper_skn_mesh",
         "EU Heavy Assault Laser" => "_eur/eu_heavylasertank/eu_heavylasertank_skn_mesh",
         "EU Railgun Tank" => "_eur/eu_heavyrailguntank_exp/eu_heavyrailguntank_exp_skn_mesh",
-        "EU Railgun Turret" => "_eur/es_basedefenserailgun/es_basedefenserailgun_mesh",
-        "APA Inferno Squad" => "_asia/au_eliteflamesoldier/au_eliteflamesoldier_skn_mesh",
-        "APA Napalm Mortar Squad" => "_asia/au_elitenapalmsoldier/au_elitenapalm_shooter_skn_mesh",
         "APA Dragon Tank" => "_asia/au_mediumflametank/au_mediumflametank_skn_mesh",
-        "APA Rocket Tank" => "_asia/au_mediumrockettank/au_mediumrockettank_skn_mesh",
-        "APA Saboteurs" => "_asia/au_saboteur/au_saboteur01_skn_mesh",
+        "APA Saboteur" => "_asia/au_saboteur/au_saboteur01_skn_mesh",
         "APA Sunstorm" => "_asia/au_heavynukeartillery/au_heavynukeartillery_skn_mesh",
         "APA Shadow Tank" => "_asia/au_mediumstealthtank/au_mediumstealthtank_skn_mesh",
-        "APA Urban Assault Squad" => "_asia/au_urbanassaulttrooper/au_urbanassaulttrooper_skn_mesh",
         "GLA Battle Bus" => "_gla/gu_battlebus/gu_battlebus_mesh",
-        "GLA Black Market Artillery" => "_gla/gu_heavyrocketartillery/gu_heavyrocketartillery_skn_mesh",
+        "GLA Rocket Artillery" => "_gla/gu_heavyrocketartillery/gu_heavyrocketartillery_skn_mesh",
         "GLA Shrapnel Tank" => "_gla/gu_heavyshrapneltank/gu_heavyshrapneltank_skn_mesh",
-        "GLA Toxin Tank" => "_gla/gu_mediumtoxintank/gu_mediumtoxintank_skn_mesh",
         "GLA Mobile Chemist" => "_gla/gu_lightchemicalvehicle/gu_lightchemicalvehicle_skn_mesh",
         "GLA Bomb Truck" => "_gla/gu_lightbombvehicle/gu_lightbombvehicle_skn_mesh",
-        "GLA Battle Bunker" => "_gla/gu_battlebus/gu_battlebus_bunker_mesh",
         "EU Commando" => "_eur/eu_commando/eu_commando_skn_mesh",
         "APA Commando" => "_asia/au_commando/au_commando_skn_mesh",
         "GLA Agent" => "_gla/gu_commando/gu_commando_skn_mesh",
@@ -428,8 +401,7 @@ fn model_for(def: &str) -> Option<&'static str> {
         "Shanty" => "civilian/africa/afri_cb_shanty/afri_cb_shanty_05_mesh",
         "Town House" => "civilian/africa/afri_cb_town/afri_cb_town_09_mesh",
         "Urban Block" => "civilian/africa/afri_cb_urban/afri_cb_urban_03_mesh",
-        "EU Gun Turret" => "_eur/es_basedefensegun/es_basedefensegun_mesh",
-        "APA Flame Turret" => "_asia/as_basedefenseflame/as_basedefenseflame_mesh",
+        "EU Cannon Turret" => "_eur/es_basedefensegun/es_basedefensegun_mesh",
         "GLA Rocket Site" => "_gla/gs_basedefenserocket/gs_basedefenserocket_mesh",
         _ => return None,
     })
@@ -438,11 +410,11 @@ fn model_for(def: &str) -> Option<&'static str> {
 /// The voice lines for our units: (folder under `sound/vo/eng/waves/unit_responses/`,
 /// line prefix). The prefix is the folder's unit name except where the alpha's files differ.
 fn voice_for(def: &str) -> Option<(&'static str, &'static str)> {
-    Some(match def {
+    Some(match stands_for(def) {
         "EU Bulldozer" => ("eu/eu_constructionunit", "eu_constructionunit"),
         "EU Harvester" => ("eu/eu_harvester", "eu_harvester"),
-        "EU Recon Squad" => ("eu/eu_riflesoldiersquad", "eu_riflesoldiersquad"),
-        "EU Rocket Squad" => ("eu/eu_rocketsoldier", "eu_rocketsoldiersquad"),
+        "EU Recon Trooper" => ("eu/eu_riflesoldiersquad", "eu_riflesoldiersquad"),
+        "EU Rocket Trooper" => ("eu/eu_rocketsoldier", "eu_rocketsoldiersquad"),
         "EU Aegis Tank" => ("eu/eu_mediumcannontank", "eu_mediumcannontank"),
         "EU Howitzer" => ("eu/eu_mediumrocketvehicle", "eu_mediumrocketvehicle"),
         "EU APC" => ("eu/eu_apc", "eu_apc"),
@@ -454,33 +426,24 @@ fn voice_for(def: &str) -> Option<(&'static str, &'static str)> {
         "APA Thunderfist" => ("apa/au_heavycannonartillery", "au_heavycannonartillery"),
         "APA Gatling Tank" => ("apa/au_mediumguntank", "au_mediumguntank"),
         "GLA Worker" => ("gla/gu_constructionunit", "gu_constructionunit"),
-        "GLA Rabble Squad" => ("gla/gu_rebelsoldiersquad", "gu_rebelsoldiersquad"),
-        "GLA RPG Squad" => ("gla/gu_rocketsoldiersquad", "gu_rocketsoldiersquad"),
+        "GLA Rebel" => ("gla/gu_rebelsoldiersquad", "gu_rebelsoldiersquad"),
+        "GLA RPG Trooper" => ("gla/gu_rocketsoldiersquad", "gu_rocketsoldiersquad"),
         "GLA Scorpion Tank" => ("gla/gu_mediumcannontank", "gu_mediumcannontank"),
-        "GLA Toxin Artillery" => ("gla/gu_heavytoxinartillery", "gu_heavytoxinartillery"),
         "GLA Technical" => ("gla/gu_lightreconvehicle", "gu_lightreconvehicle"),
-        "EU Valkyrie" => ("eu/eu_heavyrockethelo", "eu_heavyrockethelo"),
-        "APA Mantis" => ("apa/au_lightgunhelo", "au_lightgunhelo"),
-        "GLA Toxin Chopper" => ("gla/gu_lightchemicalhelo", "gu_lightchemicalhelo"),
+        "EU Stealth Helicopter" => ("eu/eu_heavyrockethelo", "eu_heavyrockethelo"),
         "EU Fox LRV" => ("eu/eu_lightreconvehicle", "eu_lightreconvehicle"),
         "EU Longbow" => ("eu/eu_lightrockethelo", "eu_lightrockethelo"),
-        "EU Sniper Team" => ("eu/eu_elitesniperteam", "eu_elitesniperteam"),
+        "EU Sniper" => ("eu/eu_elitesniperteam", "eu_elitesniperteam"),
         "EU Assault APC" => ("eu/eu_assaultapc", "eu_assaultapc"),
-        "EU Shock Troopers" => ("eu/eu_eliteshocktroopers", "eu_eliteshocktroopers"),
         "EU Heavy Assault Laser" => ("eu/eu_heavylasertank", "eu_heavylasertank"),
         "EU Railgun Tank" => ("eu/eu_experimentalrailguntank", "eu_experimentalrailguntank"),
-        "APA Inferno Squad" => ("apa/au_eliteflamesoldier", "au_eliteflamesoldier"),
-        "APA Napalm Mortar Squad" => ("apa/au_elitenapalmsoldier", "au_elitenapalmsoldier"),
         "APA Dragon Tank" => ("apa/au_mediumflametank", "au_mediumflametank"),
-        "APA Rocket Tank" => ("apa/au_mediumrockettank", "au_mediumrockettank"),
-        "APA Saboteurs" => ("apa/au_saboteursquad", "au_saboteursquad"),
+        "APA Saboteur" => ("apa/au_saboteursquad", "au_saboteursquad"),
         "APA Sunstorm" => ("apa/au_heavynukeartillery", "au_heavynukeartillery"),
         "APA Shadow Tank" => ("apa/au_mediumstealthtank", "au_mediumstealthtank"),
-        "APA Urban Assault Squad" => ("apa/au_urbanassaultsquad", "au_urbanassaultsquad"),
         "GLA Battle Bus" => ("gla/gu_battlebus", "gu_battlebus"),
-        "GLA Black Market Artillery" => ("gla/gu_heavyrocketartillery", "gu_heavyrocketartillery"),
+        "GLA Rocket Artillery" => ("gla/gu_heavyrocketartillery", "gu_heavyrocketartillery"),
         "GLA Shrapnel Tank" => ("gla/gu_heavyshrapneltank", "gu_heavyshrapneltank"),
-        "GLA Toxin Tank" => ("gla/gu_mediumtoxintank", "gu_mediumtoxintank"),
         "GLA Mobile Chemist" => ("gla/gu_mediumchemicalvehicles", "gu_mediumchemicalvehicles"),
         "GLA Bomb Truck" => ("gla/gu_lightbombvehicle", "gu_lightbombvehicle"),
         "EU Commando" => ("eu/eu_commando", "eu_commando"),
@@ -561,7 +524,7 @@ impl Sounds {
                 s.effects.insert(cue, v);
             }
         }
-        for def in g2_rules::played().defs {
+        for def in g2_rules::rules().defs {
             let Some((folder, unit)) = voice_for(def.name) else { continue };
             for r in Response::ALL {
                 let v = read(cache.variations(&line(folder, unit, r)));
@@ -663,18 +626,15 @@ pub fn read_wav(bytes: &[u8]) -> Result<Wav, &'static str> {
 mod tests {
     use super::*;
 
+    /// Every ground unit drawn with an alpha model answers with an alpha voice, and most of the
+    /// sides' defs have one; the rest are drawn with our own.
     #[test]
-    fn every_def_has_a_model_and_every_unit_a_voice() {
-        for def in g2_rules::played().defs {
-            let civilian = def.role() == Some(g2_sim::BuildingRole::Civilian);
-            if def.faction.is_none() && !civilian {
-                continue;
-            }
-            assert!(model_for(def.name).is_some(), "{} has no alpha model", def.name);
-            // Support jets are never selected or ordered, so they have nothing to answer.
-            if !def.is_building() && !def.is_support_jet() {
-                assert!(voice_for(def.name).is_some(), "{} has no alpha voice", def.name);
-            }
+    fn units_with_an_alpha_model_have_its_voice() {
+        let sided = || g2_rules::rules().defs.iter().filter(|d| d.faction.is_some());
+        let modelled = sided().filter(|d| model_for(d.name).is_some());
+        assert!(modelled.count() * 2 > sided().count());
+        for def in sided().filter(|d| d.is_unit() && !d.flies() && model_for(d.name).is_some()) {
+            assert!(voice_for(def.name).is_some(), "{} has no alpha voice", def.name);
         }
     }
 
@@ -689,7 +649,7 @@ mod tests {
         if !cache.has("animations/index.txt") {
             return;
         }
-        for def in g2_rules::played().defs.iter().filter(|d| model_for(d.name).is_some()) {
+        for def in g2_rules::rules().defs.iter().filter(|d| model_for(d.name).is_some()) {
             let names: Vec<&str> = Action::ALL.iter().filter_map(|&a| clip_for(def.name, a)).collect();
             if names.is_empty() {
                 continue;
@@ -716,7 +676,7 @@ mod tests {
         let cache = Cache(PathBuf::from(dir));
         let bounds = cache.bounds();
         let civilian = |d: &&Def| d.role() == Some(g2_sim::BuildingRole::Civilian);
-        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some() || civilian(d)) {
+        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some() || civilian(d)) {
             assert!(cache.model(def, &bounds).is_some(), "{}: model missing from the import", def.name);
         }
         let s = Sounds::load(&cache);
@@ -724,8 +684,8 @@ mod tests {
             assert!(s.effects.contains_key(&cue), "{cue:?}: effect missing");
         }
         // Lines the alpha itself never recorded: those units stay silent for that response.
-        let alpha_lacks = [("APA Inferno Squad", Response::Select), ("GLA Shrapnel Tank", Response::Create)];
-        for def in g2_rules::played().defs.iter().filter(|d| voice_for(d.name).is_some()) {
+        let alpha_lacks = [("GLA Shrapnel Tank", Response::Create)];
+        for def in g2_rules::rules().defs.iter().filter(|d| voice_for(d.name).is_some()) {
             for r in Response::ALL {
                 if (r == Response::Attack && def.weapon().is_none()) || alpha_lacks.contains(&(def.name, r)) {
                     continue;
@@ -748,7 +708,7 @@ mod tests {
     /// they change, `G2_WRITE_WANTED=1 cargo test -p g2-client wanted` writes it again.
     #[test]
     fn the_wanted_list_is_what_the_game_uses() {
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         let mut lines = std::collections::BTreeSet::new();
         let mut want = |kind: &str, name: &str| {
             lines.insert(format!("{kind} {name}\n"));

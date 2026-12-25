@@ -104,52 +104,9 @@ const ADVANCE: Step = Step {
     },
 };
 
-/// The course under the older rules.
-const STEPS: [Step; 9] = [
-    Step {
-        title: "Select your bulldozer",
-        how: "Left-click the bulldozer beside your Command Center. WASD or the screen edge moves the view, \
-              the mouse wheel zooms. Your harvesters already bring in money on their own.",
-        touch: "Tap the bulldozer below your Command Center, or Builder on the right. Drag to move \
-                the view, pinch to zoom. Your harvesters already bring in money on their own.",
-        done: |sim, sel, _| {
-            sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| sim.world.rules.def(e.def).is_constructor()))
-        },
-    },
-    POWER,
-    Step {
-        title: "Build a Barracks",
-        how: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. Hold Shift while placing to line \
-              up several buildings. H stops a unit, N finds the next idle bulldozer.",
-        touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A red spot can't be \
-                built on: try another. CANCEL puts the building away.",
-        done: |sim, _, _| trains(sim, "EU Recon Squad"),
-    },
-    Step {
-        title: "Train two Recon Squads",
-        how: "Click the Barracks, then RECON SQUAD twice in its grid. A right click on a cell cancels one for a full \
-              refund. A right click on the ground sets where new squads gather.",
-        touch: "Tap DESELECT, then the Barracks, then RECON SQUAD twice in its grid. Holding a cell cancels \
-                one for a full refund. A tap on open ground sets where new squads gather.",
-        done: |sim, _, _| have(sim, 2, |d| d.name == "EU Recon Squad"),
-    },
-    FACTORY,
-    TANKS,
-    GROUP,
-    ADVANCE,
-    Step {
-        title: "Destroy the enemy base",
-        how: "It is in the far corner. Right-click a building to attack it. Keep training while you fight, and win \
-              by destroying every one of their buildings. F3 sends a spy drone to look first.",
-        touch: "It is in the far corner. Tap a building to attack it. Keep training while you fight, and win \
-                by destroying every one of their buildings. The spy drone beside the minimap looks first.",
-        done: |sim, _, _| sim.world.winner().is_some(),
-    },
-];
-
-/// The course under Zero Hour's rules: the base starts with nothing but the Command Center, and
+/// The course: the base starts with nothing but the Command Center, and
 /// a general has points to spend.
-const ZERO_HOUR_STEPS: [Step; 11] = [
+const STEPS: [Step; 11] = [
     Step {
         title: "Select your bulldozer",
         how: "Left-click the bulldozer beside your Command Center. WASD or the screen edge moves the view, \
@@ -167,7 +124,7 @@ const ZERO_HOUR_STEPS: [Step; 11] = [
               back and forth on its own. A pale cell in the grid names what has to stand first.",
         touch: "Place it right beside a supply pile, the closer the better: it comes with a harvester that drives \
                 back and forth on its own. A pale cell in the grid names what has to stand first.",
-        done: |sim, _, _| have(sim, 1, |d| matches!(d.role(), Some(BuildingRole::SupplyCenter { .. }))),
+        done: |sim, _, _| have(sim, 1, |d| matches!(d.role(), Some(BuildingRole::SupplyCenter))),
     },
     Step {
         title: "Build a Barracks",
@@ -206,11 +163,6 @@ const ZERO_HOUR_STEPS: [Step; 11] = [
         done: |sim, _, _| sim.world.winner().is_some(),
     },
 ];
-
-/// The course for the match's rules.
-fn steps(sim: &Sim) -> &'static [Step] {
-    if sim.world.rules.economy.grid { &ZERO_HOUR_STEPS } else { &STEPS }
-}
 
 /// How long a finished step stays up, ticked off, before the next one: match time.
 const LINGER: u32 = 2 * TICKS_PER_SECOND;
@@ -291,7 +243,7 @@ fn spawn(
 /// (a player ahead of the text) is ticked off in its turn.
 fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups>, mut training: ResMut<Training>) {
     let Some(i) = training.step else { return };
-    let (now, steps) = (sim.world.tick(), steps(&sim));
+    let (now, steps) = (sim.world.tick(), STEPS);
     match training.done_at {
         None if (steps[i].done)(&sim, &sel, &groups) => training.done_at = Some(now),
         Some(t) if now >= t + LINGER && i + 1 < steps.len() => {
@@ -301,14 +253,9 @@ fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups
     }
 }
 
-fn show(
-    sim: Res<Sim>,
-    training: Res<Training>,
-    touch: Option<Res<crate::touch::Touch>>,
-    mut lines: Query<(&Line, &mut Text)>,
-) {
+fn show(training: Res<Training>, touch: Option<Res<crate::touch::Touch>>, mut lines: Query<(&Line, &mut Text)>) {
     let Some(i) = training.step else { return };
-    let steps = steps(&sim);
+    let steps = STEPS;
     let touching = touch.is_some_and(|t| t.active);
     let mark = if training.done_at.is_some() { "Done: " } else { "" };
     for (line, mut t) in &mut lines {
@@ -332,22 +279,16 @@ mod tests {
     #[test]
     fn runs_without_control_groups() {
         let mut app = App::new();
-        app.insert_resource(config().build(&[], 1).unwrap()).init_resource::<Selection>().add_plugins(TrainingPlugin);
+        app.insert_resource(config().build().unwrap()).init_resource::<Selection>().add_plugins(TrainingPlugin);
         app.update();
     }
 
-    /// Zero Hour's course, the same way: each step open before its instruction is followed and
+    /// The course can be done as its steps say: each step open before its instruction is followed and
     /// ticked off after, in order, with the money the match starts with and brings in.
     #[test]
-    fn every_zero_hour_step_can_be_done_in_order() {
-        use g2_rules::zero_hour_ids::*;
-        let mut sim = config().build(&[], 1).unwrap();
-        // As `--zero-hour` starts it, whose piles are deeper.
-        let mut setup = sim.setup.clone();
-        setup.map.supply_piles.iter_mut().for_each(|p| p.1 = 30_000);
-        sim.world = g2_sim::World::new(&setup, g2_rules::zero_hour());
+    fn every_step_can_be_done_in_order() {
         let mut app = App::new();
-        app.insert_resource(sim)
+        app.insert_resource(config().build().unwrap())
             .init_resource::<Selection>()
             .init_resource::<crate::select::Groups>()
             .insert_resource(Training::begin())
@@ -366,7 +307,7 @@ mod tests {
                 }
                 app.world_mut().resource_mut::<Sim>().world.step();
             }
-            panic!("stuck at step {} ({})", at(app) + 1, ZERO_HOUR_STEPS[at(app)].title);
+            panic!("stuck at step {} ({})", at(app) + 1, STEPS[at(app)].title);
         };
         let place = |app: &mut App, def, x, y| {
             let builder = first(app, EU_DOZER);
@@ -405,71 +346,6 @@ mod tests {
         reach(&mut app, 9);
         order(&mut app, CommandKind::AttackMove { units: army, target: Vec2::from_int(300, 300) });
         reach(&mut app, 10);
-        assert_eq!(app.world().resource::<Training>().done_at, None, "the enemy still stands");
-    }
-
-    /// The whole course can be done as its steps say: each is open before its instruction is
-    /// followed and ticked off after, in order.
-    #[test]
-    fn every_step_can_be_done_in_order() {
-        let mut app = App::new();
-        app.insert_resource(config().build(&[], 1).unwrap())
-            .init_resource::<Selection>()
-            .init_resource::<crate::select::Groups>()
-            .insert_resource(Training::begin())
-            .add_systems(Update, advance);
-        let at = |app: &App| app.world().resource::<Training>().step.unwrap();
-        let first = |app: &App, def| {
-            let sim = app.world().resource::<Sim>();
-            mine(sim).find(|e| e.def == def).unwrap_or_else(|| panic!("no {def:?}")).id
-        };
-        let order = |app: &mut App, kind| app.world_mut().resource_mut::<Sim>().order(kind);
-        // Steps the match until the course reaches step `n`.
-        let reach = |app: &mut App, n: usize| {
-            for _ in 0..12_000 {
-                app.update();
-                if at(app) == n {
-                    return;
-                }
-                app.world_mut().resource_mut::<Sim>().world.step();
-            }
-            panic!("stuck at step {} ({})", at(app) + 1, STEPS[at(app)].title);
-        };
-        let place = |app: &mut App, def, x, y| {
-            let builder = first(app, EU_DOZER);
-            order(app, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y) });
-        };
-        let train = |app: &mut App, from: EntityId, def, n: usize| {
-            for _ in 0..n {
-                order(app, CommandKind::Train { producer: from, def });
-            }
-        };
-        for _ in 0..200 {
-            app.update();
-            app.world_mut().resource_mut::<Sim>().world.step();
-        }
-        assert_eq!(at(&app), 0, "nothing is ticked off by waiting");
-        let dozer = first(&app, EU_DOZER);
-        app.world_mut().resource_mut::<Selection>().0 = vec![dozer];
-        reach(&mut app, 1);
-        place(&mut app, EU_POWER, 80, 115);
-        reach(&mut app, 2);
-        place(&mut app, EU_BARRACKS, 110, 80);
-        reach(&mut app, 3);
-        let barracks = first(&app, EU_BARRACKS);
-        train(&mut app, barracks, EU_RECON, 2);
-        reach(&mut app, 4);
-        place(&mut app, EU_FACTORY, 115, 115);
-        reach(&mut app, 5);
-        let factory = first(&app, EU_FACTORY);
-        train(&mut app, factory, EU_AEGIS, 3);
-        reach(&mut app, 6);
-        let sim = app.world().resource::<Sim>();
-        let army: Vec<EntityId> = mine(sim).filter(|e| e.def == EU_AEGIS).map(|e| e.id).collect();
-        app.world_mut().resource_mut::<crate::select::Groups>().groups[0] = army.clone();
-        reach(&mut app, 7);
-        order(&mut app, CommandKind::AttackMove { units: army, target: Vec2::from_int(300, 300) });
-        reach(&mut app, 8);
         assert_eq!(app.world().resource::<Training>().done_at, None, "the enemy still stands");
     }
 }

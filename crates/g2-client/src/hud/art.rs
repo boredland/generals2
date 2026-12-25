@@ -5,7 +5,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use g2_sim::defs::{Armour, BuildingRole, Def, PowerKind};
+use g2_sim::defs::{Armour, BuildingRole, Def, GeneralId, PowerKind};
 use g2_sim::{Class, Faction};
 
 use crate::theme::{ACCENT, veil};
@@ -72,6 +72,16 @@ pub(crate) enum Icon {
     Recon,
     Upgrade,
     Star,
+    // The generals' emblems, in their order (`of_general`).
+    Zenith,
+    Prism,
+    Skyhammer,
+    IronTide,
+    TenThousand,
+    CriticalMass,
+    GreenWind,
+    Mirage,
+    ShortFuse,
     // The interface's own signs, plain where the silhouettes above carry an outline.
     Menu,
     Pause,
@@ -84,7 +94,7 @@ pub(crate) enum Icon {
     Cross,
 }
 
-const ICONS: [Icon; 29] = [
+const ICONS: [Icon; 38] = [
     Icon::Infantry,
     Icon::Vehicle,
     Icon::Aircraft,
@@ -105,6 +115,15 @@ const ICONS: [Icon; 29] = [
     Icon::Recon,
     Icon::Upgrade,
     Icon::Star,
+    Icon::Zenith,
+    Icon::Prism,
+    Icon::Skyhammer,
+    Icon::IronTide,
+    Icon::TenThousand,
+    Icon::CriticalMass,
+    Icon::GreenWind,
+    Icon::Mirage,
+    Icon::ShortFuse,
     Icon::Menu,
     Icon::Pause,
     Icon::Bolt,
@@ -122,6 +141,12 @@ impl Icon {
         self as usize >= Icon::Menu as usize
     }
 
+    /// The emblem of one of the generals (`g2_rules::ids::generals`).
+    pub(crate) fn of_general(id: GeneralId) -> Icon {
+        let last = Icon::ShortFuse as usize;
+        ICONS.get(Icon::Zenith as usize + id.0 as usize).copied().filter(|&i| i as usize <= last).unwrap_or(Icon::Star)
+    }
+
     /// What a def is at a glance: infantry before collector (GLA workers gather on foot), then
     /// the vehicle's job, a building's role.
     pub(crate) fn of_def(def: &Def) -> Icon {
@@ -133,9 +158,8 @@ impl Icon {
             Class::Unit { .. } => Icon::Vehicle,
             Class::Building { role, .. } => match role {
                 BuildingRole::CommandCenter => Icon::Hq,
-                BuildingRole::SupplyCenter { .. } => Icon::Supply,
+                BuildingRole::SupplyCenter => Icon::Supply,
                 BuildingRole::PowerPlant => Icon::Power,
-                BuildingRole::OilDerrick { .. } => Icon::Derrick,
                 BuildingRole::Factory => Icon::Factory,
                 BuildingRole::Lab => Icon::Lab,
                 BuildingRole::Defense => Icon::Defense,
@@ -149,20 +173,18 @@ impl Icon {
 
     pub(crate) fn of_power(kind: &PowerKind) -> Icon {
         match kind {
-            PowerKind::Barrage { .. } | PowerKind::Beam { .. } => Icon::Barrage,
+            PowerKind::Beam { .. } => Icon::Barrage,
             // An area power: a blast for one that hits the enemy, the cross for one that helps.
-            PowerKind::Field(f) if f.damage > 0 || f.emp || f.enemies.iter().any(Option::is_some) => Icon::Barrage,
+            PowerKind::Field(f) if f.emp || f.enemies.iter().any(Option::is_some) => Icon::Barrage,
             PowerKind::Field(_) => Icon::Repair,
             // One alone is a drone that looks about.
             PowerKind::Ambush { count: 1, .. } => Icon::Recon,
             PowerKind::Ambush { .. } => Icon::Infantry,
             PowerKind::Flyby { cargo: g2_sim::defs::Cargo::Unit(_), .. } => Icon::Infantry,
-            PowerKind::Airstrike { .. } | PowerKind::Flyby { .. } | PowerKind::Gunship { .. } => Icon::Aircraft,
-            PowerKind::Recon { .. } => Icon::Recon,
-            PowerKind::Missiles { .. } | PowerKind::Shelling { .. } => Icon::Missile,
-            PowerKind::Cloak { .. } | PowerKind::Decoys { .. } | PowerKind::Scramble { .. } => Icon::Cloak,
-            // A charge set in an enemy building: the building mark.
-            PowerKind::Sabotage { .. } | PowerKind::Raise { .. } => Icon::Building,
+            PowerKind::Flyby { .. } | PowerKind::Gunship { .. } => Icon::Aircraft,
+            PowerKind::Shelling { .. } => Icon::Missile,
+            PowerKind::Scramble { .. } => Icon::Cloak,
+            PowerKind::Raise { .. } => Icon::Building,
             PowerKind::CashHack { .. } => Icon::Supply,
         }
     }
@@ -277,6 +299,96 @@ fn shape(icon: Icon, p: Vec2) -> f32 {
                 v(32.0 + s * r, 33.0 - c * r)
             };
             poly(p, &std::array::from_fn::<_, 10, _>(tip))
+        }
+        // A ring in orbit and the beam below it.
+        Icon::Zenith => union(&[
+            minus(circle(p, v(32.0, 18.0), 14.0), circle(p, v(32.0, 18.0), 9.0)),
+            circle(p, v(32.0, 18.0), 4.0),
+            poly(p, &[v(29.0, 35.0), v(35.0, 35.0), v(46.0, 59.0), v(18.0, 59.0)]),
+        ]),
+        // A ray in on one side, three out on the other.
+        Icon::Prism => union(&[
+            minus(
+                poly(p, &[v(30.0, 10.0), v(53.0, 52.0), v(7.0, 52.0)]),
+                poly(p, &[v(30.0, 21.0), v(44.0, 46.5), v(16.0, 46.5)]),
+            ),
+            seg(p, v(3.0, 38.0), v(16.0, 33.0), 1.6),
+            seg(p, v(46.0, 29.0), v(61.0, 22.0), 1.6),
+            seg(p, v(48.0, 33.0), v(61.0, 31.0), 1.6),
+            seg(p, v(50.0, 37.0), v(61.0, 40.0), 1.6),
+        ]),
+        // A hammer with wings.
+        Icon::Skyhammer => {
+            let q = v((p.x - 32.0).abs(), p.y);
+            union(&[
+                rect(p, v(32.0, 17.0), v(10.0, 8.0), 2.0),
+                rect(p, v(32.0, 40.0), v(3.0, 19.0), 1.5),
+                poly(q, &[v(12.0, 14.0), v(30.0, 8.0), v(27.0, 17.0), v(12.0, 21.0)]),
+                poly(q, &[v(12.0, 23.0), v(26.0, 20.0), v(22.0, 28.0), v(9.0, 28.5)]),
+            ])
+        }
+        // A tank head-on, two guns in its turret.
+        Icon::IronTide => {
+            let q = v((p.x - 32.0).abs(), p.y);
+            union(&[
+                rect(q, v(20.0, 46.0), v(6.0, 11.0), 2.5),
+                poly(q, &[v(-1.0, 35.0), v(16.0, 35.0), v(12.5, 50.0), v(-1.0, 50.0)]),
+                minus(
+                    poly(q, &[v(-1.0, 17.0), v(12.0, 17.0), v(17.0, 32.0), v(-1.0, 32.0)]),
+                    minus(circle(q, v(6.0, 25.0), 4.4), circle(q, v(6.0, 25.0), 1.8)),
+                ),
+            ])
+        }
+        // One in front, and those behind.
+        Icon::TenThousand => {
+            let q = v((p.x - 32.0).abs(), p.y);
+            let man = |c: Vec2, s: f32| {
+                union(&[circle(q, c, 6.5 * s), rect(q, c + v(0.0, 20.0 * s), v(10.0, 11.5) * s, 6.0 * s)])
+            };
+            let front = man(v(0.0, 21.0), 1.25);
+            front.min(minus(man(v(19.0, 17.0), 1.0), front - 3.0))
+        }
+        // The sign for what radiates.
+        Icon::CriticalMass => {
+            let q = p - v(32.0, 33.0);
+            let sixth = std::f32::consts::FRAC_PI_3;
+            // The angle to the nearest blade's middle: up left, up right and down.
+            let off = (q.y.atan2(q.x) + sixth / 2.0).rem_euclid(2.0 * sixth) - sixth;
+            let r = q.length();
+            let blade = (r - 27.0).max(9.0 - r).max((off.abs() - sixth / 2.0) * r.max(1.0));
+            blade.min(r - 5.0)
+        }
+        // A drop of it.
+        Icon::GreenWind => {
+            let drop = union(&[
+                circle(p, v(32.0, 40.0), 17.0),
+                poly(p, &[v(32.0, 5.0), v(46.6, 31.5), v(32.0, 40.0), v(17.4, 31.5)]),
+            ]);
+            let gleam = minus(circle(p, v(32.0, 40.0), 11.5), circle(p, v(35.5, 37.0), 11.5));
+            minus(drop, gleam)
+        }
+        // An eye that sees nothing.
+        Icon::Mirage => {
+            let lens = circle(p, v(32.0, 52.0), 32.0).max(circle(p, v(32.0, 14.0), 32.0));
+            let eye = minus(lens, minus(circle(p, v(32.0, 33.0), 9.5), circle(p, v(32.0, 33.0), 4.5)));
+            let (a, b) = (v(12.0, 55.0), v(52.0, 11.0));
+            minus(eye, seg(p, a, b, 5.0)).min(seg(p, a, b, 2.2))
+        }
+        // A bomb whose fuse is lit.
+        Icon::ShortFuse => {
+            let spark = |k: f32| {
+                let (s, c) = (k * std::f32::consts::FRAC_PI_3).sin_cos();
+                seg(p, v(52.0, 13.0) + v(s, c) * 3.5, v(52.0, 13.0) + v(s, c) * 8.0, 1.2)
+            };
+            union(&[
+                minus(
+                    circle(p, v(27.0, 40.0), 18.0),
+                    minus(circle(p, v(27.0, 40.0), 13.0), circle(p, v(30.5, 43.5), 14.5)),
+                ),
+                poly(p, &[v(33.0, 19.0), v(43.0, 26.5), v(39.0, 32.0), v(29.0, 24.0)]),
+                seg(p, v(38.0, 23.0), v(45.0, 15.0), 1.6),
+                spark(0.0).min(spark(1.0)).min(spark(2.0)).min(spark(3.0)).min(spark(4.0)).min(spark(5.0)),
+            ])
         }
         Icon::Infantry => union(&[
             circle(p, v(30.0, 13.0), 6.0),

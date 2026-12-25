@@ -6,8 +6,8 @@
 //! Models with the alpha's clips (`alpha::Cache::clips`) play them by what their sim entity
 //! is doing (`alpha::clip_for`): soldiers stand, run, fire and die, helicopters hover,
 //! derricks pump and radars turn. A clip's place is computed, not accumulated: from the sim
-//! tick (plus the frame's share of the next one) and a phase per sim entity and per soldier
-//! of a squad, so a headless frame shows the same pose on every run and machine. A run cycle
+//! tick (plus the frame's share of the next one) and a phase per sim entity and per model
+//! of its, so a headless frame shows the same pose on every run and machine. A run cycle
 //! plays at the unit's pace over the stride its root motion covers, so the feet keep pace
 //! with the ground. A soldier killed in sight leaves a body that plays its death clip.
 
@@ -139,7 +139,7 @@ fn load_clips(
     }
     clips.loaded = true;
     let Some(cache) = cache else { return };
-    for def in g2_rules::played().defs {
+    for def in g2_rules::rules().defs {
         let Some((file, list)) = cache.clips(def) else { continue };
         let mut graph = AnimationGraph::new();
         let mut assets = Vec::new();
@@ -188,7 +188,7 @@ pub(crate) fn action(sim: &Sim, id: EntityId, moved: Option<f32>) -> Action {
         return Action::Moving;
     }
     match e.order {
-        Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. } | Order::Special { .. } => Action::Attacking,
+        Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. } => Action::Attacking,
         Order::Construct { site } if sim.world.entity(site).is_some_and(|s| s.construction.is_some()) => {
             Action::Attacking
         }
@@ -271,8 +271,8 @@ fn rotor_axis(name: &str, at: Vec3) -> Vec3 {
 /// has any. The clip files target joints by their path of names from the skeleton's root
 /// joint (`Reference`), which is how the model's joints are tagged here; turret and wheel
 /// joints are left out, as this module turns those. The phase comes from the sim entity's
-/// index and the model's place in its squad, so soldiers of a squad, and squads side by
-/// side, don't step in time.
+/// index and the model's place among its models, so soldiers side by side don't step in
+/// time.
 fn attach_player(world: &mut World, model: Entity, owner: Option<Entity>) {
     let def = match owner.and_then(|o| world.get::<SimRef>(o)).map(|r| r.0) {
         Some(id) => world.get_resource::<Sim>().and_then(|s| s.world.entity(id).map(|e| s.world.rules.def(e.def).name)),
@@ -303,7 +303,7 @@ fn attach_player(world: &mut World, model: Entity, owner: Option<Entity>) {
         let slot = world.get::<ChildOf>(model).and_then(|p| world.get::<Children>(p.parent())).map_or(0, |c| {
             c.iter().filter(|&e| world.get::<WorldAssetRoot>(e).is_some()).position(|e| e == model).unwrap_or(0)
         });
-        // Golden-ratio steps: neighbouring ids and squad slots land far apart in a cycle.
+        // Golden-ratio steps: neighbouring ids and slots land far apart in a cycle.
         let phase = (id as f32 * 0.618_034 + slot as f32 * 0.381_966).fract() * 30.0;
         world.entity_mut(model).insert(Animated { owner, def, phase });
     }
@@ -377,7 +377,7 @@ fn play_clips(
 }
 
 /// Leaves a body where a soldier with a death clip went out of the sim in plain sight (a
-/// soldier only leaves the sim by dying, or when its side is out): its squad's models stay,
+/// soldier only leaves the sim by dying, or when its side is out): its models stay,
 /// taken off the root `view.rs` is about to despawn, and play the clip where they stood, so
 /// no second copy of the scene has to load. Bodies are decoration, like the wrecks of
 /// `view.rs`, and go after `BODY_SECS`.
@@ -577,7 +577,7 @@ mod tests {
 
     /// Three soldier-like models given clips through the real systems: a one-joint clip per
     /// action (the joint's height is the clip's time), on the def of the unit the EU starts
-    /// with (its bulldozer; a squad draws three models the same way). Idle, the models play
+    /// with (its bulldozer). Idle, the models play
     /// the idle clip, each at its own phase; ordered to move, the run, paced by the stride;
     /// two apps at the same tick pose them the same, whatever ran before; and once the unit
     /// is gone, the models stay as bodies when the view despawns the root, playing the death
@@ -642,13 +642,13 @@ mod tests {
                 .insert("EU Bulldozer", DefClips { graph, actions, rest, assets: vec![] });
             app
         };
-        let squad = |app: &App| {
+        let dozer = |app: &App| {
             let sim = app.world().resource::<Sim>();
             sim.world.entities().find(|e| sim.world.rules.def(e.def).name == "EU Bulldozer").map(|e| e.id)
         };
-        // Three soldier models under the squad's root, each with its `Reference/Hips` joint.
+        // Three models under its root, each with its `Reference/Hips` joint.
         let spawn = |app: &mut App| -> Vec<Entity> {
-            let id = squad(app).expect("the EU starts with a bulldozer");
+            let id = dozer(app).expect("the EU starts with a bulldozer");
             let root = app.world_mut().spawn((SimRef(id), Transform::default(), Visibility::default())).id();
             (0..3)
                 .map(|_| {
@@ -685,7 +685,7 @@ mod tests {
         let again: Vec<f32> = theirs.iter().map(|&s| hips(&mut other, s)).collect();
         assert_eq!(idle, again, "poses come from the tick, not from frames played");
         // Walk: the run clip, its time paced by the unit's speed over its 2-unit stride.
-        let id = squad(&app).unwrap();
+        let id = dozer(&app).unwrap();
         let target = app.world().resource::<Sim>().world.entity(id).unwrap().pos + g2_sim::Vec2::from_int(30, 0);
         let eu = app.world().resource::<Sim>().world.entity(id).unwrap().owner.unwrap();
         app.world_mut().resource_mut::<Sim>().world.submit(eu, CommandKind::Move { units: vec![id], target });
@@ -716,7 +716,7 @@ mod tests {
         // it, and play the death clip from that moment.
         app.world_mut().resource_mut::<Sim>().world.submit(eu, CommandKind::Surrender);
         step_until(&mut app, &|s| s.world.entity(id).is_none());
-        assert!(squad(&app).is_none(), "the squad left the sim");
+        assert!(dozer(&app).is_none(), "the bulldozer left the sim");
         let root = app.world().get::<ChildOf>(soldiers[0]).unwrap().parent();
         app.update();
         app.world_mut().entity_mut(root).despawn();

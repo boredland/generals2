@@ -1,16 +1,12 @@
 //! Half Past Zero, the client.
 //!
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
-//!             [--perks NAME,..] [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
+//!             [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
 //!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
 //!             to a path holding {}, e.g. clip/{}.png); `--hover-slot N` shows the tooltip of
 //!             build-grid button N (from 0) as if hovered, for the `--select`ed building
-//!   g2-client --zero-hour [...]      play by Zero Hour's rules, a preview (docs/ZERO_HOUR.md)
-//!
-//! `--perks` slots perks of `--general`'s, by name, for you (the menu takes them from your
-//! profile): e.g. `--general "Mercury Red" --perks "Strike Team"` shows the power it adds.
 //!
 //! `--mission N|KEY` plays a mission of the campaign (1-8, or its key, e.g. `first-light`) on
 //! its own map and forces instead of a skirmish, at `--difficulty easy|normal|hard` (Normal by
@@ -19,7 +15,7 @@
 //! mode: no base, waves on a schedule, and you win by outlasting the last one.
 //! `--map` takes "Crater Ridge" (built in, the default) or `<gen|zh>:<name>` for an original
 //! Generals / Zero Hour map (`g2-tools maps` lists them). `--general` picks a general of your
-//! faction (Bulldog, Taskmaster, Junkyard); without one you play the plain faction. `--spectate`
+//! faction; without one you play the plain faction. `--spectate`
 //! lets the AI play your side too (AI vs AI). `--reveal` draws the whole map without your fog
 //! of war (the sim's fog still applies to both sides). `--fell-bridge N` brings the map's
 //! bridge N down before the match (for screenshots). `--record` saves the match as a replay
@@ -40,6 +36,7 @@ mod alpha_hud;
 mod audio;
 mod birds;
 mod camera;
+mod dossier;
 mod feedback;
 mod front;
 mod fx;
@@ -86,9 +83,6 @@ struct Args {
     map: String,
     factions: [Faction; 2],
     generals: [Option<String>; 2],
-    /// The local player's slotted perks, by name, from `--general`'s list (headless shots of
-    /// what a perk adds; a played match takes them from the profile).
-    perks: Vec<String>,
     seed: u64,
     spectate: bool,
     /// Level of every AI player in the match.
@@ -147,7 +141,6 @@ fn parse_args() -> Result<Args, String> {
         map: "Crater Ridge".to_owned(),
         factions: [Faction::Eu, Faction::Gla],
         generals: [None, None],
-        perks: Vec::new(),
         seed: 1,
         spectate: false,
         ai: g2_sim::AiLevel::Normal,
@@ -206,9 +199,6 @@ fn parse_args() -> Result<Args, String> {
             "--enemy" => a.factions[1] = faction(it.next())?,
             "--general" => a.generals[0] = Some(it.next().ok_or("--general needs a name")?),
             "--enemy-general" => a.generals[1] = Some(it.next().ok_or("--enemy-general needs a name")?),
-            "--perks" => {
-                a.perks = it.next().ok_or("--perks needs names")?.split(',').map(|s| s.trim().to_owned()).collect()
-            }
             "--seed" => a.seed = it.next().and_then(|v| v.parse().ok()).ok_or("--seed needs a number")?,
             "--spectate" => a.spectate = true,
             "--ai" => {
@@ -220,8 +210,6 @@ fn parse_args() -> Result<Args, String> {
                     other => return Err(format!("--ai expects easy|normal|hard|onslaught, got {other:?}")),
                 }
             }
-            // Read before anything else (`platform::asks_for_zero_hour`).
-            "--zero-hour" => {}
             "--reveal" => a.reveal = true,
             "--menu" => {
                 a.menu = Some(match it.next().as_deref() {
@@ -310,7 +298,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--mission" => {
                 let v = it.next().ok_or("--mission needs a number or a key")?;
-                let rules = g2_rules::played();
+                let rules = g2_rules::rules();
                 let id = match v.parse::<usize>() {
                     Ok(n) if (1..=rules.missions.len()).contains(&n) => g2_sim::MissionId(n as u16 - 1),
                     _ => rules.find_mission(&v).ok_or_else(|| {
@@ -352,9 +340,6 @@ fn parse_args() -> Result<Args, String> {
 
 fn main() -> AppExit {
     platform::install();
-    if platform::asks_for_zero_hour() {
-        g2_rules::play_by(g2_rules::zero_hour());
-    }
     // A bad file in `G2_RULES_DIR` is reported here, before any window opens.
     if let Err(e) = g2_rules::try_rules() {
         eprintln!("bad rules file: {e}");
@@ -395,6 +380,10 @@ fn main() -> AppExit {
                 in_mission: args.mission.is_some(),
                 ..default()
             };
+            // The Generals page opens at the general the flags name.
+            if let Some(g) = sim.setup.players.first().and_then(|p| p.general) {
+                ui.shown_general = g;
+            }
             // The skirmish page shows the match the flags set up, the local seat as the player's.
             if args.mission.is_none() {
                 ui.config.map = args.map.clone();
@@ -463,7 +452,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
             map.spawns.len()
         ));
     }
-    let rules = g2_rules::played();
+    let rules = g2_rules::rules();
     let general = |i: usize| -> Result<Option<GeneralId>, String> {
         let Some(name) = &args.generals[i] else { return Ok(None) };
         let id = rules.find_general(name).ok_or_else(|| format!("unknown general {name:?}"))?;
@@ -475,27 +464,11 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
     };
     let player = |i: usize, ai: Option<g2_sim::AiLevel>| -> Result<PlayerSetup, String> {
         let general = general(i)?;
-        let mut perks = ai.map_or_else(Vec::new, |level| g2_sim::ai::ai_perks(g2_rules::played(), general, level));
-        if i == 0 && !args.perks.is_empty() {
-            let g = general.ok_or("--perks needs --general")?;
-            perks = args
-                .perks
-                .iter()
-                .map(|name| {
-                    let own = rules.general(g).perks.iter().copied();
-                    own.into_iter()
-                        .find(|&k| rules.perk(k).name.eq_ignore_ascii_case(name))
-                        .ok_or_else(|| format!("{} has no perk {name:?}", rules.general(g).name))
-                })
-                .collect::<Result<_, String>>()?;
-        }
         Ok(PlayerSetup {
             faction: args.factions[i],
-            starting_credits: rules.economy.credits,
+            starting_credits: g2_sim::defs::START_CREDITS,
             ai,
             general,
-            perks,
-            rank: ai.map_or(1, g2_sim::ai::ai_rank),
             team: 0,
         })
     };
@@ -511,15 +484,11 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
         }
         for i in 2..teams.len() {
             let faction = g2_sim::Faction::ALL[(args.factions[1] as usize + i - 1) % g2_sim::Faction::ALL.len()];
-            let perks = g2_sim::ai::ai_perks(g2_rules::played(), None, args.ai);
-            let (ai, rank) = (Some(args.ai), g2_sim::ai::ai_rank(args.ai));
             players.push(PlayerSetup {
                 faction,
-                starting_credits: rules.economy.credits,
-                ai,
+                starting_credits: g2_sim::defs::START_CREDITS,
+                ai: Some(args.ai),
                 general: None,
-                perks,
-                rank,
                 team: 0,
             });
         }
@@ -713,8 +682,8 @@ mod headless {
             let p = |v: g2_sim::Vec2| Vec2::new(v.x.to_f32(), v.y.to_f32());
             ends.iter().fold(Vec2::ZERO, |s, &(from, at)| s + (p(from) + p(at)) / 2.0) / n
         });
-        // A menu page hides the HUD, so its pictures needn't be taken.
-        let pictures = ui.screen == crate::menu::Screen::Match;
+        // A menu page hides the HUD, so its pictures needn't be taken; the Generals page has its own.
+        let pictures = matches!(ui.screen, crate::menu::Screen::Match | crate::menu::Screen::Generals);
         let mut app = App::new();
         crate::alpha::register(&mut app);
         app.add_plugins(

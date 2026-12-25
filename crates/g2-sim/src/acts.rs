@@ -13,9 +13,7 @@ const EXPERIENCE: u32 = 20;
 impl World {
     /// Whether `act` can be done to `target` as it stands.
     pub(crate) fn can_do(&self, act: Act, target: EntityId) -> bool {
-        self.entities
-            .get(target)
-            .is_some_and(|t| t.hp > 0 && t.is_complete() && t.decoy_until.is_none() && act.takes(self.rules.def(t.def)))
+        self.entities.get(target).is_some_and(|t| t.hp > 0 && t.is_complete() && act.takes(self.rules.def(t.def)))
     }
 
     /// Whether `vehicle` stands about with its crew dead (`Act::Unman`), for any infantry to get
@@ -117,7 +115,7 @@ impl World {
             }
             Act::Sabotage { ticks, credits } => {
                 match self.rules.def(def).role() {
-                    Some(BuildingRole::SupplyCenter { .. }) => self.steal(player, victim, credits),
+                    Some(BuildingRole::SupplyCenter) => self.steal(player, victim, credits),
                     Some(BuildingRole::PowerPlant) => {
                         let plants: Vec<EntityId> = self
                             .entities

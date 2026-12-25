@@ -39,7 +39,7 @@ impl Layout {
 
 /// The alpha's build icon and portrait for each of our defs, under `ui/images/`.
 pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
-    Some(match def {
+    Some(match crate::alpha::stands_for(def) {
         "EU Command Center" => {
             ("BuildButtons/Active/EU/ES_CommandCenter", "UnitPortraits/EU/Structures/ES_CommandCenter_Portrait")
         }
@@ -53,17 +53,14 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "EU Power Plant" => {
             ("BuildButtons/Active/EU/ES_PowerPlant", "UnitPortraits/EU/Structures/ES_PowerPlant_Portrait")
         }
-        "EU Oil Derrick" => {
-            ("BuildButtons/Active/EU/ES_OilDerrick", "UnitPortraits/EU/Structures/ES_OilDerrick_Portrait")
-        }
         "EU Barracks" => ("BuildButtons/Active/EU/ES_Barracks", "UnitPortraits/EU/Structures/ES_Barracks_Portrait"),
         "EU War Factory" => {
             ("BuildButtons/Active/EU/ES_WarFactory", "UnitPortraits/EU/Structures/ES_WarFactory_Portrait")
         }
-        "EU Recon Squad" => {
+        "EU Recon Trooper" => {
             ("BuildButtons/Active/EU/EU_RifleSoldier_Squad", "UnitPortraits/EU/Units/EU_RifleSoldierSquad_Portrait")
         }
-        "EU Rocket Squad" => {
+        "EU Rocket Trooper" => {
             ("BuildButtons/Active/EU/EU_RocketSoldier_Squad", "UnitPortraits/EU/Units/EU_RocketSoldierSquad_Portrait")
         }
         "EU Aegis Tank" => {
@@ -86,9 +83,6 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "APA Harvester" => ("BuildButtons/Active/APA/AU_Harvester", "UnitPortraits/APA/Vehicles/AU_Harvester_Portrait"),
         "APA Power Plant" => {
             ("BuildButtons/Active/APA/AS_PowerPlant", "UnitPortraits/APA/Structures/AS_PowerPlant_Portrait")
-        }
-        "APA Oil Derrick" => {
-            ("BuildButtons/Active/APA/AS_OilDerrick", "UnitPortraits/APA/Structures/AS_OilDerrick_Portrait")
         }
         "APA Barracks" => ("BuildButtons/Active/APA/AS_Barracks", "UnitPortraits/APA/Structures/AS_Barracks_Portrait"),
         "APA War Factory" => {
@@ -119,56 +113,34 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "GLA Supply Stash" => {
             ("BuildButtons/Active/GLA/GS_SupplyCenter", "UnitPortraits/GLA/Structures/GS_SupplyCenter_Portrait")
         }
-        "GLA Oil Derrick" => {
-            ("BuildButtons/Active/GLA/GS_OilDerrick", "UnitPortraits/GLA/Structures/GS_OilDerrick_Portrait")
-        }
         "GLA Barracks" => ("BuildButtons/Active/GLA/GS_Barracks", "UnitPortraits/GLA/Structures/GS_Barracks_Portrait"),
         "GLA War Factory" => {
             ("BuildButtons/Active/GLA/GS_WarFactory", "UnitPortraits/GLA/Structures/GS_WarFactory_Portrait")
         }
-        "GLA Rabble Squad" => {
+        "GLA Rebel" => {
             ("BuildButtons/Active/GLA/GU_RebelSoldier_Squad", "UnitPortraits/GLA/Units/GU_RebelSoldierSquad_Portrait")
         }
-        "GLA RPG Squad" => {
+        "GLA RPG Trooper" => {
             ("BuildButtons/Active/GLA/GU_RocketSoldierSquad", "UnitPortraits/GLA/Units/GU_RocketSoldierSquad_Portrait")
         }
         "GLA Scorpion Tank" => {
             ("BuildButtons/Active/GLA/GU_MediumCannonTank", "UnitPortraits/GLA/Vehicles/GU_MediumCannonTank_Portrait")
         }
-        "GLA Toxin Artillery" => (
-            "BuildButtons/Active/GLA/GU_HeavyToxinArtillery",
-            "UnitPortraits/GLA/Vehicles/GU_HeavyToxinArtillery_Portrait",
-        ),
         "GLA Technical" => {
             ("BuildButtons/Active/GLA/GU_LightReconVehicle", "UnitPortraits/GLA/Vehicles/GU_LightReconVehicle_Portrait")
         }
         "EU Tech Lab" => {
             ("BuildButtons/Active/EU/ES_TechStructureA", "UnitPortraits/EU/Structures/ES_TechStructureA_Portrait")
         }
-        "EU Advanced Tech Lab" => {
-            ("BuildButtons/Active/EU/ES_TechStructureB", "UnitPortraits/EU/Structures/ES_TechStructureB_Portrait")
-        }
-        "GLA Salvage Bay" => {
-            ("BuildButtons/Active/GLA/GS_TechStructureB", "UnitPortraits/GLA/Structures/GS_TechStructureB_Portrait")
-        }
         "EU Airfield" => ("BuildButtons/Active/EU/ES_Airfield", "UnitPortraits/EU/Structures/ES_Airfield_Portrait"),
         "APA Airfield" => ("BuildButtons/Active/APA/AS_Airfield", "UnitPortraits/APA/Structures/AS_Airfield_Portrait"),
-        "EU Valkyrie" => {
+        "EU Stealth Helicopter" => {
             ("BuildButtons/Active/EU/EU_HeavyRocketHelo", "UnitPortraits/EU/Vehicles/EU_HeavyRocketHelo_Portrait")
-        }
-        "APA Mantis" => {
-            ("BuildButtons/Active/APA/AU_LightGunHelo", "UnitPortraits/APA/Vehicles/AU_LightGunHelo_Portrait")
-        }
-        "GLA Toxin Chopper" => {
-            ("BuildButtons/Active/GLA/GU_LightChemicalHelo", "UnitPortraits/GLA/Vehicles/GU_LightChemicalHelo_Portrait")
         }
         "EU Bomber" => ("BuildButtons/Active/EU/EU_Airbomber", "UnitPortraits/EU/Vehicles/EU_Airbomber_Portrait"),
         "APA Bomber" => ("BuildButtons/Active/APA/AU_AirBomber", "UnitPortraits/APA/Vehicles/AU_AirBomber_Portrait"),
         "APA Fighter" => ("BuildButtons/Active/APA/AU_AirFighter", "UnitPortraits/APA/Vehicles/AU_AirFighter_Portrait"),
         "EU Spy Drone" => ("BuildButtons/Active/EU/EU_SpyDrone", "UnitPortraits/EU/Vehicles/EU_SpyDrone_Portrait"),
-        "APA Sortie Fighter" => {
-            ("BuildButtons/Active/APA/AU_AirFighter", "UnitPortraits/APA/Vehicles/AU_AirFighter_Portrait")
-        }
         "GLA Tunnel Network" => (
             "BuildButtons/Active/GLA/GS_TunnelNetworkEntrance",
             "UnitPortraits/GLA/Structures/GS_TunnelNetworkEntrance_Portrait",
@@ -185,14 +157,11 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "EU Commando" => ("BuildButtons/Active/EU/EU_Commando", "UnitPortraits/EU/Units/EU_Commando_Portrait"),
         "APA Commando" => ("BuildButtons/Active/APA/AU_Commando", "UnitPortraits/APA/Units/AU_Commando_Portrait"),
         "GLA Agent" => ("BuildButtons/Active/GLA/GU_Commando", "UnitPortraits/GLA/Units/GU_Commando_Portrait"),
-        "EU Sniper Team" => {
+        "EU Sniper" => {
             ("BuildButtons/Active/EU/EU_EliteSniperSoldierSquad", "UnitPortraits/EU/Units/EU_EliteSniperSquad_Portrait")
         }
         "EU Assault APC" => {
             ("BuildButtons/Active/EU/EU_APC_Assault", "UnitPortraits/EU/Vehicles/EU_APC_Assault_Portrait")
-        }
-        "EU Shock Troopers" => {
-            ("BuildButtons/Active/EU/EU_ShockTrooperSquad", "UnitPortraits/EU/Units/EU_ShockTrooperSquad_Portrait")
         }
         "EU Heavy Assault Laser" => {
             ("BuildButtons/Active/EU/EU_HeavyLaserTank", "UnitPortraits/EU/Vehicles/EU_HeavyLaserTank_Portrait")
@@ -201,25 +170,10 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
             "BuildButtons/Active/EU/EU_HeavyRailgunTankExp",
             "UnitPortraits/EU/Vehicles/EU_HeavyRailgunTankExp_Portrait",
         ),
-        "EU Railgun Turret" => (
-            "BuildButtons/Active/EU/ES_BaseDefenseRailgun",
-            "UnitPortraits/EU/Structures/ES_BaseDefenseRailgun_Portrait",
-        ),
-        "APA Inferno Squad" => (
-            "BuildButtons/Active/APA/AU_EliteFlameSoldierSquad",
-            "UnitPortraits/APA/Units/AU_EliteFlameSoldierSquad_Portrait",
-        ),
-        "APA Napalm Mortar Squad" => (
-            "BuildButtons/Active/APA/AU_EliteNapalmSquad",
-            "UnitPortraits/APA/Units/AU_EliteNapalmSoldierSquad_Portrait",
-        ),
         "APA Dragon Tank" => {
             ("BuildButtons/Active/APA/AU_MediumFlameTank", "UnitPortraits/APA/Vehicles/AU_MediumFlameTank_Portrait")
         }
-        "APA Rocket Tank" => {
-            ("SelectionButtons/APA/SB_AU_MediumRocketTank", "UnitPortraits/APA/Vehicles/AU_MediumRocketTank_Portrait")
-        }
-        "APA Saboteurs" => {
+        "APA Saboteur" => {
             ("BuildButtons/Active/APA/AU_SaboteurSquad", "UnitPortraits/APA/Units/AU_SaboteurSquad_Portrait")
         }
         "APA Sunstorm" => (
@@ -229,23 +183,16 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "APA Shadow Tank" => {
             ("BuildButtons/Active/APA/AU_MediumStealthTank", "UnitPortraits/APA/Vehicles/AU_MediumStealthTank_Portrait")
         }
-        "APA Urban Assault Squad" => (
-            "BuildButtons/Active/APA/AU_UrbanAssaultTrooperSquad",
-            "UnitPortraits/APA/Units/AU_UrbanAssaultTrooperSquad_Portrait",
-        ),
         // The bunker is the bus dug in: the alpha gives it no button or portrait of its own.
-        "GLA Battle Bus" | "GLA Battle Bunker" => {
+        "GLA Battle Bus" => {
             ("BuildButtons/Active/GLA/GU_BattleBus", "UnitPortraits/GLA/Vehicles/GU_BattleBus_Portrait")
         }
-        "GLA Black Market Artillery" => (
+        "GLA Rocket Artillery" => (
             "BuildButtons/Active/GLA/GU_HeavyRocketArtillery",
             "UnitPortraits/GLA/Vehicles/GU_HeavyRocketArtillery_Portrait",
         ),
         "GLA Shrapnel Tank" => {
             ("BuildButtons/Active/GLA/GU_HeavyShrapnelTank", "UnitPortraits/GLA/Vehicles/GU_HeavyShrapnelTank_Portrait")
-        }
-        "GLA Toxin Tank" => {
-            ("BuildButtons/Active/GLA/GU_MediumToxinTank", "UnitPortraits/GLA/Vehicles/GU_MediumToxinTank_Portrait")
         }
         "GLA Mobile Chemist" => (
             "BuildButtons/Active/GLA/GU_LightChemicalVehicle",
@@ -254,11 +201,8 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
         "GLA Bomb Truck" => {
             ("BuildButtons/Active/GLA/GU_LightBombVehicle", "UnitPortraits/GLA/Vehicles/GU_LightBombVehicle_Portrait")
         }
-        "EU Gun Turret" => {
+        "EU Cannon Turret" => {
             ("BuildButtons/Active/EU/ES_BaseDefenseGun", "UnitPortraits/EU/Structures/ES_BaseDefenseGun_Portrait")
-        }
-        "APA Flame Turret" => {
-            ("BuildButtons/Active/APA/AS_BaseDefenseFlame", "UnitPortraits/APA/Structures/AS_BaseDefenseFlame_Portrait")
         }
         "GLA Rocket Site" => (
             "BuildButtons/Active/GLA/GS_BaseDefenseRocket",
@@ -271,50 +215,42 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
 /// The alpha's research button for each of our upgrades (its `ButtonIcon`), under `ui/images/`.
 pub fn upgrade_icon(upgrade: &str) -> Option<&'static str> {
     Some(match upgrade {
-        "Hightech Alloys" => "AbilitiesUpgrades/AdvancedAlloys",
-        "Improved Ballistics" => "AbilitiesUpgrades/AdvancedBallistics",
-        "Senior Warfighter" => "AbilitiesUpgrades/AdvancedWarfighter",
-        "High Explosives" => "AbilitiesUpgrades/AdvancedOrdinance",
-        "Hollow Point Ammo" => "AbilitiesUpgrades/HollowPoint",
-        "Population Control" => "AbilitiesUpgrades/PopulationControl",
-        "Shortened Fuses" => "AbilitiesUpgrades/shortenedFuses",
-        "Scrap Repair" => "AbilitiesUpgrades/ScrapRepair",
-        "Firestorm Shells" => "AbilitiesUpgrades/FirestormShells",
+        "Sentry Drone Gun" => "AbilitiesUpgrades/AdvancedOrdinance",
+        "Capture Building" => "AbilitiesUpgrades/AdvancedWarfighter",
+        "Longbow Stealth" => "AbilitiesUpgrades/AdvancedAlloys",
+        "Autoloader" => "AbilitiesUpgrades/AdvancedBallistics",
+        "Tactical Nukes" => "AbilitiesUpgrades/FirestormShells",
+        "Stronger Toxins" => "AbilitiesUpgrades/HollowPoint",
+        "Camouflage Netting" => "AbilitiesUpgrades/ScrapRepair",
+        "Demolitions" => "AbilitiesUpgrades/shortenedFuses",
         _ => return None,
     })
 }
 
 /// The alpha's player-power button for each of our powers (its `ButtonImage`), under
-/// `ui/images/PlayerAbility/`. Ours without an alpha power (Bulldog's barrage, Junkyard's
-/// ambush) take the nearest one's.
+/// `ui/images/PlayerAbility/`. Ours without an alpha power take the nearest one's.
 pub fn power_icon(power: &str) -> Option<&'static str> {
     Some(match power {
-        "Artillery barrage" => "PlayerAbility/APA/OffshoreBombardment",
-        "Supply Drop" => "PlayerAbility/SupplyDrop",
-        "Faulty Construction" => "PlayerAbility/GLA/FaultyConstruction",
-        "Ambush" => "PlayerAbility/GLA/UnearthTunnel",
-        "Air Raid" => "PlayerAbility/EU/AirRaid",
+        "Spy Drone" => "PlayerAbility/EU/UAVSpyDrone",
+        "Paradrop" | "Tank Drop" | "Infantry Drop" => "PlayerAbility/EU/DeployStrikeTeam",
+        "Missile Strike" => "PlayerAbility/EU/AirRaid",
+        "Emergency Repair" => "PlayerAbility/EU/Bulwark",
         "Fuel Air Bomb" => "PlayerAbility/EU/FuelAirBomb",
-        "UAV Spy Drone" => "PlayerAbility/EU/UAVSpyDrone",
-        "Bulwark" => "PlayerAbility/EU/Bulwark",
-        "Skylance" => "PlayerAbility/EU/Skylance",
-        "Plasma Bomb" => "PlayerAbility/EU/PlasmaBomb",
-        "Strike Team" => "PlayerAbility/EU/DeployStrikeTeam",
-        "Railgun Drop" => "PlayerAbility/EU/Deploy_Exp_Railgun",
+        "Leaflet Drop" => "PlayerAbility/APA/Misdirection",
+        "Gunship" => "PlayerAbility/APA/Sortie",
+        "Orbital Cannon" => "PlayerAbility/EU/Skylance",
+        "Cluster Mines" => "PlayerAbility/APA/InfernoArtillery",
         "Carpet Bombing" => "PlayerAbility/APA/CarpetBombing",
-        "Spy Sorties" => "PlayerAbility/APA/SpySorties",
-        "Sortie" => "PlayerAbility/APA/Sortie",
-        "Offshore Bombardment" => "PlayerAbility/APA/OffshoreBombardment",
-        "Inferno Artillery" => "PlayerAbility/APA/InfernoArtillery",
-        "Thunderclap" => "PlayerAbility/APA/ThunderClap",
-        "Neutron Bomb" => "PlayerAbility/APA/NeutronBomb",
-        "Misdirection" => "PlayerAbility/APA/Misdirection",
-        "Scud Storm" => "SuperWeapon/GLA/SW_GS_ScudStrm",
-        "GPS Scrambler" => "PlayerAbility/GLA/GPSScrambler",
-        "Sabotage" => "PlayerAbility/GLA/Sabotage",
+        "Artillery Barrage" => "PlayerAbility/APA/OffshoreBombardment",
+        "Cash Hack" => "PlayerAbility/GLA/Sabotage",
+        "Frenzy" => "PlayerAbility/APA/ThunderClap",
+        "Pulse Bomb" => "PlayerAbility/EU/PlasmaBomb",
+        "Nuclear Missile" => "PlayerAbility/APA/NeutronBomb",
+        "Rebel Ambush" => "PlayerAbility/GLA/MassRPGStrike",
         "Toxin Bomb" => "PlayerAbility/GLA/ToxinBomb",
-        "Mass RPG Strike" => "PlayerAbility/GLA/MassRPGStrike",
-        "Stealth Field" => "PlayerAbility/GLA/StealthField",
+        "Sneak Attack" => "PlayerAbility/GLA/UnearthTunnel",
+        "GPS Scrambler" => "PlayerAbility/GLA/GPSScrambler",
+        "Scud Storm" => "SuperWeapon/GLA/SW_GS_ScudStrm",
         _ => return None,
     })
 }
@@ -548,10 +484,8 @@ impl Ctx<'_, '_, '_> {
 /// Every image the HUD and the menus name themselves, besides the layout's own.
 #[cfg(test)]
 pub fn images() -> std::collections::BTreeSet<String> {
-    let r = g2_rules::played();
-    let powers = (r.generals.iter().flat_map(|g| g.power.iter().chain(g.power_levels)))
-        .chain(r.support.iter().map(|(_, p)| p))
-        .chain(r.perks.iter().filter_map(|k| k.adds_power.as_ref()));
+    let r = g2_rules::rules();
+    let powers = r.support.iter().map(|(_, p)| p);
     let general = |i: usize| g2_sim::GeneralId(i as u16);
     let faces = (0..r.generals.len()).map(|i| crate::front::portrait(r.general(general(i)).faction, Some(general(i))));
     (r.defs.iter().filter_map(|d| icon_for(d.name)).flat_map(|(a, b)| [a, b]))
@@ -569,21 +503,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_def_with_a_faction_has_an_icon_and_portrait() {
-        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some()) {
-            assert!(icon_for(def.name).is_some(), "{} has no alpha icon", def.name);
+    fn what_the_alpha_has_a_picture_for_shows_it() {
+        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
+            // The rest show a picture of their own model (`thumbs.rs`).
+            let has = crate::alpha::model_for(def.name).is_some();
+            assert_eq!(icon_for(def.name).is_some(), has, "{}: model and icon go together", def.name);
         }
-        for u in g2_rules::played().upgrades {
+        for u in g2_rules::rules().upgrades {
             assert!(upgrade_icon(u.name).is_some(), "{} has no alpha icon", u.name);
         }
-        let r = g2_rules::played();
-        let powers = r
-            .generals
-            .iter()
-            .flat_map(|g| g.power.iter().chain(g.power_levels))
-            .chain(r.support.iter().map(|(_, p)| p))
-            .chain(r.perks.iter().filter_map(|k| k.adds_power.as_ref()));
-        for p in powers {
+        let r = g2_rules::rules();
+        for (_, p) in r.support {
             assert!(power_icon(p.name).is_some(), "{} has no alpha icon", p.name);
         }
     }
@@ -602,23 +532,17 @@ mod tests {
             assert!(layout.bottom_bar.find(name).is_some(), "{name}");
         }
         let exists = |rel: &str| cache.has(&format!("ui/images/{rel}.png"));
-        for def in g2_rules::played().defs.iter().filter(|d| d.faction.is_some()) {
-            let (icon, portrait) = icon_for(def.name).unwrap();
+        for def in g2_rules::rules().defs {
+            let Some((icon, portrait)) = icon_for(def.name) else { continue };
             assert!(exists(icon), "{}: {icon}", def.name);
             assert!(exists(portrait), "{}: {portrait}", def.name);
         }
-        for u in g2_rules::played().upgrades {
+        for u in g2_rules::rules().upgrades {
             let icon = upgrade_icon(u.name).unwrap();
             assert!(exists(icon), "{}: {icon}", u.name);
         }
-        let r = g2_rules::played();
-        let powers = r
-            .generals
-            .iter()
-            .flat_map(|g| g.power.iter().chain(g.power_levels))
-            .chain(r.support.iter().map(|(_, p)| p))
-            .chain(r.perks.iter().filter_map(|k| k.adds_power.as_ref()));
-        for p in powers {
+        let r = g2_rules::rules();
+        for (_, p) in r.support {
             let icon = power_icon(p.name).unwrap_or_else(|| panic!("{} has no alpha icon", p.name));
             assert!(exists(icon), "{}: {icon}", p.name);
         }

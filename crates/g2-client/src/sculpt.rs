@@ -20,8 +20,8 @@ mod gla_vehicles;
 mod infantry;
 mod kit;
 mod neutral;
+mod own;
 pub mod site;
-mod spare;
 mod support;
 mod tanks;
 mod yard;
@@ -52,7 +52,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 118] = [
+static MODELS: [Model; 115] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -141,51 +141,33 @@ static MODELS: [Model; 118] = [
     model("EU Bomber", 2.5, aircraft::eu_bomber),
     model("APA Fighter", 2.5, aircraft::apa_fighter),
     model("APA Air Transport", 6.0, aircraft::apa_transport),
-    model("EU Oil Derrick", 4.6, neutral::eu_derrick),
-    model("APA Oil Derrick", 4.6, neutral::apa_derrick),
-    model("GLA Oil Derrick", 4.6, neutral::gla_derrick),
     model("Supply Pile", 4.0, neutral::supply_pile),
     model("Oil Well", 5.0, neutral::oil_well),
     model("Shanty", 2.0, neutral::shanty),
     model("Town House", 3.0, neutral::town_house),
     model("Urban Block", 5.0, neutral::urban_block),
-    model("EU Advanced Tech Lab", 9.29, spare::advanced_lab),
-    model("GLA Salvage Bay", 7.2, spare::salvage_bay),
-    model("EU Railgun Turret", 2.4, spare::railgun_turret),
-    model("APA Flame Turret", 2.4, spare::flame_turret),
-    model("GLA Battle Bunker", 3.9, spare::bunker),
-    model("APA Mantis", 3.5, spare::mantis),
-    model("GLA Toxin Chopper", 3.5, spare::toxin_chopper),
-    model("APA Bomber", 2.5, spare::apa_bomber),
-    model("EU Spy Drone", 2.5, spare::spy_drone),
-    model("APA Rocket Tank", 3.5, spare::rocket_tank),
-    model("GLA Toxin Tank", 3.5, spare::toxin_tank),
-    model("GLA Toxin Artillery", 3.0, spare::toxin_artillery),
-    model("EU Shock Troopers", 1.75, infantry::shock_trooper),
-    model("APA Inferno Squad", 1.75, infantry::inferno),
-    model("APA Napalm Mortar Squad", 1.75, infantry::mortar),
-    model("APA Urban Assault Squad", 1.75, infantry::assault),
+    model("APA Bomber", 2.5, aircraft::apa_bomber),
+    model("EU Spy Drone", 2.5, support::spy_drone),
     model("EU Cargo Plane", 6.0, support::eu_cargo),
     model("EU Strike Jet", 3.0, support::eu_strike_jet),
     model("EU Gunship", 6.0, support::eu_gunship),
     model("APA Cargo Plane", 6.0, support::apa_cargo),
     model("GLA Cargo Plane", 6.0, support::gla_cargo),
     model("GLA Sneak Tunnel", 4.46, support::sneak_tunnel),
-];
-
-/// Defs drawn with another's model: the squads of the rules played by with the man of Zero
-/// Hour's, and what goes with those rules (docs/ZERO_HOUR.md, step 6) with what comes closest.
-const STAND_INS: [(&str, &str); 10] = [
-    ("EU Recon Squad", "EU Recon Trooper"),
-    ("EU Rocket Squad", "EU Rocket Trooper"),
-    ("EU Sniper Team", "EU Sniper"),
-    ("APA Saboteurs", "APA Saboteur"),
-    ("GLA Rabble Squad", "GLA Rebel"),
-    ("GLA RPG Squad", "GLA RPG Trooper"),
-    ("EU Gun Turret", "EU Cannon Turret"),
-    ("EU Valkyrie", "EU Stealth Helicopter"),
-    ("APA Sortie Fighter", "APA Fighter"),
-    ("GLA Black Market Artillery", "GLA Rocket Artillery"),
+    model("EU Pulse Turret", 2.86, own::pulse_turret),
+    model("EU Laser Tank", 3.5, own::laser_tank),
+    model("EU Laser Turret", 2.86, own::laser_turret),
+    model("EU Storm Fighter", 2.5, own::storm_fighter),
+    model("APA Colossus Tank", 4.5, own::colossus),
+    model("APA Minigunner", 1.5, infantry::minigunner),
+    model("APA Assault Carrier", 3.75, own::assault_carrier),
+    model("APA Stronghold", 3.57, own::stronghold),
+    model("APA Breeder Reactor", 5.36, own::breeder_reactor),
+    model("APA Fission Tank", 3.5, own::fission_tank),
+    model("GLA Toxin Rebel", 1.5, infantry::toxin_rebel),
+    model("GLA Toxin Tank", 3.5, own::toxin_tank),
+    model("GLA Phantom", 1.5, infantry::phantom),
+    model("GLA Blast Trap", 1.07, own::blast_trap),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -261,7 +243,6 @@ pub fn all_parts() -> Vec<Part> {
 
 /// Which sculpted model the def called `name` has, if any.
 pub fn model_of(name: &str) -> Option<u8> {
-    let name = STAND_INS.iter().find(|s| s.0 == name).map_or(name, |s| s.1);
     MODELS.iter().position(|m| m.name == name).map(|k| k as u8)
 }
 
@@ -280,10 +261,9 @@ pub fn stacks(name: &str, r: f32) -> Vec<Vec3> {
         "EU Power Plant" => &[[-1.95, 5.7, -1.95], [1.95, 5.7, -1.95]],
         "EU War Factory" => &[[-8.35, 9.7, -7.0], [-8.35, 9.0, -5.55], [-8.35, 8.3, -4.1]],
         "APA Power Plant" => &[[-1.9, 6.9, -1.9], [4.1, 5.9, 0.4]],
+        "APA Breeder Reactor" => &[[-2.15, 7.5, -2.2], [4.35, 6.5, -0.35]],
         "APA War Factory" => &[[-7.4, 9.7, -7.2], [-5.4, 9.1, -7.2]],
         "GLA War Factory" => &[[4.9, 8.5, -6.0], [3.4, 7.7, -6.0]],
-        "EU Oil Derrick" | "APA Oil Derrick" => &[[-3.5, 6.8, -3.3]],
-        "GLA Oil Derrick" => &[[-3.4, 6.8, -3.2]],
         _ => &[],
     };
     at.iter().map(|&p| Vec3::from(p) * r / radius(model)).collect()
@@ -295,9 +275,9 @@ pub fn faction(model: u8) -> Option<Faction> {
     def(name)?.faction
 }
 
-/// The def called `name`, of Zero Hour's rules (`docs/ZERO_HOUR.md`) or else of those played by.
+/// The def called `name`.
 pub fn def(name: &str) -> Option<&'static g2_sim::Def> {
-    [g2_rules::zero_hour(), g2_rules::rules()].into_iter().find_map(|r| r.defs.iter().find(|d| d.name == name))
+    g2_rules::rules().defs.iter().find(|d| d.name == name)
 }
 
 /// The meshes of one piece, near and far, each filling the unit cube about the origin as every
@@ -1384,6 +1364,8 @@ mod tests {
             let (most, draws) = match radius {
                 _ if def(name).unwrap().crowd > 0 => (20_000, 32),
                 r if r > 5.0 => (32_000, 24),
+                // The biggest tanks, of which there are never many.
+                r if r > 4.0 => (24_000, 20),
                 _ => (20_000, 20),
             };
             assert!(triangles <= most, "{name} has {triangles} triangles");

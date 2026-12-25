@@ -124,12 +124,6 @@ pub struct PlayerSetup {
     pub ai: Option<AiLevel>,
     /// The chosen general of `faction`, or `None` to play the plain faction.
     pub general: Option<crate::defs::GeneralId>,
-    /// Perks slotted on that general for this match (from the player's profile); empty
-    /// without a general.
-    pub perks: Vec<crate::defs::PerkId>,
-    /// The player's rank with that general, 1-5 (from their profile): sets the level of its
-    /// power (`defs::POWER_LEVEL_RANKS`). 1 without a general.
-    pub rank: u8,
     /// The player's side: players with the same non-zero team are allies (they never shoot or
     /// splash each other, share their vision and win together); 0, the default, plays alone,
     /// as Generals' LAN lobby's "-" team.
@@ -164,17 +158,9 @@ pub struct Pace {
     /// No wave leaves and no support power is used before this tick; the base is still
     /// defended.
     pub first_attack: u32,
-    /// Its factories train no armed unit while it owns (or trains) one per this many ticks of
-    /// play so far; 0 for no limit.
-    pub unit_every: u32,
+    /// Its army is limited by price, more the longer the match lasts (`ai::base`).
+    pub limited: bool,
     pub extra_factories: bool,
-}
-
-impl Pace {
-    /// How many armed units it may own (or have in training) at `tick`.
-    pub fn army_cap(&self, tick: u32) -> usize {
-        tick.checked_div(self.unit_every).map_or(usize::MAX, |n| n as usize)
-    }
 }
 
 impl AiLevel {
@@ -192,15 +178,13 @@ impl AiLevel {
 
     /// Its skirmish pace. Hard plays at full speed. Normal's first attack waits four minutes
     /// and Easy's six, time for a new player to stand up a base and a first army, and their
-    /// armies grow by one armed unit per 25 s and 45 s of play (losses are replaced), so that
-    /// first wave is about ten units, not thirty. Measured against a player who builds nothing
-    /// (see `crates/g2-maps/tests/ai_levels.rs`).
+    /// armies are limited by the time played.
     pub fn pace(self) -> Pace {
         let second = crate::world::TICKS_PER_SECOND;
         match self {
-            AiLevel::Easy => Pace { first_attack: 360 * second, unit_every: 45 * second, extra_factories: false },
-            AiLevel::Normal => Pace { first_attack: 240 * second, unit_every: 25 * second, extra_factories: false },
-            AiLevel::Hard | AiLevel::Onslaught => Pace { first_attack: 0, unit_every: 0, extra_factories: true },
+            AiLevel::Easy => Pace { first_attack: 360 * second, limited: true, extra_factories: false },
+            AiLevel::Normal => Pace { first_attack: 240 * second, limited: true, extra_factories: false },
+            AiLevel::Hard | AiLevel::Onslaught => Pace { first_attack: 0, limited: false, extra_factories: true },
         }
     }
 

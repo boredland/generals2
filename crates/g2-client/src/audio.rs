@@ -524,7 +524,9 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                     continue;
                 }
                 if !splash {
-                    let heavy = shooter.and_then(|s| world.rules.def(s.def).weapon()).is_some_and(|w| w.damage >= 30);
+                    let heavy = shooter
+                        .and_then(|s| world.rules.def(s.def).weapon())
+                        .is_some_and(|w| w.damage >= 30 * g2_sim::defs::HP_SCALE);
                     out.push((Cue::Shot { heavy }, Some(from)));
                 }
                 if killed {
@@ -817,7 +819,7 @@ mod tests {
     }
 
     /// Notifications are the local player's own: in an AI match the local side's every
-    /// finished unit and building is announced, the enemy's never are.
+    /// finished unit, building and science is announced, the enemy's never are.
     #[test]
     fn only_our_production_is_announced() {
         let mut sim = Sim::new(crater_ridge(), None, 3, Sim::players([Faction::Eu, Faction::Gla], true));
@@ -826,7 +828,9 @@ mod tests {
             sim.world.step();
             for e in sim.world.events() {
                 match *e {
-                    Event::Produced { player, .. } | Event::Completed { player, .. } if player == sim.local => {
+                    Event::Produced { player, .. } | Event::Completed { player, .. } | Event::Learnt { player, .. }
+                        if player == sim.local =>
+                    {
                         ours += 1
                     }
                     Event::Produced { .. } | Event::Completed { .. } => theirs += 1,
@@ -978,7 +982,7 @@ mod tests {
         app.world_mut().resource_mut::<Sim>().speed = 0;
         app.update();
         // Replace the (empty) bank: each (def, response) line is one sample of a distinct value.
-        let rules = g2_rules::played();
+        let rules = g2_rules::rules();
         let mut voices = Voices::default();
         for (i, def) in rules.defs.iter().enumerate() {
             for (k, r) in Response::ALL.into_iter().enumerate() {
@@ -1120,18 +1124,20 @@ mod tests {
         assert!(app.world().resource::<crate::sim::Heard>().0.is_empty(), "the swap dropped the old match's cues");
     }
 
-    /// Letters typed into a lobby field go to the field alone: 'm' doesn't mute and 'g' doesn't
-    /// arm the general's power (ready, so it would). Once typing ends, M mutes; in the match, G
+    /// Letters typed into a lobby field go to the field alone: 'm' doesn't mute, and F1 doesn't
+    /// arm the first power (ready, so it would). Once typing ends, M mutes; in the match, F1
     /// arms. Keys arrive as the window sends them, through bevy's input plugin.
     #[test]
     fn typing_in_a_field_takes_the_keys() {
         use crate::menu::{Act, MenuPlugin, Pending, Screen, Ui};
         use bevy::input::ButtonState;
         use bevy::input::keyboard::{Key, KeyboardInput};
-        let mut players = Sim::players([Faction::Eu, Faction::Gla], false);
-        players[0].general = Some(g2_rules::generals::BULLDOG);
+        let players = Sim::players([Faction::Eu, Faction::Gla], false);
         let mut sim = Sim::new(crater_ridge(), None, 3, players);
-        for _ in 0..g2_rules::played().general(g2_rules::generals::BULLDOG).power.unwrap().first_ticks {
+        let drone = sim.world.rules.sciences.iter().position(|s| s.name == "Spy Drone").unwrap() as u16;
+        let science = g2_sim::defs::ScienceId(drone);
+        sim.world.submit(sim.local, g2_sim::CommandKind::BuyScience { science });
+        for _ in 0..sim.world.rules.support_powers(Faction::Eu, None)[0].first_ticks + 30 {
             sim.world.step();
         }
         sim.speed = 0;
@@ -1172,12 +1178,13 @@ mod tests {
         app.world_mut().resource_mut::<Ui>().lobby.name.clear();
         letter(&mut app, KeyCode::KeyM, "m");
         letter(&mut app, KeyCode::KeyG, "g");
+        key(&mut app, KeyCode::F1, Key::F1);
         assert_eq!(state(&app), (false, None, "mg".to_owned()), "typed, not muted, not armed");
         key(&mut app, KeyCode::Enter, Key::Enter);
         letter(&mut app, KeyCode::KeyM, "m");
         assert_eq!(state(&app), (true, None, "mg".to_owned()), "done typing: M mutes");
         app.world_mut().resource_mut::<Ui>().screen = Screen::Match;
-        letter(&mut app, KeyCode::KeyG, "g");
-        assert_eq!(state(&app).1, Some(0), "in the match, G arms the ready power");
+        key(&mut app, KeyCode::F1, Key::F1);
+        assert_eq!(state(&app).1, Some(0), "in the match, F1 arms the ready power");
     }
 }

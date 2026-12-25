@@ -14,7 +14,6 @@
 //! State is hashed only once a bridge has been hurt, so matches where no bridge ever is (and
 //! every map without bridges) hash as before.
 
-use crate::defs::Armour;
 use crate::entity::{EntityId, Order, PlayerId, Route};
 use crate::fixed::{Fx, Vec2};
 use crate::map::BridgeDef;
@@ -42,11 +41,11 @@ pub struct Bridges {
 }
 
 impl Bridges {
-    pub fn new(defs: &[BridgeDef], hp_scale: i32) -> Bridges {
+    pub fn new(defs: &[BridgeDef]) -> Bridges {
         let state = defs
             .iter()
             .map(|d| {
-                let max = d.hp.unwrap_or(0).saturating_mul(hp_scale);
+                let max = d.hp.unwrap_or(0).saturating_mul(crate::defs::HP_SCALE);
                 Bridge { hp: max, max, down: false }
             })
             .collect();
@@ -151,7 +150,7 @@ impl World {
             return (p, order);
         }
         self.entities.get_mut(id).unwrap().route = Route::default();
-        if !ready || gap < w.near() {
+        if !ready || gap < w.min_range {
             return (pos, order);
         }
         let tick = self.tick;
@@ -161,8 +160,7 @@ impl World {
         if stealthy {
             e.revealed_until = Some(tick + crate::world::STEALTH_REVEAL_TICKS);
         }
-        e.cloaked_until = None;
-        let damage = w.damage_vs(Armour::Structure);
+        let damage = w.damage.max(1);
         match w.shell {
             None => {
                 self.bridges.hits.push((i, damage, owner));
@@ -182,9 +180,7 @@ impl World {
                     fired: tick,
                     lands,
                     damage: w.damage,
-                    bonus: w.bonus,
                     radius: s.radius,
-                    garrison_bonus: w.garrison_bonus,
                     kind: w.kind,
                     outer: w.outer,
                     source,
@@ -207,7 +203,7 @@ impl World {
             for (k, def) in self.map.bridges.iter().enumerate() {
                 let centre = def.a + (def.b - def.a).scale(Fx::from_ratio(1, 2));
                 if centre.distance(s.at) <= s.radius || def.attack_points().contains(&s.at) {
-                    let damage = (s.damage + s.bonus[Armour::Structure as usize]).max(1);
+                    let damage = s.damage.max(1);
                     self.bridges.hits.push((k as u16, damage, s.owner));
                 }
             }

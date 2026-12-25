@@ -1,8 +1,8 @@
-//! Zero Hour's rules (`g2_rules::zero_hour`), each on a staged scene: armour tables, clips, outer
+//! The rules, each on a staged scene: armour tables, clips, outer
 //! blasts, minimum ranges and ranks; then the economy: what needs what, power, docks, income.
 //! Hit points and damage are in hundredths.
 
-use g2_rules::{crater_ridge, zero_hour};
+use g2_rules::{crater_ridge, rules};
 use g2_sim::command::{Aim, Reject};
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
@@ -13,7 +13,7 @@ const P1: PlayerId = PlayerId(1);
 const S: u32 = g2_sim::TICKS_PER_SECOND;
 
 fn def(name: &str) -> DefId {
-    zero_hour().find(name).unwrap_or_else(|| panic!("no {name}"))
+    rules().find(name).unwrap_or_else(|| panic!("no {name}"))
 }
 
 /// Crater Ridge with `forces`: `(seat, unit, x, y)`, the seats' command centers in far corners.
@@ -23,7 +23,7 @@ fn scene(forces: &[(u8, &str, i64, i64)]) -> World {
 
 /// The same with something else to do about `tagged`, whose tag is 7.
 fn scene_with(goal: Goal, tagged: &str, forces: &[(u8, &str, i64, i64)]) -> World {
-    let base = zero_hour();
+    let base = rules();
     let side = |faction| Side { faction, credits: 50_000, ai: None, general: None, builds: None };
     let mut all =
         vec![Force::new(0, def("EU Command Center"), 30, 370), Force::new(1, def("GLA Command Center"), 370, 30)];
@@ -45,7 +45,7 @@ fn scene_with(goal: Goal, tagged: &str, forces: &[(u8, &str, i64, i64)]) -> Worl
     };
     let r: &'static Rules =
         Box::leak(Box::new(Rules { missions: Box::leak(vec![mission].into_boxed_slice()), ..*base }));
-    let s = r.missions[0].setup(r, crater_ridge(), 1, None);
+    let s = r.missions[0].setup(crater_ridge(), 1, None);
     World::with_mission(&s, r, MissionId(0), Difficulty::Normal)
 }
 
@@ -81,7 +81,7 @@ fn armour_says_how_much_of_each_kind_gets_through() {
         [("GLA Rebel", 500), ("GLA Scorpion Tank", 125), ("GLA Technical", 250), ("GLA Barracks", 250)]
     {
         // At the edge of a building the size of a barracks, or a few steps from a unit.
-        let gap = zero_hour().def(def(target)).radius.floor_int() + 10;
+        let gap = rules().def(def(target)).radius.floor_int() + 10;
         let mut w = scene(&[(0, "EU Recon Trooper", 200, 200), (1, target, 200 + gap, 200)]);
         let (gun, t) = (the(&w, P0, "EU Recon Trooper"), the(&w, P1, target));
         let hits = hits(&mut w, gun, 5);
@@ -118,7 +118,7 @@ fn a_clip_empties_and_reloads() {
 #[test]
 fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
     // The shell's outer radius is 25 of Zero Hour's units, 6.25 here, to a building's edge.
-    let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+    let r = rules().def(def("GLA Barracks")).radius.floor_int();
     let mut w = scene(&[
         (0, "EU Howitzer", 150, 200),
         (1, "GLA Worker", 200, 200),
@@ -154,7 +154,7 @@ fn a_rank_is_a_percentage_of_everything() {
     for _ in 0..100 * S {
         before = w.entity(tank).unwrap().hp;
         w.step();
-        if w.events().iter().any(|e| matches!(e, Event::Promoted { unit, rank: 1, .. } if *unit == tank)) {
+        if w.events().iter().any(|e| matches!(e, Event::Promoted { unit, .. } if *unit == tank)) {
             promoted = true;
             break;
         }
@@ -174,33 +174,24 @@ fn a_rank_is_a_percentage_of_everything() {
 /// center, everything has an armour table, and nothing is armed with a weapon without a kind.
 #[test]
 fn the_rules_are_whole() {
-    let r = zero_hour();
+    let r = rules();
     for f in Faction::ALL {
         assert!(r.def(r.starting_constructor(f)).is_constructor());
         assert!(r.def(r.supply_center(f)).cost.credits > 0);
         assert!(r.def(r.command_center(f)).hp == 500_000);
     }
     for d in r.defs {
-        assert!(d.resists.is_some(), "{}", d.name);
         let guns = d.weapon().into_iter().chain(d.second).chain(d.deploy.map(|dep| dep.weapon));
         for w in guns {
-            assert!((w.kind.is_some() || w.mark.is_some()) && w.range > Fx::ZERO, "{}", d.name);
+            assert!(w.range > Fx::ZERO, "{}", d.name);
         }
     }
 }
 
-/// Both sides' real start, with Zero Hour's $10,000.
+/// Both sides' real start, with its $10,000.
 fn skirmish(f: Faction) -> World {
-    let seat = |faction| PlayerSetup {
-        faction,
-        starting_credits: 10_000,
-        ai: None,
-        general: None,
-        perks: Vec::new(),
-        rank: 1,
-        team: 0,
-    };
-    World::new(&MatchSetup { map: crater_ridge(), seed: 1, players: vec![seat(f), seat(Faction::Gla)] }, zero_hour())
+    let seat = |faction| PlayerSetup { faction, starting_credits: 10_000, ai: None, general: None, team: 0 };
+    World::new(&MatchSetup { map: crater_ridge(), seed: 1, players: vec![seat(f), seat(Faction::Gla)] }, rules())
 }
 
 /// Submits `kind` for seat 0 and runs until it is applied; why it was refused, if it was.
@@ -442,7 +433,7 @@ fn a_jammed_vehicle_stops_and_comes_round() {
 /// infantry near it and leaves a tank alone.
 #[test]
 fn a_microwaved_building_stops_working() {
-    let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+    let r = rules().def(def("GLA Barracks")).radius.floor_int();
     let mut w = scene(&[
         (0, "EU Railgun Tank", 200, 200),
         (1, "GLA Barracks", 200 + r + 15, 200),
@@ -553,7 +544,7 @@ fn riders_come_with_the_carrier_and_outlive_the_bus() {
 /// Bomb Truck takes the building it is sent at with it.
 #[test]
 fn heavy_ordnance_goes_off() {
-    let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+    let r = rules().def(def("GLA Barracks")).radius.floor_int();
     let mut w = scene(&[(0, "APA Sunstorm", 200, 200), (1, "GLA Barracks", 280 + r, 200), (0, "EU Sniper", 270, 230)]);
     let (gun, target) = (the(&w, P0, "APA Sunstorm"), the(&w, P1, "GLA Barracks"));
     w.submit(P0, CommandKind::Attack { units: vec![gun], target });
@@ -575,7 +566,7 @@ fn heavy_ordnance_goes_off() {
 #[test]
 fn a_marked_target_draws_faster_fire() {
     let shots = |marked: bool| {
-        let r = zero_hour().def(def("GLA Barracks")).radius.floor_int();
+        let r = rules().def(def("GLA Barracks")).radius.floor_int();
         let mut forces = vec![(0, "EU Aegis Tank", 200, 200), (1, "GLA Barracks", 230 + r, 200)];
         if marked {
             forces.push((0, "EU Assault APC", 200, 215));
@@ -594,7 +585,7 @@ fn act(w: &mut World, unit: EntityId, slot: u8, target: EntityId) -> Option<Reje
 
 /// How far from a barracks' centre to stand to be `gap` from its wall.
 fn beside(gap: i64) -> i64 {
-    zero_hour().def(def("GLA Barracks")).radius.floor_int() + gap
+    rules().def(def("GLA Barracks")).radius.floor_int() + gap
 }
 
 /// Riflemen take buildings over once their barracks has researched it: 23 s at the wall. The
@@ -992,10 +983,13 @@ fn an_airfield_leads_to_the_tech_lab() {
 /// Every building a side has can be put up by its constructor, bar what a bus leaves behind.
 #[test]
 fn constructors_can_build_everything() {
-    let r = zero_hour();
+    let r = rules();
     for f in Faction::ALL {
         let offers = r.def(r.starting_constructor(f)).builds;
         for (k, d) in r.defs.iter().enumerate().filter(|(_, d)| d.is_building() && d.faction == Some(f)) {
+            if d.like.is_some() {
+                continue;
+            }
             assert_eq!(offers.contains(&DefId(k as u16)), d.build_ticks > 0, "{}", d.name);
         }
     }

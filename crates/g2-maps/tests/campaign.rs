@@ -1,27 +1,20 @@
-//! The campaign on its maps: every mission valid, won by the `Normal` AI in the player's
-//! seat on Easy and Normal, and a recorded scripted mission replaying exactly.
+//! The campaign: every mission valid on its map, its bases powered, and won by the `Normal` AI in the player's seat
+//! on Easy and Normal.
 
 use g2_rules::rules;
-use g2_sim::mission::{Difficulty, Script};
-use g2_sim::{AiLevel, Replay, World, record, verify_replay};
+use g2_sim::mission::{Action, Difficulty, Goal};
+use g2_sim::{AiLevel, World};
 
 const S: u32 = g2_sim::TICKS_PER_SECOND;
 
-/// The mission `key` at `d`, with the `Normal` AI in the player's seat.
-fn start(key: &str, d: Difficulty, seed: u64) -> (World, g2_sim::MatchSetup) {
+/// Whether the player wins mission `key` at `d` with the `Normal` AI in their seat, and the
+/// second it ends (30 minutes at most).
+fn play(key: &str, d: Difficulty) -> (Option<bool>, u32) {
     let r = rules();
     let id = r.find_mission(key).unwrap();
     let m = r.mission(id);
-    let s = m.setup(r, g2_maps::resolve(m.map).unwrap(), seed, Some(AiLevel::Normal));
-    (World::with_mission(&s, r, id, d), s)
-}
-
-/// How a mission played out: won (`Some(true)`), lost or undecided, and the second it ended.
-type Outcome = (Option<bool>, u32);
-
-/// Plays a mission out (30 minutes at most).
-fn play(key: &str, d: Difficulty) -> Outcome {
-    let (mut w, _) = start(key, d, 1);
+    let s = m.setup(g2_maps::resolve(m.map).unwrap(), 1, Some(AiLevel::Normal));
+    let mut w = World::with_mission(&s, r, id, d);
     while w.winner().is_none() && w.tick() < 30 * 60 * S {
         w.step();
     }
@@ -30,67 +23,43 @@ fn play(key: &str, d: Difficulty) -> Outcome {
     (run.result, w.tick() / S)
 }
 
-/// A recorded mission with scripted squads replays to the same hash, through the encoded
-/// file, its mission and difficulty kept; a replay without one starts a skirmish, and one at
-/// another difficulty plays another match.
+/// Every mission's forces, goals and triggers fit its map, and no side starts short of power.
 #[test]
-fn a_recorded_scripted_mission_replays_exactly() {
+fn the_campaign_is_valid_and_powered() {
     let r = rules();
-    let (w, s) = start("ash-road", Difficulty::Hard, 3);
-    let id = r.find_mission("ash-road").unwrap();
-    assert!(w.mission().unwrap().squads.iter().any(|q| matches!(q.script, Script::Patrol(_))));
-    let (end, replay) = record(w, &s, 240 * S, |_| {});
-    assert_eq!(replay.mission, Some((id, Difficulty::Hard)));
-    let decoded = Replay::decode(&replay.encode()).unwrap();
-    assert_eq!(decoded, replay);
-    decoded.check(&s.map, r).unwrap();
-    assert_eq!(verify_replay(&decoded, s.map.clone(), r), Ok(end.state_hash()));
-    let mut skirmish = decoded.clone();
-    skirmish.mission = None;
-    assert!(verify_replay(&skirmish, s.map.clone(), r).is_err(), "the mission is part of the match");
-    let mut easier = decoded.clone();
-    easier.mission = Some((id, Difficulty::Normal));
-    assert!(verify_replay(&easier, s.map.clone(), r).is_err(), "so is its difficulty");
-    let mut wrong = decoded;
-    wrong.mission = Some((r.find_mission("frozen-watch").unwrap(), Difficulty::Hard));
-    assert!(wrong.check(&s.map, r).is_err(), "a mission whose sides the players don't seat");
-}
-
-/// Every mission is valid on its map: seats, forces on open ground, buildings with room,
-/// scripts on open ground, every tag and objective a goal or trigger names.
-#[test]
-fn the_campaign_is_valid() {
-    let r = rules();
-    assert!(r.missions.len() >= 8);
+    let mut wrong = Vec::new();
     for m in r.missions {
         let map = g2_maps::resolve(m.map).unwrap();
-        g2_sim::mission::validate(r, m, &map).unwrap();
-        assert!(m.briefing.len() > 200, "{}: a briefing worth reading", m.name);
-        assert_eq!(r.find_mission(m.key).map(|id| r.mission(id).name), Some(m.name));
+        wrong.extend(g2_sim::mission::validate(r, m, &map).err());
+        let s = m.setup(map, 1, None);
+        let w = World::with_mission(&s, r, r.find_mission(m.key).unwrap(), Difficulty::Normal);
+        for (i, p) in w.players().iter().enumerate() {
+            if p.power_drain > p.power_supply {
+                wrong.push(format!("{}: seat {i} has {} power for {}", m.name, p.power_supply, p.power_drain));
+            }
+        }
+        assert!(!m.triggers.iter().flat_map(|t| t.then).any(|a| matches!(a, Action::Say(""))));
+        assert!(m.objectives.iter().any(|o| !matches!(o.goal, Goal::Protect { .. })));
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The `Normal` AI in the player's seat wins every mission on Easy and Normal. Hard is
-/// played and reported, not required (the README records the results). The missions are
-/// fixed (no randomness), so so are these results.
+/// The `Normal` AI in the player's seat wins every mission on Easy and Normal; Hard is played
+/// and reported, not required. The missions are fixed (no randomness), so so are these results.
 #[test]
 fn the_normal_ai_wins_every_mission() {
-    let r = rules();
-    let results: Vec<(&str, Difficulty, Outcome)> = std::thread::scope(|scope| {
-        let runs: Vec<_> = r
-            .missions
-            .iter()
-            .flat_map(|m| Difficulty::ALL.map(|d| (m.key, d)))
-            .map(|(key, d)| (key, d, scope.spawn(move || play(key, d))))
-            .collect();
-        runs.into_iter().map(|(key, d, h)| (key, d, h.join().unwrap())).collect()
-    });
-    for (key, d, (result, secs)) in &results {
-        println!("{key} on {}: {:?} at {secs} s", d.name(), result);
-    }
-    for (key, d, (result, secs)) in results {
-        if d != Difficulty::Hard {
-            assert_eq!(result, Some(true), "{key} on {} at {secs} s", d.name());
+    let runs: Vec<_> = rules()
+        .missions
+        .iter()
+        .flat_map(|m| Difficulty::ALL.map(|d| (m.key, d, std::thread::spawn(move || play(m.key, d)))))
+        .collect();
+    let mut lost = Vec::new();
+    for (key, d, run) in runs {
+        let (result, secs) = run.join().unwrap();
+        println!("{key} on {}: {result:?} at {}:{:02}", d.name(), secs / 60, secs % 60);
+        if d != Difficulty::Hard && result != Some(true) {
+            lost.push(format!("{key} on {}", d.name()));
         }
     }
+    assert!(lost.is_empty(), "not won: {}", lost.join(", "));
 }

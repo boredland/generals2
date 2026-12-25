@@ -1,16 +1,16 @@
 # Zero Hour's gameplay, Generals 2's look
 
-The target: Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
-Generals 2. **Status: steps 1 to 5 are written** (`crates/g2-rules/data/zh`, `g2_rules::zero_hour()`):
-damage, economy, every unit and building of the three sides, aircraft, and generals' powers. But the game doesn't play by it
-yet: it still uses the 2013 alpha's rules in `crates/g2-rules/data` (`docs/RULES.md`), which this page is to replace.
+Half Past Zero plays by Zero Hour's rules (1.04) and is set in, named after and drawn as
+Generals 2. **Status: all seven steps are written**: damage, economy, every unit and building of the
+three sides, aircraft, generals' powers, AI and missions, and the nine generals. The rules after the 2013
+alpha that the game had before are gone. What each step still leaves out is listed with it.
 
 Decided:
 
-- Zero Hour's rules replace the old ones. Perks and the fourteen generals go; missions and AI are
+- Zero Hour's rules replace the old ones. Perks and the fourteen generals went; missions and AI were
   reworked for the new units.
 - The sides stay EU, APA and GLA, playing as the USA, China and the GLA, with Generals 2's names.
-- The three sides come first, complete. Zero Hour's nine other generals follow on top of them.
+- The three sides come first, complete. Zero Hour's nine other generals stand on top of them, under names of our own.
 
 ## Where the figures come from
 
@@ -25,7 +25,7 @@ game's own models, which need a new one for each unit it doesn't have yet.
 
 ## What the rules need
 
-In the order they are to be built. The old game stays online until step 6 is done.
+In the order they were built.
 
 1. **Damage and weapons (done).** Damage types against armour tables (percent per type) in place of four
    armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
@@ -83,46 +83,69 @@ In the order they are to be built. The old game stays online until step 6 is don
    several superweapons of a kind with a timer each (they share one, and a second only stands in
    for a lost first), what the EU's satellites and the APA's network center see, and workers
    clearing mines.
-6. **AI, training, missions, menus and effects** for all of that (being done). The game plays by these
-   rules on request: `--zero-hour`, or `?rules=zero-hour` in the web address. What is there:
-   - The AI (`g2-sim/src/ai/zero_hour.rs`) builds, expands, trains what works against its enemy, spends
-     points, and uses powers, superweapons, planes and specialists. Of 54 matches between levels Hard
-     won 34 against Normal (19 lost) and Normal 50 against Easy.
-   - The three sides, even between equal AIs ("Balance" below).
-   - Its own training course and the eight missions, which the Normal AI wins in the player's seat on
-     Easy and Normal (`g2-maps/tests/zero_hour_campaign.rs`).
-   - The points sheet (B), powers with their timers, every side's superweapon counted down at the top,
-     a new aim for a beam or gunship at work, what a grayed button waits for, and the powers' effects.
-   - Menus without generals and perks.
+6. **AI, training, missions, menus and effects (done).** The AI (`g2-sim/src/ai.rs`, `ai/`) builds,
+   expands, trains what works against its enemy, spends points, and uses powers, superweapons, planes and
+   specialists. A training course and eight missions, which the Normal AI wins in the player's seat on
+   Easy and Normal (`g2-maps/tests/campaign.rs`). The points sheet (B), powers with their timers, every side's
+   superweapon counted down at the top, what a grayed button waits for, and the powers' effects.
+7. **The nine other generals (done).** `generals.toml` holds what each changes of their side; the
+   Generals page works its text out from that. What is theirs alone has a model of its own.
 
-   Still to do: the preview played by people, and then the switch: these rules
-   become the only ones and the older ones go. `models::squad` draws the played rules' infantry in
-   threes, `sculpt::STAND_INS` lends their units other models, and `sculpt/spare.rs` holds what only
-   they have; all three go with them.
-7. **The nine other generals.**
+   | Side | Ours | Zero Hour's | Own versions |
+   |---|---|---|---|
+   | EU | Zenith | Superweapon | Pulse Turret |
+   | EU | Prism | Laser | Laser Tank, Laser Turret |
+   | EU | Skyhammer | Air Force | Storm Fighter |
+   | APA | Iron Tide | Tank | Colossus Tank |
+   | APA | Ten Thousand | Infantry | Minigunner, Assault Carrier, Stronghold |
+   | APA | Critical Mass | Nuke | Breeder Reactor, Fission Tank |
+   | GLA | Green Wind | Toxin | Toxin Rebel, Toxin Tank |
+   | GLA | Mirage | Stealth | Phantom |
+   | GLA | Short Fuse | Demolition | Blast Trap |
+
+   With them came units that draw power and hold their fire without it, units that are veterans from the
+   factory, pulses that stop a vehicle, poison and fallout left on the ground by a shot, stealth and parting
+   blasts that a player researches, and vehicles hacked from afar.
+   Left out so far: the campaign against them one after the other (Zero Hour's Generals' Challenge), upgrades
+   that only make one general's bombs or mines better, the width of the Pulse Turret's pulse, and the
+   disguises Mirage's vehicles take.
 
 ## Balance
 
 With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
-its games, the EU 25% and the APA 27%. With five figures of our own, each side against each other from
+its games, the EU 25% and the APA 27%. With three figures of our own, each side against each other from
 both starts of all 33 two-player maps (198 matches a level):
 
 | | APA | EU | GLA | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|---|---|---|
-| Hard | 51% | 46% | 52% | 37-25 | 27-36 | 33-30 |
-| Normal | 44% | 45% | 61% | 37-25 | 18-45 | 25-24 |
+| Hard | 46% | 58% | 44% | 29-32 | 29-35 | 41-22 |
+| Normal | 43% | 50% | 55% | 32-29 | 21-40 | 31-26 |
 
-Still uneven: the APA against the GLA at Normal. The figures:
+Still uneven: the EU against the GLA at Hard, the APA against the GLA at Normal. A weaker Howitzer only
+moves it from the one to the other. The figures:
 
 | Figure | Zero Hour | Ours |
 |---|---|---|
 | GLA Gun Truck, damage a shot at the ground | 10 | 7 |
 | GLA Rocket Artillery, damage of a rocket | 300 | 200 |
-| EU Harvester, price | 1200 | 900 |
-| APA Carpet Bombing, seconds between two | 150 | 240 |
 
 A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
 load makes its income fit. The roster below keeps Zero Hour's figures.
+
+The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
+won-lost, the rest undecided; a share may be off by 14 points either way):
+
+| Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
+|---|---|---|---|---|---|---|---|---|
+| 26-21 | 20-26 | 43-5 | 28-20 | 31-14 | 29-19 | 29-17 | 28-20 | 29-19 |
+
+With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
+marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,
+cheaper vehicles for Mirage and Short Fuse, a cheaper Laser Tank for Prism, and a parting blast for
+Short Fuse that does twice as much. Skyhammer is
+far too strong in the AI's hands. No single one of its changes does it (its planes, their prices, the
+Carpet Bombing it gets for no point, the tanks it does without), so its figures are Zero Hour's.
+`g2-tools generals` measures it again.
 
 The AI plays differently too, whichever side it has:
 - Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare
@@ -134,7 +157,7 @@ The AI plays differently too, whichever side it has:
 
 Measure it again after any change to a figure or to the AI; `G2_RULES_DIR` tries figures without
 building (docs/RULES.md):
-`EVERY=2 cargo test --release -p g2-maps --test zero_hour_ai balance -- --ignored --nocapture`.
+`EVERY=2 cargo test --release -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
 These are the AI's games. People may play the sides differently, which is what the preview is for.
 
 ## Roster

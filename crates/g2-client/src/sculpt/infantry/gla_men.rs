@@ -927,3 +927,161 @@ fn banner(c: &mut Clay) {
         pole + v(-1.2 * u, -0.1 * u * u, 0.12 * u * (u * 6.5 + t).sin() - 0.12 * u)
     });
 }
+
+/// The toxin rebel: a rubber cape and a mask with a filter, two bottles on his back and the
+/// sprayer they feed.
+pub(in crate::sculpt) fn toxin_rebel(c: &mut Clay) -> Finish {
+    let (rubber, olive, poison) = (rgb(0.20, 0.22, 0.13), rgb(0.42, 0.42, 0.24), rgb(0.38, 0.62, 0.12));
+    stand(c, legs(rubber * 1.3));
+    shirt(c, olive, rubber, (0.98, 0.95), chest());
+    sash(c);
+    pouches(c, leather(), &[(-0.6, 0.14), (1.5, 0.16)]);
+    c.set(Vec3::ZERO, chest(), |c| {
+        // An apron of rubber over the chest, straps over the shoulders.
+        c.matte(rubber);
+        c.sheet((8, 6), 0.025, |u, t| {
+            let (y, a) = (1.93 - 0.62 * t, (u - 0.5) * (1.0 + 0.7 * t));
+            v(a.sin() * 0.36, y, a.cos() * (0.235 + 0.035 * t))
+        });
+        c.both(|c| {
+            c.matte(leather());
+            strap(
+                c,
+                &[v(0.17, 1.88, 0.23), v(0.2, 2.06, 0.1), v(0.21, 2.06, -0.1), v(0.17, 1.85, -0.25)],
+                Vec3::X,
+                0.07,
+                0.025,
+            );
+            // The bottles.
+            c.matte(poison);
+            let at = v(0.135, 1.36, -0.4);
+            c.turned(
+                at,
+                Vec3::Y,
+                &[(0.0, 0.07), (0.03, 0.115), (0.08, 0.125), (0.56, 0.125), (0.63, 0.09), (0.66, 0.035)],
+                13,
+            );
+            c.matte(rgb(0.09, 0.09, 0.08));
+            for y in [0.14, 0.42] {
+                c.turned(at + Vec3::Y * y, Vec3::Y, &[(0.0, 0.132), (0.045, 0.132)], 13);
+            }
+            c.matte(brass()).turned(at + Vec3::Y * 0.65, Vec3::Y, &[(0.0, 0.03), (0.06, 0.045), (0.08, 0.02)], 8);
+        });
+        c.matte(brass()).wire(&[v(-0.135, 2.05, -0.4), v(0.0, 2.1, -0.42), v(0.135, 2.05, -0.4)], 0.018, 5);
+        c.matte(steel()).cuboid(v(0.0, 1.62, -0.27), v(0.34, 0.42, 0.06));
+    });
+    face(c, tone(), dark_hair(), false, 12);
+    head_cloth(c, false);
+    // The mask: a snout with its filter, two round eyes.
+    c.matte(rubber * 0.7);
+    rounds(
+        c,
+        &[(2.12, 0.06, 0.1, 0.13), (2.2, 0.075, 0.143, 0.165), (2.3, 0.07, 0.158, 0.172), (2.385, 0.05, 0.156, 0.17)],
+        14,
+        2.2,
+        0.0,
+    );
+    c.both(|c| {
+        c.matte(rgb(0.32, 0.32, 0.30));
+        c.turned(v(0.066, 2.32, 0.215), v(0.18, 0.05, 1.0), &[(0.0, 0.056), (0.03, 0.056), (0.035, 0.044)], 12);
+        c.matte(poison * 0.55);
+        c.turned(v(0.069, 2.321, 0.24), v(0.18, 0.05, 1.0), &[(0.0, 0.043), (0.014, 0.03), (0.018, 0.0)], 10);
+    });
+    c.matte(rgb(0.30, 0.31, 0.27));
+    c.turned(v(0.0, 2.2, 0.22), v(0.0, -0.45, 1.0), &[(0.0, 0.05), (0.03, 0.07), (0.13, 0.07), (0.14, 0.05)], 12);
+    gun(c, Sleeve { hand: rubber, ..sleeve(olive, rubber) }, |c| {
+        c.slab(-0.03, 0.03, &[(0.05, -0.12), (0.12, -0.14), (0.4, -0.05), (0.4, 0.02), (0.1, -0.02)]);
+        c.turned(
+            v(0.0, -0.01, 0.38),
+            Vec3::Z,
+            &[
+                (0.0, 0.05),
+                (0.04, 0.062),
+                (0.4, 0.062),
+                (0.44, 0.03),
+                (0.98, 0.026),
+                (1.0, 0.045),
+                (1.16, 0.085),
+                (1.16, 0.06),
+                (1.05, 0.03),
+            ],
+            11,
+        );
+        c.slab(-0.025, 0.025, &[(0.42, -0.05), (0.5, -0.05), (0.46, -0.22), (0.39, -0.21)]);
+        c.matte(poison);
+        c.turned(v(0.0, -0.01, 0.52), Vec3::Z, &[(0.0, 0.066), (0.1, 0.066)], 11);
+        c.turned(v(0.0, -0.1, 0.9), v(0.0, -1.0, 0.0), &[(0.0, 0.05), (0.16, 0.05), (0.19, 0.02)], 9);
+        c.matte(brass()).rod(v(0.0, 0.0, 0.9), v(0.0, -0.12, 0.9), 0.02, 6);
+        // The hose, under the arm to the bottles.
+        c.matte(rgb(0.08, 0.08, 0.075));
+        c.wire(&[v(0.0, -0.06, 0.42), v(-0.05, -0.34, 0.3), v(0.0, -0.52, -0.02), v(0.12, -0.42, -0.34)], 0.03, 7);
+    });
+    done(gla::finish())
+}
+
+/// The phantom: all in dusk colours under a hooded cloak hung with netting, only his eyes to be
+/// seen, a long muffled rifle wound in cloth.
+pub(in crate::sculpt) fn phantom(c: &mut Clay) -> Finish {
+    let (dusk, slate, dust) = (rgb(0.19, 0.20, 0.22), rgb(0.28, 0.29, 0.29), rgb(0.42, 0.37, 0.28));
+    stand(c, legs(dusk * 1.1));
+    shirt(c, slate, dusk, (1.02, 0.9), chest());
+    sash(c);
+    pouches(c, leather(), &[(-0.5, 0.14), (0.75, 0.15)]);
+    c.set(Vec3::ZERO, chest(), |c| {
+        // The cloak falls from the shoulders to the knee, open in front.
+        let at = |u: f32, t: f32| {
+            let a = 0.78 + u * (TAU - 1.56);
+            let out = 1.0 + 0.1 * t * (a * 8.0).sin();
+            let (w, d) = (0.2 + 0.31 * t.powf(0.4), 0.17 + 0.27 * t.powf(0.55));
+            v(a.sin() * w * out, 2.1 - t.powf(1.25) * (1.22 - 0.1 * a.cos()), -0.04 + a.cos() * d * out)
+        };
+        c.matte(dusk);
+        c.sheet((30, 8), 0.025, at);
+        let spots = (0..40u32).map(|k| {
+            let (u, t) = ((k as f32 * 0.618).fract(), 0.15 + 0.8 * scatter(k * 7 + 13));
+            (at(u, t), 0.78 + u * (TAU - 1.56), 0.18 + 0.16 * scatter(k + 140))
+        });
+        eu_men::rags(c, [slate, dust, dusk * 0.6], spots);
+        // His colours, down the back.
+        c.team();
+        c.sheet((3, 6), 0.02, |u, t| {
+            at(0.5 + (u - 0.5) * 0.1, 0.28 + 0.6 * t) * v(1.0, 1.0, 1.04) + v(0.0, 0.01, -0.055)
+        });
+    });
+    face(c, tone() * 0.75, black(), false, 12);
+    c.matte(dusk * 0.7);
+    rounds(c, &[(2.04, 0.0, 0.17, 0.15), (2.14, 0.05, 0.13, 0.15), (2.27, 0.055, 0.15, 0.176)], 12, 2.1, 0.04);
+    c.team();
+    rounds(c, &[(2.36, 0.0, 0.158, 0.188), (2.43, 0.0, 0.163, 0.192)], 14, 2.2, 0.0);
+    // A deep hood.
+    let hood = |u: f32, t: f32| {
+        let a = 0.66 + u * (TAU - 1.32);
+        let front = a.cos().max(0.0) * 0.09;
+        let (y, w, d) = if t < 0.45 {
+            let k = t / 0.45;
+            (2.67 - 0.14 * k * k, 0.215 * (k * 1.57).sin(), 0.24 * (k * 1.57).sin())
+        } else {
+            let k = (t - 0.45) / 0.55;
+            (2.53 - 0.52 * k, 0.215 + 0.05 * k * k, 0.24 + 0.03 * k)
+        };
+        v(a.sin() * w, y + front * 0.6, -0.02 + a.cos() * d + front)
+    };
+    c.matte(slate * 0.85);
+    c.sheet((22, 8), 0.028, hood);
+    let spots = (0..12u32).map(|k| {
+        let (u, t) = (0.1 + 0.8 * (k as f32 * 0.618).fract(), 0.35 + 0.45 * scatter(k * 11 + 65));
+        (hood(u, t), 0.66 + u * (TAU - 1.32), 0.14 + 0.08 * scatter(k + 190))
+    });
+    eu_men::rags(c, [dust, dusk, slate * 0.7], spots);
+    gun(c, sleeve(dusk * 1.15, dusk * 0.6), |c| {
+        old_rifle(c);
+        // The muffler over its muzzle, cloth round that and the stock.
+        c.matte(black());
+        c.turned(v(0.0, 0.012, 1.42), Vec3::Z, &[(0.0, 0.03), (0.01, 0.045), (0.42, 0.045), (0.43, 0.02)], 9);
+        c.matte(dust);
+        for (z, l) in [(1.1, 0.1), (1.26, 0.07), (1.52, 0.12)] {
+            c.turned(v(0.0, 0.01, z), Vec3::Z, &[(0.0, 0.03), (0.01, 0.052), (l, 0.05), (l + 0.01, 0.03)], 8);
+        }
+    });
+    done(gla::finish())
+}
