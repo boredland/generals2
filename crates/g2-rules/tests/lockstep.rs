@@ -2,7 +2,7 @@
 //! public `net` API: messages go through their byte encoding, arrive late and in bursts.
 
 use g2_rules::{crater_ridge, rules};
-use g2_sim::net::{DELAY_TURNS, Lockstep, MAX_DELAY_TURNS, Message, NetError, TURN_TICKS, Turn};
+use g2_sim::net::{DELAY_TURNS, Handover, Lockstep, MAX_DELAY_TURNS, Message, NetError, PROTOCOL, TURN_TICKS, Turn};
 use g2_sim::{CommandKind, Faction, MatchSetup, PlayerId, PlayerSetup, Vec2, World, verify_replay};
 
 const HOST: PlayerId = PlayerId(0);
@@ -184,6 +184,110 @@ fn the_delay_changes_on_the_same_turn_on_both_machines() {
     assert!(before > 0.3 && after < 0.02, "stalled {before} before, {after} after");
 }
 
+/// Links that break again and again, everything on them lost, while the delay goes up and down:
+/// each time either both machines still hold the match and send again what the other missed, or
+/// one lost it and gets it from the other. Both end up having played the same match, every hash
+/// check passed, with orders of both players from after the last break.
+#[test]
+fn a_broken_link_or_a_lost_machine_goes_on_where_it_was() {
+    let wish = |now: u32, me: PlayerId| 2 + (now / 170 + u32::from(me.0)) * 5 % 9;
+    for case in 0..12u32 {
+        let (lag, jitter) = ([1, 4, 9][case as usize % 3], [0, 3][case as usize % 2]);
+        let mut m = [Machine::new(HOST, JOINER), Machine::new(JOINER, HOST)];
+        let (mut sent, mut up, mut breaks) = (0u32, true, 0);
+        for now in 0..30 * 60 {
+            // The first break comes at once, before either has heard anything.
+            let phase = (now + 7 * case) % 211;
+            if now == 0 && case % 4 == 3 || phase == 150 {
+                up = false;
+                m.iter_mut().for_each(|m| m.inbox.clear());
+            }
+            if phase == 185 && !up {
+                up = true;
+                breaks += 1;
+                let lost = (breaks + case) as usize % 3;
+                if lost < 2 {
+                    let h = m[1 - lost].net.handover(&m[1 - lost].world, &setup(), 5);
+                    m[lost] = restored(m[lost].net.me(), m[1 - lost].net.me(), &h);
+                } else {
+                    for i in 0..2 {
+                        let again = m[i].net.again(m[1 - i].net.next_recv()).unwrap();
+                        m[1 - i].inbox.extend(again.into_iter().map(|t| (now + lag, Message::Turn(t).encode())));
+                    }
+                }
+            }
+            for i in 0..2 {
+                let me = m[i].net.me();
+                for kind in some_orders(&m[i].world, me) {
+                    m[i].net.order(kind);
+                }
+                m[i].net.set_wish(wish(now, me));
+                for t in m[i].frame(now).unwrap_or_else(|e| panic!("{case}: {e:?} at frame {now}")) {
+                    sent += 1;
+                    let late = lag + if sent.is_multiple_of(2) { jitter } else { 0 };
+                    let at = m[1 - i].inbox.last().map_or(0, |l| l.0).max(now + late);
+                    if up {
+                        m[1 - i].inbox.push((at, Message::Turn(t).encode()));
+                    }
+                }
+            }
+        }
+        let [a, b] = &m;
+        assert!(breaks >= 8, "{case}: {breaks} breaks");
+        assert!(a.world.tick().min(b.world.tick()) > 900, "{case}: ticks {} / {}", a.world.tick(), b.world.tick());
+        same_match(a, b, &format!("{case}"));
+    }
+}
+
+/// A machine that knows of a match only what the handover tells, played up to where it goes on.
+fn restored(me: PlayerId, peer: PlayerId, h: &Handover) -> Machine {
+    let mut bytes = Vec::new();
+    for m in h.messages(3) {
+        let Message::Match { bytes: b, epoch: 3, .. } = Message::decode(&m.encode()).unwrap() else { panic!() };
+        bytes.extend(b);
+    }
+    let h2 = Handover::decode(&bytes, PROTOCOL, 5).unwrap();
+    assert_eq!(&h2, h);
+    let mut m = Machine::new(me, peer);
+    for c in &h2.replay.commands {
+        m.world.schedule(c.clone());
+    }
+    m.net = Lockstep::restore(me, peer, &h2).unwrap();
+    while m.world.tick() < m.net.caught_up_at() {
+        m.world.step();
+    }
+    m.net.caught_up(&m.world).unwrap();
+    m
+}
+
+/// A handover from another version, a damaged one, or one that makes no sense is refused.
+#[test]
+fn an_unsound_handover_is_refused() {
+    let [a, _] = play(200, 1, 0, some_orders).unwrap();
+    let h = a.net.handover(&a.world, &setup(), 5);
+    let bytes: Vec<u8> = h
+        .messages(1)
+        .into_iter()
+        .flat_map(|m| if let Message::Match { bytes, .. } = m { bytes } else { panic!() })
+        .collect();
+    assert_eq!(Handover::decode(&bytes, PROTOCOL + 1, 5), Err(NetError::Version));
+    assert_eq!(Handover::decode(&bytes, PROTOCOL, 6), Err(NetError::Version));
+    for cut in 0..bytes.len() {
+        assert!(matches!(Handover::decode(&bytes[..cut], PROTOCOL, 5), Err(NetError::Protocol(_))), "{cut}");
+    }
+    for bad in [
+        Handover { next_send: 0, ..h.clone() },
+        Handover { next_recv: h.next_recv + 500, ..h.clone() },
+        Handover { schedule: vec![], ..h.clone() },
+        Handover { schedule: vec![(0, 2), (9, 200)], ..h.clone() },
+        Handover { schedule: vec![(0, 2), (9, 3), (9, 2)], ..h.clone() },
+    ] {
+        assert!(Lockstep::restore(JOINER, HOST, &bad).is_err());
+    }
+    assert!(a.net.again(0).is_err(), "too old to have kept");
+    assert!(a.net.again(9_999).is_err(), "never sent");
+}
+
 /// A machine whose state differs is caught at the next hash check.
 #[test]
 fn a_desync_is_detected() {
@@ -269,6 +373,9 @@ fn messages_round_trip_and_garbage_is_refused() {
         }),
         Message::Ping { stamp: 1 },
         Message::Pong { stamp: u64::MAX },
+        Message::Resume { epoch: 2, next: 77 },
+        Message::Lost { protocol: 8, build: 7, epoch: 1 },
+        Message::Match { epoch: 1, part: 0, parts: 2, bytes: vec![1, 2, 3] },
         Message::Lobby { protocol: 3, build: 7, setup, revision: 4, name: "Hôte".into() },
         Message::Seat(g2_sim::net::Seat {
             name: "Joiner".into(),

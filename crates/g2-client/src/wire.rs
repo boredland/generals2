@@ -13,17 +13,29 @@ pub enum Event {
     Peer,
     /// The other player left; a host's room stays open for the next one.
     Gone,
+    /// What this player comes back to their seat by, once the match began (`Socket::rejoin`).
+    Seat(String),
+    /// In a match: the other player's connection broke. Their seat is kept for a while.
+    Away,
+    /// In a match: both are there again, for the nth time.
+    Back(u32),
+    /// The server answered: this connection works.
+    #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
+    Here,
+    /// The connection broke, without a word from the server.
+    #[cfg_attr(not(any(target_arch = "wasm32", test)), expect(dead_code))]
+    Lost,
     /// The other player's page is still there, whatever its game does (a tab in the background
     /// draws no frames).
     #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code))]
     Alive,
     /// A message from the other player's game.
     Bytes(Vec<u8>),
-    /// The connection is over, and why. Nothing follows.
+    /// The server ended the connection, and why. Nothing follows.
     Closed(String),
 }
 
-pub use imp::{Games, Socket};
+pub use imp::{ECHOES, Games, Socket};
 
 /// An open game, as the server lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +78,8 @@ mod imp {
 
     /// How often an open connection tells the other player's page this one is still there.
     const ALIVE_MS: i32 = 5_000;
+    /// The server answers this page every `ALIVE_MS`, so its silence means a broken connection.
+    pub const ECHOES: bool = true;
 
     /// The browser's side of a connection. These hold JavaScript values, which stay on this
     /// thread, so `Socket` (part of Bevy resources) only holds a number for them.
@@ -97,6 +111,11 @@ mod imp {
 
         pub fn join(code: &str) -> Socket {
             Socket::open(&format!("join/{}", js_sys::encode_uri_component(code)))
+        }
+
+        /// Back to the seat of a running match (`Event::Seat`).
+        pub fn rejoin(seat: &str) -> Socket {
+            Socket::open(&format!("rejoin/{seat}"))
         }
 
         /// Connected to nothing.
@@ -156,7 +175,11 @@ mod imp {
                     Some(("code", code)) => Some(Event::Code(code.to_owned())),
                     Some(("peer", _)) => Some(Event::Peer),
                     Some(("gone", _)) => Some(Event::Gone),
+                    Some(("seat", seat)) => Some(Event::Seat(seat.to_owned())),
+                    Some(("away", _)) => Some(Event::Away),
+                    Some(("back", n)) => n.parse().ok().map(Event::Back),
                     Some(("k", _)) => Some(Event::Alive),
+                    Some(("s", _)) => Some(Event::Here),
                     Some(("closed", why)) => Some(Event::Closed(why.to_owned())),
                     _ => None,
                 },
@@ -165,8 +188,12 @@ mod imp {
         });
         let to = inbox.clone();
         let close = Closure::<dyn FnMut(CloseEvent)>::new(move |e: CloseEvent| {
-            let why = if e.reason().is_empty() { "the connection to the server was lost".into() } else { e.reason() };
-            to.borrow_mut().push_back(Event::Closed(why));
+            // The server's own closes: `end` in `server/index.js`, and a message too long.
+            let event = match e.code() {
+                4000 | 1009 => Event::Closed(e.reason()),
+                _ => Event::Lost,
+            };
+            to.borrow_mut().push_back(event);
         });
         ws.set_onmessage(Some(message.as_ref().unchecked_ref()));
         ws.set_onclose(Some(close.as_ref().unchecked_ref()));
@@ -174,6 +201,7 @@ mod imp {
         let beat = Closure::<dyn FnMut()>::new(move || {
             if out.ready_state() == WebSocket::OPEN {
                 let _ = out.send_with_str("k");
+                let _ = out.send_with_str("s");
             }
         });
         let handle =
@@ -225,6 +253,9 @@ mod imp {
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
+    /// Nothing here breaks without a word.
+    pub const ECHOES: bool = false;
+
     /// The rooms of this process, by code.
     static ROOMS: Mutex<BTreeMap<String, Shared>> = Mutex::new(BTreeMap::new());
 
@@ -240,6 +271,11 @@ mod imp {
         inbox: [VecDeque<(Instant, Event)>; 2],
         guest: bool,
         started: bool,
+        /// In a match: which connection each seat has, counted up as players come back; whether
+        /// it is there; and how often both were again.
+        seats: [u32; 2],
+        away: [bool; 2],
+        epoch: u32,
         game: Option<Listed>,
         /// How long a message takes, and up to how much longer.
         delay: (Duration, Duration),
@@ -257,14 +293,25 @@ mod imp {
             let at = self.inbox[to].back().map_or(at, |b| at.max(b.0));
             self.inbox[to].push_back((at, e));
         }
+
+        /// The connection of `who` is gone: what was under way to them is lost.
+        fn lose(&mut self, who: usize) {
+            self.away[who] = true;
+            self.inbox[who].clear();
+            if !self.away[1 - who] {
+                self.put(1 - who, Event::Away);
+            }
+        }
     }
 
     pub struct Socket {
         code: String,
         /// 0 the host, 1 the guest.
         me: usize,
+        /// Which connection of its seat this is.
+        nth: u32,
         room: Option<Shared>,
-        refused: Option<String>,
+        refused: Option<Event>,
     }
 
     impl Socket {
@@ -274,13 +321,16 @@ mod imp {
             *n += 1;
             let code = format!("T{n:04}");
             let room = Arc::new(Mutex::new(Room { rng: *n as u64, ..Room::default() }));
-            room.lock().unwrap().put(0, Event::Code(code.clone()));
+            let mut r = room.lock().unwrap();
+            r.put(0, Event::Seat(format!("{code}/0")));
+            r.put(0, Event::Code(code.clone()));
+            drop(r);
             rooms().insert(code.clone(), room.clone());
-            Socket { code, me: 0, room: Some(room), refused: None }
+            Socket { code, me: 0, nth: 0, room: Some(room), refused: None }
         }
 
         pub fn join(code: &str) -> Socket {
-            let refused = |why: &str| Socket { code: code.into(), me: 1, room: None, refused: Some(why.into()) };
+            let refused = |why: &str| Socket::refused(code, why);
             let Some(room) = rooms().get(code).cloned() else { return refused("no such game") };
             let mut r = room.lock().unwrap();
             if r.guest || r.started {
@@ -289,14 +339,56 @@ mod imp {
             r.guest = true;
             r.inbox[1].clear();
             r.put(0, Event::Peer);
+            r.put(1, Event::Seat(format!("{code}/1")));
             r.put(1, Event::Peer);
             drop(r);
-            Socket { code: code.into(), me: 1, room: Some(room), refused: None }
+            Socket { code: code.into(), me: 1, nth: 0, room: Some(room), refused: None }
+        }
+
+        fn refused(code: &str, why: &str) -> Socket {
+            let refused = Some(Event::Closed(why.into()));
+            Socket { code: code.into(), me: 1, nth: 0, room: None, refused }
+        }
+
+        /// Back to the seat of a running match (`Event::Seat`).
+        pub fn rejoin(seat: &str) -> Socket {
+            let (code, me) = seat.split_once('/').unwrap_or((seat, ""));
+            let room = rooms().get(code).cloned();
+            let (Some(room), Ok(me)) = (room, me.parse::<usize>()) else {
+                return Socket::refused(code, "that match is over");
+            };
+            let mut r = room.lock().unwrap();
+            if !r.started {
+                return Socket::refused(code, "that match is over");
+            }
+            r.seats[me] += 1;
+            r.away[me] = false;
+            r.inbox[me].clear();
+            if r.away[1 - me] {
+                r.put(me, Event::Away);
+            } else {
+                r.epoch += 1;
+                let n = r.epoch;
+                r.put(0, Event::Back(n));
+                r.put(1, Event::Back(n));
+            }
+            let nth = r.seats[me];
+            drop(r);
+            Socket { code: code.into(), me, nth, room: Some(room), refused: None }
+        }
+
+        /// Breaks this connection, as a network going away does.
+        #[cfg(test)]
+        pub fn cut(&mut self) {
+            if let Some(room) = self.room.take() {
+                room.lock().unwrap().lose(self.me);
+                self.refused = Some(Event::Lost);
+            }
         }
 
         /// Connected to nothing.
         pub fn closed() -> Socket {
-            Socket { code: String::new(), me: 0, room: None, refused: None }
+            Socket { code: String::new(), me: 0, nth: 0, room: None, refused: None }
         }
 
         /// Makes every message of this room take `one_way`, and up to `jitter` more.
@@ -306,10 +398,15 @@ mod imp {
         }
 
         pub fn poll(&mut self) -> Option<Event> {
-            if let Some(why) = self.refused.take() {
-                return Some(Event::Closed(why));
+            if let Some(last) = self.refused.take() {
+                return Some(last);
             }
             let mut r = self.room.as_ref()?.lock().unwrap();
+            if r.seats[self.me] != self.nth {
+                drop(r);
+                self.room = None;
+                return Some(Event::Closed("you came back to this match in another window".into()));
+            }
             let due = r.inbox[self.me].front().is_some_and(|(at, _)| *at <= Instant::now());
             due.then(|| r.inbox[self.me].pop_front().unwrap().1)
         }
@@ -322,6 +419,11 @@ mod imp {
                     r.game = Listed::read(&[self.code.as_str(), name, map, coop, "1", build].join("\t"));
                 }
                 ["started"] => r.started = true,
+                ["leave"] if r.started && r.seats[self.me] == self.nth => {
+                    r.put(1 - self.me, Event::Closed("the other player left".into()));
+                    drop(r);
+                    rooms().remove(&self.code);
+                }
                 ["kick"] if r.guest => {
                     r.guest = false;
                     r.put(1, Event::Closed("the host closed your seat".into()));
@@ -333,7 +435,10 @@ mod imp {
 
         pub fn bytes(&self, b: &[u8]) {
             if let Some(room) = &self.room {
-                room.lock().unwrap().put(1 - self.me, Event::Bytes(b.to_vec()));
+                let mut r = room.lock().unwrap();
+                if r.seats[self.me] == self.nth && !r.away[1 - self.me] {
+                    r.put(1 - self.me, Event::Bytes(b.to_vec()));
+                }
             }
         }
     }
@@ -341,6 +446,14 @@ mod imp {
     impl Drop for Socket {
         fn drop(&mut self) {
             let Some(room) = &self.room else { return };
+            let mut r = room.lock().unwrap();
+            if r.started {
+                if r.seats[self.me] == self.nth {
+                    r.lose(self.me);
+                }
+                return;
+            }
+            drop(r);
             if self.me == 0 {
                 rooms().remove(&self.code);
                 room.lock().unwrap().put(1, Event::Closed("the host left".into()));

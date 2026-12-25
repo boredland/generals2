@@ -20,6 +20,7 @@ use g2_sim::{Faction, GeneralId, MapDef, PlayerId, PlayerSetup, Replay};
 
 use crate::menu::{Act, Screen, Ui};
 use crate::net::{COOP_TEAM, Heard, Link, Online};
+use crate::rejoin::Return;
 use crate::sim::Sim;
 use crate::wire::{self, Socket};
 
@@ -63,6 +64,8 @@ pub struct Form {
     pub coop: bool,
     /// The last thing that went wrong (a refused host, a lost link), shown until the next act.
     pub note: Option<String>,
+    /// A match this browser was in when its page went away, and may come back to.
+    pub kept: Option<crate::rejoin::Kept>,
 }
 
 impl Default for Form {
@@ -77,6 +80,7 @@ impl Default for Form {
             map: "Crater Ridge".into(),
             coop: false,
             note: None,
+            kept: crate::rejoin::kept(),
         }
     }
 }
@@ -132,6 +136,12 @@ pub fn apply(world: &mut World, act: Act, maps: &[String]) {
                 ui.lobby.picked = None;
             }
             ui.screen = Screen::Lobby;
+        }
+        Act::Rejoin => {
+            if let Some(kept) = form.kept {
+                net = Net::Returning(Box::new(Return::new(kept)));
+                world.resource_mut::<Ui>().screen = Screen::Loading;
+            }
         }
         Act::LeaveLobby => {
             net = Net::Idle;
@@ -248,12 +258,18 @@ pub fn poll(world: &mut World) {
         Polled::Started(sim) => {
             let (map, seed) = (sim.setup.map.name.clone(), sim.setup.seed);
             world.insert_resource(Net::Idle);
+            world.resource_mut::<Ui>().lobby.kept = None;
             crate::menu::enter(world, *sim, |ui| (ui.config.map, ui.config.seed) = (map, seed));
         }
         // Back to the game list, saying why, as Generals' lobby does when a host leaves.
         Polled::Failed(why) => {
+            let returning = matches!(*net, Net::Returning(_));
             world.insert_resource(Net::Browsing(Discovery::new()));
             let mut ui = world.resource_mut::<Ui>();
+            if returning {
+                crate::rejoin::forget();
+                ui.lobby.kept = None;
+            }
             ui.lobby.note = Some(why);
             ui.screen = Screen::Lobby;
         }
@@ -401,6 +417,8 @@ pub enum Net {
     Browsing(Discovery),
     Hosting(Box<Host>),
     Joined(Box<Guest>),
+    /// On the way back into a match.
+    Returning(Box<Return>),
 }
 
 /// What a poll brought: nothing to redraw, a change to show, the match starting, or the
@@ -425,6 +443,7 @@ impl Net {
             }
             Net::Hosting(h) => h.poll(),
             Net::Joined(g) => g.poll(),
+            Net::Returning(r) => r.poll(),
         }
     }
 }
@@ -662,6 +681,7 @@ impl Host {
                     self.send_offer();
                 }
                 Ok(Some(Heard::Gone(why))) => self.lose(why),
+                Ok(Some(Heard::Lost | Heard::Away | Heard::Back(_))) => {}
                 Ok(Some(Heard::Message(Message::Seat(mut s)))) => {
                     s.name = s.name.chars().filter(|c| !c.is_control()).take(NAME_LENGTH).collect();
                     let before = self.seat.replace(s.clone());
@@ -759,7 +779,7 @@ impl Guest {
                 Ok(None) => break,
                 Ok(Some(Heard::Peer)) => self.send_seat(),
                 Ok(Some(Heard::Gone(why))) => return Polled::Failed(why.replace("the other player", "the host")),
-                Ok(Some(Heard::Code(_))) => {}
+                Ok(Some(Heard::Code(_) | Heard::Lost | Heard::Away | Heard::Back(_))) => {}
                 Ok(Some(Heard::Message(Message::Lobby { protocol, build, setup, revision, name }))) => {
                     if protocol != PROTOCOL || build != build_id(g2_rules::rules()) {
                         return Polled::Failed("the host runs a different game version".into());

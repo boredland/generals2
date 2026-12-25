@@ -243,12 +243,15 @@ pub(super) fn rebuild(
     root.with_children(|root| {
         root.spawn(Node { width: kit.u(1280.0), height: kit.u(720.0), flex_shrink: 0.0, ..default() }).with_children(
             |c| match ui.screen {
-                Screen::Main => main_menu(c, &kit),
+                Screen::Main => main_menu(c, &kit, &ui),
                 Screen::Controls => controls(c, &kit),
                 Screen::Setup => setup(c, &kit, &ui, maps, map_image),
                 Screen::Match => pause(c, &kit, &sim, &ui),
                 Screen::Files => files(c, &kit, &ui.files),
-                Screen::Loading => loading(c, &kit, ui.loading),
+                Screen::Loading => match &*net {
+                    crate::lobby::Net::Returning(r) => loading(c, &kit, r.stage(), r.percent()),
+                    _ => loading(c, &kit, "Loading the saved game", ui.loading),
+                },
                 Screen::End => end_screen(c, &kit, &sim, &ui),
                 Screen::Generals => generals(c, &kit, &ui),
                 Screen::Options => options(c, &kit, &ui, &settings),
@@ -529,7 +532,7 @@ fn portrait(c: &mut ChildSpawnerCommands, kit: &Kit, faction: Faction, general: 
 
 /// The main menu: the name, the ways to play as big rows with a word on each, and the rest small
 /// under them, all at the left of the battlefield.
-fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
+fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     c.spawn((Node { border_radius: kit.round(3.0), ..rect(64.0, 60.0, 70.0, 104.0) }, BackgroundColor(ACCENT)));
     strong(c, kit, "Half Past Zero", rect(84.0, 54.0, 560.0, 110.0), 54.0, TEXT);
     let play = [
@@ -571,6 +574,13 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
     for (k, (name, act)) in rest.into_iter().filter(|(_, a)| here(a)).enumerate() {
         let (x, y) = (64.0 + 148.0 * (k % 3) as f32, 522.0 + 50.0 * (k / 3) as f32);
         button(c, kit, name, act, Look::Quiet, rect(x, y, x + 144.0, y + 44.0), 18.0);
+    }
+    if ui.lobby.kept.is_some() {
+        card(c, kit, rect(796.0, 60.0, 1216.0, 236.0));
+        strong(c, kit, "Your match is still on", rect(824.0, 76.0, 1188.0, 112.0), 22.0, TEXT);
+        let what = "The page closed in the middle of an online match. Its seat is kept for five minutes.";
+        label(c, kit, what, rect(824.0, 114.0, 1188.0, 164.0), 15.0, MUTED, false);
+        button(c, kit, "Rejoin", Act::Rejoin, Look::Primary, rect(824.0, 172.0, 1188.0, 220.0), 18.0);
     }
     label(c, kit, "Free and open source", rect(82.0, 650.0, 504.0, 676.0), 14.0, FAINT, false);
 }
@@ -704,9 +714,9 @@ fn files(c: &mut ChildSpawnerCommands, kit: &Kit, f: &Files) {
 }
 
 /// A saved game being played through to where it was left.
-fn loading(c: &mut ChildSpawnerCommands, kit: &Kit, percent: u32) {
+fn loading(c: &mut ChildSpawnerCommands, kit: &Kit, what: &str, percent: u32) {
     card(c, kit, rect(440.0, 268.0, 840.0, 452.0));
-    strong(c, kit, "Loading the saved game", rect(472.0, 286.0, 740.0, 322.0), 18.0, TEXT);
+    strong(c, kit, what, rect(472.0, 286.0, 740.0, 322.0), 18.0, TEXT);
     label(c, kit, &format!("{percent}%"), rect(760.0, 286.0, 808.0, 322.0), 18.0, MUTED, false);
     let track = Node { border_radius: kit.round(4.0), ..rect(472.0, 336.0, 808.0, 344.0) };
     c.spawn((track, BackgroundColor(TRACK))).with_child((

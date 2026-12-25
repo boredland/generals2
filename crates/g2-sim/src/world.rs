@@ -702,6 +702,17 @@ impl World {
         }
     }
 
+    /// Every hash checkpoint so far, `(tick, hash)`.
+    pub fn checkpoints(&self) -> &[(u32, u64)] {
+        &self.checkpoints
+    }
+
+    /// The players' orders scheduled for ticks to come. The AI's are left out, as in a replay:
+    /// it thinks of them again.
+    pub fn orders_ahead(&self) -> impl Iterator<Item = &Command> {
+        self.pending.iter().filter(|c| !self.is_ai(c.player))
+    }
+
     /// The newest hash checkpoint, `(tick, hash)`: taken before that tick was stepped.
     pub fn last_checkpoint(&self) -> Option<(u32, u64)> {
         self.checkpoints.last().copied()

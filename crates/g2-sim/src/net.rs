@@ -24,8 +24,15 @@
 //! answers with the seat it picked (`Seat`), and once the joiner is ready the host starts it
 //! with `Hello`, which the joiner accepts with `Join`. Throughout, `Ping` and `Pong` measure the
 //! round trip and show the link is alive.
+//!
+//! A link that breaks mid-match and is there again starts over with `Resume` or `Lost`: a machine
+//! that still holds the match says which turn it waits for, and gets every turn from there again
+//! (`Lockstep::again`); one that lost it (a page reloaded) gets the whole match from the other
+//! (`Handover`), plays it through and goes on from where its player's last turn left off. Until
+//! one of the two has come, a `Turn` may be from before the break and doesn't count. `epoch`
+//! numbers the links of a match, the same on both sides, so words from an earlier one are known.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::command::{Command, CommandKind};
 use crate::defs::{Faction, GeneralId};
@@ -34,7 +41,7 @@ use crate::replay::{DecodeError, HASH_INTERVAL, Reader, Replay, Writer};
 use crate::world::World;
 
 /// Bumped on any change to `Message` or to how turns are scheduled.
-pub const PROTOCOL: u16 = 7;
+pub const PROTOCOL: u16 = 8;
 /// Bumped on any change to simulation logic that the rules tables don't show (AI, combat,
 /// movement): two machines must run the same sim, or they drift apart within a second.
 pub const SIM_VERSION: u32 = 32;
@@ -105,6 +112,25 @@ pub enum Message {
     Pong {
         stamp: u64,
     },
+    /// After a break: this machine still holds the match and waits for the peer's `next` turn.
+    Resume {
+        epoch: u32,
+        next: u32,
+    },
+    /// After a break: this machine lost the match and asks for all of it.
+    Lost {
+        protocol: u16,
+        build: u64,
+        epoch: u32,
+    },
+    /// The answer to `Lost`: a `Handover`, cut into `parts`, as a long match is more than the
+    /// server passes on in one message.
+    Match {
+        epoch: u32,
+        part: u16,
+        parts: u16,
+        bytes: Vec<u8>,
+    },
 }
 
 /// The joiner's choices in the lobby. The host checks them against the rules before taking
@@ -131,6 +157,72 @@ pub struct Turn {
     pub wish: u8,
     /// From the host only: the delay from the start of turn `turn + 1` on.
     pub delay: Option<u8>,
+}
+
+/// Sent turns kept for a peer that missed them. A machine stands at most `MAX_DELAY_TURNS` + 1
+/// turns past the last one it has of the peer's, whose own last can be as far past what the peer
+/// has of ours: no peer ever waits for one older than twice that.
+const KEPT_TURNS: usize = 2 * (MAX_DELAY_TURNS as usize + 1) + 2;
+/// The most of a `Handover` one `Match` carries.
+const PART_BYTES: usize = 60_000;
+
+/// A whole match for a machine that lost it, from the peer's side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handover {
+    pub protocol: u16,
+    pub build: u64,
+    /// The match as far as the sender has played it, and every order known for later ticks.
+    pub replay: Replay,
+    /// The first turn whose orders the sender still has to send, and to get.
+    pub next_send: u32,
+    pub next_recv: u32,
+    /// `Lockstep::schedule`.
+    pub schedule: Vec<(u32, u32)>,
+}
+
+impl Handover {
+    /// The `Match` messages that carry it.
+    pub fn messages(&self, epoch: u32) -> Vec<Message> {
+        let mut w = Writer(Vec::new());
+        w.u16(self.protocol);
+        w.u64(self.build);
+        w.bytes(&self.replay.encode());
+        w.u32(self.next_send);
+        w.u32(self.next_recv);
+        w.u32(self.schedule.len() as u32);
+        for &(from, delay) in &self.schedule {
+            w.u32(from);
+            w.u32(delay);
+        }
+        let parts = w.0.chunks(PART_BYTES);
+        let n = parts.len() as u16;
+        parts.enumerate().map(|(i, b)| Message::Match { epoch, part: i as u16, parts: n, bytes: b.to_vec() }).collect()
+    }
+
+    /// Reads what `messages` cut up, put together again. A sender of another version is told
+    /// from a damaged message: the rest of its handover may read differently.
+    pub fn decode(bytes: &[u8], protocol: u16, build: u64) -> Result<Handover, NetError> {
+        let bad = |e: DecodeError| NetError::Protocol(format!("the match didn't arrive whole: {e:?}"));
+        let mut r = Reader { b: bytes, at: 0 };
+        let theirs = (r.u16().map_err(bad)?, r.u64().map_err(bad)?);
+        if theirs != (protocol, build) {
+            return Err(NetError::Version);
+        }
+        let mut rest = || {
+            let replay = Replay::decode(r.bytes()?)?;
+            let (next_send, next_recv) = (r.u32()?, r.u32()?);
+            let n = r.u32()? as usize;
+            if n > bytes.len() {
+                return Err(DecodeError::Truncated);
+            }
+            let schedule = (0..n).map(|_| Ok((r.u32()?, r.u32()?))).collect::<Result<_, _>>()?;
+            if r.at != bytes.len() {
+                return Err(DecodeError::Truncated);
+            }
+            Ok(Handover { protocol, build, replay, next_send, next_recv, schedule })
+        };
+        rest().map_err(bad)
+    }
 }
 
 impl Message {
@@ -195,6 +287,24 @@ impl Message {
                 w.u8(6);
                 w.u64(*stamp);
             }
+            Message::Resume { epoch, next } => {
+                w.u8(7);
+                w.u32(*epoch);
+                w.u32(*next);
+            }
+            Message::Lost { protocol, build, epoch } => {
+                w.u8(8);
+                w.u16(*protocol);
+                w.u64(*build);
+                w.u32(*epoch);
+            }
+            Message::Match { epoch, part, parts, bytes } => {
+                w.u8(9);
+                w.u32(*epoch);
+                w.u16(*part);
+                w.u16(*parts);
+                w.bytes(bytes);
+            }
         }
         w.0
     }
@@ -242,6 +352,9 @@ impl Message {
             }
             5 => Message::Ping { stamp: r.u64()? },
             6 => Message::Pong { stamp: r.u64()? },
+            7 => Message::Resume { epoch: r.u32()?, next: r.u32()? },
+            8 => Message::Lost { protocol: r.u16()?, build: r.u64()?, epoch: r.u32()? },
+            9 => Message::Match { epoch: r.u32()?, part: r.u16()?, parts: r.u16()?, bytes: r.bytes()?.to_vec() },
             t => return Err(DecodeError::BadTag(t)),
         };
         if r.at != bytes.len() {
@@ -257,6 +370,8 @@ pub enum NetError {
     Desync { tick: u32, mine: u64, theirs: u64 },
     /// The peer broke the protocol.
     Protocol(String),
+    /// The peer runs another version of the game.
+    Version,
 }
 
 /// One machine's side of a lockstep match.
@@ -286,6 +401,8 @@ pub struct Lockstep {
     /// The delay this machine would like, and the peer's latest wish (the host's concern).
     wish: u32,
     peer_wish: u32,
+    /// The last turns sent, oldest first, for a peer that missed some.
+    sent: VecDeque<Turn>,
 }
 
 impl Lockstep {
@@ -305,7 +422,75 @@ impl Lockstep {
             schedule: vec![(0, DELAY_TURNS)],
             wish: DELAY_TURNS,
             peer_wish: DELAY_TURNS,
+            sent: VecDeque::with_capacity(KEPT_TURNS),
         }
+    }
+
+    /// The side of `me`, who lost the match, from the peer's `Handover`: it goes on where the last
+    /// turn of `me` the peer has left off. Orders given after that turn are gone; the peer never
+    /// saw them either. Play the replay up to `caught_up_at` first, then call `caught_up`.
+    pub fn restore(me: PlayerId, peer: PlayerId, h: &Handover) -> Result<Lockstep, NetError> {
+        let ordered = h.schedule.first() == Some(&(0, DELAY_TURNS))
+            && h.schedule.windows(2).all(|w| w[0].0 < w[1].0)
+            && h.schedule.iter().all(|s| (DELAY_TURNS..=MAX_DELAY_TURNS).contains(&s.1));
+        if !ordered || h.next_send < DELAY_TURNS || h.next_recv < DELAY_TURNS {
+            return Err(NetError::Protocol("the match handed over has no sound schedule".into()));
+        }
+        let mut l = Lockstep::new(me, peer);
+        l.schedule = h.schedule.clone();
+        (l.next_send, l.next_recv) = (h.next_recv, h.next_send);
+        // The first two turns are nobody's to send: with nothing sent yet, it all begins anew.
+        if l.next_send > DELAY_TURNS {
+            l.next_boundary = l.sent_at(l.next_send - 1) + 1;
+        }
+        // It stood on that boundary, so it had every turn of the peer's before it.
+        if l.next_recv + 1 < l.next_boundary {
+            return Err(NetError::Protocol("the match handed over lacks turns".into()));
+        }
+        Ok(l)
+    }
+
+    /// The tick a restored side goes on from: every order of an earlier one is in the handover.
+    pub fn caught_up_at(&self) -> u32 {
+        self.next_boundary.saturating_sub(1) * TURN_TICKS
+    }
+
+    /// `world` has been played up to `caught_up_at`: its hash checks count from here on.
+    pub fn caught_up(&mut self, world: &World) -> Result<(), NetError> {
+        self.mine = world.checkpoints().iter().copied().collect();
+        // A check on the boundary it stands on went out with the turn sent there.
+        if self.next_boundary > 0 && world.tick().is_multiple_of(HASH_INTERVAL) {
+            self.mine.insert(world.tick(), world.state_hash());
+        }
+        self.compare()
+    }
+
+    /// The match as it stands here, for a peer that lost it.
+    pub fn handover(&self, world: &World, setup: &crate::map::MatchSetup, build: u64) -> Handover {
+        let mut replay = world.replay(setup);
+        replay.commands.extend(world.orders_ahead().cloned());
+        Handover {
+            protocol: PROTOCOL,
+            build,
+            replay,
+            next_send: self.next_send,
+            next_recv: self.next_recv,
+            schedule: self.schedule.clone(),
+        }
+    }
+
+    /// The next turn expected from the peer.
+    pub fn next_recv(&self) -> u32 {
+        self.next_recv
+    }
+
+    /// The turns sent from `from` on, for a peer that missed them.
+    pub fn again(&self, from: u32) -> Result<Vec<Turn>, NetError> {
+        let oldest = self.next_send - self.sent.len() as u32;
+        if !(oldest..=self.next_send).contains(&from) {
+            return Err(NetError::Protocol(format!("turn {from} is wanted, of {oldest} to {}", self.next_send)));
+        }
+        Ok(self.sent.iter().skip((from - oldest) as usize).cloned().collect())
     }
 
     pub fn me(&self) -> PlayerId {
@@ -378,7 +563,12 @@ impl Lockstep {
                 for kind in &commands {
                     world.schedule(Command { tick: n * TURN_TICKS, player: self.me, kind: kind.clone() });
                 }
-                out.push(Turn { turn: n, commands, check, wish: self.wish as u8, delay: delay.map(|d| d as u8) });
+                let t = Turn { turn: n, commands, check, wish: self.wish as u8, delay: delay.map(|d| d as u8) };
+                if self.sent.len() == KEPT_TURNS {
+                    self.sent.pop_front();
+                }
+                self.sent.push_back(t.clone());
+                out.push(t);
                 self.next_send += 1;
             }
             self.compare()?;
