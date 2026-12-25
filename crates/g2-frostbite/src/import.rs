@@ -130,8 +130,8 @@ fn each<T: Sync, R: Send>(
     Ok(out)
 }
 
-/// The names of everything the game shows or plays, for an import of nothing else (a browser
-/// keeps 200 MB, not 4 GB): a line each of `model`, `clip`, `sound` or `image` and its name.
+/// The names of everything the game shows or plays, for an import of nothing else
+/// (`--wanted`: 200 MB, not 4 GB): a line each of `model`, `clip`, `sound` or `image` and its name.
 /// The client's tests write the list from its own tables and check that it is up to date.
 #[derive(Clone, Debug, Default)]
 pub struct Wanted {

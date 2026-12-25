@@ -38,10 +38,28 @@ mod imp {
 
     pub fn invite(_code: &str) {}
 
-    pub fn import_alpha() {}
+    pub fn sounds_panel() {}
+
+    /// Only a page keeps a player's own sounds (`web/sounds.js`).
+    pub fn own_sound(_key: &str, _turn: usize) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn own_sounds(_key: &str) -> usize {
+        0
+    }
+
+    pub fn own_music(_track: &str, _side: &str, _volume: f32) -> bool {
+        false
+    }
 
     pub fn invitation() -> Option<String> {
         None
+    }
+
+    /// Hands over the spoken lines (`voice.rs`).
+    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
+        got(include_bytes!("../voice/lines.pack").to_vec());
     }
 
     pub fn now() -> SystemTime {
@@ -107,9 +125,38 @@ mod imp {
         page("invite", code);
     }
 
-    /// The page's panel for importing the 2013 alpha: only it can ask for files.
-    pub fn import_alpha() {
-        page("importAlpha", "");
+    /// The page's panel for the player's own sounds: only it can ask for files.
+    pub fn sounds_panel() {
+        page("soundsPanel", "");
+    }
+
+    /// The `turn`th of the player's own WAVs for `key`, if they brought any (`web/sounds.js`).
+    pub fn own_sound(key: &str, turn: usize) -> Option<Vec<u8>> {
+        let w = web_sys::window()?;
+        let f = js_sys::Reflect::get(&w, &"ownSound".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+        let bytes = f.call2(&w, &key.into(), &(turn as f64).into()).ok()?;
+        Some(bytes.dyn_into::<js_sys::Uint8Array>().ok()?.to_vec())
+    }
+
+    /// How many of them there are.
+    pub fn own_sounds(key: &str) -> usize {
+        let count = || {
+            let w = web_sys::window()?;
+            let f = js_sys::Reflect::get(&w, &"ownSounds".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+            f.call1(&w, &key.into()).ok()?.as_f64()
+        };
+        count().map_or(0, |n| n as usize)
+    }
+
+    /// Has the page play the player's own music for `track` ("menu" or "match") and `side` at
+    /// `volume` (0: silence); false when there is none, and ours plays.
+    pub fn own_music(track: &str, side: &str, volume: f32) -> bool {
+        let play = || {
+            let w = web_sys::window()?;
+            let f = js_sys::Reflect::get(&w, &"ownMusic".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+            f.call3(&w, &track.into(), &side.into(), &f64::from(volume).into()).ok()?.as_bool()
+        };
+        play().unwrap_or(false)
     }
 
     /// `window[f](arg)`.
@@ -132,6 +179,25 @@ mod imp {
         let url = if rest.is_empty() { path } else { format!("{path}?{rest}") };
         let _ = w.history().ok()?.replace_state_with_url(&js_sys::Object::new(), "", Some(&url));
         Some(code)
+    }
+
+    /// Fetches the spoken lines (`voice.rs`), beside the page; if they don't come, nobody speaks.
+    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
+        let ask = || -> Result<(), wasm_bindgen::JsValue> {
+            let request = web_sys::XmlHttpRequest::new()?;
+            request.open_with_async("GET", "lines.pack", true)?;
+            request.set_response_type(web_sys::XmlHttpRequestResponseType::Arraybuffer);
+            let r = request.clone();
+            // Fires once, for an answer and a failure alike, and frees itself.
+            let done = wasm_bindgen::closure::Closure::once_into_js(move || {
+                if let (Ok(200), Ok(bytes)) = (r.status(), r.response()) {
+                    got(js_sys::Uint8Array::new(&bytes).to_vec());
+                }
+            });
+            request.set_onloadend(Some(done.unchecked_ref()));
+            request.send()
+        };
+        let _ = ask();
     }
 
     pub fn now() -> SystemTime {

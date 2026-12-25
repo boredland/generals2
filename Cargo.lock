@@ -2689,9 +2689,9 @@ dependencies = [
  "g2-rules",
  "g2-sim",
  "js-sys",
+ "lewton",
  "roxmltree",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -2700,15 +2700,6 @@ name = "g2-frostbite"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "g2-import"
-version = "0.1.0"
-dependencies = [
- "g2-frostbite",
- "js-sys",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3302,6 +3293,16 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "tinyvec",
+]
 
 [[package]]
 name = "lexical"

@@ -20,8 +20,8 @@ under EA's modding guidelines (`TERMS.md` there: non-commercial, revocable), not
 they are read, never copied: this repository gets our own tables with single figures and `src:`
 comments, and no text, names of its assets, art or sound.
 
-The look is the 2013 alpha's only for players who import their own copy. Everyone else sees this
-game's own models, which need a new one for each unit it doesn't have yet.
+The look is this game's own: every unit and building has its own model. The browser's import of the
+2013 alpha is gone; a native build can still read a decoded copy, to compare.
 
 ## What the rules need
 

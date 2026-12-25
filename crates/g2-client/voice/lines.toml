@@ -1,0 +1,493 @@
+# What the announcers and the units say, and in which of Kokoro's voices: read by
+# scripts/make-voices.py, which speaks it into lines.pack. The words are our own; none are
+# taken from the original's lines, and no voice is meant to sound like one of its actors.
+#
+# `voice`: the voice, or two mixed ("a+b"). `sound`: what it comes through: "studio", "radio"
+# (a crew or a pilot) or "field" (a soldier in the open). `speed`: 1 is a calm reader.
+# A general's own version of a unit
+# speaks as the unit it stands in for, so a line names no vehicle that has such versions.
+# Several units do another job than their name says (docs/ZERO_HOUR.md): the lines follow the job.
+
+[announcer.eu]
+voice = "bf_emma"
+sound = "studio"
+speed = 1.1
+launch = "Warning. Enemy superweapon launched."
+base = "Our base is under attack."
+collector = "Our harvester is under attack."
+threat = "The enemy has built a superweapon."
+armed = "Our superweapon is ready."
+unit = "Our forces are under fire."
+power = "Power is low."
+money = "We need more funds."
+rank = "Promotion received."
+
+[announcer.apa]
+voice = "zf_xiaoxiao+af_kore"
+sound = "studio"
+speed = 1.05
+launch = "Attention. Enemy superweapon launched."
+base = "The base is under attack."
+collector = "A harvester is under attack."
+threat = "An enemy superweapon has been completed."
+armed = "The superweapon stands ready."
+unit = "Our troops are in contact."
+power = "The power supply is too low."
+money = "The treasury is empty."
+rank = "You have been promoted."
+
+[announcer.gla]
+voice = "am_onyx+hm_omega"
+sound = "radio"
+speed = 1.05
+launch = "Take cover! They launched a superweapon!"
+base = "They are attacking our base!"
+collector = "They are attacking our workers!"
+threat = "The enemy has a superweapon now."
+armed = "The rockets are ready. Give the word."
+unit = "Our fighters are under attack!"
+power = "We are short of power."
+money = "We are out of money."
+rank = "Your name is spreading, General."
+
+# ---- EU --------------------------------------------------------------------------------------
+
+[unit."EU Bulldozer"]
+voice = "bm_lewis"
+sound = "radio"
+create = ["Bulldozer reporting for work."]
+select = ["What are we building?", "Engine's warm.", "Got the plans right here."]
+move = ["Rolling over.", "On my way to the site.", "Moving the blade."]
+attack = ["I'll clear it."]
+
+[unit."EU Harvester"]
+voice = "bf_isabella"
+sound = "radio"
+create = ["Supply flight on station."]
+select = ["Cargo hold open.", "Supply flight here.", "Where's the next load?"]
+move = ["Changing course.", "Flying there now.", "Copy, new route."]
+attack = ["We carry crates, not guns."]
+
+[unit."EU Recon Trooper"]
+voice = "bm_george"
+sound = "field"
+create = ["Recon squad, ready."]
+select = ["Squad's listening.", "Eyes open.", "Recon here."]
+move = ["Moving up.", "Squad, on me.", "We'll scout it out."]
+attack = ["Weapons free.", "Contact, engaging.", "Take them down."]
+
+[unit."EU Rocket Trooper"]
+voice = "em_alex"
+sound = "field"
+create = ["Rocket team in place."]
+select = ["Tube's loaded.", "Show us some armour.", "Rocket team."]
+move = ["Carrying the heavy stuff.", "Finding a good spot.", "Moving."]
+attack = ["Lining it up.", "Rocket going out.", "That one's scrap."]
+
+[unit."EU Sniper"]
+voice = "af_nicole"
+sound = "field"
+speed = 1.15
+create = ["In the grass, and waiting."]
+select = ["Watching.", "Wind is steady.", "Name a target."]
+move = ["Quietly now.", "Changing position.", "They won't see me."]
+attack = ["Breathe out. Fire.", "One round.", "In my sights."]
+
+[unit."EU Commando"]
+voice = "bm_fable"
+sound = "field"
+create = ["One of me should do."]
+select = ["Miss me?", "Make it interesting.", "Charges packed."]
+move = ["Don't wait up.", "I know a shortcut.", "Already halfway there."]
+attack = ["This won't take long.", "My turn.", "Here, hold my coffee."]
+
+[unit."EU Fox LRV"]
+voice = "bf_alice"
+sound = "radio"
+create = ["Light vehicle, ready to go."]
+select = ["Light crew here.", "Just point the way.", "Foot's on the pedal."]
+move = ["Fast lane.", "We're gone.", "Hold on back there."]
+attack = ["Hit and run.", "Gunner, you're on.", "Chasing them."]
+
+[unit."EU Aegis Tank"]
+voice = "bm_george"
+sound = "radio"
+create = ["Tank crew, ready to roll."]
+select = ["Commander in the hatch.", "Armour here.", "Turret's clear."]
+move = ["Driver, forward.", "Tracks turning.", "Taking the field."]
+attack = ["Gunner, on target.", "Loaded. Firing.", "Break their line."]
+
+[unit."EU Howitzer"]
+voice = "im_nicola"
+sound = "radio"
+create = ["Launcher is set up."]
+select = ["Launcher here.", "Waiting for coordinates.", "The missile is on the rail."]
+move = ["Relocating the launcher.", "Packing up.", "New firing point."]
+attack = ["Coordinates received.", "Missile on the way.", "It'll find them."]
+
+[unit."EU APC"]
+voice = "bf_lily"
+sound = "radio"
+create = ["Ambulance on duty."]
+select = ["Medics here.", "Who's hurt?", "Bandages and foam, all stocked."]
+move = ["Siren's on.", "Doors closed. Driving.", "On our way to the wounded."]
+attack = ["Clearing the contamination.", "Hoses out.", "We'll clean that up."]
+
+[unit."EU Heavy Assault Laser"]
+voice = "bf_emma+bf_lily"
+sound = "radio"
+create = ["Laser is calibrated."]
+select = ["Capacitors are full.", "Optics clean.", "Laser crew here."]
+move = ["Careful with the lens.", "Repositioning.", "Moving the array."]
+attack = ["Focusing the beam.", "Burning through.", "Light them up."]
+
+[unit."EU Assault APC"]
+voice = "bm_daniel"
+sound = "radio"
+create = ["Air defence crew, straight off the line."]
+select = ["Watching the sky.", "Tracking laser is warm.", "Air defence here."]
+move = ["Bringing the umbrella.", "Shifting our cover.", "Moving fast."]
+attack = ["Painting the target.", "Nothing flies here.", "Marked for you."]
+
+[unit."EU Railgun Tank"]
+voice = "bm_lewis+em_alex"
+sound = "radio"
+create = ["Emitter charged. This one's special."]
+select = ["The dish is humming.", "Coils at full power.", "Prototype crew here."]
+move = ["Keep out of the beam.", "She's slow, but worth it.", "Moving the prototype."]
+attack = ["Turning up the heat.", "Shutting them down.", "Lights out over there."]
+
+[unit."EU Sentry Drone"]
+voice = "af_sky"
+sound = "radio"
+speed = 1.0
+create = ["Sentry unit online."]
+select = ["Sensors active.", "Awaiting input.", "Sentry online."]
+move = ["Route calculated.", "Moving to waypoint.", "Confirmed."]
+attack = ["Target acquired.", "Hostile confirmed.", "Engaging."]
+
+[unit."EU Longbow"]
+voice = "bf_isabella+bf_emma"
+sound = "radio"
+create = ["Rotors up, we're flying."]
+select = ["Nice view up here.", "Hovering.", "Gunship crew."]
+move = ["Banking left.", "Over the rooftops.", "Staying low."]
+attack = ["Coming in hot.", "Missiles away.", "Guns, guns, guns."]
+
+[unit."EU Fighter"]
+voice = "bm_daniel"
+sound = "radio"
+create = ["Wheels up in five."]
+select = ["Pilot in the seat.", "Tank's full.", "Ready on the runway."]
+move = ["Climbing.", "Turning onto course.", "Heading set."]
+attack = ["Tally, one target.", "Locked. Missile away.", "Diving."]
+
+[unit."EU Stealth Helicopter"]
+voice = "af_nicole+bf_isabella"
+sound = "radio"
+create = ["You never saw us land."]
+select = ["Running silent.", "Off their radar.", "Shadow flight."]
+move = ["Slipping past.", "Dark and low.", "Nobody hears us."]
+attack = ["Surprise.", "Out of nowhere.", "Rockets loose."]
+
+[unit."EU Bomber"]
+voice = "im_nicola+bm_george"
+sound = "radio"
+create = ["Bomber's loaded and waiting."]
+select = ["Bay doors checked.", "Bomber crew.", "One pass is enough."]
+move = ["Setting course.", "Above the weather.", "Coming about."]
+attack = ["On the bombing run.", "Bay doors open.", "Bombs away."]
+
+# ---- APA -------------------------------------------------------------------------------------
+
+[unit."APA Crane"]
+voice = "zm_yunyang"
+sound = "radio"
+create = ["Construction brigade ready."]
+select = ["The brigade is listening.", "Steel is on the hook.", "What shall we raise?"]
+move = ["Driving to the site.", "Boom lowered. Moving.", "We go."]
+attack = ["We build. Others fight."]
+
+[unit."APA Harvester"]
+voice = "zf_xiaoyi"
+sound = "radio"
+create = ["Supply truck, empty and willing."]
+select = ["Truck is waiting.", "We bring supplies.", "Which road?"]
+move = ["Shifting gear.", "On the road.", "Understood, driving."]
+attack = ["This is only a truck."]
+
+[unit."APA Red Guard"]
+voice = "zm_yunxi"
+sound = "field"
+create = ["The squad has assembled."]
+select = ["We stand together.", "Rifles ready.", "Order us."]
+move = ["Forward, together.", "The line advances.", "Marching."]
+attack = ["Fire by ranks!", "Bayonets fixed.", "All rifles, now."]
+
+[unit."APA Tank Hunter"]
+voice = "zm_yunxia"
+sound = "field"
+create = ["Hunters, ready for armour."]
+select = ["We smell diesel.", "Our rockets are loaded.", "Where are the tanks?"]
+move = ["Stalking.", "Closing the distance.", "Stay behind cover."]
+attack = ["Aim for the tracks.", "Crack it open.", "Rocket away."]
+
+[unit."APA Saboteur"]
+voice = "zf_xiaobei"
+sound = "field"
+create = ["I'm in. Nobody noticed."]
+select = ["Every lock has a key.", "Connected.", "Their password is terrible."]
+move = ["Walking, not running.", "Blending in.", "Taking the back door."]
+attack = ["Breaking in.", "This belongs to us now.", "Pulling the plug."]
+
+[unit."APA Commando"]
+voice = "zf_xiaoni+af_bella"
+sound = "field"
+create = ["They sent for the best."]
+select = ["Your move, General.", "I'm listening.", "A difficult one, please."]
+move = ["Like smoke.", "I choose the path.", "Nearly there."]
+attack = ["Too slow.", "They had their chance.", "Finish it."]
+
+[unit."APA Warlord Tank"]
+voice = "zm_yunjian"
+sound = "radio"
+create = ["Tank column, one more."]
+select = ["In formation.", "Crew at stations.", "Steel and numbers."]
+move = ["Column, advance.", "Keep the spacing.", "Tracks forward."]
+attack = ["All tanks, fire.", "Overrun them.", "Shell in the breech."]
+
+[unit."APA Heavy Tank"]
+voice = "zm_yunyang+zm_yunxi"
+sound = "radio"
+create = ["Heavy armour has arrived."]
+select = ["The ground shakes.", "Both barrels loaded.", "Who stands in our way?"]
+move = ["Slowly. Surely.", "Crushing forward.", "Make room."]
+attack = ["Flatten them.", "Both guns, fire.", "Nothing left standing."]
+
+[unit."APA Gatling Tank"]
+voice = "zm_yunxia+zm_yunjian"
+sound = "radio"
+create = ["The barrels are spinning."]
+select = ["Plenty of bullets.", "Watching the sky.", "Belts are full."]
+move = ["Rolling with the guns.", "Moving the wall of lead.", "Go, go."]
+attack = ["Spin them up.", "Let it rain.", "Faster, faster!"]
+
+[unit."APA Dragon Tank"]
+voice = "zm_yunjian+am_fenrir"
+sound = "radio"
+create = ["Pilot light is burning."]
+select = ["Feel the heat?", "Tanks full of fire.", "Something to burn?"]
+move = ["Bringing the fire.", "Keep your distance.", "Crawling closer."]
+attack = ["Burn it down.", "Flames forward.", "Nothing but ash."]
+
+[unit."APA Thunderfist"]
+voice = "zm_yunyang+zm_yunjian"
+sound = "radio"
+create = ["Artillery is in position."]
+select = ["The big gun waits.", "We have plenty of shells.", "Give us a map square."]
+move = ["Towing the gun.", "Finding high ground.", "Shifting position."]
+attack = ["Thunder is coming.", "Barrage begins.", "Firing beyond the hills."]
+
+[unit."APA Shadow Tank"]
+voice = "zf_xiaoxiao"
+sound = "radio"
+create = ["Jammer is switched on."]
+select = ["All frequencies covered.", "Static on every channel.", "Their radios are so quiet."]
+move = ["Moving the interference.", "Bringing the static.", "Gently with the dish."]
+attack = ["Stop their engines.", "Drown their signal.", "They won't move an inch."]
+
+[unit."APA Troop Carrier"]
+voice = "zf_xiaoyi+zf_xiaoxiao"
+sound = "radio"
+create = ["The benches are full."]
+select = ["Everyone aboard.", "Soldiers seated.", "Carrier here."]
+move = ["Taking them forward.", "Hold the rails.", "To the front."]
+attack = ["Everybody, get out!", "Unloading for battle.", "Let them loose."]
+
+[unit."APA Listening Post"]
+voice = "zf_xiaoni"
+sound = "radio"
+create = ["Headphones on."]
+select = ["Quiet. I can hear them.", "Every channel is open.", "Signal is clear."]
+move = ["Taking the antenna along.", "Following the signal.", "Moving our ears."]
+attack = ["We only listen."]
+
+[unit."APA Sunstorm"]
+voice = "zm_yunjian+zm_yunyang"
+sound = "radio"
+speed = 0.95
+create = ["The reactor shell is loaded."]
+select = ["Keep the counter close.", "A small sun waits.", "Seals are holding."]
+move = ["Slow and steady.", "Mind the cargo.", "Clear the road."]
+attack = ["Sunrise.", "Fire, and look away.", "Let there be light."]
+
+[unit."APA Fighter"]
+voice = "zm_yunxi+zm_yunyang"
+sound = "radio"
+create = ["Interceptor on the runway."]
+select = ["Engines whistle.", "The sky is ours.", "Pilot ready."]
+move = ["Breaking left.", "Through the clouds.", "New heading."]
+attack = ["Attack run.", "Fire falls from above.", "Closing in."]
+
+[unit."APA Air Transport"]
+voice = "zf_xiaoni+zf_xiaoxiao"
+sound = "radio"
+create = ["Transport hovering."]
+select = ["The hold is open.", "Heavy transport here.", "What do we carry?"]
+move = ["Lifting off.", "Carrying them across.", "Steady rotors."]
+attack = ["Door guns, open up.", "Landing them on the enemy.", "Covering the drop."]
+
+# ---- GLA -------------------------------------------------------------------------------------
+
+[unit."GLA Worker"]
+voice = "am_echo"
+sound = "field"
+create = ["I have a shovel. That's a start."]
+select = ["My hands are free.", "More work?", "I can fix that."]
+move = ["Walking, walking.", "It's a long way.", "Going."]
+attack = ["With a shovel? Fine."]
+
+[unit."GLA Rebel"]
+voice = "am_fenrir"
+sound = "field"
+create = ["One more for the cause."]
+select = ["This is our land.", "Rifle's clean.", "Tell us where."]
+move = ["Through the alleys.", "We know these streets.", "Let's go, brothers."]
+attack = ["Push them out!", "Now, all at once!", "For our homes."]
+
+[unit."GLA RPG Trooper"]
+voice = "am_michael"
+sound = "field"
+create = ["Rockets, fresh from the market."]
+select = ["It works. Mostly.", "Rocket on my shoulder.", "Big or small, all burn."]
+move = ["Careful, it's heavy.", "To the rooftops.", "Moving with the tube."]
+attack = ["Stand behind me. No, not there!", "Goodbye, tank.", "Fire in the street!"]
+
+[unit."GLA Terrorist"]
+voice = "am_liam"
+sound = "field"
+create = ["I won't be here long."]
+select = ["Keep back.", "No turning around.", "Ready when you are."]
+move = ["I am running.", "Out of my way.", "Almost time."]
+attack = ["This is the end.", "Everyone, get down!", "Last run."]
+
+[unit."GLA Angry Mob"]
+voice = "am_puck+am_adam"
+sound = "field"
+create = ["We've had enough!"]
+select = ["The street has spoken!", "Louder!", "We are many!"]
+move = ["Everybody, this way!", "Fill the streets!", "March!"]
+attack = ["Tear it down!", "Throw everything!", "Get them!"]
+
+[unit."GLA Hijacker"]
+voice = "am_puck"
+sound = "field"
+create = ["Any keys lying around?"]
+select = ["Nice tank. Whose is it?", "I only need a minute.", "Doors open for me."]
+move = ["Just passing by.", "Window shopping.", "Keep walking."]
+attack = ["I'll drive now.", "Out you get.", "Mine."]
+
+[unit."GLA Saboteur"]
+voice = "am_eric"
+sound = "field"
+create = ["I brought my wire cutters."]
+select = ["Something needs breaking?", "I look harmless.", "Tools in the bag."]
+move = ["Climbing the fence.", "Nobody looks twice.", "Sneaking in."]
+attack = ["Cut the red one.", "Lights out.", "It won't work again."]
+
+[unit."GLA Agent"]
+voice = "am_onyx"
+sound = "field"
+speed = 1.0
+create = ["You asked for someone quiet."]
+select = ["I hear everything.", "Speak softly.", "Who is it this time?"]
+move = ["Sand hides footprints.", "I'll be there first.", "Nobody saw me."]
+attack = ["Consider it done.", "No witnesses.", "A quick goodbye."]
+
+[unit."GLA Technical"]
+voice = "am_puck"
+sound = "radio"
+create = ["Old truck, new gun."]
+select = ["She still runs!", "Gun's bolted on.", "Need a ride?"]
+move = ["Hit the gas!", "Eat our dust!", "Hang on to something!"]
+attack = ["Drive and shoot!", "Circle them!", "Empty the belt!"]
+
+[unit."GLA Scorpion Tank"]
+voice = "am_eric+am_fenrir"
+sound = "radio"
+create = ["Welded it together this morning."]
+select = ["Small, but it bites.", "Tank crew. Such as it is.", "Hatch is stuck again."]
+move = ["Rattling along.", "Over the dunes.", "Come on, start!"]
+attack = ["Sting them!", "Load the good shell.", "Shoot first!"]
+
+[unit."GLA Shrapnel Tank"]
+voice = "am_onyx+am_michael"
+sound = "radio"
+create = ["More guns than bolts."]
+select = ["Everything's loaded.", "Bring us more scrap.", "Heavy crew here."]
+move = ["Grinding on.", "Let it roll.", "Heavy, but moving."]
+attack = ["Rockets and shells!", "Shred them.", "Leave only scrap."]
+
+[unit."GLA Rocket Buggy"]
+voice = "am_liam"
+sound = "radio"
+create = ["Buggy's out of the garage."]
+select = ["Racks are full.", "Too fast to hit.", "Can we go now?"]
+move = ["Jumping the dunes!", "Catch us if you can!", "Flat out!"]
+attack = ["Rockets, then run!", "From way over here!", "Empty the racks!"]
+
+[unit."GLA Mobile Chemist"]
+voice = "am_echo+am_michael"
+sound = "radio"
+create = ["Masks on, please."]
+select = ["Don't touch the hose.", "It's meant to be green.", "Tank is sealed. I think."]
+move = ["Try not to spill.", "Leaking a little.", "Hold your breath."]
+attack = ["Open the valve.", "Spray them down.", "Bad air today."]
+
+[unit."GLA Gun Truck"]
+voice = "am_michael+am_puck"
+sound = "radio"
+create = ["Four barrels, one truck."]
+select = ["Looking up.", "Guns on a pivot.", "Any birds today?"]
+move = ["Driving under cover.", "Bouncing along.", "Following."]
+attack = ["Fill the sky!", "All four barrels!", "Shoot it down!"]
+
+[unit."GLA Combat Cycle"]
+voice = "am_adam+am_liam"
+sound = "radio"
+create = ["Kick it to life!"]
+select = ["Two wheels, no brakes.", "Engine's hot.", "Where's the road?"]
+move = ["Wind in my face!", "Up the cliff!", "Gone already!"]
+attack = ["Shooting from the saddle!", "Ride them down!", "Too quick for you!"]
+
+[unit."GLA Radar Van"]
+voice = "am_eric"
+sound = "radio"
+create = ["The dish is turning."]
+select = ["Nice picture today.", "I see dots.", "Van's listening."]
+move = ["Folding the dish.", "Driving the van.", "Looking for reception."]
+attack = ["It's a van, General."]
+
+[unit."GLA Battle Bus"]
+voice = "am_santa+am_onyx"
+sound = "radio"
+create = ["All aboard, no tickets."]
+select = ["Next stop, trouble.", "Seats are taken.", "Bus is running."]
+move = ["Next stop!", "Hold the poles.", "Taking the scenic route."]
+attack = ["Windows open, guns out!", "Everybody shoot!", "End of the line!"]
+
+[unit."GLA Bomb Truck"]
+voice = "am_michael+am_echo"
+sound = "radio"
+create = ["Just a delivery truck. Honest."]
+select = ["Don't look in the back.", "Special delivery.", "I drive carefully."]
+move = ["Obeying the traffic rules.", "Slow over the bumps.", "On the route."]
+attack = ["Sign here, please.", "Package delivered!", "Return to sender!"]
+
+[unit."GLA Rocket Artillery"]
+voice = "am_fenrir+am_onyx"
+sound = "radio"
+create = ["The big rocket is on the truck."]
+select = ["The launcher's up.", "Pick a horizon.", "Old rocket, new target."]
+move = ["Slowly with that rocket.", "Taking it for a drive.", "Hiding the launcher."]
+attack = ["Light the fuse!", "Over the mountains it goes!", "They'll hear this one."]

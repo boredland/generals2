@@ -1,5 +1,5 @@
-//! Mirrors sim entities as procedural models (`models.rs`), or, when the player imported their
-//! copy of the 2013 alpha (`alpha.rs`), as the alpha's own models.
+//! Mirrors sim entities as procedural models (`models.rs`), or, when a native build finds a
+//! decoded copy of the 2013 alpha (`alpha.rs`), as the alpha's own models.
 //!
 //! Each sim entity gets one root (`SimRef` + `Transform` at its ground position) with the model's
 //! parts as children. Foundations are `site.rs`'s.

@@ -26,7 +26,7 @@
 //! flags; built natively it is a development tool: tests, headless renders, trying a match.
 //! Network matches (`lobby.rs`) need the multiplayer server, so they are played in the browser.
 //!
-//! With an imported 2013 alpha (2013 alpha in the main menu; natively `g2-tools alpha DIR
+//! With a decoded 2013 alpha (native builds only, a development aid: `g2-tools alpha DIR
 //! import`, found in `$G2_ALPHA_CACHE` or `~/.local/share/generals2/alpha`), the client draws its
 //! models and plays its sounds, voices and menu music (`alpha.rs`); the match itself is the same either way.
 
@@ -72,6 +72,7 @@ mod touch;
 mod training;
 mod utfwin;
 mod view;
+mod voice;
 mod wire;
 
 use bevy::prelude::*;

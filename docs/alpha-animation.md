@@ -99,7 +99,7 @@ cycle); it is left out of the clips and kept as the clip's stride.
 
 ## Import and playback
 
-`g2-tools alpha DIR import` (the browser's import does the same for the clips the game plays) writes, per animated skeleton,
+`g2-tools alpha DIR import` (with `--wanted`, only the clips the game plays) writes, per animated skeleton,
 `animations/<skeleton>.glb` (its joints as TRS nodes and each clip as a named glTF
 animation, mirrored in X like the models, joints a clip leaves out held at their bind pose,
 plus a last `BindPose` clip) and `animations/<skeleton>.txt` (per clip: index, seconds,

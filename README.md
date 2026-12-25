@@ -60,15 +60,12 @@ what is still left out, unit by unit.
   its free seat.
 - **Look** (`crates/g2-client`, [docs/STYLE.md](docs/STYLE.md)): Bevy 0.20 on WebGL 2. Every model is
   sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
+  The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
+  Players who own Generals or Zero Hour can use its sounds instead: *Your sounds* reads them from their folder, in the browser.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
-- **Your copy of the 2013 alpha** (`crates/g2-frostbite`, optional): EA's
-  [cancelled Command & Conquer](https://en.wikipedia.org/wiki/Command_%26_Conquer_(cancelled_video_game))
-  had a closed alpha test in 2013. The game is complete without it. A player who has that client can import
-  its models, sounds and interface from their own folder, in the browser; nothing is uploaded, and nothing from it is in
-  this repository or on the game's server.
 
-Not yet: reconnecting to a network game, more than two people in one, recorded music and voices (what
-is there is synthesized), and the leftovers in docs/ZERO_HOUR.md.
+Not yet: reconnecting to a network game, more than two people in one, recorded music and
+voices (what is there is synthesized), and the leftovers in docs/ZERO_HOUR.md.
 
 ![EU base at 3 minutes, in-game camera](docs/img/m1-eu-base-3min.png)
 
@@ -101,9 +98,8 @@ crates/g2-rules    the rules as data files (data/*.toml, docs/RULES.md) and thei
 crates/g2-client   Bevy 0.20 app: look (camera/light/grade), terrain, models, view, input, HUD, headless screenshot
 crates/g2-maps     reader for Generals / Zero Hour .map files: chunks, heights, textures, objects, water
 crates/g2-frostbite reader for the 2013 alpha's Frostbite data (your own copy): containers, ebx, sound, video, textures, meshes, the importer
-crates/g2-import   the alpha importer as WebAssembly, for the page's import
 crates/g2-tools    CLI: verify / record / bench / summary / maps / alpha
-web/               the page the game runs in; site/ the website around it
+web/               the page the game runs in, and the import of a player's own sounds; site/ the website around it
 server/            the multiplayer server: a Cloudflare Worker with Durable Objects (server/moved: the old address's redirect)
 scripts/igpu-only/ LD_PRELOAD shim + wrapper that restricts Vulkan to the integrated GPU on the build host
 archive/           research material, local-only and untracked (fetch scripts in scripts/)
@@ -135,7 +131,7 @@ cargo run -p g2-tools --release -- record match.g2rp --factions apa,gla --ticks 
 cargo run -p g2-tools --release -- verify match.g2rp
 cargo run -p g2-tools --release -- survey normal easy --map "Crater Ridge"   # AI levels against each other
 cargo run -p g2-tools --release -- generals          # every general against a whole side, Hard against Hard (--map NAME)
-cargo run -p g2-tools --release -- alpha ~/Generals2F2P import   # optional: decode your copy of the 2013 alpha for the client
+cargo run -p g2-tools --release -- alpha ~/Generals2F2P import   # optional: decode a copy of the 2013 alpha for the native build, to compare looks
 ```
 
 ### Modding the rules
@@ -170,7 +166,7 @@ end of the address draws fewer pixels. Fingers: see Touch.
 ```sh
 npm install
 npm run dev      # the site, the game and the multiplayer server on this machine
-npm test         # the server's tests
+npm test         # the server's tests and the sound import's
 npm run deploy   # to your Cloudflare account (cloudflare.config.ts), with the cf CLI
 ```
 
@@ -266,6 +262,8 @@ The difference: Strong Hold reimplements an existing game and checks it against 
 
 ## Legal
 
+The voices in `crates/g2-client/voice/lines.pack` were spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), a text-to-speech model trained on permissively licensed audio; the words are ours. The model isn't in this repository. *Your sounds* (`web/sounds.js`) reads EA's sounds from a copy the player owns and keeps them in their browser: none are in this repository, on the server or linked to.
+
 `vendor/` contains GPL-3.0 code; the EA release carries GPL §7 additional terms (no trademark use, no claims of EA affiliation, modifications must be marked). No code from it is in `crates/`; `crates/g2-maps` is our own reader written from the file format. Imported map data is read from `vendor/ea/CnC_Modding_Support` (or `$G2_MAPS_DIR`, for a binary run outside this tree) at runtime and never copied into the repository. Everything under `archive/` (videos, Wayback captures, wiki text, press pages, concept art, and their manifests) is third-party material kept local-only: it is gitignored, has never been in this repository's history, and is never redistributed. Our own notes on that material stay outside the repository too.
 
-`crates/g2-frostbite` reads the data of the 2013 closed alpha from a copy the player has. It contains no EA data, and nor do the repository's code or the deployed game. The website's and this page's pictures show the game's own art, with one exception (`site/img/look-alpha.png`): a frame rendered with an imported alpha, so it shows EA's models and HUD art, published by the maintainer's decision. `g2-tools alpha DIR import` decodes an install into a cache on the player's machine, and the client reads that cache when it exists; `g2-tools alpha DIR dump SUBSTRING` prints the fields of the ebx assets whose names contain SUBSTRING, to read gameplay numbers off (only short figures go into the code, as `src:` comments; never commit its output). The cache is EA's content: keep it on your machine and never put it in this repository or anything built from it. The audio decoders (EA-XAS, EA-XA v2) are ports of vgmstream's (ISC licence; the notice is in `crates/g2-frostbite/src/audio.rs`). The rest of the reader is our own, written from the alpha's bytes; these format references were consulted, not ported: frankelstner's BF3 dumper notes and mitsuhiko's frostbite2-stuff (containers), NicknineTheEagle's Frostbite-Scripts (ebx, texture format codes) and marv7000's IceBloc (mesh field names; GPL-2.0, no code taken). The reader's unit tests use synthetic data; the checks against a real install run only when `G2_ALPHA_DIR` (and, for the client's mapping, `G2_ALPHA_CACHE`) is set.
+`crates/g2-frostbite` reads the data of the 2013 closed alpha from a copy the player has. It contains no EA data, and nor do the repository's code or the deployed game. The website's and this page's pictures show the game's own art. The browser game has no way to import the alpha; it is a development aid. `g2-tools alpha DIR import` decodes an install into a cache on the player's machine, and the native build reads that cache when it exists; `g2-tools alpha DIR dump SUBSTRING` prints the fields of the ebx assets whose names contain SUBSTRING, to read gameplay numbers off (only short figures go into the code, as `src:` comments; never commit its output). The cache is EA's content: keep it on your machine and never put it in this repository or anything built from it. The audio decoders (EA-XAS, EA-XA v2) are ports of vgmstream's (ISC licence; the notice is in `crates/g2-frostbite/src/audio.rs`). The rest of the reader is our own, written from the alpha's bytes; these format references were consulted, not ported: frankelstner's BF3 dumper notes and mitsuhiko's frostbite2-stuff (containers), NicknineTheEagle's Frostbite-Scripts (ebx, texture format codes) and marv7000's IceBloc (mesh field names; GPL-2.0, no code taken). The reader's unit tests use synthetic data; the checks against a real install run only when `G2_ALPHA_DIR` (and, for the client's mapping, `G2_ALPHA_CACHE`) is set.

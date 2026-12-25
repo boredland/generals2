@@ -89,10 +89,10 @@ pub enum Act {
     /// The Generals screen, on the general it shows.
     OpenGenerals,
     ShowGeneral(GeneralId),
-    /// Opens the page's panel for importing the player's copy of the 2013 alpha.
-    ImportAlpha,
     /// The options page, from the main menu or the in-game menu (it returns to either).
     OpenOptions,
+    /// Opens the page's panel for the player's own sounds and music.
+    OwnSounds,
     /// An options cell's choice (its place in `option_choices`); changes apply at once and
     /// Save keeps them.
     SetOption(Opt, u8),
@@ -669,7 +669,6 @@ fn apply_one(world: &mut World, act: Act) {
         // mutably, so arms touch them one at a time.
         _ => match act {
             Act::ShowControls => world.resource_mut::<Ui>().screen = Screen::Controls,
-            Act::ImportAlpha => crate::platform::import_alpha(),
             Act::OpenSetup => {
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Setup;
@@ -815,6 +814,7 @@ fn apply_one(world: &mut World, act: Act) {
                 }
             }
             Act::ShowGeneral(g) => world.resource_mut::<Ui>().shown_general = g,
+            Act::OwnSounds => crate::platform::sounds_panel(),
             Act::OpenOptions => {
                 let before = world.resource::<Settings>().clone();
                 let mut ui = world.resource_mut::<Ui>();

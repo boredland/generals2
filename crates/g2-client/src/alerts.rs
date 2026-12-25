@@ -1,50 +1,120 @@
-//! Under-attack alerts, after OpenRA's `DamageNotifier` and `HarvesterAttackNotifier`: when an
-//! enemy damages something of the local player's, a line at the top of the screen ("Our base
-//! is under attack"), a ping on the minimap where it happened and a warning cue, at most once
-//! per `interval` of each kind. V centres the camera on the latest one (OpenRA's
-//! `ToLastEvent`, which is Space there; Space pauses here). Own entities are always known to
-//! their player, so the fog never hides an alert. Client-side only: the alerts are read from
-//! the sim's `Event::Hit`s, gathered every step in `sim::step_sim`.
+//! The announcer: what the player should know wherever they are looking. An enemy damaging
+//! something of theirs, money or power running out, a rank reached, superweapons. Each is a line
+//! at the top of the screen and a sound; one that happens somewhere is a ping on the minimap
+//! too, and V centres the camera on the latest of those (OpenRA's `ToLastEvent`, which is
+//! Space there; Space pauses here).
+//!
+//! One line at a time: the more urgent goes first, one that waited too long is dropped, and the
+//! same one comes back only after its `interval` (for attacks OpenRA's `DamageNotifier` and
+//! `HarvesterAttackNotifier`). Own entities are always known to their player, so the fog never
+//! hides an attack. Client-side only: read from the sim every step in `sim::step_sim`.
 
 use bevy::prelude::*;
 use g2_sim::world::Event;
-use g2_sim::{PlayerId, TICKS_PER_SECOND};
+use g2_sim::{BuildingRole, PlayerId, TICKS_PER_SECOND, World};
 
+use crate::audio::Cue;
 use crate::camera::RtsCamera;
 use crate::sim::Sim;
 
-/// What came under attack.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// An enemy's superweapon was fired.
+    Launch,
     Base,
-    Unit,
     Collector,
+    /// An enemy's superweapon stands.
+    Threat,
+    /// Our superweapon can be fired.
+    Armed,
+    Unit,
+    Power,
+    Money,
+    Rank,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Base, Kind::Unit, Kind::Collector];
+    /// The more urgent first.
+    pub const ALL: [Kind; 9] = [
+        Kind::Launch,
+        Kind::Base,
+        Kind::Collector,
+        Kind::Threat,
+        Kind::Armed,
+        Kind::Unit,
+        Kind::Power,
+        Kind::Money,
+        Kind::Rank,
+    ];
 
-    /// OpenRA's `NotifyInterval`s: 30 s for the base (`DamageNotifier`) and collectors
-    /// (`HarvesterAttackNotifier`), 10 s for other units (`DamageNotifier@Unit`). Counted on
-    /// the match clock, so a paused match doesn't use them up.
+    fn urgency(self) -> usize {
+        Kind::ALL.iter().position(|&k| k == self).unwrap()
+    }
+
+    /// Ticks until the same line may come again: OpenRA's `NotifyInterval`s, 30 s for the base
+    /// (`DamageNotifier`) and collectors (`HarvesterAttackNotifier`), 10 s for other units
+    /// (`DamageNotifier@Unit`); the rest are ours. Counted on the match clock, so a paused match
+    /// doesn't use them up.
     pub fn interval(self) -> u32 {
+        let secs = match self {
+            Kind::Base | Kind::Collector => 30,
+            Kind::Unit | Kind::Money => 10,
+            Kind::Power => 60,
+            Kind::Launch | Kind::Threat | Kind::Armed | Kind::Rank => 1,
+        };
+        secs * TICKS_PER_SECOND
+    }
+
+    /// Its name in the announcers' lines (`voice/lines.toml`).
+    pub fn key(self) -> &'static str {
         match self {
-            Kind::Base | Kind::Collector => 30 * TICKS_PER_SECOND,
-            Kind::Unit => 10 * TICKS_PER_SECOND,
+            Kind::Launch => "launch",
+            Kind::Base => "base",
+            Kind::Collector => "collector",
+            Kind::Threat => "threat",
+            Kind::Armed => "armed",
+            Kind::Unit => "unit",
+            Kind::Power => "power",
+            Kind::Money => "money",
+            Kind::Rank => "rank",
         }
     }
 
     pub fn text(self) -> &'static str {
         match self {
+            Kind::Launch => "Enemy superweapon launched",
             Kind::Base => "Our base is under attack",
-            Kind::Unit => "Our unit is under attack",
             Kind::Collector => "Our collector is under attack",
+            Kind::Threat => "The enemy has built a superweapon",
+            Kind::Armed => "Our superweapon is ready",
+            Kind::Unit => "Our unit is under attack",
+            Kind::Power => "Power is low: building slows down",
+            Kind::Money => "Not enough money",
+            Kind::Rank => "New rank: a general's point to spend",
+        }
+    }
+
+    fn good(self) -> bool {
+        matches!(self, Kind::Armed | Kind::Rank)
+    }
+
+    /// The order was already refused with a buzz of its own.
+    fn cue(self) -> Option<Cue> {
+        match self {
+            Kind::Money => None,
+            k if k.good() => Some(Cue::News),
+            _ => Some(Cue::Alert),
         }
     }
 }
 
 /// OpenRA shows a transient line for 4 s (`DisplayDurationMs: 4000`)...
 const TEXT_SECS: f32 = 4.0;
+/// A line stands at least this long before the next one takes its place, unless that is an
+/// urgent one (about what it takes to say one).
+const HOLD_SECS: f32 = 2.5;
+/// A line that couldn't be shown for so long is old news.
+const STALE_TICKS: u32 = 8 * TICKS_PER_SECOND;
 /// ...and a radar ping for 250 of its 40 ms ticks (`RadarPingDuration`).
 const PING_SECS: f32 = 10.0;
 /// The ping closes in from a wide ring for its first 46 ticks (OpenRA's `FromRadius` 200 down
@@ -54,7 +124,8 @@ const PING_SHRINK_SECS: f32 = 1.85;
 #[derive(Clone, Copy, Debug)]
 pub struct Notice {
     pub kind: Kind,
-    pub at: g2_sim::Vec2,
+    /// Where it happened, if somewhere.
+    pub at: Option<g2_sim::Vec2>,
     pub tick: u32,
 }
 
@@ -63,11 +134,18 @@ pub struct Notice {
 #[derive(Resource, Default)]
 pub struct Alerts {
     /// The tick from which each kind may notify again.
-    next: [u32; 3],
+    next: [u32; Kind::ALL.len()],
     /// New notices since `show` last drained them.
     pub fresh: Vec<Notice>,
+    /// Lines waiting for the one on screen.
+    waiting: Vec<Notice>,
+    /// Whether the grid was short, and which of our superweapons were ready, a step ago.
+    short: bool,
+    armed: Vec<u8>,
     /// The line at the top and its age in seconds.
     pub line: Option<(Kind, f32)>,
+    /// A line just put up, for the announcer to say (`audio::speak`).
+    pub said: Option<Kind>,
     /// Minimap pings: where, and their age in seconds.
     pub pings: Vec<(g2_sim::Vec2, f32)>,
     /// Where V goes.
@@ -75,30 +153,86 @@ pub struct Alerts {
 }
 
 impl Alerts {
-    /// Takes the latest step's hits on `me`'s entities by another player, one notice per kind
-    /// whose interval has passed.
-    pub fn observe(&mut self, world: &g2_sim::World, me: PlayerId) {
-        let tick = world.tick();
-        for e in world.events() {
-            let Event::Hit { at, target_def, by, victim, damage, .. } = *e else { continue };
-            if victim != Some(me) || by == me || damage <= 0 {
-                continue;
-            }
-            let def = world.rules.def(target_def);
-            let kind = if def.is_building() {
-                Kind::Base
-            } else if def.collector().is_some() {
-                Kind::Collector
-            } else {
-                Kind::Unit
-            };
-            let slot = Kind::ALL.iter().position(|&k| k == kind).unwrap();
-            if tick >= self.next[slot] {
-                self.next[slot] = tick + kind.interval();
-                self.fresh.push(Notice { kind, at, tick });
-            }
+    fn notice(&mut self, kind: Kind, at: Option<g2_sim::Vec2>, tick: u32) {
+        let next = &mut self.next[kind.urgency()];
+        if tick >= *next {
+            *next = tick + kind.interval();
+            self.fresh.push(Notice { kind, at, tick });
         }
     }
+
+    /// Takes what the latest step brought `me`: at most one notice per kind whose interval has
+    /// passed.
+    pub fn observe(&mut self, world: &World, me: PlayerId) {
+        let tick = world.tick();
+        let rules = world.rules;
+        for e in world.events() {
+            match *e {
+                Event::Hit { at, target_def, by, victim, damage, .. }
+                    if victim == Some(me) && by != me && damage > 0 =>
+                {
+                    let def = rules.def(target_def);
+                    let kind = if def.is_building() {
+                        Kind::Base
+                    } else if def.collector().is_some() {
+                        Kind::Collector
+                    } else {
+                        Kind::Unit
+                    };
+                    self.notice(kind, Some(at), tick);
+                }
+                Event::Completed { player, def, .. }
+                    if world.hostile(me, Some(player)) && rules.def(def).role() == Some(BuildingRole::Superweapon) =>
+                {
+                    self.notice(Kind::Threat, None, tick);
+                }
+                Event::PowerUsed { player, slot, .. }
+                    if world.hostile(me, Some(player)) && is_superweapon(world, player, slot) =>
+                {
+                    self.notice(Kind::Launch, None, tick);
+                }
+                Event::Rejected { player, reason: g2_sim::Reject::InsufficientFunds } if player == me => {
+                    self.notice(Kind::Money, None, tick);
+                }
+                Event::Ranked { player, .. } if player == me => self.notice(Kind::Rank, None, tick),
+                _ => {}
+            }
+        }
+        let short = world.build_speed(me) < 100;
+        if short && !self.short {
+            self.notice(Kind::Power, None, tick);
+        }
+        self.short = short;
+        let slots = world.player(me).power_ready.len() as u8;
+        let armed: Vec<u8> =
+            (0..slots).filter(|&s| world.power_wait(me, s) == Some(0) && is_superweapon(world, me, s)).collect();
+        if armed.iter().any(|s| !self.armed.contains(s)) {
+            self.notice(Kind::Armed, None, tick);
+        }
+        self.armed = armed;
+    }
+
+    /// Puts the next waiting line up, if it may: the more urgent first, after the one on screen
+    /// has stood a while or at once over a less urgent one. Its kind, when there is a new one.
+    fn announce(&mut self, now: u32) -> Option<Kind> {
+        self.waiting.retain(|n| now.saturating_sub(n.tick) <= STALE_TICKS);
+        let first = (0..self.waiting.len()).min_by_key(|&i| (self.waiting[i].kind.urgency(), i))?;
+        let n = self.waiting[first];
+        let free = self.line.is_none_or(|(k, age)| age >= HOLD_SECS || n.kind.urgency() < k.urgency());
+        if !free {
+            return None;
+        }
+        self.waiting.remove(first);
+        // One gathered while no frame ran (a screenshot's warm-up) starts as old as it is.
+        self.line = Some((n.kind, now.saturating_sub(n.tick) as f32 / TICKS_PER_SECOND as f32));
+        Some(n.kind)
+    }
+}
+
+/// Whether `player`'s power in `slot` is what a superweapon of theirs fires.
+fn is_superweapon(world: &World, player: PlayerId, slot: u8) -> bool {
+    let site = world.power_in(player, slot).and_then(|p| p.requires);
+    site.is_some_and(|d| world.rules.def(d).role() == Some(BuildingRole::Superweapon))
 }
 
 /// The alert line and the minimap pings, rebuilt every frame like the HUD's overlays.
@@ -135,7 +269,7 @@ fn show(
     time: Res<Time>,
     frozen: Option<Res<crate::view::FreezeEffects>>,
     mut alerts: ResMut<Alerts>,
-    heard: Option<ResMut<crate::sim::Heard>>,
+    (heard, voices): (Option<ResMut<crate::sim::Heard>>, Option<Res<crate::voice::Lines>>),
     minimap: Query<(Entity, &ComputedNode, &Node), With<crate::hud::MinimapView>>,
     old: Query<Entity, With<Drawn>>,
     scale: Option<Res<crate::hud::HudScale>>,
@@ -145,17 +279,23 @@ fn show(
     }
     let now = sim.world.tick();
     let fresh = core::mem::take(&mut alerts.fresh);
-    if let Some(mut heard) = heard
-        && !fresh.is_empty()
-    {
-        heard.0.push((crate::audio::Cue::Alert, None));
-    }
     for n in fresh {
-        // Notices gathered while no frame ran (a screenshot's warm-up) start as old as they are.
-        let age = now.saturating_sub(n.tick) as f32 / TICKS_PER_SECOND as f32;
-        alerts.line = Some((n.kind, age));
-        alerts.pings.push((n.at, age));
-        alerts.last = Some(n.at);
+        // The minimap shows it at once, whatever is being said.
+        if let Some(at) = n.at {
+            let age = now.saturating_sub(n.tick) as f32 / TICKS_PER_SECOND as f32;
+            alerts.pings.push((at, age));
+            alerts.last = Some(at);
+        }
+        alerts.waiting.push(n);
+    }
+    let new = alerts.announce(now);
+    if new.is_some() {
+        alerts.said = new;
+    }
+    // A tone where there is no voice to say it.
+    let tone = if voices.is_some() { None } else { new.and_then(Kind::cue) };
+    if let (Some(mut heard), Some(cue)) = (heard, tone) {
+        heard.0.push((cue, None));
     }
     let dt = if frozen.is_some() { 0.0 } else { time.delta_secs() };
     if let Some((_, age)) = &mut alerts.line {
@@ -170,6 +310,11 @@ fn show(
     if let Some((kind, age)) = alerts.line {
         let alpha = (TEXT_SECS - age).clamp(0.0, 1.0);
         let k = scale.map_or(1.0, |s| s.over());
+        let (panel, edge) = if kind.good() {
+            (Color::srgb(0.05, 0.12, 0.05), crate::theme::GOOD)
+        } else {
+            (Color::srgb(0.24, 0.03, 0.03), crate::theme::BAD)
+        };
         let mut row = crate::hud::abs(percent(50), auto(), px(92.0 * k), auto());
         row.margin = UiRect::left(px(-200.0 * k));
         row.width = px(400.0 * k);
@@ -183,8 +328,8 @@ fn show(
                     border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.24, 0.03, 0.03, 0.9 * alpha)),
-                BorderColor::all(crate::theme::BAD.with_alpha(0.7 * alpha)),
+                BackgroundColor(panel.with_alpha(0.9 * alpha)),
+                BorderColor::all(edge.with_alpha(0.7 * alpha)),
             ))
             .with_child(crate::hud::text(kind.text(), 17.0 * k, crate::theme::TEXT.with_alpha(alpha)));
         });
@@ -293,13 +438,96 @@ mod tests {
         let mut app = App::new();
         let mut keys = ButtonInput::<KeyCode>::default();
         keys.press(KeyCode::KeyV);
-        app.insert_resource(keys).insert_resource(sim).insert_resource(Alerts { last: Some(base[1].at), ..default() });
+        app.insert_resource(keys).insert_resource(sim).insert_resource(Alerts { last: base[1].at, ..default() });
         app.world_mut().spawn(RtsCamera { pivot: Vec3::ZERO, distance: 100.0, yaw: 0.0, pitch: 1.0 });
         app.add_systems(Update, jump);
         app.update();
         let pivot = app.world_mut().query::<&RtsCamera>().single(app.world()).unwrap().pivot;
-        let want = bevy::math::Vec2::new(base[1].at.x.to_f32(), base[1].at.y.to_f32());
+        let at = base[1].at.unwrap();
+        let want = bevy::math::Vec2::new(at.x.to_f32(), at.y.to_f32());
         assert!((bevy::math::Vec2::new(pivot.x, pivot.z) - want).length() < 0.01, "{pivot} vs {want}");
+    }
+
+    /// One line at a time: the next waits until the last has stood a while, the more urgent goes
+    /// first and over a lesser one at once, and what waited too long is never shown.
+    #[test]
+    fn the_announcer_says_one_thing_at_a_time() {
+        let mut a = Alerts::default();
+        let say = |a: &mut Alerts, kind, tick| a.waiting.push(Notice { kind, at: None, tick });
+        say(&mut a, Kind::Rank, 100);
+        say(&mut a, Kind::Money, 100);
+        assert_eq!(a.announce(100), Some(Kind::Money), "the more urgent of two");
+        assert_eq!(a.announce(101), None, "the other waits its turn");
+        say(&mut a, Kind::Base, 102);
+        assert_eq!(a.announce(102), Some(Kind::Base), "an attack interrupts");
+        assert_eq!(a.announce(103), None);
+        a.line = Some((Kind::Base, HOLD_SECS));
+        assert_eq!(a.announce(160), Some(Kind::Rank));
+        say(&mut a, Kind::Unit, 200);
+        a.line = None;
+        assert_eq!(a.announce(200 + STALE_TICKS + 1), None, "old news");
+        assert!(a.waiting.is_empty());
+    }
+
+    /// What isn't an attack: a refused order for want of money, a grid that falls short (once, not
+    /// every step it stays so), and an enemy's superweapon, theirs when it stands and ours when it
+    /// is charged.
+    #[test]
+    fn the_announcer_knows_money_power_and_superweapons() {
+        let mut players = crate::sim::Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false);
+        players[1].ai = None;
+        players[0].starting_credits = 0;
+        players[1].starting_credits = 100_000;
+        let mut sim = crate::sim::Sim::new(g2_rules::crater_ridge(), None, 1, players);
+        let (me, them) = (sim.local, PlayerId(1));
+        let (mut ours, mut theirs) = (Alerts::default(), Alerts::default());
+        let mut step = |w: &mut World| {
+            w.step();
+            ours.observe(w, me);
+            theirs.observe(w, them);
+            let kinds = |a: &mut Alerts| a.fresh.drain(..).map(|n| n.kind).collect::<Vec<_>>();
+            (kinds(&mut ours), kinds(&mut theirs))
+        };
+        let w = &mut sim.world;
+        let one = |w: &World, p, def| w.entities().find(|e| e.owner == Some(p) && e.def == def).map(|e| e.id);
+        // Open ground near `at`.
+        let spot = |w: &World, def, at: Vec2| {
+            (1..12)
+                .flat_map(|r| [(-1, 0), (0, -1), (-1, -1), (1, 0), (0, 1), (1, 1)].map(|(x, y)| (x * r, y * r)))
+                .map(|(x, y)| at + Vec2::from_int(x * 30, y * 30))
+                .find(|&p| w.check_placement(def, p).is_ok())
+        };
+        let dozer = one(w, me, EU_DOZER).unwrap();
+        let pos = spot(w, EU_POWER, w.entity(dozer).unwrap().pos).unwrap();
+        w.submit(me, CommandKind::Build { builder: dozer, def: EU_POWER, pos });
+        let said: Vec<Kind> = (0..10).flat_map(|_| step(w).0).collect();
+        assert_eq!(said, [Kind::Money]);
+        // The GLA's way to a Scud Storm.
+        let worker = one(w, them, GLA_WORKER).unwrap();
+        let start = w.entity(worker).unwrap().pos;
+        let mut seen = (Vec::new(), Vec::new());
+        for (k, name) in
+            ["GLA Supply Stash", "GLA Barracks", "GLA War Factory", "GLA Tech Lab", "GLA Scud Storm"].iter().enumerate()
+        {
+            let rules = w.rules;
+            let def = rules.defs.iter().position(|d| d.name == *name && d.like.is_none()).unwrap();
+            let def = g2_sim::DefId(def as u16);
+            let pos = spot(w, def, start).unwrap_or_else(|| panic!("no room for step {k}"));
+            w.submit(them, CommandKind::Build { builder: worker, def, pos });
+            for _ in 0..30 * 150 {
+                let (a, b) = step(w);
+                seen.0.extend(a);
+                seen.1.extend(b);
+                if one(w, them, def).is_some_and(|b| w.entity(b).unwrap().is_complete()) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(seen.0, [Kind::Threat], "we hear of it once");
+        for _ in 0..30 * 301 {
+            seen.1.extend(step(w).1);
+        }
+        assert_eq!(seen.1, [Kind::Armed]);
     }
 
     #[test]

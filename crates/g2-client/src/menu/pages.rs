@@ -86,7 +86,7 @@ struct Kit<'a> {
     fonts: Option<&'a Fonts>,
     art: Option<&'a HudArt>,
     server: Option<&'a AssetServer>,
-    /// The player's import of the 2013 alpha is there: its general portraits show.
+    /// A decoded copy of the 2013 alpha is there: its general portraits show.
     alpha: bool,
     /// Fingers play (`touch.rs`): the help is theirs.
     touch: bool,
@@ -558,12 +558,12 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Generals", Act::OpenGenerals),
         ("Options", Act::OpenOptions),
         ("Controls", Act::ShowControls),
-        // The page imports the alpha, and is left by closing it.
-        ("2013 alpha", Act::ImportAlpha),
+        // Only a page takes them in, and it is left by closing it.
+        ("Your sounds", Act::OwnSounds),
         ("Exit", Act::QuitGame),
     ];
     let here = |a: &Act| match a {
-        Act::ImportAlpha => crate::platform::WEB,
+        Act::OwnSounds => crate::platform::WEB,
         Act::QuitGame => !crate::platform::WEB,
         Act::OpenGenerals => !g2_rules::rules().generals.is_empty(),
         _ => true,

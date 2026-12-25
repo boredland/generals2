@@ -1,5 +1,5 @@
 //! The game's own music, written here as notes and synthesized at startup like every other
-//! sound (`audio.rs`): a slow theme for the menus and a driving one for a match, both in D
+//! sound (`audio.rs`): a slow theme for the menus, a sparse one for a match and a driving one for its fights, all in D
 //! with the lowered second of the maqam-coloured desert scores the setting calls for. Each is
 //! a loop: a note's tail past the end is mixed into the beginning, so the repeat has no seam.
 //! An imported alpha's menu music replaces the menu theme.
@@ -14,7 +14,21 @@ const PEAK: f32 = 0.8;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Track {
     Menu,
-    Match,
+    /// A match while nobody shoots.
+    Calm,
+    /// A match in a fight.
+    Fight,
+}
+
+impl Track {
+    /// Volume against the effects, before the options'.
+    pub fn level(self) -> f32 {
+        match self {
+            Track::Menu => 0.8,
+            Track::Calm => 0.45,
+            Track::Fight => 0.5,
+        }
+    }
 }
 
 /// Renders `track` as a looping stereo sound.
@@ -180,7 +194,8 @@ const FIVE: (i32, [i32; 3]) = (-17, [-5, 1, 7]);
 fn mix(track: Track) -> Vec<f32> {
     let band = match track {
         Track::Menu => menu(),
-        Track::Match => battle(),
+        Track::Calm => calm(),
+        Track::Fight => battle(),
     };
     let mut s = band.mix.0;
     let peak = s.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-6);
@@ -228,6 +243,42 @@ fn menu() -> Band {
         for (at, n) in answer {
             b.pluck(from * bar + at * beat, n, 0.35, 0.2);
         }
+    }
+    b
+}
+
+/// 20 bars at 80 beats a minute: low strings, a pulse in the bass, the oud thinking aloud, and a
+/// far drum: room to build a base in.
+fn calm() -> Band {
+    let beat = 60.0 / 80.0;
+    let bar = 4.0 * beat;
+    let mut b = Band::new(20.0 * bar);
+    let chords = [HOME, SIX, HOME, FLAT_TWO, HOME, FOUR, SEVEN, HOME, SIX, FIVE];
+    for (k, (root, notes)) in chords.into_iter().enumerate() {
+        let at = 2.0 * bar * k as f32;
+        b.strings(at, 2.0 * bar, &notes, 0.045);
+        b.strings(at, 2.0 * bar, &[root], 0.05);
+        for e in [0.0, 3.0, 4.0, 5.5, 7.0] {
+            b.bass(at + e * beat, root, if e == 0.0 { 0.22 } else { 0.12 });
+        }
+        b.drum(at, 0.3, -0.2);
+        if k % 2 == 1 {
+            b.drum(at + 6.5 * beat, 0.15, 0.3);
+        }
+        for e in 0..8 {
+            b.shaker(at + (e as f32 + 0.5) * beat, 0.04);
+        }
+    }
+    let ask = [(0.0, 0), (0.5, 1), (1.5, 0), (3.0, -2), (4.0, 3), (5.5, 1), (6.0, 0)];
+    let tell = [(0.0, 7), (1.0, 8), (1.5, 7), (2.5, 5), (3.0, 3), (4.5, 5), (5.0, 3), (6.0, 1)];
+    for (from, figure) in [(2.0, &ask[..]), (6.0, &tell), (8.0, &ask), (12.0, &tell), (14.0, &tell), (18.0, &ask)] {
+        for &(at, n) in figure {
+            b.pluck(from * bar + at * beat, n + 12, 0.35, 0.18);
+        }
+    }
+    // One long call over the second half.
+    for (at, len, n) in [(0.0, 3.0, 7), (3.0, 1.0, 5), (4.0, 4.0, 3)] {
+        b.horn(10.0 * bar + at * beat, len * beat * 0.95, n, 0.06);
     }
     b
 }
@@ -287,11 +338,11 @@ fn battle() -> Band {
 mod tests {
     use super::*;
 
-    /// Both tracks are music-length, never clip, are never silent for a second, and repeat
+    /// All tracks are music-length, never clip, are never silent for a second, and repeat
     /// without a click: the step over the seam is no bigger than steps elsewhere.
     #[test]
     fn the_tracks_are_clean_loops() {
-        for track in [Track::Menu, Track::Match] {
+        for track in [Track::Menu, Track::Calm, Track::Fight] {
             let s = mix(track);
             let secs = s.len() as f32 / 2.0 / RATE as f32;
             assert!((50.0..90.0).contains(&secs), "{track:?}: {secs} s");

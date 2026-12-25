@@ -12,13 +12,14 @@ g2-maps.workspace = true
 g2-frostbite.workspace = true
 bevy.workspace = true
 roxmltree = "0.21"
+# The voices' decoder; the pack has a container of its own (voice.rs).
+lewton = { version = "0.10", default-features = false }
 
 # The browser build: WebGL 2, the page's storage and the server's map files (`platform.rs`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, features = ["webgl2", "web"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "BinaryType",
     "CloseEvent",
