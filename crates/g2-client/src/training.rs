@@ -109,7 +109,7 @@ const ADVANCE: Step = Step {
 const STEPS: [Step; 11] = [
     Step {
         title: "Select your bulldozer",
-        how: "Left-click the bulldozer beside your Command Center. WASD or the screen edge moves the view, \
+        how: "Left-click the bulldozer beside your Command Center. {up}{left}{down}{right} or the screen edge moves the view, \
               the mouse wheel zooms.",
         touch: "Tap the bulldozer below your Command Center, or Builder on the right. Drag to move \
                 the view, pinch to zoom.",
@@ -129,7 +129,7 @@ const STEPS: [Step; 11] = [
     Step {
         title: "Build a Barracks",
         how: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. Hold Shift while placing to line \
-              up several buildings. H stops a unit, N finds the next idle bulldozer.",
+              up several buildings. {stop} stops a unit, {builder} finds the next idle bulldozer.",
         touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A red spot can't be \
                 built on: try another. CANCEL puts the building away.",
         done: |sim, _, _| trains(sim, "EU Recon Trooper"),
@@ -146,7 +146,7 @@ const STEPS: [Step; 11] = [
     TANKS,
     Step {
         title: "Spend a general's point",
-        how: "Press B, or click the star beside the minimap, and pick a card. You start with one point; destroying \
+        how: "Press {points}, or click the star beside the minimap, and pick a card. You start with one point; destroying \
               enemies raises your rank and brings more. Some cards unlock units, others powers.",
         touch: "Tap the star beside the minimap and pick a card. You start with one point; destroying enemies \
                 raises your rank and brings more. Some cards unlock units, others powers.",
@@ -253,15 +253,22 @@ fn advance(sim: Res<Sim>, sel: Res<Selection>, groups: Res<crate::select::Groups
     }
 }
 
-fn show(training: Res<Training>, touch: Option<Res<crate::touch::Touch>>, mut lines: Query<(&Line, &mut Text)>) {
+fn show(
+    training: Res<Training>,
+    touch: Option<Res<crate::touch::Touch>>,
+    settings: Option<Res<crate::settings::Settings>>,
+    mut lines: Query<(&Line, &mut Text)>,
+) {
     let Some(i) = training.step else { return };
     let steps = STEPS;
+    let keys = settings.map_or_else(Default::default, |s| s.keys.clone());
     let touching = touch.is_some_and(|t| t.active);
     let mark = if training.done_at.is_some() { "Done: " } else { "" };
     for (line, mut t) in &mut lines {
         let want = match line {
             Line::Title => format!("{mark}{}/{}  {}", i + 1, steps.len(), steps[i].title),
-            Line::How => if touching { steps[i].touch } else { steps[i].how }.to_owned(),
+            Line::How if touching => steps[i].touch.to_owned(),
+            Line::How => keys.fill(steps[i].how),
         };
         if t.0 != want {
             t.0 = want;

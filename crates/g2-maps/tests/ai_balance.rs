@@ -331,8 +331,10 @@ fn survey() {
 
 /// How even the three sides are (measured, `EVERY=1`, 198 matches, "Balance" in
 /// docs/ZERO_HOUR.md): each against each other, equal levels, from both starts of
-/// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `G2_RULES_DIR` for
-/// figures to try:
+/// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `PAIR=Eu-Apa`, `Apa-Gla`
+/// or `Gla-Eu` for just one, `EXTRA=100` for other matches (more money to
+/// start with; the seed changes next to nothing), `TALLY=1` for what each unit shot away,
+/// `G2_RULES_DIR` for figures to try:
 /// `cargo test -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints, doesn't check"]
@@ -341,15 +343,21 @@ fn balance() {
     let level = *AiLevel::ALL.iter().find(|l| l.name() == var("LEVEL", "Hard")).unwrap();
     let maps = g2_maps::skirmish_maps(&g2_maps::vendored_root()).into_iter().filter(|m| m.starts == 2);
     let maps: Vec<String> = maps.step_by(var("EVERY", "4").parse().unwrap()).map(|m| m.name).collect();
+    let (only, extra) = (var("PAIR", ""), var("EXTRA", "0").parse::<i64>().unwrap());
     let mut jobs = Vec::new();
     for map in &maps {
         for (a, b) in [(0, 1), (1, 2), (2, 0)] {
             let (a, b) = (Faction::ALL[a], Faction::ALL[b]);
+            if !only.is_empty() && only != format!("{a:?}-{b:?}") {
+                continue;
+            }
             jobs.extend([(map, [a, b]), (map, [b, a])]);
         }
     }
     let out = share(&jobs, |&(map, sides)| {
-        let mut w = game(map, sides.map(|f| (f, level)));
+        let mut s = setup(map, sides.map(|f| (f, level)));
+        s.players.iter_mut().for_each(|p| p.starting_credits += extra);
+        let mut w = World::new(&s, rules());
         let mut tally = Tallies::default();
         // Every two minutes, per side: earned so far, and the price of its army.
         let mut course: Vec<[[i64; 2]; 2]> = Vec::new();

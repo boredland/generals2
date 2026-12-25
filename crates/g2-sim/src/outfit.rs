@@ -224,10 +224,7 @@ impl World {
             self.entities.get_mut(id).unwrap().hp = 0;
             return;
         };
-        let front = match l.order {
-            Order::Attack { target } | Order::AttackMove { engaged: Some(target), .. } => self.entities.get(target),
-            _ => None,
-        };
+        let front = l.order.target().and_then(|t| self.entities.get(t));
         let centre = front.map_or(l.pos, |t| l.pos.step_toward(t.pos, DRONE_KEEPS));
         let round = (tick / (3 * TICKS_PER_SECOND)).wrapping_add(id.index);
         let post = self.map.clamp(centre + around(round % 6, DRONE_KEEPS));
@@ -287,7 +284,7 @@ impl World {
     /// One in disguise about to strike shows itself.
     pub(crate) fn unmask(&mut self, id: EntityId) {
         let e = self.entities.get(id).unwrap();
-        let (Order::Attack { target } | Order::AttackMove { engaged: Some(target), .. }) = e.order else { return };
+        let Some(target) = e.order.target() else { return };
         let near = self.entity(target).is_some_and(|t| t.pos.distance(e.pos) - self.rules.def(t.def).radius <= UNMASK);
         if e.disguise.is_some() && near {
             self.entities.get_mut(id).unwrap().disguise = None;

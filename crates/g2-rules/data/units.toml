@@ -536,7 +536,7 @@ experience = 0
 # Times ours: Zero Hour's worker takes 0.15 s at either end, but first walks into the dock and
 # then out of it again, one worker at a time. Here it stops at the edge. The loading time
 # decides more than any weapon how strong the side is ("Balance" in docs/ZERO_HOUR.md).
-collector = { capacity = 75, load_time = 1.35, unload_time = 0.8 }
+collector = { capacity = 75, load_time = 1.5, unload_time = 0.8 }
 builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_tunnel", "gla_rocket_site", "gla_demo_trap", "gla_scud", "gla_cc"]
 abilities = ["clear_mines"]
 
@@ -841,7 +841,7 @@ experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
 # The explosive warhead, and the toxin one. The first's damage is ours ("Balance"): 300 in
 # Zero Hour.
-weapon = { damage = 200, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, aim = 0.5, scatter_infantry = 30, spares = "kin", shell = { radius = 50, speed = 200 }, missile = true }
+weapon = { damage = 175, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, aim = 0.5, scatter_infantry = 30, spares = "kin", shell = { radius = 50, speed = 200 }, missile = true }
 needs = ["gla_tech_lab"]
 other_weapon = { damage = 200, kind = "explosion", outer = { damage = 25, radius = 60 }, range = 350, min_range = 200, cooldown = 10, missile = true, aim = 0.5, scatter_infantry = 30, spares = "kin", shell = { radius = 30, speed = 200, cloud = { radius = 80, damage = 5, duration = 30, kind = "poison" } } }
 abilities = ["toxin_warhead"]

@@ -18,12 +18,14 @@ mod pages;
 
 use std::sync::mpsc;
 
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 use g2_sim::mission::Difficulty;
 use g2_sim::{AiLevel, CommandKind, Faction, GeneralId, PlayerId, PlayerSetup};
 
 use crate::hud::clock;
+use crate::keys::Action;
 use crate::profile::Profile;
 use crate::saves;
 use crate::settings::Settings;
@@ -102,6 +104,13 @@ pub enum Act {
     AcceptOptions,
     /// Back: drop the changes made on the page and go back.
     CancelOptions,
+    /// The page of keys, from the options or the controls; its way back is the options.
+    OpenKeys,
+    /// The page waits for the key of an action, or no longer does.
+    Listen(Option<Action>),
+    /// The key pressed for it, and the character it types.
+    Bind(Action, KeyCode, Option<char>),
+    DefaultKeys,
     /// The main menu's Missions: the campaign page.
     OpenMissions,
     /// A mission in the campaign list: its briefing shows beside it.
@@ -219,6 +228,8 @@ pub enum Screen {
     End,
     Generals,
     Options,
+    /// The keys, a part of the options (`keys.rs`).
+    Keys,
     /// The campaign: missions down the left, the picked one's briefing and objectives.
     Missions,
     /// The challenge: the ladder down the left, the picked battle beside it.
@@ -370,6 +381,9 @@ pub struct Ui {
     pub loading: u32,
     /// The last word on a save made from the in-game menu, until it closes.
     pub notice: Option<String>,
+    /// The keys page: the action it wants a key for, and what became of the last one.
+    pub listening: Option<Action>,
+    pub key_note: String,
 }
 
 /// The files page: a list, its page, the file picked, whether DELETE was clicked once, and why
@@ -407,6 +421,8 @@ impl Default for Ui {
             speed: 1,
             loading: 0,
             notice: None,
+            listening: None,
+            key_note: String::new(),
         }
     }
 }
@@ -438,9 +454,10 @@ pub fn playing(ui: Option<Res<Ui>>) -> bool {
     ui.is_none_or(|u| u.screen == Screen::Match && !u.paused)
 }
 
-/// Whether a lobby text field takes the keys, so the global keys (M mutes) leave them to it.
+/// Whether a lobby text field or the keys page takes the keys, so the global keys (M mutes)
+/// leave them to it.
 pub fn typing(ui: Option<Res<Ui>>) -> bool {
-    ui.is_some_and(|u| u.lobby.typing.is_some())
+    ui.is_some_and(|u| u.lobby.typing.is_some() || u.listening.is_some())
 }
 
 /// True once per `MatchEpoch` bump, so scene systems run again after a world swap (and once at
@@ -521,9 +538,11 @@ fn poll_maps(mut commands: Commands, rx: Option<Res<MapListChannel>>, done: Opti
 
 /// Clicks on buttons and the menu keys (Esc, Enter) become `Act`s. Runs under menus too, which
 /// is how the pause and end screens are driven.
+#[allow(clippy::too_many_arguments)]
 fn interact(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    typed: Option<Res<ButtonInput<Key>>>,
     ui: Res<Ui>,
     mut placing: Option<ResMut<crate::input::Placement>>,
     mut aim: Option<ResMut<crate::input::PowerAim>>,
@@ -541,6 +560,20 @@ fn interact(
         }
         pending.0.extend(hit);
     }
+    // The keys page takes the next key, whatever it is; Esc leaves the action the one it has.
+    if let Some(action) = ui.listening {
+        if let Some(&code) = keys.get_just_pressed().find(|&&k| !crate::keys::modifier(k)) {
+            let types = typed.iter().flat_map(|t| t.get_just_pressed()).find_map(|k| match k {
+                Key::Character(c) => c.chars().next(),
+                _ => None,
+            });
+            pending.0.push(match code {
+                KeyCode::Escape => Act::Listen(None),
+                _ => Act::Bind(action, code, types),
+            });
+        }
+        return;
+    }
     // Esc while typing only ends the typing (`lobby::type_text`).
     if keys.just_pressed(KeyCode::Escape) && ui.combo.is_some() {
         pending.0.push(Act::Combo(None));
@@ -554,6 +587,7 @@ fn interact(
             pending.0.push(match (ui.screen, ui.paused) {
                 (Screen::Setup | Screen::NetGame, _) if ui.map_select.is_some() => Act::CancelMapList,
                 (Screen::Options, _) => Act::CancelOptions,
+                (Screen::Keys, _) => Act::OpenOptions,
                 (
                     Screen::Setup
                     | Screen::Controls
@@ -596,7 +630,7 @@ type HudRoots = (With<MatchEntity>, With<Node>);
 fn hide_hud(ui: Res<Ui>, mut roots: Query<&mut Visibility, HudRoots>) {
     let hidden = match ui.screen {
         Screen::Match => false,
-        Screen::Options => !ui.paused,
+        Screen::Options | Screen::Keys => !ui.paused,
         Screen::Main
         | Screen::Controls
         | Screen::Setup
@@ -869,12 +903,42 @@ fn apply_one(world: &mut World, act: Act) {
             }
             Act::ShowGeneral(g) => world.resource_mut::<Ui>().shown_general = g,
             Act::OwnSounds => crate::platform::sounds_panel(),
+            Act::OpenKeys => {
+                let before = world.resource::<Settings>().clone();
+                let mut ui = world.resource_mut::<Ui>();
+                ui.options_before.get_or_insert(before);
+                ui.screen = Screen::Keys;
+                (ui.listening, ui.key_note) = (None, String::new());
+            }
+            Act::Listen(action) => {
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.listening, ui.key_note) = (action, String::new());
+            }
+            Act::Bind(action, code, types) => {
+                let mut settings = world.resource_mut::<Settings>();
+                let (note, done) = match settings.keys.bind(action, code, types) {
+                    Ok(Some(o)) => (format!("{} now has {}.", o.label(), settings.keys.shown(o)), true),
+                    Ok(None) => (String::new(), true),
+                    Err(()) => ("The game needs that key itself. Press another one.".to_owned(), false),
+                };
+                let mut ui = world.resource_mut::<Ui>();
+                ui.key_note = note;
+                if done {
+                    ui.listening = None;
+                }
+            }
+            Act::DefaultKeys => {
+                world.resource_mut::<Settings>().keys = Default::default();
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.listening, ui.key_note) = (None, String::new());
+            }
             Act::OpenOptions => {
                 let before = world.resource::<Settings>().clone();
                 let mut ui = world.resource_mut::<Ui>();
-                ui.options_before = Some(before);
+                // Back from the keys, which are part of the options, it is still open.
+                ui.options_before.get_or_insert(before);
                 // From the in-game menu the match stays paused behind the page.
-                ui.screen = Screen::Options;
+                (ui.screen, ui.listening) = (Screen::Options, None);
             }
             // Opens on the first mission not yet won, also from the end of a mission, so a win
             // leads on to the next one.
@@ -1742,6 +1806,44 @@ mod tests {
         assert_eq!(app.world().resource::<Ui>().rung, 0);
     }
 
+    /// The keys page: a click asks for a key and the next one pressed is it, Esc leaves it be, a
+    /// key the game needs is refused, and going back from the options drops it all.
+    #[test]
+    fn the_keys_page_takes_the_next_key() {
+        let (mut app, _) = app();
+        let press = |app: &mut App, code| {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(code);
+            app.update();
+            let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            k.release(code);
+            k.clear();
+            app.update();
+        };
+        let stop = |app: &App| app.world().resource::<Settings>().keys.code(Action::Stop);
+        let waits = |app: &App| app.world().resource::<Ui>().listening;
+        let usual = stop(&app);
+        act(&mut app, Act::OpenOptions);
+        act(&mut app, Act::OpenKeys);
+        act(&mut app, Act::Listen(Some(Action::Stop)));
+        press(&mut app, KeyCode::ShiftLeft);
+        press(&mut app, KeyCode::F1);
+        assert_eq!((waits(&app), stop(&app)), (Some(Action::Stop), usual), "neither is a key to have");
+        press(&mut app, KeyCode::Escape);
+        assert_eq!((waits(&app), screen(&app), stop(&app)), (None, Screen::Keys, usual));
+        act(&mut app, Act::Listen(Some(Action::Stop)));
+        press(&mut app, KeyCode::KeyP);
+        assert_eq!((waits(&app), stop(&app)), (None, KeyCode::KeyP));
+        press(&mut app, KeyCode::Escape);
+        assert_eq!((screen(&app), stop(&app)), (Screen::Options, KeyCode::KeyP), "still there on the options page");
+        press(&mut app, KeyCode::Escape);
+        assert_eq!((screen(&app), stop(&app)), (Screen::Main, usual), "not saved: as before");
+        act(&mut app, Act::OpenKeys);
+        act(&mut app, Act::Bind(Action::Stop, KeyCode::KeyP, None));
+        act(&mut app, Act::OpenOptions);
+        act(&mut app, Act::AcceptOptions);
+        assert_eq!((screen(&app), stop(&app)), (Screen::Main, KeyCode::KeyP), "saved");
+    }
+
     /// The acts a click queued, taken before `apply` so the page stays as it was.
     #[derive(Resource, Default)]
     struct Clicked(Vec<Act>);
@@ -1823,6 +1925,7 @@ mod tests {
             (Screen::Setup, false, true),
             (Screen::Generals, false, false),
             (Screen::Options, false, false),
+            (Screen::Keys, false, false),
             (Screen::Missions, false, false),
             (Screen::Challenge, false, false),
             (Screen::Lobby, false, false),

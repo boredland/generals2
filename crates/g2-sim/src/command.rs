@@ -128,12 +128,66 @@ pub enum CommandKind {
         units: Vec<EntityId>,
         bridge: u16,
     },
+    /// `units` stay where they stand and fire only at what comes within reach, until told
+    /// otherwise. A plane, which can't, stops.
+    Hold {
+        units: Vec<EntityId>,
+    },
+    /// `units` guard `what`, a spot or a unit or building on their side (never `Aim::Here`):
+    /// they fight whoever comes near it, don't chase far, and go back to it. Not for planes.
+    Guard {
+        units: Vec<EntityId>,
+        what: Aim,
+    },
+    /// The order in the box (`CommandKind::queues`) once those given before it are done; right
+    /// away for units with nothing to finish. A building is paid for and its foundation laid now.
+    Queue(Box<CommandKind>),
     /// Constructors walk to an end of bridge `bridge` and repair it, as Zero Hour's dozers and
     /// workers repair a bridge at its towers.
     RepairBridge {
         units: Vec<EntityId>,
         bridge: u16,
     },
+}
+
+impl CommandKind {
+    /// Whether it can wait for a unit's earlier orders (`Queue`): it tells units where to go
+    /// or what to do there.
+    pub fn queues(&self) -> bool {
+        matches!(
+            self,
+            CommandKind::Move { .. }
+                | CommandKind::Gather { .. }
+                | CommandKind::Build { .. }
+                | CommandKind::Construct { .. }
+                | CommandKind::Repair { .. }
+                | CommandKind::Attack { .. }
+                | CommandKind::AttackMove { .. }
+                | CommandKind::Garrison { .. }
+                | CommandKind::AttackBridge { .. }
+                | CommandKind::RepairBridge { .. }
+                | CommandKind::Hold { .. }
+                | CommandKind::Guard { .. }
+        )
+    }
+
+    /// The units it orders about, for those that wait in line (`queues`).
+    pub(crate) fn units_mut(&mut self) -> Option<&mut Vec<EntityId>> {
+        match self {
+            CommandKind::Move { units, .. }
+            | CommandKind::Gather { units, .. }
+            | CommandKind::Construct { units, .. }
+            | CommandKind::Repair { units, .. }
+            | CommandKind::Attack { units, .. }
+            | CommandKind::AttackMove { units, .. }
+            | CommandKind::Garrison { units, .. }
+            | CommandKind::AttackBridge { units, .. }
+            | CommandKind::RepairBridge { units, .. }
+            | CommandKind::Hold { units }
+            | CommandKind::Guard { units, .. } => Some(units),
+            _ => None,
+        }
+    }
 }
 
 /// Why a command was ignored. Rejections are deterministic and do not change state.

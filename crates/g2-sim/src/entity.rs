@@ -86,6 +86,34 @@ pub enum Order {
     RepairBridge {
         bridge: u16,
     },
+    /// Stand still and fire at `engaged`, or whoever else is within reach.
+    Hold {
+        engaged: Option<EntityId>,
+    },
+    /// Guard `ward`, keeping within `within` of its edge, or the spot `at` while there is none:
+    /// fight the enemy `engaged` near it, else go back to it.
+    Guard {
+        ward: Option<EntityId>,
+        at: Vec2,
+        within: Fx,
+        engaged: Option<EntityId>,
+    },
+}
+
+impl Order {
+    /// The enemy it is fighting or on its way to.
+    pub fn target(self) -> Option<EntityId> {
+        match self {
+            Order::Attack { target } => Some(target),
+            Order::AttackMove { engaged, .. } | Order::Hold { engaged } | Order::Guard { engaged, .. } => engaged,
+            _ => None,
+        }
+    }
+
+    /// Whether it goes on until another order comes, so one queued behind it needn't wait.
+    pub fn endless(self) -> bool {
+        matches!(self, Order::Idle | Order::Hold { .. } | Order::Guard { .. } | Order::Gather { .. })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,6 +156,8 @@ pub struct Entity {
     pub pos: Vec2,
     pub hp: i32,
     pub order: Order,
+    /// What it does after `order`, first to last (`CommandKind::Queue`).
+    pub steps: Vec<Order>,
     /// Credits carried by a collector.
     pub cargo: i64,
     /// For buildings under construction: completed build ticks. `None` once finished.
@@ -455,6 +485,7 @@ mod tests {
             pos: Vec2::ZERO,
             hp: 1,
             order: Order::Idle,
+            steps: Vec::new(),
             cargo: 0,
             construction: None,
             queue: Vec::new(),

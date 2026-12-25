@@ -19,14 +19,19 @@
 //! collector and centres the camera on it. F1-F9 arm the side's powers: the next left click
 //! aims one (right click or Esc disarms). Esc is handled by `menu` alone, so it cancels a placement or an
 //! armed power before it opens the pause menu.
-//! H stops the selected units, N selects the next idle constructor.
-//! M (mute) is handled by `audio`, V (to the last alert) by `alerts`.
+//! H stops the selected units, J has them hold their position, and K has them guard what the
+//! next left click picks: a spot, or one of our side's units or buildings. With Shift, or L held,
+//! an order waits for those the units have already (`CommandKind::Queue`), and buildings are placed one
+//! after another until it is let go. N selects the next idle constructor.
+//! M (mute) is handled by `audio`, V (to the last alert) by `alerts`. The letters are the usual
+//! keys; the player can change them (`keys.rs`).
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use g2_sim::{Class, CommandKind, DefId, EntityId};
 
 use crate::camera::RtsCamera;
+use crate::keys::{Action, Pressed};
 use crate::sim::{Sim, to_sim};
 
 #[derive(Resource, Default)]
@@ -44,12 +49,8 @@ pub struct PowerAim(pub Option<u8>);
 /// `PowerAim` for the selection's aimed ability in slot `n`: `ABILITY + n`.
 pub const ABILITY: u8 = 0xf0;
 
-/// The keys of a unit's ability slots (`Def::abilities`), in order: R, then F, C and G beside
-/// it, none of them a camera, power or command key.
-pub const ABILITY_KEYS: [KeyCode; g2_sim::defs::MAX_ABILITIES] =
-    [KeyCode::KeyR, KeyCode::KeyF, KeyCode::KeyC, KeyCode::KeyG];
-/// How the HUD and tooltips name them.
-pub const ABILITY_LABELS: [&str; g2_sim::defs::MAX_ABILITIES] = ["R", "F", "C", "G"];
+/// `PowerAim` while the selected units wait to be told what to guard.
+pub const GUARD: u8 = ABILITY - 1;
 
 /// The key that arms each power slot, in the order of the side's powers.
 pub const POWER_KEYS: [KeyCode; 9] = [
@@ -70,6 +71,8 @@ pub const POWER_KEYS: [KeyCode; 9] = [
 struct Drag {
     left: Option<Vec2>,
     right: bool,
+    /// Buildings are being placed in a line (`queueing`): letting go of the key ends that.
+    line: bool,
     last_click: Option<(Vec2, f64)>,
 }
 
@@ -125,13 +128,8 @@ pub(crate) fn without_overlays(app: &mut App) {
 }
 
 /// Tab: select the next own collector (in entity order, wrapping) and centre the camera on it.
-fn cycle_collectors(
-    keys: Res<ButtonInput<KeyCode>>,
-    sim: Res<Sim>,
-    mut sel: ResMut<Selection>,
-    mut cam: Query<&mut RtsCamera>,
-) {
-    if !keys.just_pressed(KeyCode::Tab) {
+fn cycle_collectors(keys: Pressed, sim: Res<Sim>, mut sel: ResMut<Selection>, mut cam: Query<&mut RtsCamera>) {
+    if !keys.just(Action::Collector) {
         return;
     }
     let world = &sim.world;
@@ -149,19 +147,15 @@ fn cycle_collectors(
 }
 
 /// N: select the next own constructor with nothing to do and centre the camera on it.
-fn cycle_idle_constructors(
-    keys: Res<ButtonInput<KeyCode>>,
-    sim: Res<Sim>,
-    mut sel: ResMut<Selection>,
-    mut cam: Query<&mut RtsCamera>,
-) {
-    if !keys.just_pressed(KeyCode::KeyN) {
+fn cycle_idle_constructors(keys: Pressed, sim: Res<Sim>, mut sel: ResMut<Selection>, mut cam: Query<&mut RtsCamera>) {
+    if !keys.just(Action::Builder) {
         return;
     }
     let world = &sim.world;
     let idle: Vec<EntityId> = world
         .entities()
-        .filter(|e| e.owner == Some(sim.local) && e.order == g2_sim::Order::Idle && e.inside.is_none())
+        .filter(|e| e.owner == Some(sim.local) && e.order == g2_sim::Order::Idle && e.steps.is_empty())
+        .filter(|e| e.inside.is_none())
         .filter(|e| world.rules.def(e.def).is_constructor())
         .map(|e| e.id)
         .collect();
@@ -229,8 +223,30 @@ fn selected_building(sim: &Sim, sel: &Selection) -> Option<EntityId> {
     }
 }
 
+/// Whether orders given now wait for those before them: Shift, a key of its own (Firefox opens its
+/// own menu on Shift and a right click, and no page can stop it), or the touch tray's Queue.
+fn queueing(keys: &Pressed, touch: Option<&crate::touch::Touch>) -> bool {
+    keys.shift() || keys.held(Action::Queue) || touch.is_some_and(|t| t.queue)
+}
+
+/// `kind`, to be carried out after the orders its units have already, if it can wait.
+fn in_line(kind: CommandKind, queue: bool) -> CommandKind {
+    if queue && kind.queues() { CommandKind::Queue(Box::new(kind)) } else { kind }
+}
+
+/// The selected units that can guard: the armed ones, not planes.
+pub(crate) fn guards(sim: &Sim, sel: &[EntityId]) -> Vec<EntityId> {
+    let rules = sim.world.rules;
+    let can = |id: &EntityId| {
+        let def = sim.world.entity(*id).map(|e| rules.def(e.def));
+        def.is_some_and(|d| d.is_unit() && d.weapon().is_some() && d.jet.is_none())
+    };
+    sel.iter().copied().filter(can).collect()
+}
+
 pub(crate) fn keyboard(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: Pressed,
+    touch: Option<Res<crate::touch::Touch>>,
     typed: Option<Res<ButtonInput<bevy::input::keyboard::Key>>>,
     mut sim: ResMut<Sim>,
     sel: Res<Selection>,
@@ -243,31 +259,31 @@ pub(crate) fn keyboard(
     let local_clock = sim.online.is_none();
     let char =
         |c: &str| typed.as_ref().is_some_and(|t| t.just_pressed(bevy::input::keyboard::Key::Character(c.into())));
-    if local_clock && keys.just_pressed(KeyCode::Space) {
+    if local_clock && keys.just(Action::Pause) {
         sim.speed = if sim.speed == 0 { 1 } else { 0 };
     }
-    if local_clock && (keys.any_just_pressed([KeyCode::Equal, KeyCode::NumpadAdd]) || char("+")) {
+    if local_clock && (keys.keys.any_just_pressed([KeyCode::Equal, KeyCode::NumpadAdd]) || char("+")) {
         sim.speed = (sim.speed * 2).clamp(1, 8);
     }
-    if local_clock && (keys.any_just_pressed([KeyCode::Minus, KeyCode::NumpadSubtract]) || char("-")) {
+    if local_clock && (keys.keys.any_just_pressed([KeyCode::Minus, KeyCode::NumpadSubtract]) || char("-")) {
         sim.speed = (sim.speed / 2).max(1);
     }
-    if keys.just_pressed(KeyCode::F10) {
+    if keys.keys.just_pressed(KeyCode::F10) {
         sim.order(CommandKind::Surrender);
     }
     for (slot, key) in POWER_KEYS.into_iter().enumerate() {
-        if keys.just_pressed(key) && sim.can_aim(slot as u8) {
+        if keys.keys.just_pressed(key) && sim.can_aim(slot as u8) {
             aim.0 = Some(slot as u8);
             placing.0 = None;
         }
     }
     // B: generals' points.
-    if keys.just_pressed(KeyCode::KeyB) && !sim.world.rules.sciences.is_empty() {
+    if keys.just(Action::Points) && !sim.world.rules.sciences.is_empty() {
         sim.points_open = !sim.points_open;
     }
     let rules = sim.world.rules;
     // T: deployable units in the selection set up, or pack up if every one is already set up.
-    if keys.just_pressed(KeyCode::KeyT) {
+    if keys.just(Action::Deploy) {
         let deployable: Vec<EntityId> = sel
             .0
             .iter()
@@ -283,21 +299,28 @@ pub(crate) fn keyboard(
     }
     // R, F, C, G: the selected units with that ability slot ready use it, at once if it needs no
     // aim, else it is armed and the next left click aims it.
-    for (slot, key) in ABILITY_KEYS.into_iter().enumerate() {
-        if keys.just_pressed(key) {
+    for (slot, key) in crate::keys::ABILITIES.into_iter().enumerate() {
+        if keys.just(key) {
             use_ability(&mut sim, &sel.0, &mut placing, &mut aim, slot as u8);
         }
     }
-    // H: the selected units stop what they are doing.
-    if keys.just_pressed(KeyCode::KeyH) {
+    // H: the selected units stop what they are doing; J: they hold their position.
+    let (stop, hold) = (keys.just(Action::Stop), keys.just(Action::Hold));
+    if stop || hold {
         let is_unit = |&id: &EntityId| sim.world.entity(id).is_some_and(|e| rules.def(e.def).is_unit());
         let units: Vec<EntityId> = sel.0.iter().copied().filter(is_unit).collect();
         if !units.is_empty() {
-            sim.order(CommandKind::Stop { units });
+            let kind = if stop { CommandKind::Stop { units } } else { CommandKind::Hold { units } };
+            sim.order(in_line(kind, queueing(&keys, touch.as_deref())));
         }
     }
-    // E: everyone gets out of the selected buildings and vehicles that hold units.
-    if keys.just_pressed(KeyCode::KeyE) {
+    // K: the next left click picks what they guard.
+    if keys.just(Action::Guard) && !guards(&sim, &sel.0).is_empty() {
+        aim.0 = Some(GUARD);
+        placing.0 = None;
+    }
+    // U: everyone gets out of the selected buildings and vehicles that hold units.
+    if keys.just(Action::Unload) {
         for &id in &sel.0 {
             if sim.world.entity(id).is_some_and(|e| e.owner == Some(sim.local)) && !sim.world.occupants(id).is_empty() {
                 sim.order(CommandKind::Evacuate { container: id });
@@ -306,7 +329,7 @@ pub(crate) fn keyboard(
     }
     if selected_constructor(&sim, &sel).is_none()
         && let Some(producer) = selected_building(&sim, &sel)
-        && keys.just_pressed(KeyCode::Backspace)
+        && keys.just(Action::CancelLast)
     {
         sim.order(CommandKind::CancelTrain { producer });
     }
@@ -511,7 +534,7 @@ struct HudQueries<'w, 's> {
 #[allow(clippy::too_many_arguments)]
 fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: Pressed,
     window: Query<&Window, With<PrimaryWindow>>,
     mut cam: Query<(&Camera, &GlobalTransform, &mut RtsCamera)>,
     mut sim: ResMut<Sim>,
@@ -526,6 +549,10 @@ fn mouse(
     mut marks: ResMut<crate::feedback::Marks>,
     mut touch: Option<ResMut<crate::touch::Touch>>,
 ) {
+    let queue = queueing(&keys, touch.as_deref());
+    if drag.line && (!queue || placing.0.is_none()) {
+        (drag.line, placing.0) = (false, None);
+    }
     let (Ok(window), Ok((camera, cam_tf, mut rts))) = (window.single(), cam.single_mut()) else { return };
     let Some(cursor) = window.cursor_position() else { return };
     // A press on the HUD is the HUD's: it never selects, orders or places in the world. A
@@ -549,12 +576,23 @@ fn mouse(
     // Fingers have one button: it orders as Classic's does.
     let touching = touch.as_ref().is_some_and(|t| t.active);
     let classic = touching || settings.scheme == crate::settings::Scheme::Classic;
-    let attack_move =
-        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) || touch.as_ref().is_some_and(|t| t.attack);
+    let attack_move = keys.keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+        || touch.as_ref().is_some_and(|t| t.attack);
 
     if let Some(slot) = aim.0 {
         if buttons.just_pressed(MouseButton::Left) {
-            if slot >= ABILITY {
+            if slot == GUARD {
+                let units = guards(&sim, &sel.0);
+                let ours =
+                    |e: &g2_sim::Entity| e.owner.is_some_and(|o| o == sim.local || sim.world.allied(o, sim.local));
+                let ward = pick(&sim, here, |e| ours(e) && !units.contains(&e.id));
+                if !units.is_empty() {
+                    let what = ward.map_or(g2_sim::command::Aim::Point(here), g2_sim::command::Aim::Unit);
+                    let kind = CommandKind::Guard { units, what };
+                    marks.order(&kind, here);
+                    sim.order(in_line(kind, queue));
+                }
+            } else if slot >= ABILITY {
                 if let Some(order) = aimed_ability(&sim, &sel.0, slot - ABILITY, here) {
                     sim.order(order);
                 }
@@ -578,8 +616,9 @@ fn mouse(
             if touching && sim.world.check_placement(def, here).is_err() {
                 return;
             }
-            sim.order(CommandKind::Build { builder, def, pos: here });
-            if !keys.pressed(KeyCode::ShiftLeft) {
+            sim.order(in_line(CommandKind::Build { builder, def, pos: here }, queue));
+            drag.line = queue;
+            if !queue {
                 placing.0 = None;
             }
         }
@@ -603,7 +642,7 @@ fn mouse(
         // Classic: a click that would order the selection orders it instead of selecting,
         // unless it is the second of a double click (OpenRA's `!multiClick`).
         if classic && click && !double && overrides_selection(&sim, &sel, here) {
-            give_orders(&mut sim, &sel, here, attack_move, &mut marks);
+            give_orders(&mut sim, &sel, here, attack_move, queue, &mut marks);
             if let Some(t) = &mut touch {
                 t.attack = false;
             }
@@ -621,7 +660,7 @@ fn mouse(
             }
             return;
         }
-        let additive = keys.pressed(KeyCode::ShiftLeft);
+        let additive = keys.shift();
         if !additive {
             sel.0.clear();
         }
@@ -655,7 +694,7 @@ fn mouse(
         if classic {
             sel.0.clear();
         } else {
-            give_orders(&mut sim, &sel, here, attack_move, &mut marks);
+            give_orders(&mut sim, &sel, here, attack_move, queue, &mut marks);
         }
     }
 }
@@ -678,12 +717,14 @@ fn selected_producers(sim: &Sim, sel: &Selection) -> Vec<EntityId> {
 /// build our foundation, get into a building with room, else move (attack-move with Ctrl).
 /// On a bridge deck, Ctrl fires at the bridge (Zero Hour's force-attack) and constructors
 /// repair a damaged one. Selected production buildings set their rally point at a click on
-/// open ground, as OpenRA's rally targets terrain only. Each order leaves its mark (`feedback`).
+/// open ground, as OpenRA's rally targets terrain only. With `queue` the units do it after what
+/// they are doing. Each order leaves its mark (`feedback`).
 fn give_orders(
     sim: &mut Sim,
     sel: &Selection,
     here: g2_sim::Vec2,
     attack_move: bool,
+    queue: bool,
     marks: &mut crate::feedback::Marks,
 ) {
     let me = sim.local;
@@ -772,7 +813,7 @@ fn give_orders(
     };
     for kind in kinds.into_iter().flatten() {
         marks.order(&kind, here);
-        sim.order(kind);
+        sim.order(in_line(kind, queue));
     }
 }
 
@@ -809,6 +850,33 @@ fn pick(sim: &Sim, at: g2_sim::Vec2, filter: impl Fn(&g2_sim::Entity) -> bool) -
         .map(|e| e.id)
 }
 
+/// Where an order takes its unit, and what kind of mark that is; `None` for one that has no place
+/// or whose target is gone or out of sight.
+fn goal(sim: &Sim, order: g2_sim::Order) -> Option<(g2_sim::Vec2, crate::feedback::Kind)> {
+    use crate::feedback::Kind;
+    use g2_sim::Order;
+    let of = |id: EntityId| sim.world.entity(id).filter(|e| sim.shows(e)).map(|e| e.pos);
+    let bridge = |b: u16| {
+        sim.world.map.bridges.get(b as usize).map(|b| {
+            let half = |x: g2_sim::Fx, y| (x + y) / g2_sim::Fx::from_int(2);
+            g2_sim::Vec2::new(half(b.a.x, b.b.x), half(b.a.y, b.b.y))
+        })
+    };
+    Some(match order {
+        Order::Move { target, .. } => (target, Kind::Move),
+        Order::AttackMove { dest, .. } => (dest, Kind::AttackMove),
+        Order::Attack { target } => (of(target)?, Kind::Attack),
+        Order::AttackBridge { bridge: b } => (bridge(b)?, Kind::Attack),
+        Order::Guard { ward, at, .. } => (ward.map_or(Some(at), of)?, Kind::Guard),
+        Order::Gather { pile, .. } => (of(pile)?, Kind::Use),
+        Order::Construct { site } => (of(site)?, Kind::Use),
+        Order::Garrison { container } => (of(container)?, Kind::Use),
+        Order::Repair { target } => (of(target)?, Kind::Use),
+        Order::RepairBridge { bridge: b } => (bridge(b)?, Kind::Use),
+        _ => return None,
+    })
+}
+
 fn draw_overlays(
     mut gizmos: Gizmos,
     sim: Res<Sim>,
@@ -822,6 +890,17 @@ fn draw_overlays(
         let Some(e) = sim.world.entity(id) else { continue };
         let def = sim.world.rules.def(e.def);
         gizmos.circle(flat(sim.to_world(e.pos)), def.radius.to_f32() + 1.0, Color::srgb(0.3, 1.0, 0.4));
+        // What is still in line for it: a line through each place, in its order's colour.
+        if e.owner == Some(sim.local) && (!e.steps.is_empty() || matches!(e.order, g2_sim::Order::Guard { .. })) {
+            let mut from = sim.to_world(e.pos) + Vec3::Y * 0.5;
+            for &step in std::iter::once(&e.order).chain(&e.steps) {
+                let Some((at, kind)) = goal(&sim, step) else { continue };
+                let (to, c) = (sim.to_world(at) + Vec3::Y * 0.5, crate::feedback::color(kind));
+                gizmos.line(from, to, c.with_alpha(0.5));
+                gizmos.circle(flat(sim.to_world(at)), 0.8, c);
+                from = to;
+            }
+        }
         // A selected building's rally point: a line out to a flag on a pole, as OpenRA's
         // `RallyPointIndicator` draws its path and flag, in the rally mark's colour.
         if let Some(rally) = e.rally.filter(|_| e.owner == Some(sim.local)) {
@@ -1173,6 +1252,92 @@ mod tests {
         assert!(marks.iter().any(|m| m.kind == crate::feedback::Kind::Rally), "{marks:?}");
     }
 
+    /// With Shift held, orders wait in line: right clicks, a hold, and a guard; the guard's click
+    /// on one of ours sends the armed ones along with it.
+    #[test]
+    fn shift_puts_orders_in_line() {
+        use g2_sim::Order;
+        let (sim, squads) = crate::select::tests::sim_with_units();
+        let one = squads[0];
+        let at = sim.to_world(sim.world.entity(one).unwrap().pos);
+        let ward = sim.world.entity(squads[1]).unwrap().pos;
+        let mut c = Clicks::new(sim, vec![one], at);
+        c.app.add_systems(Update, keyboard.before(mouse));
+        let step = |c: &mut Clicks| {
+            let mut sim = c.app.world_mut().resource_mut::<Sim>();
+            (0..=g2_sim::world::INPUT_DELAY).for_each(|_| sim.world.step());
+            sim.world.entity(one).unwrap().clone()
+        };
+        let key = |c: &mut Clicks, code| {
+            c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(code);
+            c.app.update();
+            let mut k = c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            k.release(code);
+            k.clear();
+        };
+        let (a, b) = (c.screen(at + Vec3::new(30.0, 0.0, 30.0)), c.screen(at + Vec3::new(-30.0, 0.0, 30.0)));
+        c.click(MouseButton::Right, a);
+        c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+        c.click(MouseButton::Right, b);
+        key(&mut c, KeyCode::KeyJ);
+        let e = step(&mut c);
+        assert!(matches!(e.order, Order::Move { .. }), "{:?}", e.order);
+        assert!(matches!(e.steps[..], [Order::Move { .. }, Order::Hold { .. }]), "{:?}", e.steps);
+        // In place of the hold, which would never end.
+        key(&mut c, KeyCode::KeyK);
+        assert_eq!(c.app.world().resource::<PowerAim>().0, Some(GUARD));
+        let on = {
+            let sim = c.app.world().resource::<Sim>();
+            sim.to_world(ward)
+        };
+        let on = c.screen(on);
+        c.click(MouseButton::Left, on);
+        let e = step(&mut c);
+        assert!(matches!(e.steps[..], [Order::Move { .. }, Order::Guard { ward: Some(_), .. }]), "{:?}", e.steps);
+        // Without Shift the line is dropped.
+        c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+        key(&mut c, KeyCode::KeyJ);
+        let e = step(&mut c);
+        assert!(matches!(e.order, Order::Hold { .. }) && e.steps.is_empty(), "{:?} {:?}", e.order, e.steps);
+    }
+
+    /// Placing with Shift keeps the building in hand until Shift is let go, and the builder does
+    /// them all.
+    #[test]
+    fn shift_places_a_line_of_buildings() {
+        let players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false);
+        let sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
+        let me = sim.local;
+        let dozer = sim.world.entities().find(|e| e.owner == Some(me) && e.def == g2_rules::ids::EU_DOZER).unwrap();
+        let (dozer, at) = (dozer.id, sim.to_world(dozer.pos));
+        let plant = g2_rules::ids::EU_POWER;
+        let mut spots: Vec<Vec3> = Vec::new();
+        for (x, z) in (-5..=5).flat_map(|x| (-3..=3).map(move |z| (x as f32 * 12.0, z as f32 * 12.0))) {
+            let p = at + Vec3::new(x, 0.0, z);
+            let apart = spots.iter().all(|s| s.distance(p) > 34.0);
+            if apart && sim.world.check_placement(plant, to_sim(p)).is_ok() {
+                spots.push(p);
+            }
+        }
+        assert!(spots.len() >= 2, "{spots:?}");
+        let mut c = Clicks::new(sim, vec![dozer], at);
+        c.app.world_mut().resource_mut::<Placement>().0 = Some(plant);
+        c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+        for &p in &spots[..2] {
+            let p = c.screen(p);
+            c.click(MouseButton::Left, p);
+            assert_eq!(c.app.world().resource::<Placement>().0, Some(plant), "still in hand");
+        }
+        c.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+        c.app.update();
+        assert_eq!(c.app.world().resource::<Placement>().0, None, "Shift let go");
+        let mut sim = c.app.world_mut().resource_mut::<Sim>();
+        (0..=g2_sim::world::INPUT_DELAY).for_each(|_| sim.world.step());
+        let e = sim.world.entity(dozer).unwrap();
+        assert!(matches!(e.order, g2_sim::Order::Construct { .. }), "{:?}", e.order);
+        assert!(matches!(e.steps[..], [g2_sim::Order::Construct { .. }]), "{:?}", e.steps);
+    }
+
     /// The context order on a building the enemy has damaged sends the selected constructor to
     /// repair it, and under Classic it wins over selecting it. An
     /// undamaged one is only walked to.
@@ -1189,7 +1354,7 @@ mod tests {
         let cc = ours(&sim, g2_rules::ids::EU_CC).unwrap();
         let spot = sim.world.entity(cc).unwrap().pos;
         assert!(!overrides_selection(&sim, &sel, spot), "whole: a Classic click selects it");
-        give_orders(&mut sim, &sel, spot, false, &mut marks);
+        give_orders(&mut sim, &sel, spot, false, false, &mut marks);
         let hurt = loop {
             sim.world.step();
             assert!(sim.world.tick() < 30 * 60 * 15 && sim.world.winner().is_none(), "the enemy never came");
@@ -1200,7 +1365,7 @@ mod tests {
         };
         let at = sim.world.entity(hurt).unwrap().pos;
         assert!(overrides_selection(&sim, &sel, at), "damaged: a Classic click repairs it");
-        give_orders(&mut sim, &sel, at, false, &mut marks);
+        give_orders(&mut sim, &sel, at, false, false, &mut marks);
         for _ in 0..=g2_sim::world::INPUT_DELAY {
             sim.world.step();
         }

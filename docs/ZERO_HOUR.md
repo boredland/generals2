@@ -111,32 +111,39 @@ In the order they were built.
    The **Challenge** (`g2-client/src/challenge.rs`) is a general of the player's choice against the eight
    others in turn, after Zero Hour's Generals' Challenge. Ladder, maps and words are ours; the opponent
    starts with $2,500 more on every rung.
+8. **Orders (done).** Guard keeps units to a spot, or with a unit or building of their side: they fight
+   who comes up to 40 beyond their reach of it, chase only so far, and go back. Hold position fires without a step.
+   Orders given with Shift wait in line, up to 32 of them, for units and constructors alike, and the
+   line shows on the ground. Every letter key can be changed. Distances, hold and the line are ours;
+   guarding is after Zero Hour's.
 
 ## Balance
 
 With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
 its games, the EU 25% and the APA 27%. With the figures of our own below, each side against each other from
-both starts of all 33 two-player maps (198 matches a level):
+both starts of all 33 two-player maps, with six different sums of starting money (396 matches a pairing
+and level; won-lost, the rest undecided, and the first side's share of those decided):
 
-| | APA | EU | GLA | APA-EU | APA-GLA | EU-GLA |
-|---|---|---|---|---|---|---|
-| Hard | 50% | 57% | 42% | 31-32 | 33-31 | 38-21 |
-| Normal | 47% | 44% | 58% | 38-24 | 21-41 | 28-27 |
+| | APA-EU | APA-GLA | EU-GLA |
+|---|---|---|---|
+| Hard | 198-159, 55% | 167-186, 47% | 208-166, 56% |
+| Normal | 210-151, 58% | 151-169, 47% | 158-177, 47% |
 
-Still uneven: the EU against the GLA at Hard, the APA against the GLA at Normal. What moves the one
-moves the other against it. The figures:
+One sum alone can be off by 10 points either way: the seed changes next to nothing, the money does. The
+worst pairings had been 65% (EU-GLA at Hard) and 30% (APA-GLA at Normal). What moves one pairing
+moves another against it. The figures:
 
 | Figure | Zero Hour | Ours |
 |---|---|---|
 | GLA Gun Truck, damage a shot at the ground | 10 | 7 |
-| GLA Rocket Artillery, damage of a rocket | 300 | 200 |
+| GLA Rocket Artillery, damage of a rocket | 300 | 175 |
 | EU Howitzer, damage of a missile | 150 | 100 |
 | EU battle plans: more damage, less taken, more range | 20%, 10%, 20% | 10%, 5%, 10% |
 | APA Dragon Tank, cost | $800 | $700 |
 
 The last three came with the battle plans: at full strength they had the EU win 76% of its games at Hard.
 
-A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.35 s to
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
 load makes its income fit. The roster below keeps Zero Hour's figures.
 
 The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
@@ -144,7 +151,7 @@ won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 23-22 | 25-22 | 27-18 | 25-23 | 19-22 | 21-26 | 30-15 | 27-19 | 30-17 |
+| 25-21 | 16-28 | 29-12 | 23-24 | 24-19 | 24-15 | 26-22 | 31-14 | 26-22 |
 
 With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
 marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,
@@ -160,6 +167,9 @@ The AI plays differently too, whichever side it has:
 - Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare
   the money for a superweapon. Nor does a side facing the stronger army save for one.
 - It looks for the enemy at the starts first, not at every supply pile round its own base.
+- A longer reach counts for more when it picks units, by its square.
+- One armed flying transport is enough; the EU and the APA used to sink their money into them.
+- Normal builds a second war factory, too, once it has the money; a third stays Hard's.
 - An army that has stopped growing attacks instead of waiting for more.
 - Hard's first wave waits four minutes, as Normal's does. Normal's and Easy's armies are limited by
   price, and that limit grows faster the longer the match lasts, so a bigger economy pays.
@@ -167,6 +177,7 @@ The AI plays differently too, whichever side it has:
 Measure it again after any change to a figure or to the AI; `G2_RULES_DIR` tries figures without
 building (docs/RULES.md):
 `EVERY=2 cargo test --release -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
+`PAIR=Apa-Gla` plays one pairing only, `EXTRA=450` with that much more money to start with.
 These are the AI's games. People may play the sides differently, which is what the preview is for.
 
 ## Roster

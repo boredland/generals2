@@ -21,6 +21,7 @@ use g2_sim::EntityId;
 
 use crate::camera::RtsCamera;
 use crate::input::Selection;
+use crate::keys::Action;
 use crate::sim::Sim;
 
 /// The number keys in group order: `1` is group 0 ... `0` is group 9, as OpenRA numbers them.
@@ -40,9 +41,6 @@ pub const GROUP_KEYS: [KeyCode; 10] = [
 /// OpenRA's multi-tap window (`MultiTapDetection`): a second press of the same key with the
 /// same modifiers within this many seconds is a double tap.
 pub const DOUBLE_TAP: f64 = 0.25;
-
-pub const SELECT_ALL_KEY: KeyCode = KeyCode::KeyZ;
-pub const SELECT_BY_TYPE_KEY: KeyCode = KeyCode::KeyX;
 
 /// The local player's control groups, for this match.
 #[derive(Resource, Default)]
@@ -198,7 +196,7 @@ fn own(sim: &Sim, keep: impl Fn(&g2_sim::Entity) -> bool) -> Vec<EntityId> {
 
 /// Z and X: OpenRA's `SelectAllUnits` and `SelectUnitsByType`.
 pub(crate) fn select_keys(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::keys::Pressed,
     sim: Res<Sim>,
     mut sel: ResMut<Selection>,
     cam: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
@@ -206,12 +204,12 @@ pub(crate) fn select_keys(
     let Ok((camera, cam_tf)) = cam.single() else { return };
     let rules = sim.world.rules;
     let unit = |e: &g2_sim::Entity| rules.def(e.def).is_unit();
-    if keys.just_pressed(SELECT_ALL_KEY) {
+    if keys.just(Action::SelectAll) {
         // Units only: OpenRA picks the highest selection priority, and units outrank buildings.
         let screen = on_screen(&sim, (camera, cam_tf), unit);
         sel.0 = if screen.len() > sel.0.len() { screen } else { own(&sim, unit) };
     }
-    if keys.just_pressed(SELECT_BY_TYPE_KEY) && !sel.0.is_empty() {
+    if keys.just(Action::SelectKind) && !sel.0.is_empty() {
         let kinds: Vec<g2_sim::DefId> = sel.0.iter().filter_map(|&id| sim.world.entity(id)).map(|e| e.def).collect();
         let of_kind = |e: &g2_sim::Entity| kinds.contains(&e.def);
         let screen = on_screen(&sim, (camera, cam_tf), of_kind);
@@ -427,17 +425,17 @@ pub(crate) mod tests {
             .map(|e| e.id)
             .collect();
         let mut rig = Rig::new(sim);
-        rig.frame(&[SELECT_ALL_KEY]);
+        rig.frame(&[KeyCode::KeyZ]);
         assert_eq!(rig.sel(), units, "every own unit is near the base, so on screen");
 
         // With the camera far away, Z finds nothing on screen and takes the whole map.
         rig.set_pivot(Vec3::new(5.0, 0.0, 5.0));
         rig.set_sel(&[]);
-        rig.frame(&[SELECT_ALL_KEY]);
+        rig.frame(&[KeyCode::KeyZ]);
         assert_eq!(rig.sel(), units, "nothing on screen: every own unit on the map");
 
         rig.set_sel(&squads[..1]);
-        rig.frame(&[SELECT_BY_TYPE_KEY]);
+        rig.frame(&[KeyCode::KeyX]);
         assert_eq!(rig.sel(), squads, "X: every squad of the selected kind, none of the others");
     }
 }

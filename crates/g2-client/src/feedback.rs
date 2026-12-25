@@ -1,10 +1,12 @@
 //! Where an order went, as OpenRA's `OrderEffects` shows it: a ring that closes in on the
-//! ground at the target (green for a move, orange for an attack-move, teal for a rally point),
+//! ground at the target (green for a move, orange for an attack-move, teal for a rally point, blue for
+//! a guard),
 //! and a target unit or building's ring flashing (red for an attack, white for gathering or
 //! getting in, OpenRA's white overlay). Only the local player's own orders, from `input`;
 //! client-side, gone within `MARK_SECS`.
 
 use bevy::prelude::*;
+use g2_sim::command::Aim;
 use g2_sim::{CommandKind, EntityId};
 
 use crate::sim::Sim;
@@ -23,6 +25,7 @@ pub enum Kind {
     /// Gather or garrison: a unit or building of someone's as the target, not an enemy.
     Use,
     Rally,
+    Guard,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +52,8 @@ impl Marks {
             CommandKind::Construct { site, .. } => (Kind::Use, Some(site)),
             CommandKind::Repair { target, .. } => (Kind::Use, Some(target)),
             CommandKind::SetRally { .. } => (Kind::Rally, None),
+            CommandKind::Guard { what: Aim::Point(_), .. } => (Kind::Guard, None),
+            CommandKind::Guard { what: Aim::Unit(ward), .. } => (Kind::Guard, Some(ward)),
             _ => return,
         };
         // One order often splits into two commands (fighters attack, the rest walk there):
@@ -78,6 +83,7 @@ pub fn color(kind: Kind) -> Color {
         Kind::Attack => Color::srgb(1.0, 0.2, 0.15),
         Kind::Use => Color::WHITE,
         Kind::Rally => crate::hud::TEAL,
+        Kind::Guard => Color::srgb(0.35, 0.65, 1.0),
     }
 }
 

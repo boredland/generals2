@@ -133,6 +133,11 @@ impl World {
             h.i64(e.pos.y.0);
             h.i64(e.hp as i64);
             hash_order(&mut h, e.order);
+            // Only with orders waiting, so matches without them hash as before.
+            for &o in &e.steps {
+                h.u64(0x7374_6570);
+                hash_order(&mut h, o);
+            }
             h.i64(e.cargo);
             h.u64(e.construction.map_or(u64::MAX, u64::from));
             h.u64(e.queue.len() as u64);
@@ -521,5 +526,18 @@ fn hash_order(h: &mut Fnv, o: Order) {
         }
         Order::AttackBridge { bridge } => h.u64(0x6162_0000 | bridge as u64),
         Order::RepairBridge { bridge } => h.u64(0x7262_0000 | bridge as u64),
+        Order::Hold { engaged } => {
+            h.u64(15);
+            h.u64(engaged.map_or(u64::MAX, |e| ((e.index as u64) << 32) | e.generation as u64));
+        }
+        Order::Guard { ward, at, within, engaged } => {
+            h.u64(16);
+            for e in [ward, engaged] {
+                h.u64(e.map_or(u64::MAX, |e| ((e.index as u64) << 32) | e.generation as u64));
+            }
+            h.i64(at.x.0);
+            h.i64(at.y.0);
+            h.i64(within.0);
+        }
     }
 }

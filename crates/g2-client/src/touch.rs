@@ -25,15 +25,18 @@ use bevy::window::{CursorMoved, PrimaryWindow};
 use crate::camera::RtsCamera;
 use crate::hud::HudPanel;
 use crate::input::{Placement, PowerAim, Selection};
+use crate::keys::{Action, Keys};
 use crate::sim::Sim;
 use crate::theme::{ACCENT, HAIRLINE, ON_ACCENT, SURFACE, TEXT};
 
-/// Whether the player's fingers drive the game, and whether the tray's ATTACK is on: the next
-/// order is an attack-move.
+/// Whether the player's fingers drive the game, whether the tray's Attack is on (the next order
+/// is an attack-move), and its Queue (orders wait for those before them, until it is tapped
+/// again).
 #[derive(Resource, Default)]
 pub struct Touch {
     pub active: bool,
     pub attack: bool,
+    pub queue: bool,
 }
 
 /// A finger that strays less than this (logical pixels) is tapping, not dragging.
@@ -78,6 +81,7 @@ enum Tool {
     /// The key it stands in for.
     Key(KeyCode),
     Attack,
+    Queue,
     /// Selects every unit that fights, wherever it is: Z would take the harvesters along.
     Army,
     Deselect,
@@ -189,6 +193,7 @@ fn fingers(
                     match tool {
                         Some(Tool::Key(k)) => steps.extend([Step::Key(k), Step::KeyUp(k)]),
                         Some(Tool::Attack) => touch.attack = !touch.attack,
+                        Some(Tool::Queue) => touch.queue = !touch.queue,
                         Some(Tool::Army) => {
                             if let (Some(sel), Some(sim)) = (&mut sel, &sim) {
                                 sel.0 = army(sim);
@@ -198,6 +203,7 @@ fn fingers(
                             if let Some(sel) = &mut sel {
                                 sel.0.clear();
                             }
+                            (touch.attack, touch.queue) = (false, false);
                         }
                         None if !touches.just_canceled(id) => {
                             let left = MouseButton::Left;
@@ -308,14 +314,14 @@ fn army(sim: &Sim) -> Vec<g2_sim::EntityId> {
 
 /// What the tray offers for the selection as it is: always the army and the next idle
 /// constructor, then what the selected can do, then a way out.
-fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch) -> Vec<(Tool, String, bool)> {
-    let key = |k, s: &str| (Tool::Key(k), s.to_owned(), false);
+fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch, keys: &Keys) -> Vec<(Tool, String, bool)> {
+    let key = |a, s: &str| (Tool::Key(keys.code(a)), s.to_owned(), false);
     if carrying {
-        return vec![key(KeyCode::Escape, "Cancel")];
+        return vec![(Tool::Key(KeyCode::Escape), "Cancel".to_owned(), false)];
     }
     let world = &sim.world;
     let rules = world.rules;
-    let mut out = vec![(Tool::Army, "Army".to_owned(), false), key(KeyCode::KeyN, "Builder")];
+    let mut out = vec![(Tool::Army, "Army".to_owned(), false), key(Action::Builder, "Builder")];
     let chosen: Vec<_> = sel.0.iter().filter_map(|&id| world.entity(id)).collect();
     if chosen.is_empty() {
         return out;
@@ -324,14 +330,19 @@ fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch) -> Vec<(Tool
     if units().any(|e| rules.def(e.def).weapon().is_some()) {
         out.push((Tool::Attack, "Attack".to_owned(), touch.attack));
     }
+    if !crate::input::guards(sim, &sel.0).is_empty() {
+        out.push(key(Action::Guard, "Guard"));
+        out.push(key(Action::Hold, "Hold"));
+    }
     if units().next().is_some() {
-        out.push(key(KeyCode::KeyH, "Stop"));
+        out.push(key(Action::Stop, "Stop"));
+        out.push((Tool::Queue, "Queue".to_owned(), touch.queue));
     }
     if chosen.iter().any(|e| rules.def(e.def).deploy.is_some()) {
-        out.push(key(KeyCode::KeyT, "Deploy"));
+        out.push(key(Action::Deploy, "Deploy"));
     }
     if chosen.iter().any(|e| !world.occupants(e.id).is_empty()) {
-        out.push(key(KeyCode::KeyE, "Unload"));
+        out.push(key(Action::Unload, "Unload"));
     }
     out.push((Tool::Deselect, "Deselect".to_owned(), false));
     out
@@ -348,13 +359,13 @@ fn tray(
     fonts: Option<Res<crate::theme::Fonts>>,
     carried: (Option<Res<Placement>>, Option<Res<PowerAim>>),
     old: Query<Entity, With<Tray>>,
-    scale: Option<Res<crate::hud::HudScale>>,
+    (scale, settings): (Option<Res<crate::hud::HudScale>>, Res<crate::settings::Settings>),
     mut shown: Local<Vec<(Tool, String, bool)>>,
 ) {
     let carrying = carried.0.is_some_and(|p| p.0.is_some()) || carried.1.is_some_and(|a| a.0.is_some());
     let want = match sel {
         Some(sel) if touch.active && crate::menu::playing(ui) && sim.playback.is_none() => {
-            tools(&sim, &sel, carrying, &touch)
+            tools(&sim, &sel, carrying, &touch, &settings.keys)
         }
         _ => Vec::new(),
     };
@@ -632,12 +643,18 @@ mod tests {
         let mut p = Phone::new();
         let labels = |p: &Phone, carrying| {
             let w = p.app.world();
-            let t = tools(w.resource::<Sim>(), w.resource::<Selection>(), carrying, w.resource::<Touch>());
+            let t = tools(
+                w.resource::<Sim>(),
+                w.resource::<Selection>(),
+                carrying,
+                w.resource::<Touch>(),
+                &Keys::default(),
+            );
             t.into_iter().map(|(_, l, _)| l).collect::<Vec<_>>()
         };
         assert_eq!(labels(&p, false), ["Army", "Builder"]);
         p.tap(CENTRE);
-        assert_eq!(labels(&p, false), ["Army", "Builder", "Stop", "Deselect"], "an unarmed bulldozer");
+        assert_eq!(labels(&p, false), ["Army", "Builder", "Stop", "Queue", "Deselect"], "an unarmed bulldozer");
         assert_eq!(labels(&p, true), ["Cancel"]);
         let sim = p.app.world().resource::<Sim>();
         assert_eq!(army(sim), [], "a new base has builders and harvesters, no army");

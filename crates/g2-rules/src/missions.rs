@@ -672,7 +672,7 @@ pub static MISSIONS: [Mission; 8] = [
                    the GLA tires of waiting, they will come for us too. Hold the north-west, keep the \
                    command center standing, and leave neither of them a building.",
         sides: &[
-            Side { faction: Eu, credits: 18_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 21_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Apa,
                 credits: 3_000,

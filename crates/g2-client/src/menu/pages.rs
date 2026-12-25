@@ -8,6 +8,7 @@ use bevy::text::LineHeight;
 
 use super::*;
 use crate::hud::{HudArt, Icon, thousands};
+use crate::keys::Keys;
 use crate::theme::{
     ACCENT, BAD, FAINT, Fonts, GOOD, HAIRLINE, MUTED, ON_ACCENT, RAISED, ROUND, ROUND_SMALL, SCRIM, SURFACE, TEXT,
     TRACK, WARN, veil,
@@ -245,7 +246,7 @@ pub(super) fn rebuild(
         root.spawn(Node { width: kit.u(1280.0), height: kit.u(720.0), flex_shrink: 0.0, ..default() }).with_children(
             |c| match ui.screen {
                 Screen::Main => main_menu(c, &kit, &ui),
-                Screen::Controls => controls(c, &kit),
+                Screen::Controls => controls(c, &kit, &settings.keys),
                 Screen::Setup => setup(c, &kit, &ui, maps, map_image),
                 Screen::Match => pause(c, &kit, &sim, &ui),
                 Screen::Files => files(c, &kit, &ui.files),
@@ -256,6 +257,7 @@ pub(super) fn rebuild(
                 Screen::End => end_screen(c, &kit, &sim, &ui),
                 Screen::Generals => generals(c, &kit, &ui),
                 Screen::Options => options(c, &kit, &ui, &settings),
+                Screen::Keys => keys(c, &kit, &ui, &settings.keys),
                 Screen::Missions => missions(c, &kit, &ui, &profile, map_image),
                 Screen::Challenge => challenge(c, &kit, &ui, &profile, map_image),
                 Screen::Lobby => lobby(c, &kit, &ui, &net),
@@ -588,9 +590,9 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     label(c, kit, "Free and open source", rect(82.0, 650.0, 504.0, 676.0), 14.0, FAINT, false);
 }
 
-fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
+fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
     header(c, kit, "Controls", Act::BackToMain);
-    let powers = ("F1–F9, B", "Powers and superweapons; spend general's points");
+    let powers = ("F1–F9, {points}", "Powers and superweapons; spend general's points");
     let touch = [
         ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
         ("Double tap", "Select every one of its kind on screen"),
@@ -602,9 +604,10 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Tap the minimap", "Go there"),
         ("Army, Builder", "Select every unit that fights; the next idle constructor"),
         ("Attack, then tap", "Attack-move: fight whatever is on the way"),
+        ("Guard, then tap; Hold", "Keep to a spot or a unit and fight who comes near; stand and shoot"),
+        ("Queue", "While it is lit, orders wait for the ones before them, and buildings follow each other"),
         ("Stop, Deploy, Unload", "Shown when the selection has them; abilities are in the build grid"),
         ("Deselect", "Select nothing, so the next tap selects instead of ordering"),
-        ("Menu, top left", "Save, options, leave; beside it pause and the match's speed"),
     ];
     let keyboard = [
         ("Left click, drag; double click", "Select; a double click adds every one of its kind on screen"),
@@ -612,30 +615,73 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
             "Right click",
             "Context order: attack, gather, build, repair, move; with a factory on the ground: rally point",
         ),
-        ("Ctrl + right click", "Attack-move"),
+        ("Ctrl + right click", "Attack-move: fight whatever is on the way"),
+        ("Shift (or {queue}) + an order", "Do it after the orders before it; with a building in hand, place several"),
+        ("{stop}, {hold}, {guard}", "Stop; hold the position; guard the spot or the unit clicked next"),
         (
             "Click / right-click the grid",
             "Build, train, research, use an ability; right-click cancels one (full refund)",
         ),
         ("Ctrl + 0–9, 0–9", "Make a control group, select it (twice: go there)"),
         ("Shift / Alt + 0–9", "Add the group to the selection / go to it; Ctrl + Shift adds to it"),
-        ("Z, X", "Select all units on screen, select more of the selected kinds"),
-        ("Wheel, ] / [, .", "Zoom toward the cursor, zoom in / out, toggle closest view"),
-        ("WASD, edge, middle drag", "Pan the battlefield; Q / E rotate"),
-        ("T, R / F / C / G, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
+        ("{select-all}, {select-kind}", "Select all units on screen, select more of the selected kinds"),
+        (
+            "Wheel; edge, middle drag",
+            "Zoom, look around; {up}, {left}, {down}, {right} and the arrows too, {turn-left} / {turn-right} turn",
+        ),
+        (
+            "{deploy}, {unload}",
+            "Deploy or transform; everyone out; abilities: {ability-1}, {ability-2}, {ability-3}, {ability-4}",
+        ),
         powers,
-        ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
-        ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
+        ("{collector}, {builder}, {last-alert}", "Next collector; next idle constructor; go to the last attack"),
+        (
+            "{pause}, + / -, Esc, {mute}",
+            "Pause, speed (or the buttons top left), menu, mute; {cancel-last} cancels the last",
+        ),
     ];
     card(c, kit, rect(64.0, 100.0, 1216.0, 660.0));
+    if !kit.touch {
+        let r = rect(1022.0, 44.0, 1216.0, 88.0);
+        button(c, kit, "Change the keys", Act::OpenKeys, Look::Button, r, 16.0);
+    }
     for (k, (keys, what)) in if kit.touch { touch } else { keyboard }.into_iter().enumerate() {
-        let y = 110.0 + 41.5 * k as f32;
+        let y = 108.0 + 39.0 * k as f32;
         if k > 0 {
             c.spawn((Node { height: px(1), ..rect(88.0, y, 1192.0, y) }, BackgroundColor(HAIRLINE)));
         }
-        strong(c, kit, keys, rect(88.0, y, 390.0, y + 41.0), 16.0, TEXT);
-        label(c, kit, what, rect(400.0, y, 1192.0, y + 41.0), 16.0, MUTED, false);
+        strong(c, kit, &mine.fill(keys), rect(88.0, y, 390.0, y + 39.0), 16.0, TEXT);
+        label(c, kit, &mine.fill(what), rect(400.0, y, 1192.0, y + 39.0), 16.0, MUTED, false);
     }
+}
+
+/// Every action and its key, a click on it asks for another.
+fn keys(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, mine: &Keys) {
+    use crate::keys::{Action, GROUPS};
+    header(c, kit, "Keys", Act::OpenOptions);
+    let actions: Vec<Action> = Action::all().collect();
+    for (k, (name, range)) in GROUPS.into_iter().enumerate() {
+        let x = 64.0 + 389.0 * k as f32;
+        card(c, kit, rect(x, 100.0, x + 374.0, 628.0));
+        strong(c, kit, name, rect(x + 20.0, 112.0, x + 354.0, 146.0), 20.0, TEXT);
+        for (i, &a) in actions[range].iter().enumerate() {
+            let y = 154.0 + 46.5 * i as f32;
+            label(c, kit, a.label(), rect(x + 20.0, y, x + 240.0, y + 38.0), 16.0, MUTED, false);
+            let waits = ui.listening == Some(a);
+            let (said, look) =
+                if waits { ("Press a key".to_owned(), Look::Primary) } else { (mine.shown(a), Look::Cell) };
+            let act = Act::Listen((!waits).then_some(a));
+            button(c, kit, &said, act, look, rect(x + 244.0, y, x + 354.0, y + 38.0), 15.0);
+        }
+    }
+    let said = match ui.listening {
+        _ if !ui.key_note.is_empty() => ui.key_note.clone(),
+        Some(a) => format!("Press the key for: {}. Esc leaves it as it is.", a.label()),
+        None => "Click a key to change it. Numbers, F keys, arrows, + and - stay as they are.".to_owned(),
+    };
+    footnote(c, kit, &said, if ui.key_note.is_empty() { MUTED } else { ACCENT });
+    button(c, kit, "Usual keys", Act::DefaultKeys, Look::Button, action(1), 18.0);
+    button(c, kit, "Done", Act::OpenOptions, Look::Primary, action(0), 18.0);
 }
 
 /// The in-game menu: going on first, leaving last.
@@ -808,6 +854,7 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
     prose(c, kit, rect(88.0, 480.0, 608.0, 622.0), &lines);
     rows(c, "Display and sound", &screen, 88.0);
     rows(c, "Mouse", &mouse, 672.0);
+    button(c, kit, "Keys", Act::OpenKeys, Look::Button, action(2), 18.0);
     button(c, kit, "Reset all", Act::DefaultOptions, Look::Button, action(1), 18.0);
     button(c, kit, "Save", Act::AcceptOptions, Look::Primary, action(0), 18.0);
 }
