@@ -129,9 +129,13 @@ def dress(x, sound, seed):
 
 
 def vorbis(x):
-    """The samples' Vorbis packets: the headers, and the audio."""
+    """The samples' Vorbis packets: the headers, and the audio. Turned down where decoding overshoots."""
     cmd = f"ffmpeg -v error -f f32le -ar {RATE} -ac 1 -i - -map_metadata -1 -fflags +bitexact -flags:a +bitexact -c:a libvorbis -q:a {QUALITY} -f ogg -"
     ogg = subprocess.run(cmd.split(), input=x.astype("<f4").tobytes(), capture_output=True, check=True).stdout
+    back = subprocess.run("ffmpeg -v error -i - -f f32le -".split(), input=ogg, capture_output=True, check=True).stdout
+    peak = np.abs(np.frombuffer(back, "<f4")).max()
+    if peak > 0.95:
+        return vorbis(x * 0.9 / peak)
     packets, part, at = [], b"", 0
     while at < len(ogg):
         assert ogg[at : at + 4] == b"OggS"
