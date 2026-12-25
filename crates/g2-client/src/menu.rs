@@ -112,6 +112,8 @@ pub enum Act {
     StartMission,
     /// The main menu's Network: the LAN lobby, listing games on the local network.
     OpenLobby,
+    /// Back into the online match this browser was in when its page went away.
+    Rejoin,
     /// The lobby's way back: stop looking for games, back to the main menu.
     LeaveLobby,
     /// Starts typing into a lobby text field, or stops (`None`).
@@ -696,6 +698,10 @@ fn apply_one(world: &mut World, act: Act) {
             Act::BackToMain => {
                 // A saved game still loading is dropped; its thread ends on its own.
                 world.remove_resource::<saves::Loading>();
+                // So is the way back into an online match, which stays open.
+                if matches!(*world.resource::<crate::lobby::Net>(), crate::lobby::Net::Returning(_)) {
+                    world.insert_resource(crate::lobby::Net::Idle);
+                }
                 let mut ui = world.resource_mut::<Ui>();
                 ui.screen = Screen::Main;
                 ui.map_select = None;
@@ -712,7 +718,7 @@ fn apply_one(world: &mut World, act: Act) {
                 ui.notice = None;
                 let mut sim = world.resource_mut::<Sim>();
                 sim.speed = 0;
-                // Leaving a network match ends it: the other player sees the link close.
+                // Leaving a network match ends it for both (`Online::drop`).
                 sim.online = None;
             }
             // Online the menu opens over a running match: the clock is shared, so stopping it
@@ -849,6 +855,7 @@ fn apply_one(world: &mut World, act: Act) {
                 ui.screen = if ui.paused { Screen::Match } else { Screen::Main };
             }
             Act::OpenLobby
+            | Act::Rejoin
             | Act::LeaveLobby
             | Act::Type(_)
             | Act::PickGame(_)

@@ -43,7 +43,8 @@ what is still left out, unit by unit.
 - **Saves and replays**: a save is the match so far as a replay; loading re-simulates it. The last 30
   matches are kept to watch at up to ×8. Matches save themselves too.
 - **Two players online**: host a game and send the link, or join one from the list; against each other, or
-  together against the waves.
+  together against the waves. A lost connection comes back by itself; after a closed page the main
+  menu offers the way back into the match for five minutes.
 - **Maps**: 85 of the original Generals and Zero Hour maps can host a match, with their relief, painted
   ground, water, civilian buildings to garrison, and bridges that can be blown up and rebuilt.
 
@@ -57,14 +58,15 @@ what is still left out, unit by unit.
 - **Network** (`crates/g2-sim/src/net.rs`, `server/`): both machines run the same match and exchange only
   orders, in turns whose delay follows the link; they compare hashes every second. A Cloudflare Worker
   passes the messages on, a Durable Object a game. Nothing is authenticated: whoever has a game's code can take
-  its free seat.
+  its free seat. In a running match a seat is its player's, by a random token, and kept for five minutes; the
+  other player's game sends whoever comes back the turns they missed, or the whole match to play through.
 - **Look** (`crates/g2-client`, [docs/STYLE.md](docs/STYLE.md)): Bevy 0.20 on WebGL 2. Every model is
   sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
   Players who own Generals or Zero Hour can use its sounds instead: *Your sounds* reads them from their folder, in the browser.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
-Not yet: reconnecting to a network game, more than two people in one, recorded music and
+Not yet: more than two people in a network game, recorded music and
 voices (what is there is synthesized), and the leftovers in docs/ZERO_HOUR.md.
 
 ![EU base at 3 minutes, in-game camera](docs/img/m1-eu-base-3min.png)

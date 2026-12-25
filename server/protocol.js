@@ -4,9 +4,15 @@
 // Client to server:  game <name> <map> <coop> <build>   the host's game, listed while open
 //                    started                             the match began: no longer listed
 //                    kick                                the other player has to go
+//                    leave                               out of the match for good
 //                    k                                   still here (passed on to the peer)
+//                    s                                   does this connection work? (answered: s)
 // Server to client:  code <CODE>                         what another player joins by
+//                    seat <CODE>/<TOKEN>                 what this player comes back by, once the
+//                                                        match began: /api/rejoin/<CODE>/<TOKEN>
 //                    peer / gone                         the other player came, or left
+//                    away                                in a match: the other seat is empty, but kept
+//                    back <n>                            in a match: both are there again, the nth time
 //                    k                                   the peer is still here
 //                    closed <why>                        the connection ends
 // Fields are separated by tabs.
@@ -18,6 +24,9 @@ export const CODE_LENGTH = 5;
 export const MAX_MESSAGE = 256 * 1024;
 /** A listed room says so again this often; one unheard for three of these is dropped. */
 export const REFRESH_MS = 60_000;
+
+/** An empty seat in a running match is kept this long. */
+export const HOLD_MS = 5 * 60_000;
 
 export function newCode(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
   // 256 is not a multiple of 31, so bytes past the last full run are drawn again.
@@ -33,6 +42,15 @@ export function newCode(random = (n) => crypto.getRandomValues(new Uint8Array(n)
 export function readCode(text) {
   const code = text.toUpperCase();
   return code.length === CODE_LENGTH && [...code].every((c) => LETTERS.includes(c)) ? code : null;
+}
+
+/** What proves a seat is one's own: 128 random bits. */
+export function newToken(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
+  return [...random(16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function readToken(text) {
+  return /^[0-9a-f]{32}$/.test(text ?? '') ? text : null;
 }
 
 /** A host's `game` line, or null for anything malformed. */

@@ -6,17 +6,22 @@
 //!
 //! Everything happens on the frame loop, so nothing here waits. Each side sends a `Ping` a
 //! second, which the other's frame loop answers: the round trip it times sets the delay orders
-//! run after (`Online::wish`), and a peer silent for `DEAD_AFTER` (a crash, a phone out of
-//! reach) ends the match with a message instead of a hang.
+//! run after (`Online::wish`), and in the lobby a peer silent for `DEAD_AFTER` (a crash, a phone
+//! out of reach) is gone.
+//!
+//! In a match a broken connection is no end: the server keeps the seat for `SEAT_HELD`, this side
+//! connects again by itself (`Link`), and the two games settle what was lost (`Online::pump`). A
+//! player whose page went away comes back through `rejoin.rs`. The other one's game waits, as for
+//! any orders that are late, and says why.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::platform::time::Instant;
 use g2_sim::net::{DELAY_TURNS, Lockstep, MAX_DELAY_TURNS, Message, NetError, PROTOCOL, TURN_TICKS, build_id};
-use g2_sim::{CommandKind, Faction, PlayerId, PlayerSetup, Replay, World};
+use g2_sim::{CommandKind, Faction, MatchSetup, PlayerId, PlayerSetup, Replay, World};
 
-use crate::wire::{Event, Socket};
+use crate::wire::{ECHOES, Event, Socket};
 
 /// Fixed steps without the peer's orders before the HUD says so: half a second.
 const WAIT_SHOWN: u32 = 15;
@@ -26,6 +31,14 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 /// seconds even while its game draws nothing, but a phone setting up the battlefield may be
 /// busy for a good while.
 pub const DEAD_AFTER: Duration = Duration::from_secs(30);
+/// How long an empty seat in a match is kept, as `HOLD_MS` in `server/protocol.js`; a player as
+/// silent as that, though connected, is given up on too.
+pub const SEAT_HELD: Duration = Duration::from_secs(5 * 60);
+/// The server answers a page every five seconds: with two answers missing, the connection is
+/// broken, whatever the browser believes (a phone that changed networks).
+const DEAF_AFTER: Duration = Duration::from_secs(12);
+/// The longest pause between two attempts to connect again.
+const RETRY_MOST: Duration = Duration::from_secs(5);
 /// The most one look at the link counts towards that: a machine that was itself busy or asleep
 /// finds its messages only after this frame, and they must not come too late.
 const LOOK: Duration = Duration::from_secs(1);
@@ -42,11 +55,25 @@ pub enum Heard {
     Peer,
     /// The other player is gone, and why; a host may get another.
     Gone(String),
+    /// In a match: this side's connection broke; the link is connecting again.
+    Lost,
+    /// In a match: the other player's connection broke.
+    Away,
+    /// In a match: both are connected again, for the nth time. What was sent before may be lost.
+    Back(u32),
     Message(Message),
 }
 
+/// A connection being brought back.
+struct Off {
+    since: Instant,
+    tries: u32,
+    /// When to try next; `None` while an attempt runs.
+    retry: Option<Instant>,
+}
+
 pub struct Link {
-    socket: Socket,
+    pub(crate) socket: Socket,
     /// The other player is there.
     peer: bool,
     /// What a `Ping`'s stamp counts from: microseconds since this.
@@ -58,6 +85,13 @@ pub struct Link {
     /// Round trips timed, newest last, as long as `RTT_WINDOW` keeps them.
     rtts: VecDeque<(Instant, Duration)>,
     pub(crate) dead_after: Duration,
+    /// How long the server hasn't been heard either, counted alike.
+    deaf: Duration,
+    /// What this player comes back to their seat by, once the match began.
+    pub(crate) seat: Option<String>,
+    /// The match has begun: a broken connection is brought back.
+    in_match: bool,
+    off: Option<Off>,
 }
 
 impl Link {
@@ -72,7 +106,45 @@ impl Link {
             silent: Duration::ZERO,
             rtts: VecDeque::new(),
             dead_after: DEAD_AFTER,
+            deaf: Duration::ZERO,
+            seat: None,
+            in_match: false,
+            off: None,
         }
+    }
+
+    /// Back to a seat of a running match.
+    pub fn to_seat(seat: String) -> Link {
+        let mut l = Link::new(Socket::rejoin(&seat));
+        l.seat = Some(seat);
+        l.begin_match();
+        l
+    }
+
+    /// The match begins: from here on the seat is this player's to come back to.
+    fn begin_match(&mut self) {
+        self.in_match = true;
+        self.dead_after = SEAT_HELD;
+    }
+
+    /// The connection is broken: tries again at once, then ever more slowly.
+    fn lose(&mut self) -> Result<Option<Heard>, String> {
+        let now = Instant::now();
+        self.peer = false;
+        self.socket = Socket::closed();
+        let first = self.off.is_none();
+        let off = self.off.get_or_insert(Off { since: now, tries: 0, retry: None });
+        if now - off.since > SEAT_HELD {
+            return Err("the connection to the server was lost".into());
+        }
+        let pause = Duration::from_millis(250 << off.tries.min(5)).min(RETRY_MOST);
+        (off.tries, off.retry) = (off.tries + 1, Some(now + pause));
+        Ok(first.then_some(Heard::Lost))
+    }
+
+    /// Whether this side's own connection is broken right now.
+    pub fn is_off(&self) -> bool {
+        self.off.is_some()
     }
 
     /// A link to nobody, to leave behind where one is taken.
@@ -94,15 +166,44 @@ impl Link {
     /// each side takes to look at a message, as every `Turn` does.
     pub fn poll(&mut self) -> Result<Option<Heard>, String> {
         let now = Instant::now();
-        self.silent += (now - self.looked).min(LOOK);
-        self.looked = now;
+        let look = (now - self.looked).min(LOOK);
+        (self.silent, self.deaf, self.looked) = (self.silent + look, self.deaf + look, now);
+        if let (Some(off), Some(seat)) = (&mut self.off, &self.seat)
+            && off.retry.is_some_and(|at| now >= at)
+        {
+            off.retry = None;
+            (self.socket, self.deaf) = (Socket::rejoin(seat), Duration::ZERO);
+        }
         if self.peer && self.pinged.is_none_or(|p| now - p >= PING_EVERY) {
             self.pinged = Some(now);
             self.send(&Message::Ping { stamp: (now - self.started).as_micros() as u64 });
         }
         while let Some(event) = self.socket.poll() {
-            self.silent = Duration::ZERO;
+            self.deaf = Duration::ZERO;
+            if !matches!(event, Event::Here | Event::Seat(_)) {
+                self.silent = Duration::ZERO;
+            }
             match event {
+                Event::Here => {}
+                Event::Seat(seat) => self.seat = Some(seat),
+                Event::Away => {
+                    (self.peer, self.off) = (false, None);
+                    return Ok(Some(Heard::Away));
+                }
+                Event::Back(n) => {
+                    (self.peer, self.off) = (true, None);
+                    self.rtts.clear();
+                    return Ok(Some(Heard::Back(n)));
+                }
+                Event::Lost if self.in_match && self.seat.is_some() => {
+                    if let Some(news) = self.lose()? {
+                        return Ok(Some(news));
+                    }
+                }
+                Event::Lost => {
+                    self.peer = false;
+                    return Err("the connection to the server was lost".into());
+                }
                 Event::Code(c) => return Ok(Some(Heard::Code(c))),
                 Event::Peer => {
                     self.peer = true;
@@ -129,6 +230,10 @@ impl Link {
                     Err(e) => return Ok(Some(self.gone(format!("bad message from the other player: {e:?}")))),
                 },
             }
+        }
+        let waiting = self.off.as_ref().is_some_and(|o| o.retry.is_some());
+        if ECHOES && self.in_match && self.seat.is_some() && !waiting && self.deaf > DEAF_AFTER {
+            return self.lose();
         }
         if self.peer && self.silent > self.dead_after {
             let seconds = self.silent.as_secs();
@@ -233,7 +338,7 @@ const STALL_EXTRA: u32 = 2;
 
 /// This client's side of a network match.
 pub struct Online {
-    link: Link,
+    pub(crate) link: Link,
     lockstep: Lockstep,
     /// Why the match can't go on, once it can't.
     failed: Option<String>,
@@ -243,15 +348,49 @@ pub struct Online {
     recent: VecDeque<bool>,
     /// The delay asked for after stalls, and when.
     raised: Option<(Instant, u32)>,
+    /// The two games agree on which turns each has: `Turn`s count. Not from a broken connection
+    /// until the other's `Resume` or `Lost`; nor are any sent, the peer asks for them then.
+    synced: bool,
+    /// The number of the last `Back`: words about an earlier one are out of date.
+    epoch: u32,
+    /// Since when the other player's connection is broken.
+    away: Option<Instant>,
+    /// The other player lost the match, got it again and is playing through it.
+    returning: bool,
+    /// When this seat was last noted down for coming back to (`rejoin::keep`).
+    kept: Option<Instant>,
+    /// The match is this player's to leave: dropping it says so to the other. Not while it is
+    /// only being brought back.
+    pub(crate) playing: bool,
     /// Off in tests that measure the fixed delay the protocol had before.
     pub(crate) adaptive: bool,
 }
 
 impl Online {
     pub fn new(link: Link, me: PlayerId, peer: PlayerId) -> Online {
+        let mut online = Online::with(link, Lockstep::new(me, peer));
+        online.playing = true;
+        online
+    }
+
+    /// Goes on with a match that was lost here (`rejoin.rs`).
+    pub(crate) fn restored(link: Link, lockstep: Lockstep, epoch: u32) -> Online {
+        let mut online = Online::with(link, lockstep);
+        online.epoch = epoch;
+        online
+    }
+
+    fn with(mut link: Link, lockstep: Lockstep) -> Online {
+        link.begin_match();
         Online {
             link,
-            lockstep: Lockstep::new(me, peer),
+            lockstep,
+            synced: true,
+            epoch: 0,
+            away: None,
+            returning: false,
+            kept: None,
+            playing: false,
             failed: None,
             stalls: 0,
             recent: VecDeque::with_capacity(STALL_WINDOW),
@@ -266,11 +405,11 @@ impl Online {
 
     /// Whether `world` may step now; exchanges turns with the peer. `first`: the first step of
     /// this frame. Later ones go ahead only to catch up with a peer that is ahead.
-    pub fn ready(&mut self, world: &mut World, first: bool) -> bool {
+    pub fn ready(&mut self, world: &mut World, setup: &MatchSetup, first: bool) -> bool {
         if self.failed.is_some() {
             return false;
         }
-        match self.exchange(world, first) {
+        match self.exchange(world, setup, first) {
             Ok(go) => {
                 if first {
                     self.stalls = if go { 0 } else { self.stalls + 1 };
@@ -288,14 +427,84 @@ impl Online {
         }
     }
 
-    fn exchange(&mut self, world: &mut World, first: bool) -> Result<bool, String> {
+    /// Keeps up the link while the match itself stands still: it is over here, but the other
+    /// player may have lost their connection just before its end; or it is being brought back.
+    /// Returns why the match can't go on, if it can't.
+    pub fn serve(&mut self, world: &mut World, setup: &MatchSetup) -> Option<&str> {
+        if self.failed.is_none() {
+            self.failed = self.pump(world, setup).err();
+        }
+        self.failed.as_deref()
+    }
+
+    /// `world` has been played up to `Lockstep::caught_up_at`; it may go on.
+    pub(crate) fn caught_up(&mut self, world: &World) -> Result<(), String> {
+        self.playing = true;
+        self.lockstep.caught_up(world).map_err(describe)
+    }
+
+    pub(crate) fn caught_up_at(&self) -> u32 {
+        self.lockstep.caught_up_at()
+    }
+
+    /// Takes in what the link brings.
+    fn pump(&mut self, world: &mut World, setup: &MatchSetup) -> Result<(), String> {
+        if self.playing && self.kept.is_none_or(|t| t.elapsed() > crate::rejoin::KEEP_EVERY) {
+            self.kept = Some(Instant::now());
+            if world.winner().is_some() {
+                crate::rejoin::forget();
+            } else if let Some(seat) = &self.link.seat {
+                crate::rejoin::keep(seat, self.lockstep.me());
+            }
+        }
         while let Some(heard) = self.link.poll()? {
             match heard {
-                Heard::Message(Message::Turn(t)) => self.lockstep.receive(world, t).map_err(describe)?,
+                Heard::Message(Message::Turn(t)) if self.synced => {
+                    self.returning = false;
+                    self.lockstep.receive(world, t).map_err(describe)?;
+                }
+                Heard::Message(Message::Turn(_)) => {}
+                Heard::Lost => self.synced = false,
+                Heard::Away => (self.synced, self.away) = (false, Some(Instant::now())),
+                Heard::Back(epoch) => {
+                    (self.synced, self.away, self.epoch) = (false, None, epoch);
+                    self.link.send(&Message::Resume { epoch, next: self.lockstep.next_recv() });
+                }
+                Heard::Message(Message::Resume { epoch, next }) if !self.synced && epoch == self.epoch => {
+                    for t in self.lockstep.again(next).map_err(describe)? {
+                        self.link.send(&Message::Turn(t));
+                    }
+                    self.resynced();
+                }
+                Heard::Message(Message::Lost { protocol, build, epoch }) if !self.synced && epoch == self.epoch => {
+                    let own = build_id(g2_rules::rules());
+                    // Another version is told so by the handover it can't read.
+                    for m in self.lockstep.handover(world, setup, own).messages(epoch) {
+                        self.link.send(&m);
+                    }
+                    if (protocol, build) != (PROTOCOL, own) {
+                        return Err(describe(NetError::Version));
+                    }
+                    self.resynced();
+                    self.returning = true;
+                }
+                // About a connection that is gone by now.
+                Heard::Message(Message::Resume { .. } | Message::Lost { .. } | Message::Match { .. }) => {}
                 Heard::Gone(why) => return Err(why),
                 m => return Err(format!("unexpected message from the other player: {m:?}")),
             }
         }
+        Ok(())
+    }
+
+    /// The stalls of the break say nothing about the link as it is now.
+    fn resynced(&mut self) {
+        self.synced = true;
+        self.recent.clear();
+    }
+
+    fn exchange(&mut self, world: &mut World, setup: &MatchSetup, first: bool) -> Result<bool, String> {
+        self.pump(world, setup)?;
         if !first && !self.lockstep.behind(world) {
             return Ok(false);
         }
@@ -306,7 +515,8 @@ impl Online {
         }
         let mut out = Vec::new();
         let go = self.lockstep.before_step(world, &mut out).map_err(describe)?;
-        for t in out {
+        // Turns that find no peer are kept in `lockstep` for when they are asked for.
+        for t in out.into_iter().filter(|_| self.synced) {
             self.link.send(&Message::Turn(t));
         }
         Ok(go)
@@ -334,14 +544,34 @@ impl Online {
     pub fn status(&self) -> Option<String> {
         match &self.failed {
             Some(e) => Some(e.clone()),
+            None if self.link.is_off() => Some("Connection lost. Reconnecting…".into()),
+            None if self.stalls > WAIT_SHOWN && self.returning => {
+                Some("The other player is back and catching up".into())
+            }
+            None if self.away.is_some() => self.away.map(|since| {
+                let left = SEAT_HELD.saturating_sub(since.elapsed()).as_secs() as u32;
+                let left = crate::hud::clock(left * g2_sim::TICKS_PER_SECOND);
+                format!("The other player lost the connection. Their seat is kept for {left}")
+            }),
             None if self.stalls > WAIT_SHOWN => Some("Waiting for the other player".into()),
             None => None,
         }
     }
 }
 
-fn describe(e: NetError) -> String {
+impl Drop for Online {
+    /// Leaving a match ends it for good. A page that is closed says nothing, and may come back.
+    fn drop(&mut self) {
+        if self.playing {
+            self.link.tell("leave");
+            crate::rejoin::forget();
+        }
+    }
+}
+
+pub(crate) fn describe(e: NetError) -> String {
     match e {
+        NetError::Version => "The other player's game is another version by now: the match can't go on".into(),
         NetError::Desync { tick, .. } => {
             format!("Out of sync with the other player at {}: the match can't go on", crate::hud::clock(tick))
         }
@@ -350,7 +580,7 @@ fn describe(e: NetError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sim::Sim;
     use g2_sim::{Faction, PlayerSetup};
@@ -373,7 +603,7 @@ mod tests {
     }
 
     /// `sim`, played by its host, and the same match as the joiner has it from the setup alone.
-    fn pair(mut host: Sim, one_way: Duration, jitter: Duration) -> [Sim; 2] {
+    pub(crate) fn pair(mut host: Sim, one_way: Duration, jitter: Duration) -> [Sim; 2] {
         let mut joiner = match_sim(&host.world.replay(&host.setup), PlayerId(1)).expect("a match two can play");
         let [a, b] = linked(one_way, jitter);
         host.online = Some(Online::new(a, PlayerId(0), PlayerId(1)));
@@ -648,12 +878,12 @@ mod tests {
     #[test]
     fn a_silent_peer_ends_the_match() {
         // The peer connected and never looks at its link again.
-        let [mut near, _silent] = linked(Duration::ZERO, Duration::ZERO);
+        let [near, _silent] = linked(Duration::ZERO, Duration::ZERO);
         let started = Instant::now();
-        near.dead_after = Duration::from_millis(700);
         let players = Sim::players([Faction::Eu, Faction::Gla], false).map(|p| PlayerSetup { ai: None, ..p });
         let mut sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
         sim.online = Some(Online::new(near, PlayerId(0), PlayerId(1)));
+        sim.online.as_mut().unwrap().link.dead_after = Duration::from_millis(700);
         let watching = Instant::now();
         while sim.online.as_ref().unwrap().failed.is_none() {
             assert!(watching.elapsed() < Duration::from_secs(5), "never noticed");

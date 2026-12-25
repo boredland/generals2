@@ -219,7 +219,7 @@ impl Sim {
     /// player's orders for it are in. `first`: the first step of this fixed update.
     pub fn may_step(&mut self, first: bool) -> bool {
         match &mut self.online {
-            Some(net) => net.ready(&mut self.world, first),
+            Some(net) => net.ready(&mut self.world, &self.setup, first),
             None => true,
         }
     }
@@ -370,6 +370,11 @@ fn step_sim(
     mut alerts: ResMut<crate::alerts::Alerts>,
 ) {
     if sim.speed == 0 {
+        // Online only once it is over: the other player's game may still need the last turns.
+        let Sim { online, world, setup, .. } = &mut *sim;
+        if let Some(net) = online {
+            net.serve(world, setup);
+        }
         return;
     }
     // Snapshot once per fixed step, so with fast-forward the render interpolates across all of

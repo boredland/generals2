@@ -53,6 +53,7 @@ mod net;
 mod platform;
 mod procanim;
 mod profile;
+mod rejoin;
 mod rig;
 mod saves;
 mod sculpt;
