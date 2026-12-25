@@ -43,12 +43,12 @@ takes = 10.3
 act = { do = "disable_building", lasts = 2, hold = true }
 cooldown = 0
 
-# At a recruit's rate; ranks bring no more so far.
+# By rank, from recruit to heroic.
 [hack_money]
 name = "Hack for Cash"
 kind = "earn"
 takes = 7.3
-credits = 5
+credits = [5, 6, 8, 10]
 every = 2
 cooldown = 0
 
@@ -122,4 +122,204 @@ name = "Self-destruct"
 kind = "detonate"
 needs = "demolitions"
 blast = { damage = 700, kind = "explosion", radius = 18, outer = { damage = 300, radius = 50 } }
+cooldown = 0
+
+# ---- What things are fitted out with, switched over to and told to do -------------------
+# A `refit` makes the unit something else of units.toml, a `drone` gives it one of its own; `cost` is
+# paid at once and `takes` is how long it is. `switch` swaps its weapon for its `other_weapon` and
+# back, or turns a plant's `overcharge` on and off.
+
+[battle_drone]
+name = "Battle Drone"
+kind = "drone"
+drone = "eu_battle_drone"
+cost = 300
+takes = 5
+cooldown = 0
+
+[scout_drone]
+name = "Scout Drone"
+kind = "drone"
+drone = "eu_scout_drone"
+cost = 100
+takes = 5
+cooldown = 0
+
+[hellfire_drone]
+name = "Hellfire Drone"
+kind = "drone"
+drone = "eu_hellfire_drone"
+cost = 500
+takes = 5
+cooldown = 0
+
+# He walks up unseen, and stays so.
+[knife]
+name = "Knife Attack"
+kind = "act"
+range = 3
+takes = 0.833
+act = { do = "knife", damage = 10000 }
+cooldown = 0
+
+[flash_bangs]
+name = "Flash Bangs"
+kind = "switch"
+cooldown = 0
+needs = "flash_bangs"
+
+[toxin_warhead]
+name = "Toxin Warhead"
+kind = "switch"
+cooldown = 0
+
+[overcharge]
+name = "Overcharge"
+kind = "switch"
+cooldown = 0
+
+# Twenty rockets around one spot, which can be bare ground. `spread` is about how far Zero Hour's go, the
+# speed ours.
+[rocket_pods]
+name = "Rocket Pods"
+kind = "salvo"
+range = 200
+count = 20
+every = 0.2
+spread = 40
+speed = 300
+blast = { damage = 30, kind = "explosion", radius = 5, outer = { damage = 10, radius = 40 } }
+cooldown = 30
+needs = "longbow_pods"
+
+# Let go right above it; the fall is ours.
+[napalm_bomb]
+name = "Napalm Bomb"
+kind = "salvo"
+range = 10
+speed = 10
+blast = { damage = 75, kind = "explosion", radius = 5, outer = { damage = 40, radius = 30 }, spares = "kin", cloud = { radius = 30, damage = 10, kind = "flame", duration = 5 } }
+cooldown = 10
+needs = "helix_bomb"
+
+# Critical Mass's.
+[nuke_bomb]
+name = "Nuke Bomb"
+kind = "salvo"
+range = 10
+speed = 10
+blast = { damage = 300, kind = "explosion", radius = 50, outer = { damage = 50, radius = 60 }, spares = "kin", cloud = { radius = 50, damage = 20, kind = "radiation", duration = 30 } }
+cooldown = 10
+needs = "helix_bomb"
+
+[transport_gatling]
+name = "Gatling Gun"
+kind = "refit"
+into = "apa_transport_gatling"
+cost = 1200
+takes = 20
+cooldown = 0
+
+[transport_speaker]
+name = "Propaganda Speaker"
+kind = "refit"
+into = "apa_transport_speaker"
+cost = 500
+takes = 10
+cooldown = 0
+
+[transport_bunker]
+name = "Battle Bunker"
+kind = "refit"
+into = "apa_transport_bunker"
+cost = 400
+takes = 15
+cooldown = 0
+
+# Its squad gets out and attacks; the badly hurt come back to be mended and go out again.
+[storm]
+name = "Storm"
+kind = "act"
+range = 175
+act = { do = "storm" }
+cooldown = 0
+
+[bomb_disguise]
+name = "Disguise"
+kind = "act"
+range = 0
+act = { do = "disguise" }
+cooldown = 0
+
+[high_explosive]
+name = "High Explosive Bomb"
+kind = "refit"
+into = "gla_bomb_truck_he"
+cost = 500
+takes = 5
+cooldown = 0
+
+[bio_bomb]
+name = "Bio Bomb"
+kind = "refit"
+into = "gla_bomb_truck_bio"
+cost = 500
+takes = 5
+cooldown = 0
+
+# In Zero Hour any empty car will do; here one whose crew is dead.
+[car_bomb]
+name = "Car Bomb"
+kind = "act"
+range = 5
+act = { do = "rig", blast = { damage = 700, kind = "explosion", radius = 20, outer = { damage = 100, radius = 50 } } }
+cooldown = 0
+
+[radar_scan]
+name = "Radar Scan"
+kind = "scan"
+radius = 150
+lasts = 10
+cooldown = 30
+needs = "radar_scan"
+
+# The EU command center's.
+[spy_satellite]
+name = "Spy Satellite"
+kind = "scan"
+radius = 300
+lasts = 13
+cooldown = 60
+
+# The EU tech lab's: all that any enemy sees.
+[intelligence]
+name = "Intelligence"
+kind = "spy"
+lasts = 30
+cooldown = 300
+
+# `takes` is for each mine; how far around the spot is ours.
+[clear_mines]
+name = "Clear Mines"
+kind = "clear"
+radius = 100
+takes = 1.2
+cooldown = 0
+
+[plan_bombardment]
+name = "Bombardment"
+kind = "plan"
+plan = "bombardment"
+cooldown = 0
+
+[plan_hold]
+name = "Hold the Line"
+kind = "plan"
+plan = "hold"
+cooldown = 0
+
+[plan_search]
+name = "Search and Destroy"
+kind = "plan"
+plan = "search"
 cooldown = 0

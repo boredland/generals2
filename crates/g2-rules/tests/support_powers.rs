@@ -464,6 +464,24 @@ fn cluster_mines_wait_for_wheels() {
     assert!(w.mines().len() < laid);
 }
 
+/// A worker digs mines up without setting one off, 1.2 s each.
+#[test]
+fn workers_clear_mines() {
+    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Crane", 200, 225), (1, "GLA Worker", 160, 200)]);
+    let worker = the(&w, P1, "GLA Worker");
+    use_new(&mut w, &["Cluster Mines"], "Cluster Mines");
+    run(&mut w, 25);
+    let laid = w.mines().len();
+    let aim = g2_sim::command::Aim::Point(Vec2::from_int(200, 200));
+    assert_eq!(order(&mut w, P1, CommandKind::Ability { units: vec![worker], slot: 0, aim }), None);
+    run(&mut w, 30);
+    let left = w.mines().len();
+    assert!(left < laid - 10, "{left} of {laid}");
+    assert_eq!(hp(&w, worker), 100);
+    run(&mut w, 170);
+    assert_eq!((w.mines().len(), w.entity(worker).unwrap().order), (0, g2_sim::Order::Idle));
+}
+
 /// Carpet bombs fall in a line along the bomber's way; an artillery barrage's shells all around.
 #[test]
 fn bombers_and_guns_reach_the_point() {

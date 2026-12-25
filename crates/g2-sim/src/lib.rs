@@ -24,6 +24,7 @@ pub mod mission;
 pub mod nav;
 pub mod net;
 pub mod onslaught;
+pub mod outfit;
 pub mod powers;
 pub mod replay;
 pub mod rng;

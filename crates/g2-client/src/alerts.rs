@@ -169,7 +169,7 @@ impl Alerts {
         for e in world.events() {
             match *e {
                 Event::Hit { at, target_def, by, victim, damage, .. }
-                    if victim == Some(me) && by != me && damage > 0 =>
+                    if victim == Some(me) && world.hostile(me, Some(by)) && damage > 0 =>
                 {
                     let def = rules.def(target_def);
                     let kind = if def.is_building() {

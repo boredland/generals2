@@ -37,18 +37,19 @@ pub struct Placement(pub Option<DefId>);
 
 /// A power is armed, by slot, or one of the selected units' aimed abilities (`ABILITY` plus its
 /// slot): the next left click uses the power on the ground there, or the ability on the enemy
-/// there.
+/// or the spot there.
 #[derive(Resource, Default)]
 pub struct PowerAim(pub Option<u8>);
 
 /// `PowerAim` for the selection's aimed ability in slot `n`: `ABILITY + n`.
 pub const ABILITY: u8 = 0xf0;
 
-/// The keys of a unit's ability slots (`Def::abilities`), in order: R, then F and C beside
+/// The keys of a unit's ability slots (`Def::abilities`), in order: R, then F, C and G beside
 /// it, none of them a camera, power or command key.
-pub const ABILITY_KEYS: [KeyCode; g2_sim::defs::MAX_ABILITIES] = [KeyCode::KeyR, KeyCode::KeyF, KeyCode::KeyC];
+pub const ABILITY_KEYS: [KeyCode; g2_sim::defs::MAX_ABILITIES] =
+    [KeyCode::KeyR, KeyCode::KeyF, KeyCode::KeyC, KeyCode::KeyG];
 /// How the HUD and tooltips name them.
-pub const ABILITY_LABELS: [&str; g2_sim::defs::MAX_ABILITIES] = ["R", "F", "C"];
+pub const ABILITY_LABELS: [&str; g2_sim::defs::MAX_ABILITIES] = ["R", "F", "C", "G"];
 
 /// The key that arms each power slot, in the order of the side's powers.
 pub const POWER_KEYS: [KeyCode; 9] = [
@@ -280,19 +281,11 @@ pub(crate) fn keyboard(
             sim.order(CommandKind::Deploy { units: deployable, deployed: !all_set_up });
         }
     }
-    // R, F, C: the selected units with that ability slot ready use it, at once if it needs no
+    // R, F, C, G: the selected units with that ability slot ready use it, at once if it needs no
     // aim, else it is armed and the next left click aims it.
     for (slot, key) in ABILITY_KEYS.into_iter().enumerate() {
-        if !keys.just_pressed(key) {
-            continue;
-        }
-        let (now, aimed) = ability_ready(&sim, &sel.0, slot as u8);
-        if !now.is_empty() {
-            sim.order(g2_sim::ability::in_place(now, slot as u8));
-        }
-        if aimed {
-            aim.0 = Some(ABILITY + slot as u8);
-            placing.0 = None;
+        if keys.just_pressed(key) {
+            use_ability(&mut sim, &sel.0, &mut placing, &mut aim, slot as u8);
         }
     }
     // H: the selected units stop what they are doing.
@@ -319,6 +312,18 @@ pub(crate) fn keyboard(
     }
 }
 
+/// What an ability's key and its button do.
+fn use_ability(sim: &mut Sim, sel: &[EntityId], placing: &mut Placement, aim: &mut PowerAim, slot: u8) {
+    let (now, aimed) = ability_ready(sim, sel, slot);
+    if !now.is_empty() {
+        sim.order(g2_sim::ability::in_place(now, slot));
+    }
+    if aimed {
+        aim.0 = Some(ABILITY + slot);
+        placing.0 = None;
+    }
+}
+
 /// The selected own units whose ability `slot` is ready and used where they stand, and whether
 /// any has one ready there that must be aimed.
 fn ability_ready(sim: &Sim, sel: &[EntityId], slot: u8) -> (Vec<EntityId>, bool) {
@@ -327,24 +332,34 @@ fn ability_ready(sim: &Sim, sel: &[EntityId], slot: u8) -> (Vec<EntityId>, bool)
     let ready = sel.iter().filter_map(|&id| {
         let e = world.entity(id).filter(|e| e.owner == Some(sim.local))?;
         let a = world.rules.def(e.def).abilities.get(slot as usize)?;
-        (world.ability_wait(e, slot) == Some(0)).then_some((id, a.kind.aim()))
+        (world.ability_wait(e, slot) == Some(0) && world.fit_for(e, a.kind)).then_some((id, a.kind.aim()))
     });
     let (mut now, mut aimed) = (Vec::new(), false);
     for (id, kind) in ready {
         match kind {
             AbilityAim::Here => now.push(id),
-            AbilityAim::Do(..) => aimed = true,
+            AbilityAim::Do(..) | AbilityAim::At(_) => aimed = true,
         }
     }
     (now, aimed)
 }
 
 /// The command an armed ability (`ABILITY` + `slot`) gives for a left click at `here`: at the
-/// enemy under the cursor; `None` with none there.
+/// spot, or at who stands there and it can be done to; `None` with nobody there.
 fn aimed_ability(sim: &Sim, sel: &[EntityId], slot: u8, here: g2_sim::Vec2) -> Option<CommandKind> {
+    use g2_sim::command::Aim;
+    use g2_sim::defs::AbilityAim;
     let me = sim.local;
-    let enemy = pick(sim, here, |e| e.owner.is_some_and(|o| o != me))?;
-    Some(CommandKind::Ability { units: sel.to_vec(), slot, aim: g2_sim::command::Aim::Unit(enemy) })
+    let world = &sim.world;
+    let kinds = sel.iter().filter_map(|&id| world.rules.def(world.entity(id)?.def).abilities.get(slot as usize));
+    let aim = match kinds.map(|a| a.kind.aim()).find(|k| *k != AbilityAim::Here)? {
+        AbilityAim::At(_) => Aim::Point(here),
+        AbilityAim::Do(_, act) if act.any_side() => {
+            Aim::Unit(pick(sim, here, |e| !sel.contains(&e.id) && act.takes(world.rules.def(e.def)))?)
+        }
+        _ => Aim::Unit(pick(sim, here, |e| e.owner.is_some_and(|o| o != me))?),
+    };
+    Some(CommandKind::Ability { units: sel.to_vec(), slot, aim })
 }
 
 /// A click on the HUD: a build-grid cell builds, trains or researches its slot (a right click
@@ -381,7 +396,7 @@ fn hud_click(
         if right {
             cancel_slot(sim, sel, cell);
         } else {
-            press_slot(sim, sel, placing, cell);
+            press_slot(sim, sel, placing, aim, cell);
         }
         return true;
     }
@@ -421,11 +436,15 @@ fn hud_click(
 /// building, a building's trains that unit or researches that upgrade (nothing while it is
 /// already researching it: the button only shows its progress), a foundation's cancels it.
 /// Read from the same menu the grid shows.
-fn press_slot(sim: &mut Sim, sel: &Selection, placing: &mut Placement, i: usize) {
+fn press_slot(sim: &mut Sim, sel: &Selection, placing: &mut Placement, aim: &mut PowerAim, i: usize) {
     use crate::hud::Slot;
     let Some(&slot) = crate::hud::build_menu(sim, sel).get(i).and_then(Option::as_ref) else { return };
     // Its button says what is missing.
     if matches!(slot, Slot::Def(d) if crate::hud::locked(&sim.world, sim.local, d).is_some()) {
+        return;
+    }
+    if let Slot::Ability(_, n) = slot {
+        use_ability(sim, &sel.0, placing, aim, n);
         return;
     }
     match (slot, selected_constructor(sim, sel), selected_building(sim, sel)) {
@@ -780,11 +799,11 @@ fn overrides_selection(sim: &Sim, sel: &Selection, here: g2_sim::Vec2) -> bool {
 
 /// Topmost shown entity under the cursor: the one whose footprint contains `at`, smallest
 /// first, so a unit standing next to a building is still clickable. Enemies hidden by the fog
-/// can't be picked.
+/// can't be picked, nor those in disguise, which a click would give away.
 fn pick(sim: &Sim, at: g2_sim::Vec2, filter: impl Fn(&g2_sim::Entity) -> bool) -> Option<EntityId> {
     sim.world
         .entities()
-        .filter(|e| sim.shows(e) && e.inside.is_none() && filter(e))
+        .filter(|e| sim.shows(e) && !sim.fooled_by(e) && e.inside.is_none() && filter(e))
         .filter(|e| e.pos.distance(at) <= sim.world.rules.def(e.def).radius + g2_sim::Fx::ONE)
         .min_by_key(|e| sim.world.rules.def(e.def).radius)
         .map(|e| e.id)

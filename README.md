@@ -38,7 +38,8 @@ what is still left out, unit by unit.
 - **AI** in three levels. It builds and expands, picks units against what it has seen of the enemy's
   army, spends its points, uses its general's units, powers and superweapons, and retreats from a fight it is losing.
 - **Training** walks through a first match step by step. The **campaign** opens a mission with each one
-  won; the Normal AI wins every one of them on Easy and Normal in a test. **Onslaught** is ten waves
+  won; the Normal AI wins every one of them on Easy and Normal in a test. The **Challenge** is one
+  general against the eight others in turn. **Onslaught** is ten waves
   against one base, alone or side by side with a friend.
 - **Saves and replays**: a save is the match so far as a replay; loading re-simulates it. The last 30
   matches are kept to watch at up to ×8. Matches save themselves too.
@@ -211,7 +212,7 @@ add `"wayland"` on a host that has them. It keeps the profile, saves, replays an
 | N | Select the next idle constructor and centre the camera on it |
 | H | Stop: the selected units drop their orders |
 | T | Deploy what is selected and can be (a Battle Bus turns into its bunker), or pack it up |
-| R / F / C | The selected units' first, second and third ability. One used in place goes now; one aimed at something is armed and the next left click aims it, right click / Esc disarms |
+| R / F / C / G | The selected units' first to fourth ability, also cells of the build grid. One used in place goes now; one aimed at something is armed and the next left click aims it, right click / Esc disarms |
 | E | Everyone out of the selected buildings and vehicles |
 | B | Open the sheet your general's points are spent on |
 | F1-F9 | Arm a power, in the order of the tiles beside the minimap, once a point has bought it and it is charged; left click aims it, right click / Esc disarms. A superweapon is one of them once it stands. While an orbital beam or a gunship is at work, its key gives it a new aim |

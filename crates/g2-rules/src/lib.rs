@@ -124,6 +124,14 @@ pub mod ids {
         SHANTY = 98,
         TOWN_HOUSE = 99,
         URBAN_BLOCK = 100,
+        APA_TRANSPORT_GATLING = 101,
+        APA_TRANSPORT_SPEAKER = 102,
+        APA_TRANSPORT_BUNKER = 103,
+        GLA_BOMB_TRUCK_HE = 104,
+        GLA_BOMB_TRUCK_BIO = 105,
+        EU_BATTLE_DRONE = 106,
+        EU_SCOUT_DRONE = 107,
+        EU_HELLFIRE_DRONE = 108,
     });
 }
 
@@ -282,7 +290,7 @@ mod tests {
                 versions += 1;
                 let (b, o) = (r.def(base), r.def(own));
                 assert_eq!(o.faction, Some(g.faction), "{}: {}", g.name, o.name);
-                assert_eq!((o.like, r.kind(own), r.own(me, base)), (Some(base), base, own));
+                assert_eq!((o.like, r.kind(own), r.own(me, base)), (Some(r.kind(base)), r.kind(base), own));
                 assert_eq!(b.radius, o.radius, "{}: placed and drawn at the size of the side's", o.name);
                 assert_eq!((b.role(), b.is_unit(), b.flies()), (o.role(), o.is_unit(), o.flies()), "{}", o.name);
                 assert!(!g.without.contains(&base), "{} changes and does without {}", g.name, b.name);
@@ -292,7 +300,8 @@ mod tests {
                 let mut makers = made.map(|(m, _)| r.own(me, g2_sim::DefId(m as u16)));
                 let had = makers.any(|m| {
                     let brings = r.def(m).comes_with == Some(base) || r.def(m).payload.is_some_and(|p| p.0 == base);
-                    r.offers_for(me, m).contains(&own) || brings
+                    let into = |a: &g2_sim::defs::Ability| matches!(a.kind, g2_sim::defs::AbilityKind::Refit { into, .. } if into == base);
+                    r.offers_for(me, m).contains(&own) || brings || r.def(m).abilities.iter().any(into)
                 });
                 assert!(had, "{}: nothing makes the {}", g.name, o.name);
             }
@@ -301,7 +310,7 @@ mod tests {
                 assert!(!g.changes.iter().any(|c| c.0 == w));
             }
         }
-        assert_eq!(versions, r.defs.iter().filter(|d| d.like.is_some()).count());
+        assert_eq!(versions, r.defs.len() - ids::KEYS.len());
     }
 
     /// A general is never left with a science that brings them nothing, nor with a unit, a

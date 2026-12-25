@@ -188,4 +188,5 @@ pub enum Aim {
     /// Nothing: used where the unit stands.
     Here,
     Unit(EntityId),
+    Point(Vec2),
 }

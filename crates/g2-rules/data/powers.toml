@@ -6,8 +6,7 @@
 # `after`. A `[[support]]` power (docs/RULES.md) or a unit names the science it needs; `levels`
 # are what further sciences make of a power. Each side's powers come from its command center, the
 # last one from its superweapon.
-#
-# Left out: what these do to their own side, and the better bombs that upgrades bring.
+# `better` is what upgrades make of one, whatever its level.
 
 # The skill (what a player's victims were worth) that reaches each rank, and the points it brings.
 ranks = [[0, 1], [800, 1], [1500, 1], [2500, 1], [5000, 3]]
@@ -227,6 +226,7 @@ kind = "flyby"
 aircraft = "eu_cargo_plane"
 fall = 2
 cargo = { bomb = { damage = 2000, kind = "explosion", radius = 100 } }
+better = [{ upgrade = "moab", kind = "flyby", aircraft = "eu_cargo_plane", fall = 2, cargo = { bomb = { damage = 2000, kind = "explosion", radius = 150 } } }]
 
 # Nobody it reaches moves or fires until they have read it.
 [[support]]
@@ -396,7 +396,7 @@ recharge = 240
 kind = "flyby"
 aircraft = "apa_cargo_plane"
 fall = 1.5
-cargo = { mines = 56, spread = 100, trip = 5, blast = { damage = 50, kind = "mine", radius = 5 } }
+cargo = { mines = 56, spread = 100, trip = 5, blast = { damage = 50, kind = "mine", radius = 5, spares = "side" } }
 
 [[support]]
 faction = "apa"
@@ -727,6 +727,7 @@ every = 0.5
 speed = 300
 spread = 120
 blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 }, cloud = { radius = 140, damage = 30, kind = "poison", duration = 45 } }
+better = [{ upgrade = "anthrax_beta", kind = "shelling", shells = 9, delay = 3, every = 0.5, speed = 300, spread = 120, blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 200, radius = 200 }, cloud = { radius = 140, damage = 37.5, kind = "poison", duration = 45 } } }]
 
 # ---- Every side's -----------------------------------------------------------------------
 
@@ -1047,6 +1048,19 @@ requires = "gla_cc"
 recharge = 180
 kind = "scramble"
 radius = 100
+
+[[support]]
+faction = "gla"
+generals = ["green_wind"]
+name = "Toxin Bomb"
+science = "gla_anthrax"
+requires = "gla_cc"
+recharge = 360
+kind = "flyby"
+aircraft = "gla_cargo_plane"
+fall = 2
+cargo = { bomb = { damage = 200, kind = "explosion", radius = 100, cloud = { radius = 300, damage = 80, kind = "poison", duration = 60 } } }
+better = [{ upgrade = "strong_toxins", kind = "flyby", aircraft = "gla_cargo_plane", fall = 2, cargo = { bomb = { damage = 200, kind = "explosion", radius = 100, cloud = { radius = 300, damage = 100, kind = "poison", duration = 60 } } } }]
 
 [[support]]
 faction = "gla"

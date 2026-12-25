@@ -35,9 +35,9 @@ fn stats_agree_with_the_match() {
         let mut owner_of = owner_of;
         let mut sold = vec![0i64; n];
         let (mut earned, mut kills, mut lost, mut gone) = (vec![0i64; n], vec![0u32; n], vec![0u32; n], vec![None; n]);
-        // Units inside a building or vehicle as of the last tick, and those that died with it
-        // (a loss with no kill).
-        let (mut inside, mut died_inside) = (Vec::new(), 0u32);
+        // Units inside a building or vehicle as of the last tick; and losses that are no kill:
+        // those that died with it, and those of a side's own doing.
+        let (mut inside, mut no_kill) = (Vec::new(), 0u32);
         let mut seen_units = vec![0u32; n];
         let mut seen: std::collections::BTreeSet<g2_sim::EntityId> = w.entities().map(|e| e.id).collect();
         while w.winner().is_none() && w.tick() < 30 * 60 * 30 {
@@ -46,14 +46,17 @@ fn stats_agree_with_the_match() {
                 match *e {
                     Event::Delivered { player, credits, .. } => earned[player.0 as usize] += credits,
                     Event::Sold { player, credits, .. } => sold[player.0 as usize] += credits,
-                    Event::Hit { shooter, target, killed: true, .. } => {
-                        if let Some(&by) = owner_of.get(&shooter) {
+                    Event::Hit { shooter, target, killed: true, by, victim, .. } => {
+                        // One caught in a blast of its own side's is no one's kill.
+                        let own = victim == Some(by);
+                        no_kill += own as u32;
+                        if let Some(&by) = owner_of.get(&shooter).filter(|_| !own) {
                             kills[by.0 as usize] += 1;
                         }
                         lost[owner_of[&target].0 as usize] += 1;
                         for &(_, o) in inside.iter().filter(|&&(c, _)| c == target) {
                             lost[o] += 1;
-                            died_inside += 1;
+                            no_kill += 1;
                         }
                     }
                     _ => {}
@@ -103,6 +106,6 @@ fn stats_agree_with_the_match() {
             assert_eq!(s.defeated_at.is_none(), id == winner, "{name} p{p}");
         }
         let total_kills: u32 = (0..n).map(|p| w.stats(PlayerId(p as u8)).kills).sum();
-        assert_eq!(total_kills + died_inside, lost.iter().sum::<u32>(), "{name}: every other loss is someone's kill");
+        assert_eq!(total_kills + no_kill, lost.iter().sum::<u32>(), "{name}: every other loss is someone's kill");
     }
 }

@@ -86,6 +86,12 @@ impl Vision {
         self.explored.iter().enumerate().filter(|&(_, &e)| !e).map(move |(i, _)| centre(i as i32 % w, i as i32 / w))
     }
 
+    /// Centres of the cells out of sight now, in row order.
+    pub fn unseen_centres(&self) -> impl Iterator<Item = Vec2> + '_ {
+        let w = self.w;
+        (0..w * self.h).map(move |i| centre(i % w, i / w)).filter(|&c| !self.is_visible(c))
+    }
+
     /// Marks every cell whose centre lies within `r` of `c` as visible and explored. The test
     /// is exact on raw fixed-point values: squared sight distances stay far below `i64::MAX`.
     fn reveal(&mut self, c: Vec2, r: Fx) {
@@ -153,13 +159,32 @@ pub fn hidden(rules: &Rules, e: &Entity, tick: u32) -> bool {
     let quiet = e.revealed_until.is_none_or(|t| tick >= t);
     let d = rules.def(e.def);
     let still = (!d.still || e.vel == Vec2::ZERO) && e.is_complete();
-    quiet && (d.stealth && still || e.scrambled)
+    quiet && (d.stealth && still || e.scrambled || e.disguise.is_some())
+}
+
+/// What players see besides what their own see for themselves.
+#[derive(Default)]
+pub struct Extra {
+    /// Spots looked at from above: whose, where and how far around.
+    pub spots: Vec<(PlayerId, Vec2, Fx)>,
+    /// Per player: they see what their enemies' command centers see, and what all enemies do.
+    pub taps: Vec<(bool, bool)>,
+    /// How far each entity that sees or detects otherwise than its def says does so.
+    pub sights: BTreeMap<EntityId, (Fx, Fx)>,
 }
 
 /// Recomputes every player's visible cells, the enemy stealth units their side's detectors
 /// reveal, and updates explored cells and building memory. `teams[p]` is player `p`'s team: 0
 /// alone, else allied with every player of the same team, whose sight and detectors they share.
-pub fn update(visions: &mut [Vision], teams: &[u8], entities: &Entities, rules: &Rules, acquire: Fx, tick: u32) {
+pub fn update(
+    visions: &mut [Vision],
+    teams: &[u8],
+    entities: &Entities,
+    rules: &Rules,
+    acquire: Fx,
+    tick: u32,
+    extra: &Extra,
+) {
     let allied = |a: usize, b: usize| a == b || (teams[a] != 0 && teams[a] == teams[b]);
     for v in visions.iter_mut() {
         v.visible.fill(false);
@@ -170,20 +195,30 @@ pub fn update(visions: &mut [Vision], teams: &[u8], entities: &Entities, rules: 
         if e.hp <= 0 {
             continue;
         }
-        let r = sight(rules, e.def, e.is_complete(), acquire);
+        let r = extra.sights.get(&e.id).map_or_else(|| sight(rules, e.def, e.is_complete(), acquire), |s| s.0);
+        let center = rules.def(e.def).role() == Some(BuildingRole::CommandCenter);
         for (p, v) in visions.iter_mut().enumerate() {
-            if allied(p, owner.0 as usize) {
+            let (centers, all) = extra.taps.get(p).copied().unwrap_or_default();
+            if allied(p, owner.0 as usize) || all || centers && center {
                 v.reveal(e.pos, r);
             }
+        }
+    }
+    for &(owner, at, r) in &extra.spots {
+        for (_, v) in visions.iter_mut().enumerate().filter(|(p, _)| allied(*p, owner.0 as usize)) {
+            v.reveal(at, r);
         }
     }
     let detectors: Vec<(PlayerId, Vec2, Fx)> = entities
         .iter()
         .filter(|e| e.hp > 0 && e.is_complete() && e.inside.is_none())
-        .filter_map(|e| Some((e.owner?, e.pos, rules.def(e.def).detection)))
+        .filter_map(|e| {
+            let r = extra.sights.get(&e.id).map_or(rules.def(e.def).detection, |s| s.1);
+            Some((e.owner?, e.pos, r))
+        })
         .filter(|&(_, _, r)| r > Fx::ZERO)
         .collect();
-    for e in entities.iter().filter(|e| e.hp > 0 && (rules.def(e.def).stealth || e.scrambled)) {
+    for e in entities.iter().filter(|e| e.hp > 0 && (rules.def(e.def).stealth || e.scrambled || e.disguise.is_some())) {
         let Some(owner) = e.owner else { continue };
         for &(d, at, r) in &detectors {
             if !allied(d.0 as usize, owner.0 as usize) && at.distance(e.pos) <= r + rules.def(e.def).radius {

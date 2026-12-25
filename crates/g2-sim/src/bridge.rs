@@ -183,6 +183,7 @@ impl World {
                     radius: s.radius,
                     kind: w.kind,
                     outer: w.outer,
+                    spares: w.spares,
                     source,
                 });
                 self.events.push(Event::Fired { shooter: id, from: pos, at: aim, lands, source });

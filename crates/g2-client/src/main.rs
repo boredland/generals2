@@ -36,6 +36,7 @@ mod alpha_hud;
 mod audio;
 mod birds;
 mod camera;
+mod challenge;
 mod dossier;
 mod feedback;
 mod front;
@@ -226,12 +227,13 @@ fn parse_args() -> Result<Args, String> {
                     Some("generals") => menu::Screen::Generals,
                     Some("options") => menu::Screen::Options,
                     Some("missions") => menu::Screen::Missions,
+                    Some("challenge") => menu::Screen::Challenge,
                     Some("lobby") => menu::Screen::Lobby,
                     Some("netgame") => menu::Screen::NetGame,
                     Some("files") => menu::Screen::Files,
                     other => {
                         return Err(format!(
-                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|lobby|netgame|files, got {other:?}"
+                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|challenge|lobby|netgame|files, got {other:?}"
                         ));
                     }
                 })

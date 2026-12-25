@@ -110,6 +110,14 @@ pub enum Act {
     SetDifficulty(Difficulty),
     /// Start mission: plays the picked mission at the difficulty picked.
     StartMission,
+    /// The main menu's Challenge: the ladder page, on the first battle not yet won.
+    OpenChallenge,
+    /// Whose ladder it shows.
+    PickChallenger(GeneralId),
+    /// A battle on it.
+    PickBattle(usize),
+    /// Start battle: plays the picked one at the difficulty picked.
+    StartBattle,
     /// The main menu's Online: the lobby, listing the open games.
     OpenLobby,
     /// Back into the online match this browser was in when its page went away.
@@ -173,6 +181,7 @@ pub enum Combo {
     Seed,
     Option(Opt),
     Difficulty,
+    Challenger,
     /// The lobby's and the game options' own side.
     NetSide,
     NetMode,
@@ -212,6 +221,8 @@ pub enum Screen {
     Options,
     /// The campaign: missions down the left, the picked one's briefing and objectives.
     Missions,
+    /// The challenge: the ladder down the left, the picked battle beside it.
+    Challenge,
     /// Generals' LAN lobby: the games on the local network, hosting and joining.
     Lobby,
     /// Generals' LAN game options: the hosted or joined game's seats, map and mode.
@@ -339,6 +350,9 @@ pub struct Ui {
     pub mission: g2_sim::MissionId,
     /// The difficulty the campaign page plays its missions at.
     pub difficulty: g2_sim::mission::Difficulty,
+    /// Whose ladder the challenge page shows, and which battle on it.
+    pub challenger: GeneralId,
+    pub rung: usize,
     /// The match running is that mission (else a skirmish): the end screen offers the
     /// campaign, and a win is saved to the profile.
     pub in_mission: bool,
@@ -383,6 +397,8 @@ impl Default for Ui {
             options_before: None,
             mission: g2_sim::MissionId(0),
             difficulty: g2_sim::mission::Difficulty::Normal,
+            challenger: GeneralId(0),
+            rung: 0,
             in_mission: false,
             lobby: crate::lobby::Form::default(),
             combo: None,
@@ -392,6 +408,13 @@ impl Default for Ui {
             loading: 0,
             notice: None,
         }
+    }
+}
+
+impl Ui {
+    /// The battle the challenge page shows.
+    pub fn battle(&self) -> crate::challenge::Battle {
+        crate::challenge::Battle { me: self.challenger, rung: self.rung, difficulty: self.difficulty }
     }
 }
 
@@ -536,6 +559,7 @@ fn interact(
                     | Screen::Controls
                     | Screen::Generals
                     | Screen::Missions
+                    | Screen::Challenge
                     | Screen::Files
                     | Screen::Loading,
                     _,
@@ -555,6 +579,9 @@ fn interact(
     }
     if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Missions {
         pending.0.push(Act::StartMission);
+    }
+    if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Challenge {
+        pending.0.push(Act::StartBattle);
     }
     if keys.just_pressed(KeyCode::Enter) && ui.screen == Screen::Files && ui.files.picked.is_some() {
         pending.0.push(Act::OpenPicked);
@@ -576,6 +603,7 @@ fn hide_hud(ui: Res<Ui>, mut roots: Query<&mut Visibility, HudRoots>) {
         | Screen::Generals
         | Screen::End
         | Screen::Missions
+        | Screen::Challenge
         | Screen::Lobby
         | Screen::NetGame
         | Screen::Files
@@ -618,6 +646,16 @@ fn apply_one(world: &mut World, act: Act) {
             match Sim::mission(id, difficulty, None, 1) {
                 Ok(sim) => enter(world, sim, |ui| ui.in_mission = true),
                 Err(e) => error!("cannot start mission: {e}"),
+            }
+        }
+        Act::StartBattle => {
+            let battle = world.resource::<Ui>().battle();
+            if !world.resource::<Profile>().open(g2_rules::rules(), battle) {
+                return;
+            }
+            match battle.build(1) {
+                Ok(sim) => enter(world, sim, |_| {}),
+                Err(e) => error!("cannot start the battle: {e}"),
             }
         }
         Act::Start => {
@@ -850,6 +888,22 @@ fn apply_one(world: &mut World, act: Act) {
                 ui.paused = false;
                 ui.mission = g2_sim::MissionId(next as u16);
             }
+            Act::OpenChallenge | Act::PickChallenger(_) => {
+                world.resource_mut::<Sim>().speed = 0;
+                let rules = g2_rules::rules();
+                let mut ui = world.resource::<Ui>().battle();
+                if let Act::PickChallenger(g) = act {
+                    ui.me = g;
+                }
+                let profile = world.resource::<Profile>();
+                let at = |rung| crate::challenge::Battle { rung, ..ui };
+                let next = (0..crate::challenge::RUNGS).find(|&k| profile.beaten(rules, at(k)).is_empty());
+                let me = ui.me;
+                let mut ui = world.resource_mut::<Ui>();
+                (ui.screen, ui.paused) = (Screen::Challenge, false);
+                (ui.challenger, ui.rung) = (me, next.unwrap_or(0));
+            }
+            Act::PickBattle(rung) => world.resource_mut::<Ui>().rung = rung,
             Act::PickMission(i) => world.resource_mut::<Ui>().mission = g2_sim::MissionId(i),
             Act::SetDifficulty(d) => world.resource_mut::<Ui>().difficulty = d,
             Act::SetOption(opt, i) => set_option(&mut world.resource_mut::<Settings>(), opt, i as usize),
@@ -893,6 +947,7 @@ fn apply_one(world: &mut World, act: Act) {
             }
             Act::Start
             | Act::StartMission
+            | Act::StartBattle
             | Act::QuitGame
             | Act::StartTraining
             | Act::OpenPicked
@@ -940,9 +995,11 @@ fn poll_loading(world: &mut World) {
                 Ok(sim) => {
                     let mission = sim.world.mission().map(|r| (r.id, r.difficulty));
                     let config = SkirmishConfig::of(&sim);
-                    enter(world, sim, |ui| match mission {
-                        Some(m) => (ui.in_mission, (ui.mission, ui.difficulty)) = (true, m),
-                        None => ui.config = config,
+                    let battle = crate::challenge::Battle::of(&sim);
+                    enter(world, sim, |ui| match (mission, battle) {
+                        (Some(m), _) => (ui.in_mission, (ui.mission, ui.difficulty)) = (true, m),
+                        (_, Some(b)) => (ui.challenger, ui.rung, ui.difficulty) = (b.me, b.rung, b.difficulty),
+                        _ => ui.config = config,
                     });
                 }
                 Err(e) => {
@@ -989,7 +1046,7 @@ fn watch_winner(sim: Res<Sim>, mut ui: ResMut<Ui>, library: Res<saves::Library>)
     }
 }
 
-/// A mission won is saved, with its difficulty, so the next one opens. Watching it earns nothing.
+/// A mission or a battle of the challenge won is saved, with its difficulty, so the next one opens. Watching it earns nothing.
 fn save_win(sim: Res<Sim>, ui: Res<Ui>, mut profile: ResMut<Profile>) {
     let watched = sim.world.is_ai(sim.local) || sim.playback.is_some();
     if ui.screen != Screen::End || watched {
@@ -999,6 +1056,13 @@ fn save_win(sim: Res<Sim>, ui: Res<Ui>, mut profile: ResMut<Profile>) {
         && !profile.won_at(run.def.key, run.difficulty)
     {
         profile.win(run.def.key, run.difficulty);
+        profile.save();
+    }
+    if sim.world.won(sim.local)
+        && let Some(battle) = crate::challenge::Battle::of(&sim)
+        && !profile.beaten(g2_rules::rules(), battle).contains(&battle.difficulty)
+    {
+        profile.beat(g2_rules::rules(), battle);
         profile.save();
     }
 }
@@ -1642,6 +1706,42 @@ mod tests {
         assert!(!app.world().resource::<Ui>().in_mission);
     }
 
+    /// The challenge: a ladder a general, only its first battle open at first; a win is kept with
+    /// its difficulty and leads on to the next battle.
+    #[test]
+    fn a_battle_won_opens_the_next() {
+        let (mut app, _) = app();
+        let rules = g2_rules::rules();
+        act(&mut app, Act::OpenChallenge);
+        assert_eq!(screen(&app), Screen::Challenge);
+        act(&mut app, Act::PickChallenger(GeneralId(5)));
+        act(&mut app, Act::PickBattle(1));
+        act(&mut app, Act::StartBattle);
+        assert_eq!(screen(&app), Screen::Challenge, "the second battle is locked");
+        act(&mut app, Act::PickBattle(0));
+        act(&mut app, Act::SetDifficulty(Difficulty::Easy));
+        act(&mut app, Act::StartBattle);
+        assert_eq!(screen(&app), Screen::Match);
+        let battle = app.world().resource::<Ui>().battle();
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert_eq!(crate::challenge::Battle::of(&sim), Some(battle));
+        assert_eq!(sim.setup.players[0].general, Some(GeneralId(5)));
+        assert_eq!(sim.world.ai_level(PlayerId(1)), Some(AiLevel::Easy));
+        sim.world.submit(PlayerId(1), CommandKind::Surrender);
+        while sim.world.winner().is_none() && sim.world.tick() < 30 {
+            sim.world.step();
+        }
+        app.update();
+        assert_eq!(screen(&app), Screen::End);
+        assert_eq!(app.world().resource::<Profile>().beaten(rules, battle), [Difficulty::Easy]);
+        act(&mut app, Act::OpenChallenge);
+        let ui = app.world().resource::<Ui>();
+        assert_eq!((ui.screen, ui.challenger, ui.rung), (Screen::Challenge, GeneralId(5), 1));
+        // Another general has a ladder of their own.
+        act(&mut app, Act::PickChallenger(GeneralId(0)));
+        assert_eq!(app.world().resource::<Ui>().rung, 0);
+    }
+
     /// The acts a click queued, taken before `apply` so the page stays as it was.
     #[derive(Resource, Default)]
     struct Clicked(Vec<Act>);
@@ -1724,6 +1824,7 @@ mod tests {
             (Screen::Generals, false, false),
             (Screen::Options, false, false),
             (Screen::Missions, false, false),
+            (Screen::Challenge, false, false),
             (Screen::Lobby, false, false),
             (Screen::NetGame, false, false),
             (Screen::Match, true, false),

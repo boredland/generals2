@@ -254,7 +254,7 @@ fn demolitions_make_everyone_a_bomb() {
     ];
     let mut w = scene(SHORT_FUSE, Faction::Eu, forces);
     let vans = all(&w, P0, GLA_RADAR_VAN);
-    let boom = |van| CommandKind::Ability { units: vec![van], slot: 0, aim: Aim::Here };
+    let boom = |van| CommandKind::Ability { units: vec![van], slot: 1, aim: Aim::Here };
     assert_ne!(order(&mut w, P0, boom(vans[0])), vec![], "not researched");
     research(&mut w, GLA_TECH_LAB, "Demolitions");
     let (apc, rangers) = (the(&w, P1, EU_APC), all(&w, P1, EU_RANGER));

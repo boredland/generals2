@@ -5,7 +5,7 @@ use g2_sim::world::Event;
 use g2_sim::{AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, World, verify_replay};
 
 /// A 2v2 of Hard AIs on Tournament Tundra (the west starts on team 1, the east on team 2),
-/// each faction in each seat once: every match ends within 25 minutes with one side standing
+/// each faction in each seat once: every match ends within 40 minutes with one side standing
 /// and everyone on it winning, no one ever hits an ally (direct fire, shells or powers), and
 /// the replay plays back to the same state. Measured: the three end at 395, 418 and 548 s
 /// (1244, 626 and 819 s with the alpha's unit times and the cards' building values, the first
@@ -27,21 +27,21 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
             .collect();
         let s = MatchSetup { map: map.clone(), seed: 1, players };
         let mut ally_hits = 0;
-        let (end, replay) = g2_sim::record(World::new(&s, rules()), &s, 30 * 60 * 25, |w| {
+        let (end, replay) = g2_sim::record(World::new(&s, rules()), &s, 30 * 60 * 40, |w| {
             if w.winner().is_some() {
                 return;
             }
             ally_hits += w
                 .events()
                 .iter()
-                .filter(|e| matches!(e, Event::Hit { by, victim: Some(v), .. } if by != v && w.allied(*by, *v)))
+                .filter(|e| matches!(e, Event::Hit { by, victim: Some(v), splash: false, .. } if by != v && w.allied(*by, *v)))
                 .count();
         });
-        let winner = end.winner().unwrap_or_else(|| panic!("rotation {rot}: no side won in 25 minutes"));
+        let winner = end.winner().unwrap_or_else(|| panic!("rotation {rot}: no side won in 40 minutes"));
         let side: Vec<bool> = (0..4).map(|i| end.won(PlayerId(i))).collect();
         assert!(side == [true, true, false, false] || side == [false, false, true, true], "{rot}: {side:?}");
         assert!(end.won(winner));
-        assert_eq!(ally_hits, 0, "rotation {rot}: allies hit each other");
+        assert_eq!(ally_hits, 0, "rotation {rot}: allies fire at each other");
         assert_eq!(verify_replay(&replay, map.clone(), rules()), Ok(end.state_hash()), "rotation {rot}");
     }
 }

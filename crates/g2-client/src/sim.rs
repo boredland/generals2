@@ -143,7 +143,27 @@ impl Sim {
     /// move, so a remembered one stands where it was seen. One destroyed out of sight stays
     /// drawn as a ghost (`view::sync_entities`) until the spot is seen again.
     pub fn shows(&self, e: &g2_sim::Entity) -> bool {
-        e.inside.is_none() && (self.sees(e) || self.remembers(e.id))
+        e.inside.is_none() && (self.sees(e) || self.remembers(e.id) || self.guise(e).is_some())
+    }
+
+    /// What an enemy unit in disguise passes for with the local player.
+    fn guise(&self, e: &g2_sim::Entity) -> Option<g2_sim::DefId> {
+        e.disguise.and_then(|_| if self.sees(e) { None } else { self.world.seen_as(self.local, e) })
+    }
+
+    /// Whether the local player takes `e` for something else.
+    pub fn fooled_by(&self, e: &g2_sim::Entity) -> bool {
+        self.guise(e).is_some()
+    }
+
+    /// Whose `e` looks to be and what: one in disguise passes for a unit of the side that has such,
+    /// the local player's own if that is theirs.
+    pub fn looks(&self, e: &g2_sim::Entity) -> (g2_sim::DefId, Option<g2_sim::PlayerId>) {
+        let Some(def) = self.guise(e) else { return (e.def, e.owner) };
+        let side = self.world.rules.def(def).faction;
+        let has = |p: &g2_sim::PlayerId| Some(self.world.player(*p).faction) == side;
+        let all = (0..self.world.players().len() as u8).map(g2_sim::PlayerId);
+        (def, Some([self.local].into_iter().chain(all).find(has).unwrap_or(self.local)))
     }
 
     /// Whether the local player's fog still remembers entity `id` (an enemy building, possibly
@@ -442,7 +462,9 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
             g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
-                let look = if s.is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some()) {
+                let look = if s
+                    .is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some_and(|w| w.mark.is_some()))
+                {
                     Some(crate::fx::Look::Ray { jam: false })
                 } else {
                     s.map(|s| crate::fx::Look::of_unit(world, s))
@@ -482,6 +504,23 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
                         air: (false, false),
                     });
                 }
+            }
+            g2_sim::world::Event::Washed { unit, at } => {
+                if let Some(u) = world.entity(unit) {
+                    hits.0.push(Shot::Hit {
+                        from: u.pos,
+                        at,
+                        killed: false,
+                        tracer: true,
+                        target: None,
+                        look: Some(crate::fx::Look::Hose),
+                        air: (false, false),
+                    });
+                }
+            }
+            // Dust where one is dug up, and where a vehicle has been fitted out.
+            g2_sim::world::Event::Cleared { at, .. } | g2_sim::world::Event::Fitted { at, .. } => {
+                hits.0.push(Shot::DigIn { at })
             }
             // A point defence's laser meets the missile short of what it was meant for.
             g2_sim::world::Event::Intercepted { from, at, .. } => hits.0.push(Shot::Hit {

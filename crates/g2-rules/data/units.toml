@@ -1,11 +1,11 @@
 # Units. Distances, times and figures: see weapons.toml. Speeds are a second's.
 #
-# So far every ground vehicle and the soldiers that need nothing but a gun; the rest of the
-# roster in docs/ZERO_HOUR.md follows with the abilities and aircraft it needs.
-#
 # `still`: hidden (`stealth`) only while it stands. `sight`: how far it sees, where that is
 # further than it shoots. `aura`: what it does to all near it each second. `guard`: lasers that
 # shoot down missiles. `payload`: who is inside from the start. `wreck`: what is left of it.
+# `other_weapon`: what it fires once switched over. `cleans`: how far it washes poison and radiation
+# away. A garrison's `vehicles`: how many of its places a vehicle takes. `like`: all of another
+# unit's fields but those given here and those in `drop`; it counts as that one everywhere else.
 
 # What a rank brings, the same for every unit: veteran, elite, heroic, in percent of a
 # recruit's; a heroic unit also mends itself, `heal` hit points a second. A unit's own `ranks`
@@ -31,9 +31,11 @@ speed = 30
 constructor = true
 experience = 0
 builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_airfield", "eu_tech_lab", "eu_drop_zone", "eu_rocket_turret", "eu_cannon_turret", "eu_orbital_cannon", "eu_cc"]
+abilities = ["clear_mines"]
 
 # A collector carries boxes of 75 credits, loaded one at a time and unloaded together: this one
 # 8 at 1.2 s, the APA's 4 at 1 s, a GLA worker 1.
+
 [[unit]]
 id = "eu_harvester"
 name = "EU Harvester"
@@ -64,7 +66,8 @@ speed = 20
 experience = [20, 20, 40, 60]
 ranks = { at = [40, 60, 120] }
 weapon = "burst_rifle"
-abilities = ["capture"]
+abilities = ["capture", "flash_bangs"]
+other_weapon = { damage = 35, kind = "explosion", range = 175, min_range = 20, cooldown = 0.1, clip = { shots = 1, reload = 2 }, scatter = 4, outer = { damage = 10, radius = 40 }, shell = { radius = 10, speed = 120 }, clears = 175 }
 
 [[unit]]
 id = "eu_rockets"
@@ -110,9 +113,8 @@ radius = 7
 speed = 30
 experience = [50, 100, 100, 150]
 ranks = { at = [200, 300, 600] }
-# His knife is left out.
 weapon = { damage = 40, kind = "small_arms", range = 125, cooldown = 0.1, clip = { shots = 3, reload = 0.5 } }
-abilities = ["timed_charge", "remote_charge", "touch_off"]
+abilities = ["timed_charge", "remote_charge", "touch_off", "knife"]
 stealth = true
 unique = true
 needs = ["eu_tech_lab"]
@@ -131,6 +133,7 @@ speed = 60
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
 weapon = { damage = 10, kind = "vulcan", range = 150, cooldown = 0.2 }
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_aegis"
@@ -146,6 +149,7 @@ speed = 30
 experience = [100, 100, 200, 400]
 ranks = { at = [200, 300, 600] }
 weapon = "tank_gun"
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_howitzer"
@@ -160,8 +164,10 @@ radius = 14
 speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
-weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, range = 350, min_range = 100, cooldown = 7, shell = { radius = 10, speed = 200 }, missile = true }
+# The damage is ours ("Balance" in docs/ZERO_HOUR.md): 150 in Zero Hour.
+weapon = { damage = 100, kind = "explosion", outer = { damage = 50, radius = 25 }, range = 350, min_range = 100, cooldown = 7, aim = 0.25, scatter_infantry = 20, spares = "kin", shell = { radius = 10, speed = 200 }, missile = true }
 needs = ["eu_tech_lab"]
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_apc"
@@ -175,11 +181,13 @@ build_time = 10
 radius = 11
 speed = 60
 experience = 50
-# It mends whoever stands near, and faster whoever rides in it. Its hose that washes toxins
-# and radiation away is left out.
+# It mends whoever stands near, and faster whoever rides in it. Standing, it
+# washes toxins and radiation away.
+cleans = 100
 aura = { radius = 100, infantry = 4, vehicles = 5 }
 garrison = { capacity = 3, heal_time = 4 }
 sight = 400
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_laser"
@@ -197,6 +205,7 @@ experience = [100, 100, 200, 400]
 ranks = { at = [200, 300, 600] }
 weapon = "tank_gun"
 guard = { range = 65, every = 1 }
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_assault_apc"
@@ -216,6 +225,7 @@ ranks = { at = [200, 300, 600] }
 weapon = { damage = 20, kind = "small_arms", range = 300, cooldown = 0.2, targets = "air" }
 second_weapon = { damage = 0, kind = "laser", range = 200, cooldown = 0.2, mark = { status = "marked", percent = 150, duration = 0.25 } }
 guard = { range = 100, every = 0.25 }
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_railgun"
@@ -231,10 +241,11 @@ speed = 30
 experience = [100, 100, 200, 400]
 ranks = { at = [200, 300, 600] }
 # Zero Hour's microwave tank: its beam shuts a building down, its field cooks infantry near it
-# (8 every quarter second). Clearing a garrison out is left out.
-weapon = { damage = 50, kind = "subdual_building", range = 200, cooldown = 0.1 }
+# (8 every quarter second). From nearer it cooks those who hold a building, one after the other.
+weapon = { damage = 50, kind = "subdual_building", range = 200, cooldown = 0.1, clears = 125 }
 aura = { radius = 100, damage = 32, kind = "microwave" }
 needs = ["eu_tech_lab"]
+abilities = ["battle_drone", "scout_drone", "hellfire_drone"]
 
 [[unit]]
 id = "eu_sentry"
@@ -271,6 +282,7 @@ speed = 30
 constructor = true
 experience = 0
 builds = ["apa_power", "apa_supply", "apa_barracks", "apa_factory", "apa_airfield", "apa_tech_lab", "apa_network", "apa_bunker", "apa_gatling_turret", "apa_tower", "apa_silo", "apa_cc"]
+abilities = ["clear_mines"]
 
 [[unit]]
 id = "apa_harvester"
@@ -383,7 +395,7 @@ radius = 18
 speed = 20
 experience = [200, 200, 400, 600]
 ranks = { at = [400, 600, 1200] }
-weapon = { damage = 80, kind = "armour_piercing", splash = 5, outer = { damage = 20, radius = 10 }, range = 175, cooldown = 0.3, clip = { shots = 2, reload = 2 } }
+weapon = { damage = 80, kind = "armour_piercing", splash = 5, outer = { damage = 20, radius = 10 }, scatter_infantry = 10, range = 175, cooldown = 0.3, clip = { shots = 2, reload = 2 } }
 needs = ["apa_tech_lab"]
 
 [[unit]]
@@ -409,7 +421,8 @@ faction = "apa"
 hp = 280
 armour = "heavy"
 resists = "dragon_tank"
-cost = 800
+# Ours ("Balance"): 800 in Zero Hour.
+cost = 700
 build_time = 10
 radius = 14
 speed = 30
@@ -430,7 +443,7 @@ radius = 14
 speed = 30
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
-weapon = { damage = 30, kind = "explosion", range = 300, min_range = 50, cooldown = 4, shell = { radius = 15, speed = 250 } }
+weapon = { damage = 30, kind = "explosion", range = 300, min_range = 50, cooldown = 4, scatter_infantry = 30, spares = "kin", shell = { radius = 15, speed = 250 } }
 needs = ["apa_tech_lab"]
 
 [[unit]]
@@ -463,11 +476,11 @@ build_time = 15
 radius = 15
 speed = 40
 experience = 50
-# Sending its squad out to attack and calling it back in is left out.
 garrison = { capacity = 8, heal_time = 10 }
 payload = { unit = "apa_red_guard", count = 8 }
 detection = 175
 sight = 400
+abilities = ["storm"]
 
 [[unit]]
 id = "apa_listening_post"
@@ -503,7 +516,7 @@ speed = 20
 experience = [50, 100, 200, 400]
 ranks = { at = [400, 600, 1000] }
 # It has to set up to fire. The crater glows for 30 s: 15 every three quarters of a second.
-deploy = { time = 3.333, weapon = { damage = 400, kind = "explosion", outer = { damage = 20, radius = 60 }, range = 350, min_range = 150, cooldown = 10, shell = { radius = 50, speed = 200, cloud = { radius = 50, damage = 20, duration = 30, kind = "radiation" } } } }
+deploy = { time = 3.333, weapon = { damage = 400, kind = "explosion", outer = { damage = 20, radius = 60 }, range = 350, min_range = 150, cooldown = 10, scatter_infantry = 30, spares = "kin", shell = { radius = 50, speed = 200, cloud = { radius = 50, damage = 20, duration = 30, kind = "radiation" } } } }
 needs = ["apa_tech_lab"]
 
 # ---- GLA --------------------------------------------------------------------------------
@@ -523,8 +536,9 @@ experience = 0
 # Times ours: Zero Hour's worker takes 0.15 s at either end, but first walks into the dock and
 # then out of it again, one worker at a time. Here it stops at the edge. The loading time
 # decides more than any weapon how strong the side is ("Balance" in docs/ZERO_HOUR.md).
-collector = { capacity = 75, load_time = 1.5, unload_time = 0.8 }
+collector = { capacity = 75, load_time = 1.35, unload_time = 0.8 }
 builds = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market", "gla_tunnel", "gla_rocket_site", "gla_demo_trap", "gla_scud", "gla_cc"]
+abilities = ["clear_mines"]
 
 [[unit]]
 id = "gla_rebel"
@@ -570,12 +584,13 @@ radius = 7
 speed = 25
 sight = 150
 experience = 20
-# Turning a car into a bomb is left out.
 weapon = { damage = 500, kind = "explosion", range = 12, cooldown = 1, suicidal = true }
-blast = { damage = 500, kind = "explosion", radius = 18, outer = { damage = 300, radius = 50 } }
+blast = { damage = 500, kind = "explosion", radius = 18, outer = { damage = 300, radius = 50 }, spares = "kin" }
+abilities = ["car_bomb"]
 
 # Ten people in one unit: fewer as it is hurt, and one more joins every half minute or so. Its
-# pistols do the damage of all ten; the rocks and bottles some throw are left out.
+# pistols do the damage of all ten; the rocks and bottles some throw are only drawn.
+
 [[unit]]
 id = "gla_mob"
 name = "GLA Angry Mob"
@@ -678,7 +693,7 @@ radius = 14
 speed = 40
 experience = [60, 60, 120, 200]
 ranks = { at = [100, 200, 400] }
-weapon = { damage = 20, kind = "armour_piercing", splash = 5, range = 150, cooldown = 1 }
+weapon = { damage = 20, kind = "armour_piercing", splash = 5, scatter_infantry = 10, range = 150, cooldown = 1 }
 
 [[unit]]
 id = "gla_shrapnel_tank"
@@ -694,7 +709,7 @@ radius = 14
 speed = 40
 experience = [100, 100, 200, 300]
 ranks = { at = [200, 300, 600] }
-weapon = { damage = 60, kind = "armour_piercing", splash = 5, range = 170, cooldown = 2 }
+weapon = { damage = 60, kind = "armour_piercing", splash = 5, scatter_infantry = 10, range = 170, cooldown = 2 }
 
 [[unit]]
 id = "gla_rocket_buggy"
@@ -709,7 +724,7 @@ radius = 11
 speed = 90
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
-weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 6, reload = 6 }, missile = true }
+weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, scatter_infantry = 20, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 6, reload = 6 }, missile = true }
 needs = ["gla_tech_lab"]
 
 [[unit]]
@@ -773,6 +788,7 @@ speed = 40
 experience = 20
 detection = 250
 sight = 500
+abilities = ["radar_scan"]
 
 [[unit]]
 id = "gla_battle_bus"
@@ -803,10 +819,11 @@ radius = 14
 speed = 50
 experience = 50
 sight = 150
-# It goes off beside what it was sent at, and wherever it is destroyed. Its disguise is left out.
+# It goes off beside what it was sent at, and wherever it is destroyed.
 weapon = { damage = 1000, kind = "explosion", range = 18, cooldown = 1, suicidal = true }
 blast = { damage = 1000, kind = "explosion", radius = 40, outer = { damage = 100, radius = 65 } }
 needs = ["gla_tech_lab"]
+abilities = ["bomb_disguise", "high_explosive", "bio_bomb"]
 
 [[unit]]
 id = "gla_artillery"
@@ -822,16 +839,19 @@ radius = 12
 speed = 20
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
-# The explosive warhead; the toxin one is left out. Its damage is ours ("Balance"): 300 in
+# The explosive warhead, and the toxin one. The first's damage is ours ("Balance"): 300 in
 # Zero Hour.
-weapon = { damage = 200, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, shell = { radius = 50, speed = 200 }, missile = true }
+weapon = { damage = 200, kind = "explosion", outer = { damage = 50, radius = 100 }, range = 350, min_range = 200, cooldown = 10, aim = 0.5, scatter_infantry = 30, spares = "kin", shell = { radius = 50, speed = 200 }, missile = true }
 needs = ["gla_tech_lab"]
+other_weapon = { damage = 200, kind = "explosion", outer = { damage = 25, radius = 60 }, range = 350, min_range = 200, cooldown = 10, missile = true, aim = 0.5, scatter_infantry = 30, spares = "kin", shell = { radius = 30, speed = 200, cloud = { radius = 80, damage = 5, duration = 30, kind = "poison" } } }
+abilities = ["toxin_warhead"]
 
 # Aircraft. Planes (`jet`) each need a stand on an airfield; helicopters are only made there. Zero
 # Hour's planes taxi and use its two runways in turn: ours lift off from their stands.
 
 # Its missiles go at vehicles and buildings, its gun at men, and at everything while they are
-# loaded again. The rocket pods are an upgrade.
+# loaded again.
+
 [[unit]]
 id = "eu_longbow"
 name = "EU Longbow"
@@ -847,8 +867,9 @@ flies = true
 experience = [50, 50, 100, 200]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 6, kind = "vulcan", range = 200, cooldown = 0.1 }
-second_weapon = { damage = 50, kind = "jet_missile", splash = 5, outer = { damage = 30, radius = 25 }, range = 200, cooldown = 0.5, clip = { shots = 4, reload = 15 }, missile = true }
+second_weapon = { damage = 50, kind = "jet_missile", splash = 5, outer = { damage = 30, radius = 25 }, scatter_infantry = 20, range = 200, cooldown = 0.5, clip = { shots = 4, reload = 15 }, missile = true }
 second_leads = true
+abilities = ["rocket_pods"]
 
 [[unit]]
 id = "eu_fighter"
@@ -865,7 +886,7 @@ flies = true
 jet = {}
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
-weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 320, min_range = 100, targets = "both", cooldown = 0.15, clip = { shots = 4, reload = 8 }, missile = true }
+weapon = { damage = 100, kind = "jet_missile", splash = 5, scatter_infantry = 10, spares = "kin", range = 320, min_range = 100, targets = "both", cooldown = 0.15, clip = { shots = 4, reload = 8 }, missile = true }
 
 # Seen only while it fires.
 [[unit]]
@@ -885,7 +906,7 @@ jet = {}
 stealth = true
 experience = [100, 100, 200, 300]
 ranks = { at = [200, 300, 600] }
-weapon = { damage = 100, kind = "stealth_jet_missile", splash = 5, range = 220, min_range = 60, cooldown = 0.2, clip = { shots = 2, reload = 8 }, missile = true }
+weapon = { damage = 100, kind = "stealth_jet_missile", splash = 5, scatter_infantry = 10, spares = "kin", range = 220, min_range = 60, cooldown = 0.2, clip = { shots = 2, reload = 8 }, missile = true }
 
 # One bomb, brought in faster than anything can follow; slow and frail on the way home.
 [[unit]]
@@ -903,7 +924,7 @@ flies = true
 jet = { attack_speed = 480, return_speed = 150 }
 experience = [200, 200, 400, 400]
 ranks = { at = [200, 400, 800] }
-weapon = { damage = 400, kind = "bomb", splash = 20, range = 300, cooldown = 1, clip = { shots = 1, reload = 5 } }
+weapon = { damage = 400, kind = "bomb", splash = 20, spares = "kin", range = 300, cooldown = 1, clip = { shots = 1, reload = 5 } }
 needs = ["eu_tech_lab"]
 
 # Its missiles set fire to what is around them in Zero Hour; here the outer blast stands for it.
@@ -922,10 +943,10 @@ flies = true
 jet = {}
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
-weapon = { damage = 75, kind = "jet_missile", splash = 5, outer = { damage = 40, radius = 30 }, range = 320, min_range = 80, targets = "both", cooldown = 0.3, clip = { shots = 2, reload = 8 }, missile = true }
+weapon = { damage = 75, kind = "jet_missile", splash = 5, outer = { damage = 40, radius = 30 }, spares = "kin", range = 320, min_range = 80, targets = "both", cooldown = 0.3, clip = { shots = 2, reload = 8 }, missile = true }
 
-# Carries five men, who get in and out under it as it hovers. Its gatling gun, bunker, speaker and
-# napalm are upgrades.
+# Carries five men, or one vehicle that isn't too big and two men, who get in and out under it as
+# it hovers. It is fitted out with one of three things. src: `Slots` 5, a vehicle's 3.
 [[unit]]
 id = "apa_transport"
 name = "APA Air Transport"
@@ -941,7 +962,89 @@ flies = true
 experience = [50, 100, 150, 200]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 6, kind = "vulcan", range = 115, cooldown = 0.1 }
-garrison = { capacity = 5 }
+garrison = { capacity = 5, vehicles = 3 }
+abilities = ["transport_gatling", "transport_speaker", "transport_bunker", "napalm_bomb"]
+
+[[unit]]
+id = "apa_transport_gatling"
+name = "APA Air Transport (Gatling)"
+like = "apa_transport"
+abilities = ["napalm_bomb"]
+weapon = { damage = 10, kind = "gatling", range = 225, cooldown = 0.25, spin = { after = [2, 6], percent = [200, 300], coast = 1 } }
+second_weapon = { damage = 5, kind = "small_arms", range = 400, cooldown = 0.25, targets = "air", spin = { after = [2, 6], percent = [200, 300], coast = 1 } }
+
+[[unit]]
+id = "apa_transport_speaker"
+name = "APA Air Transport (Speaker)"
+like = "apa_transport"
+abilities = ["napalm_bomb"]
+aura = { radius = 150, share = 1, rate = 125 }
+
+# Those in it fire out.
+[[unit]]
+id = "apa_transport_bunker"
+name = "APA Air Transport (Bunker)"
+like = "apa_transport"
+abilities = ["napalm_bomb"]
+garrison = { capacity = 5, fires = true, vehicles = 3 }
+
+# The bomb truck's two other bombs.
+[[unit]]
+id = "gla_bomb_truck_he"
+name = "GLA Bomb Truck (High Explosive)"
+like = "gla_bomb_truck"
+abilities = ["bomb_disguise"]
+weapon = { damage = 2000, kind = "explosion", range = 18, cooldown = 1, suicidal = true }
+blast = { damage = 2000, kind = "explosion", radius = 50, outer = { damage = 200, radius = 85 } }
+
+[[unit]]
+id = "gla_bomb_truck_bio"
+name = "GLA Bomb Truck (Bio)"
+like = "gla_bomb_truck"
+abilities = ["bomb_disguise"]
+blast = { damage = 1000, kind = "explosion", radius = 40, outer = { damage = 100, radius = 65 }, cloud = { radius = 140, damage = 30, kind = "poison", duration = 45 } }
+
+# The drones that follow an EU vehicle (abilities.toml). `mends`: what they give it back a second.
+[[unit]]
+id = "eu_battle_drone"
+name = "EU Battle Drone"
+faction = "eu"
+hp = 100
+armour = "light"
+resists = "tank"
+radius = 5
+speed = 90
+flies = true
+experience = 5
+weapon = { damage = 1, kind = "small_arms", range = 110, cooldown = 0.1 }
+mends = 10
+
+[[unit]]
+id = "eu_scout_drone"
+name = "EU Scout Drone"
+faction = "eu"
+hp = 100
+armour = "light"
+resists = "tank"
+radius = 5
+speed = 90
+flies = true
+experience = 5
+sight = 500
+detection = 150
+
+[[unit]]
+id = "eu_hellfire_drone"
+name = "EU Hellfire Drone"
+faction = "eu"
+hp = 100
+armour = "light"
+resists = "tank"
+radius = 5
+speed = 90
+flies = true
+experience = 5
+weapon = { damage = 40, kind = "explosion", splash = 5, scatter_infantry = 10, range = 150, cooldown = 0.1, clip = { shots = 1, reload = 2 }, missile = true }
 
 # What powers send (powers.toml): never built, and beyond anyone's orders.
 

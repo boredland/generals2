@@ -196,6 +196,7 @@ pub(super) fn rebuild(
     let shown = match ui.screen {
         Screen::Setup => Some(ui.config.map.clone()),
         Screen::Missions => Some(g2_rules::rules().mission(ui.mission).map.to_owned()),
+        Screen::Challenge => Some(ui.battle().map(g2_rules::rules()).to_owned()),
         Screen::NetGame => net.offered_map(),
         _ => None,
     };
@@ -256,6 +257,7 @@ pub(super) fn rebuild(
                 Screen::Generals => generals(c, &kit, &ui),
                 Screen::Options => options(c, &kit, &ui, &settings),
                 Screen::Missions => missions(c, &kit, &ui, &profile, map_image),
+                Screen::Challenge => challenge(c, &kit, &ui, &profile, map_image),
                 Screen::Lobby => lobby(c, &kit, &ui, &net),
                 Screen::NetGame => net_game(c, &kit, &ui, &net, maps, map_image),
             },
@@ -538,17 +540,18 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     let play = [
         ("Training", "Learn the game in a first match, step by step", Act::StartTraining),
         ("Missions", "A campaign, each mission opening the next", Act::OpenMissions),
+        ("Challenge", "One general against the eight others in turn", Act::OpenChallenge),
         ("Skirmish", "Any map, up to eight sides, your rules", Act::OpenSetup),
         ("Onslaught", "Hold your base against ten waves", Act::OpenOnslaught),
         ("Online", "Up to eight, against each other or together", Act::OpenLobby),
     ];
     for (k, (name, what, act)) in play.into_iter().enumerate() {
-        let y = 142.0 + 72.0 * k as f32;
+        let y = 126.0 + 65.0 * k as f32;
         let node = Node {
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             padding: UiRect::horizontal(kit.u(18.0)),
-            ..rect(64.0, y, 504.0, y + 66.0)
+            ..rect(64.0, y, 504.0, y + 60.0)
         };
         c.spawn(clickable(kit, act, Look::Tile, node)).with_children(|b| {
             b.spawn((kit.text(name, 24.0, TEXT, true), LineHeight::RelativeToFont(1.1)));
@@ -599,7 +602,7 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
         ("Tap the minimap", "Go there"),
         ("Army, Builder", "Select every unit that fights; the next idle constructor"),
         ("Attack, then tap", "Attack-move: fight whatever is on the way"),
-        ("Stop, Deploy, Unload", "And the unit abilities: shown when the selection has them"),
+        ("Stop, Deploy, Unload", "Shown when the selection has them; abilities are in the build grid"),
         ("Deselect", "Select nothing, so the next tap selects instead of ordering"),
         ("Menu, top left", "Save, options, leave; beside it pause and the match's speed"),
     ];
@@ -610,13 +613,16 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit) {
             "Context order: attack, gather, build, repair, move; with a factory on the ground: rally point",
         ),
         ("Ctrl + right click", "Attack-move"),
-        ("Click / right-click the grid", "Build, train, research; right-click cancels one (full refund)"),
+        (
+            "Click / right-click the grid",
+            "Build, train, research, use an ability; right-click cancels one (full refund)",
+        ),
         ("Ctrl + 0–9, 0–9", "Make a control group, select it (twice: go there)"),
         ("Shift / Alt + 0–9", "Add the group to the selection / go to it; Ctrl + Shift adds to it"),
         ("Z, X", "Select all units on screen, select more of the selected kinds"),
         ("Wheel, ] / [, .", "Zoom toward the cursor, zoom in / out, toggle closest view"),
         ("WASD, edge, middle drag", "Pan the battlefield; Q / E rotate"),
-        ("T, R / F / C, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
+        ("T, R / F / C / G, E, H", "Deploy or transform; unit abilities; evacuate; stop"),
         powers,
         ("Tab, N, V", "Next collector; next idle constructor; go to the last attack"),
         ("Space, + / -, Esc, M", "Pause, speed (or the buttons top left), menu, mute; Backspace cancels the last"),
@@ -1323,6 +1329,15 @@ fn end_screen(c: &mut ChildSpawnerCommands, kit: &Kit, sim: &Sim, ui: &Ui) {
         button(c, kit, "Replays", Act::OpenFiles(saves::Kind::Replay), Look::Primary, action(0), 18.0);
         return;
     }
+    if let Some(battle) = crate::challenge::Battle::of(sim) {
+        // A win leads on to the next battle, the ladder's page opening there.
+        let on = world.won(sim.local) && battle.rung + 1 < crate::challenge::RUNGS;
+        let (next, again) = if on { (Look::Primary, Look::Button) } else { (Look::Button, Look::Primary) };
+        let (a, b) = if on { (1, 0) } else { (0, 1) };
+        button(c, kit, if on { "Next battle" } else { "Challenge" }, Act::OpenChallenge, next, action(b), 18.0);
+        button(c, kit, "Play again", Act::StartBattle, again, action(a), 18.0);
+        return;
+    }
     let (again, other, other_label) = if ui.in_mission {
         (Act::StartMission, Act::OpenMissions, "Missions")
     } else if ui.in_training {
@@ -1503,6 +1518,83 @@ fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile,
         button(c, kit, "Start mission", Act::StartMission, Look::Primary, action(0), 18.0);
     } else {
         footnote(c, kit, "Win the mission before this one first.", MUTED);
+    }
+}
+
+/// The challenge: the eight others down the left in the order the picked general meets them, and
+/// beside them the one picked: who, where, with what.
+fn challenge(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile, preview: Option<Handle<Image>>) {
+    use crate::challenge::{Battle, RUNGS};
+    let rules = g2_rules::rules();
+    let picked = ui.battle();
+    header(c, kit, "Challenge", Act::BackToMain);
+    let at = |rung| Battle { rung, ..picked };
+    let won = (0..RUNGS).filter(|&k| !profile.beaten(rules, at(k)).is_empty()).count();
+    c.spawn(Node {
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::FlexEnd,
+        ..rect(900.0, 34.0, 1216.0, 78.0)
+    })
+    .with_child(kit.text(&format!("{won} of {RUNGS} won"), 16.0, MUTED, false));
+    card(c, kit, rect(64.0, 100.0, 444.0, 628.0));
+    let pitch = 512.0 / RUNGS as f32;
+    for k in 0..RUNGS {
+        let y = 108.0 + pitch * k as f32;
+        let (foe, open) = (at(k).opponent(rules), profile.open(rules, at(k)));
+        let general = rules.general(foe);
+        let won: Vec<&str> = profile.beaten(rules, at(k)).into_iter().map(|d| d.name()).collect();
+        let (state, ink) = match (won.is_empty(), open) {
+            (false, _) => (format!("Won on {}", won.join(", ").to_lowercase()), ACCENT),
+            (true, true) => (faction_name(general.faction).to_owned(), MUTED),
+            (true, false) => ("Locked".to_owned(), FAINT),
+        };
+        let node = Node {
+            padding: UiRect::horizontal(kit.u(12.0)),
+            column_gap: kit.u(14.0),
+            ..rect(74.0, y, 434.0, y + pitch - 4.0)
+        };
+        c.spawn(clickable(kit, Act::PickBattle(k), Look::Row { on: k == ui.rung }, node)).with_children(|r| {
+            let tint = if open { crate::hud::trim(general.faction) } else { FAINT };
+            kit.sign(r, Icon::of_general(foe), 34.0, tint);
+            r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
+                let name = kit.text(general.name, 17.0, if open { TEXT } else { FAINT }, true);
+                t.spawn((name, LineHeight::RelativeToFont(1.15)));
+                t.spawn((kit.text(&state, 13.0, ink, false), LineHeight::RelativeToFont(1.15)));
+            });
+        });
+    }
+    card(c, kit, rect(460.0, 100.0, 1216.0, 628.0));
+    let foe = picked.opponent(rules);
+    let general = rules.general(foe);
+    portrait(c, kit, general.faction, Some(foe), rect(484.0, 120.0, 604.0, 240.0));
+    strong(c, kit, general.name, rect(624.0, 118.0, 940.0, 154.0), 26.0, TEXT);
+    label(c, kit, faction_name(general.faction), rect(624.0, 154.0, 940.0, 178.0), 14.0, MUTED, false);
+    prose(c, kit, rect(624.0, 180.0, 940.0, 246.0), &[(&format!("“{}”", picked.word(rules)), 16.0, ACCENT, false)]);
+    let mut told = vec![(general.text.to_owned(), 16.0, TEXT, false), (String::new(), 8.0, MUTED, false)];
+    told.extend(
+        crate::dossier::lines(rules, foe)
+            .into_iter()
+            .map(|(kind, what)| (format!("{kind}: {what}"), 14.0, MUTED, false)),
+    );
+    let told: Vec<_> = told.iter().map(|(s, size, ink, bold)| (s.as_str(), *size, *ink, *bold)).collect();
+    prose(c, kit, rect(484.0, 256.0, 940.0, 622.0), &told);
+    picture(c, kit, preview, rect(964.0, 120.0, 1196.0, 352.0));
+    label(c, kit, &map_title(picked.map(rules)), rect(964.0, 356.0, 1196.0, 382.0), 14.0, MUTED, true);
+    let [mine, theirs] = picked.credits().map(|m| format!("${}", thousands(m)));
+    stats(c, kit, (968.0, 1100.0, 1200.0), 384.0, &[("Your money", mine), ("Theirs", theirs)]);
+    heading(c, kit, "Your general", rect(968.0, 442.0, 1196.0, 468.0));
+    let me = |i: usize| GeneralId(i as u16);
+    let all = rules.generals.iter().enumerate();
+    let all = all.map(|(i, g)| (g.name.to_owned(), Act::PickChallenger(me(i)), me(i) == ui.challenger)).collect();
+    let mine = rules.general(ui.challenger).name;
+    combo(c, kit, ui, mine, Combo::Challenger, all, (964.0, 470.0, 1196.0, 510.0));
+    heading(c, kit, "Difficulty", rect(968.0, 516.0, 1196.0, 542.0));
+    let levels = Difficulty::ALL.map(|d| (d.name().to_owned(), Act::SetDifficulty(d), d == ui.difficulty)).into();
+    combo(c, kit, ui, ui.difficulty.name(), Combo::Difficulty, levels, (964.0, 544.0, 1196.0, 584.0));
+    if profile.open(rules, picked) {
+        button(c, kit, "Start battle", Act::StartBattle, Look::Primary, action(0), 18.0);
+    } else {
+        footnote(c, kit, "Beat the one before first.", MUTED);
     }
 }
 

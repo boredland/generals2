@@ -213,16 +213,19 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// The alpha's research button for each of our upgrades (its `ButtonIcon`), under `ui/images/`.
+/// Ours without one take the nearest's.
 pub fn upgrade_icon(upgrade: &str) -> Option<&'static str> {
     Some(match upgrade {
-        "Sentry Drone Gun" => "AbilitiesUpgrades/AdvancedOrdinance",
-        "Capture Building" => "AbilitiesUpgrades/AdvancedWarfighter",
-        "Longbow Stealth" => "AbilitiesUpgrades/AdvancedAlloys",
+        "Sentry Drone Gun" | "Rocket Pods" | "Heavy Fuel Air Bomb" => "AbilitiesUpgrades/AdvancedOrdinance",
+        "Capture Building" | "Flash Bangs" => "AbilitiesUpgrades/AdvancedWarfighter",
+        "Longbow Stealth" | "Satellite Hack 1" | "Satellite Hack 2" | "Radar Scan" => {
+            "AbilitiesUpgrades/AdvancedAlloys"
+        }
         "Autoloader" => "AbilitiesUpgrades/AdvancedBallistics",
-        "Tactical Nukes" => "AbilitiesUpgrades/FirestormShells",
-        "Stronger Toxins" => "AbilitiesUpgrades/HollowPoint",
+        "Tactical Nukes" | "Black Napalm" | "Air Transport Bomb" => "AbilitiesUpgrades/FirestormShells",
+        "Stronger Toxins" | "Anthrax Beta" => "AbilitiesUpgrades/HollowPoint",
         "Camouflage Netting" => "AbilitiesUpgrades/ScrapRepair",
-        "Demolitions" => "AbilitiesUpgrades/shortenedFuses",
+        "Demolitions" | "Trap Explosives" => "AbilitiesUpgrades/shortenedFuses",
         _ => return None,
     })
 }

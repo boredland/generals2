@@ -98,10 +98,10 @@ fn allies_never_shoot_each_other() {
     assert!(shot, "the enemy's crane is shot on sight");
 }
 
-/// A shell's blast never hurts the shooter's allies, right next to the enemy it hits: the GLA
-/// gun shells an APA crane with the EU ally's dozer touching it.
+/// A shell's blast hurts the shooter's allies right next to the enemy it hits, which earns the
+/// gun's owner nothing: the GLA gun shells an APA crane with the EU ally's dozer touching it.
 #[test]
-fn splash_spares_allies() {
+fn splash_hits_allies() {
     let gun = GLA_ARTILLERY;
     let blast = rules().def(gun).weapon().unwrap().shell.unwrap().radius;
     let mut w = staged(&[
@@ -117,9 +117,11 @@ fn splash_spares_allies() {
             continue;
         };
         let hit = |id| w.events().iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == id));
-        assert!(!hit(dozer), "the ally's dozer is never hit");
         let inside = w.entity(dozer).is_some_and(|e| e.pos.distance(at) - rules().def(e.def).radius <= blast);
+        assert_eq!(hit(dozer), inside, "the ally's dozer");
         if hit(crane) && inside {
+            let dead = |id| w.entity(id).is_none_or(|e| e.hp <= 0) as u32;
+            assert_eq!(w.stats(P0).kills, dead(crane), "only the enemy counts");
             return;
         }
     }

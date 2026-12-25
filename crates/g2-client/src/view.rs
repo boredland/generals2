@@ -20,6 +20,11 @@ use crate::sim::{Previous, Sim, to_world};
 #[derive(Component)]
 pub struct SimRef(pub EntityId);
 
+/// What the model under a root was made for: the def, in whose colours. Another one is made when a
+/// unit is refitted, changes hands, or drops its disguise.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct Made(g2_sim::DefId, Option<g2_sim::PlayerId>);
+
 /// The finished model under a root; scaled vertically while under construction.
 #[derive(Component)]
 pub(crate) struct Body;
@@ -555,15 +560,17 @@ pub(crate) fn still_model(
 }
 
 fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_sim::Entity) -> Entity {
-    let def = sim.world.rules.def(e.def);
-    let faction = e.owner.map(|o| sim.world.player(o).faction);
-    let team = e.owner.map_or(0, |o| sim.teams[o.0 as usize]);
+    let (what, owner) = sim.looks(e);
+    let def = sim.world.rules.def(what);
+    let faction = owner.map(|o| sim.world.player(o).faction);
+    let team = owner.map_or(0, |o| sim.teams[o.0 as usize]);
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
     let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def) };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
         SimRef(e.id),
+        Made(what, owner),
         crate::procanim::Drive::new(e.id),
         Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(sim, e)).with_rotation(
             // A plane comes into view on its course.
@@ -667,7 +674,7 @@ fn sync_entities(
     mut mirror: ResMut<Mirror>,
     assets: Res<Assets3d>,
     sim: Res<Sim>,
-    roots: Query<&Children, With<SimRef>>,
+    (roots, made): (Query<&Children, With<SimRef>>, Query<&Made>),
     mut bodies: Query<&mut Transform, (With<Body>, Without<SimRef>, Without<Scaffold>, Without<Outriggers>)>,
     mut scaffolds: Query<&mut Visibility, (With<Scaffold>, Without<SimRef>, Without<Outriggers>)>,
     mut legs: Query<(&mut Transform, &mut Visibility), (With<Outriggers>, Without<SimRef>, Without<Body>)>,
@@ -689,6 +696,14 @@ fn sync_entities(
     });
     for e in world.entities() {
         let def = world.rules.def(e.def);
+        // Kept as it was last seen while it is out of sight.
+        if (sim.sees(e) || e.disguise.is_some())
+            && let Some(&old) = mirror.0.get(&e.id)
+            && made.get(old).is_ok_and(|&Made(what, owner)| (what, owner) != sim.looks(e))
+        {
+            commands.entity(old).despawn();
+            mirror.0.remove(&e.id);
+        }
         let root = *mirror.0.entry(e.id).or_insert_with(|| spawn_entity(&mut commands, &assets, &sim, e));
         if let Ok((mut tf, mut vis)) = root_tf.get_mut(root) {
             if !def.is_unit() {
@@ -775,7 +790,9 @@ fn interpolate(
         at.y = ground + was + (want - was).clamp(-22.0 * dt, 11.0 * dt);
         tf.translation = at;
         let nose = tf.rotation * Vec3::Z;
-        let (to, haste) = if !flight.aloft() {
+        let (to, haste) = if matches!(flight.phase, g2_sim::entity::FlightPhase::Taxi { .. }) {
+            (heading.normalize_or(nose), 6.0)
+        } else if !flight.aloft() {
             (Vec3::Z, 1.5)
         } else if heading.length_squared() > 1e-6 {
             (heading.normalize(), 7.0)
@@ -804,8 +821,8 @@ pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
         _ if !def.flies() || def.collector().is_some() => 0.0,
         Some(f) if !f.aloft() => STAND_HEIGHT,
         Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {
-            let left = sim.world.entity(field).map_or(f32::MAX, |f| f.pos.distance(e.pos).to_f32());
-            (STAND_HEIGHT + (left - 8.0) * 0.45).clamp(STAND_HEIGHT, FLIGHT_HEIGHT)
+            let left = sim.world.touchdown(field, e.pos).map_or(f32::MAX, |at| at.distance(e.pos).to_f32());
+            (STAND_HEIGHT + (left - 3.0) * 0.45).clamp(STAND_HEIGHT, FLIGHT_HEIGHT)
         }
         _ => FLIGHT_HEIGHT,
     }

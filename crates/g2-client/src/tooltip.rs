@@ -150,11 +150,52 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
                     format!("charge of {} on a {} fuse", shown(blast.damage), seconds(f))
                 }
                 Act::Charge { blast, .. } => format!("charge of {}, set off by hand", shown(blast.damage)),
+                Act::Knife { .. } => "kills a soldier without a sound".to_owned(),
+                Act::Disguise => return "looks like that vehicle to the enemy until it strikes".to_owned(),
+                Act::Storm => "everyone gets out and attacks it, and back in when hurt or done".to_owned(),
+                Act::Rig { blast } => format!("turns an empty vehicle into a bomb of {}", shown(blast.damage)),
             };
             let takes = if ticks > 0 { format!(", takes {}", seconds(ticks)) } else { String::new() };
             format!("{what} at range {}{takes}", r(range))
         }
-        AbilityKind::Earn { credits, every, .. } => format!("${credits} every {} while it stays put", seconds(every)),
+        AbilityKind::Earn { credits, every, .. } => {
+            format!("${} every {} while it stays put, ${} once heroic", credits[0], seconds(every), credits[3])
+        }
+        AbilityKind::Switch => "switches over, and back".to_owned(),
+        AbilityKind::Refit { into, ticks, .. } => {
+            let d = g2_rules::rules().def(into);
+            format!("becomes a {} in {}", d.name.split_once(' ').map_or(d.name, |n| n.1), seconds(ticks))
+        }
+        AbilityKind::Drone { drone, ticks, .. } => {
+            let d = g2_rules::rules().def(drone);
+            let does = match d.weapon() {
+                Some(_) if d.mends > 0 => "shoots, and mends its vehicle",
+                Some(_) => "fires missiles",
+                None => "sees far and finds what hides",
+            };
+            format!("a drone that follows it: {does}; there in {}, one at a time", seconds(ticks))
+        }
+        AbilityKind::Scan { radius, ticks } => {
+            format!("shows any spot on the map, {} around, for {}", r(radius), seconds(ticks))
+        }
+        AbilityKind::Spy { ticks } => format!("shows all that any enemy sees for {}", seconds(ticks)),
+        AbilityKind::Clear { ticks, .. } => format!("digs up the mines around a spot, {} each", seconds(ticks)),
+        AbilityKind::Plan(plan) => {
+            use g2_sim::defs::{PLAN_DAMAGE, PLAN_RANGE, PLAN_TAKEN, Plan};
+            match plan {
+                Plan::Bombardment => {
+                    format!("the army does {}% more damage, and the lab fires a gun", PLAN_DAMAGE - 100)
+                }
+                Plan::Hold => {
+                    format!("the army takes {}% less damage, the lab twice as much to destroy", 100 - PLAN_TAKEN)
+                }
+                Plan::Search => format!("the army reaches and sees {}% further, the lab far", PLAN_RANGE - 100),
+            }
+        }
+        AbilityKind::Salvo { range, count, blast, .. } => match count {
+            1 => format!("a bomb of {} right below", shown(blast.damage)),
+            n => format!("{n} rockets of {} around a spot within {}", shown(blast.damage), r(range)),
+        },
         AbilityKind::TouchOff => "sets off its charges".to_owned(),
     }
 }
@@ -168,6 +209,23 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
     let (cost, ticks) = match slot {
         Slot::Def(d) => (world.cost_of(d).credits, world.build_ticks_of(d)),
         Slot::Upgrade(u) => (rules.upgrade(u).cost.credits, rules.upgrade(u).research_ticks.max(1)),
+        Slot::Ability(d, n) => {
+            let a = rules.def(d).abilities[n as usize];
+            if a.kind.price() > 0 {
+                out.push(Line::Info(format!("${}", crate::hud::thousands(a.kind.price()))));
+            }
+            let mut s = ability_effect(a.kind);
+            s.get_mut(..1).into_iter().for_each(str::make_ascii_uppercase);
+            if a.cooldown_ticks > 0 {
+                s += &format!(", every {}", seconds(a.cooldown_ticks));
+            }
+            out.push(Line::Info(s));
+            out.push(Line::Info(format!("Key {}", crate::input::ABILITY_LABELS[n as usize])));
+            if let Some(u) = a.needs.filter(|u| !world.player(me).upgrades.contains(u)) {
+                out.push(Line::Warn(format!("Needs {} researched", rules.upgrade(u).name)));
+            }
+            return out;
+        }
         Slot::Cancel => {
             let back = crate::hud::refund(sim, sel).unwrap_or(0);
             out.push(Line::Info(format!("Removes the foundation and pays back ${back}")));
@@ -241,7 +299,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
             out.push(Line::Info(what));
         }
         // Answered above, before the price line.
-        Slot::Cancel | Slot::Sell => {}
+        Slot::Ability(..) | Slot::Cancel | Slot::Sell => {}
     }
     if let Slot::Def(d) = slot
         && let Some((_, why)) = crate::hud::locked(world, me, d)
@@ -329,8 +387,8 @@ fn show(
     tip.flex_direction = FlexDirection::Column;
     let k = scale.map_or(1.0, |s| s.over());
     tip.row_gap = px(2.0 * k);
-    tip.min_width = px(300.0 * k);
-    tip.max_width = px(360.0 * k);
+    // One width, or a line that wraps is not counted into the height.
+    tip.width = px(360.0 * k);
     commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip, k), GlobalZIndex(20), Tip)).with_children(
         |p| {
             for line in lines(&sim, &sel, slot) {
