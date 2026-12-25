@@ -250,8 +250,8 @@ impl Plugin for AlertsPlugin {
 }
 
 /// V: the camera to the latest alert.
-fn jump(keys: Res<ButtonInput<KeyCode>>, sim: Res<Sim>, alerts: Res<Alerts>, mut cam: Query<&mut RtsCamera>) {
-    if keys.just_pressed(KeyCode::KeyV)
+fn jump(keys: crate::keys::Pressed, sim: Res<Sim>, alerts: Res<Alerts>, mut cam: Query<&mut RtsCamera>) {
+    if keys.just(crate::keys::Action::LastAlert)
         && let (Some(at), Ok(mut cam)) = (alerts.last, cam.single_mut())
     {
         let p = sim.to_world(at);

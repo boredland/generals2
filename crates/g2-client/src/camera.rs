@@ -9,6 +9,7 @@ use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use crate::keys::Action;
 use crate::settings::{Pan, Settings};
 use crate::sim::Sim;
 
@@ -168,16 +169,17 @@ fn control(
     let cursor = window.and_then(Window::cursor_position);
 
     let mut dir = Vec2::ZERO;
-    if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
+    let key = |a, arrow| keys.any_pressed([settings.keys.code(a), arrow]);
+    if key(Action::Up, KeyCode::ArrowUp) {
         dir.y -= 1.0;
     }
-    if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
+    if key(Action::Down, KeyCode::ArrowDown) {
         dir.y += 1.0;
     }
-    if keys.any_pressed([KeyCode::KeyA, KeyCode::ArrowLeft]) {
+    if key(Action::Left, KeyCode::ArrowLeft) {
         dir.x -= 1.0;
     }
-    if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
+    if key(Action::Right, KeyCode::ArrowRight) {
         dir.x += 1.0;
     }
     // The screen edge pans only while the window has focus and no drag is panning.
@@ -199,11 +201,10 @@ fn control(
             dir.y += 1.0;
         }
     }
-    if keys.pressed(KeyCode::KeyQ) {
+    if keys.pressed(settings.keys.code(Action::TurnLeft)) {
         cam.yaw += 1.5 * dt;
     }
-    // The touch tray's UNLOAD is the E key too.
-    if keys.pressed(KeyCode::KeyE) && !touching {
+    if keys.pressed(settings.keys.code(Action::TurnRight)) {
         cam.yaw -= 1.5 * dt;
     }
     let pace = settings.pan_speed / 30.0;
@@ -257,15 +258,15 @@ fn control(
         let to = (cam.distance / (notches * settings.zoom_speed).exp()).clamp(near, far);
         cam.zoom_to(to, cursor.zip(size));
     }
-    for (key, dz) in [(KeyCode::BracketRight, KEY_ZOOM), (KeyCode::BracketLeft, -KEY_ZOOM)] {
-        if keys.just_pressed(key) {
+    for (key, dz) in [(Action::ZoomIn, KEY_ZOOM), (Action::ZoomOut, -KEY_ZOOM)] {
+        if keys.just_pressed(settings.keys.code(key)) {
             let to = (cam.distance / dz.exp()).clamp(near, far);
             cam.zoom_to(to, None);
         }
     }
     // `.`: OpenRA's ToggleZoom. Zoomed in or out: back to the default
     // view; at the default view: the closest one.
-    if keys.just_pressed(KeyCode::Period) {
+    if keys.just_pressed(settings.keys.code(Action::ZoomToggle)) {
         let at_default = (cam.distance - default).abs() < 0.01;
         cam.distance = if at_default { near } else { default };
     }

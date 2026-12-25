@@ -43,6 +43,7 @@ mod front;
 mod fx;
 mod hud;
 mod input;
+mod keys;
 mod lobby;
 mod look;
 mod menu;
@@ -226,6 +227,7 @@ fn parse_args() -> Result<Args, String> {
                     Some("end") => menu::Screen::End,
                     Some("generals") => menu::Screen::Generals,
                     Some("options") => menu::Screen::Options,
+                    Some("keys") => menu::Screen::Keys,
                     Some("missions") => menu::Screen::Missions,
                     Some("challenge") => menu::Screen::Challenge,
                     Some("lobby") => menu::Screen::Lobby,
@@ -233,7 +235,7 @@ fn parse_args() -> Result<Args, String> {
                     Some("files") => menu::Screen::Files,
                     other => {
                         return Err(format!(
-                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|missions|challenge|lobby|netgame|files, got {other:?}"
+                            "--menu expects main|controls|setup|pause|end|generals|alpha|options|keys|missions|challenge|lobby|netgame|files, got {other:?}"
                         ));
                     }
                 })

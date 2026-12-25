@@ -107,10 +107,8 @@ impl World {
     }
 
     fn send_to_cast(&mut self, unit: EntityId, slot: u8, aim: Aim) {
-        let e = self.entities.get_mut(unit).unwrap();
-        e.order = Order::Cast { slot, aim };
-        e.home = None;
-        e.busy_until = 0;
+        self.give(unit, Order::Cast { slot, aim });
+        self.entities.get_mut(unit).unwrap().busy_until = 0;
     }
 
     /// One tick of `Order::Cast` for unit `id` at `pos`: close to within the ability's reach

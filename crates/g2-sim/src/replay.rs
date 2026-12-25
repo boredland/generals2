@@ -11,11 +11,13 @@ use crate::map::{AiLevel, PlayerSetup};
 const MAGIC: &[u8; 4] = b"G2RP";
 /// Only this version decodes: a replay plays by the rules it was recorded with, and those of
 /// the versions before 23 are gone.
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 /// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
 /// Encodes "no mission" .
 const NO_MISSION: u16 = u16::MAX;
+/// The tag of `CommandKind::Queue`, whose command follows it.
+const QUEUED: u8 = 28;
 /// Hash checkpoint spacing in ticks.
 pub const HASH_INTERVAL: u32 = 30;
 
@@ -211,6 +213,19 @@ impl Writer {
         self.i64(p.x.0);
         self.i64(p.y.0);
     }
+    fn aim(&mut self, aim: &Aim) {
+        match aim {
+            Aim::Here => self.u8(0),
+            Aim::Unit(t) => {
+                self.u8(2);
+                self.id(*t);
+            }
+            Aim::Point(p) => {
+                self.u8(1);
+                self.pos(*p);
+            }
+        }
+    }
     pub(crate) fn command(&mut self, k: &CommandKind) {
         match k {
             CommandKind::Move { units, target } => {
@@ -291,17 +306,7 @@ impl Writer {
                 self.u8(22);
                 self.ids(units);
                 self.u8(*slot);
-                match aim {
-                    Aim::Here => self.u8(0),
-                    Aim::Unit(t) => {
-                        self.u8(2);
-                        self.id(*t);
-                    }
-                    Aim::Point(p) => {
-                        self.u8(1);
-                        self.pos(*p);
-                    }
-                }
+                self.aim(aim);
             }
             CommandKind::AttackBridge { units, bridge } => {
                 self.u8(20);
@@ -343,6 +348,19 @@ impl Writer {
             CommandKind::BuyScience { science } => {
                 self.u8(27);
                 self.u16(science.0);
+            }
+            CommandKind::Queue(k) => {
+                self.u8(QUEUED);
+                self.command(k);
+            }
+            CommandKind::Hold { units } => {
+                self.u8(29);
+                self.ids(units);
+            }
+            CommandKind::Guard { units, what } => {
+                self.u8(30);
+                self.ids(units);
+                self.aim(what);
             }
         }
     }
@@ -404,6 +422,14 @@ impl Reader<'_> {
     fn pos(&mut self) -> Result<Vec2, DecodeError> {
         Ok(Vec2::new(Fx(self.i64()?), Fx(self.i64()?)))
     }
+    fn aim(&mut self) -> Result<Aim, DecodeError> {
+        Ok(match self.u8()? {
+            0 => Aim::Here,
+            1 => Aim::Point(self.pos()?),
+            2 => Aim::Unit(self.id()?),
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
     pub(crate) fn command(&mut self) -> Result<CommandKind, DecodeError> {
         Ok(match self.u8()? {
             0 => CommandKind::Move { units: self.ids()?, target: self.pos()? },
@@ -427,13 +453,7 @@ impl Reader<'_> {
             22 => {
                 let units = self.ids()?;
                 let slot = self.u8()?;
-                let aim = match self.u8()? {
-                    0 => Aim::Here,
-                    1 => Aim::Point(self.pos()?),
-                    2 => Aim::Unit(self.id()?),
-                    t => return Err(DecodeError::BadTag(t)),
-                };
-                CommandKind::Ability { units, slot, aim }
+                CommandKind::Ability { units, slot, aim: self.aim()? }
             }
             23 => {
                 let producer = self.id()?;
@@ -448,6 +468,11 @@ impl Reader<'_> {
             25 => CommandKind::Sell { building: self.id()? },
             26 => CommandKind::Repair { units: self.ids()?, target: self.id()? },
             27 => CommandKind::BuyScience { science: ScienceId(self.u16()?) },
+            // Never one in another: input from elsewhere can't have it nest without end.
+            QUEUED if self.b.get(self.at) == Some(&QUEUED) => return Err(DecodeError::BadTag(QUEUED)),
+            QUEUED => CommandKind::Queue(Box::new(self.command()?)),
+            29 => CommandKind::Hold { units: self.ids()? },
+            30 => CommandKind::Guard { units: self.ids()?, what: self.aim()? },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

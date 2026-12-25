@@ -11,6 +11,7 @@ use g2_sim::{Armour, Class, Weapon};
 
 use crate::hud::Slot;
 use crate::input::Selection;
+use crate::keys::Keys;
 use crate::sim::Sim;
 use crate::theme::{BAD, MUTED, TEXT};
 
@@ -104,9 +105,10 @@ fn weapon_lines(label: &str, w: Weapon) -> Vec<Line> {
 
 /// What a unit's abilities and parting blast do, a line each: "R: Capture, takes over a
 /// building at range 1, takes 20 s, every 15 s".
-pub fn ability_lines(def: &g2_sim::Def) -> Vec<String> {
+pub fn ability_lines(def: &g2_sim::Def, keys: &Keys) -> Vec<String> {
     let mut out = Vec::new();
-    for (a, key) in def.abilities.iter().zip(crate::input::ABILITY_LABELS) {
+    for (a, key) in def.abilities.iter().zip(crate::keys::ABILITIES) {
+        let key = keys.shown(key);
         let mut s = format!("{key}: {}, {}", a.name, ability_effect(a.kind));
         if a.cooldown_ticks > 0 {
             s += &format!(", every {}", seconds(a.cooldown_ticks));
@@ -201,7 +203,7 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
 }
 
 /// The tooltip of build-grid `slot` for the local player and the selection.
-pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
+pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
     let world = &sim.world;
     let rules = world.rules;
     let me = sim.local;
@@ -220,7 +222,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
                 s += &format!(", every {}", seconds(a.cooldown_ticks));
             }
             out.push(Line::Info(s));
-            out.push(Line::Info(format!("Key {}", crate::input::ABILITY_LABELS[n as usize])));
+            out.push(Line::Info(format!("Key {}", keys.shown(crate::keys::ABILITIES[n as usize]))));
             if let Some(u) = a.needs.filter(|u| !world.player(me).upgrades.contains(u)) {
                 out.push(Line::Warn(format!("Needs {} researched", rules.upgrade(u).name)));
             }
@@ -270,7 +272,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot) -> Vec<Line> {
             if let Some((credits, every)) = def.income {
                 out.push(Line::Info(format!("Pays ${credits} every {}", seconds(every))));
             }
-            out.extend(ability_lines(def).into_iter().map(Line::Info));
+            out.extend(ability_lines(def, keys).into_iter().map(Line::Info));
             if let Some(u) = def.stealth_by {
                 out.push(Line::Info(format!("Hidden once {} is researched", rules.upgrade(u).name)));
             }
@@ -346,6 +348,7 @@ fn show(
     panels: crate::hud::Panels,
     old: Query<Entity, With<Tip>>,
     scale: Option<Res<crate::hud::HudScale>>,
+    settings: Res<crate::settings::Settings>,
 ) {
     for e in &old {
         commands.entity(e).despawn();
@@ -391,7 +394,7 @@ fn show(
     tip.width = px(360.0 * k);
     commands.spawn((crate::menu::MatchEntity, crate::hud::panel_node(tip, k), GlobalZIndex(20), Tip)).with_children(
         |p| {
-            for line in lines(&sim, &sel, slot) {
+            for line in lines(&sim, &sel, slot, &settings.keys) {
                 let (s, size, color) = match line {
                     Line::Title(s) => (s, 18.0, TEXT),
                     Line::Info(s) => (s, 14.0, MUTED),
@@ -416,7 +419,7 @@ mod tests {
         players[0].starting_credits = 500;
         let sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
         let cc = sim.world.entities().find(|e| e.owner == Some(sim.local)).unwrap().id;
-        let text: Vec<Line> = lines(&sim, &Selection(vec![cc]), Slot::Def(APA_WARLORD));
+        let text: Vec<Line> = lines(&sim, &Selection(vec![cc]), Slot::Def(APA_WARLORD), &Keys::default());
         let want = [
             Line::Title("APA Warlord Tank".into()),
             Line::Info("$800  ·  10 s".into()),

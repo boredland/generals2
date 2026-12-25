@@ -227,12 +227,7 @@ pub fn drive(
 
 /// What entity `id` attacks, by its order: where it stands and how high it flies.
 fn aim_target(sim: &Sim, id: EntityId) -> Option<(Vec3, f32)> {
-    let target = match sim.world.entity(id)?.order {
-        Order::Attack { target } => Some(target),
-        Order::AttackMove { engaged, .. } => engaged,
-        _ => None,
-    }?;
-    let t = sim.world.entity(target)?;
+    let t = sim.world.entity(sim.world.entity(id)?.order.target()?)?;
     Some((to_world(t.pos), crate::view::flight_height(sim, t)))
 }
 

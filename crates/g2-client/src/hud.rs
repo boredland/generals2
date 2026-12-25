@@ -1763,6 +1763,9 @@ fn aim_label(sim: &Sim, sel: &Selection, aim: u8) -> Option<String> {
     use g2_sim::defs::AbilityAim;
     let world = &sim.world;
     let defs = || sel.0.iter().filter_map(|&id| world.entity(id)).map(|e| world.rules.def(e.def));
+    if aim == crate::input::GUARD {
+        return Some("Guard: click a spot, or who to go along with".to_owned());
+    }
     let slot = aim.checked_sub(crate::input::ABILITY)? as usize;
     let a = defs().find_map(|d| d.abilities.get(slot))?;
     let at = match a.kind.aim() {
@@ -1782,6 +1785,7 @@ fn update_fields(
     placing: Res<Placement>,
     aim: Option<Res<PowerAim>>,
     touch: Option<Res<crate::touch::Touch>>,
+    settings: Res<crate::settings::Settings>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
     mut queue_row: Query<&mut Node, With<QueueRow>>,
 ) {
@@ -1831,7 +1835,7 @@ fn update_fields(
             Field::Aim => {
                 let power = |slot: u8| sim.powers().get(slot as usize).copied().flatten();
                 t.0 = match aim {
-                    Some(a) if a >= crate::input::ABILITY => aim_label(&sim, &sel, a).unwrap_or_default(),
+                    Some(a) if a >= crate::input::GUARD => aim_label(&sim, &sel, a).unwrap_or_default(),
                     Some(slot) => power(slot).map_or(String::new(), |p| format!("{}: click to aim", p.name)),
                     None => String::new(),
                 }
@@ -1965,7 +1969,7 @@ fn update_fields(
                     }));
                     t.0 = wait.unwrap_or_else(|| match price {
                         0 if switched(world, e, n) => "On".into(),
-                        0 => crate::input::ABILITY_LABELS[n as usize].into(),
+                        0 => settings.keys.shown(crate::keys::ABILITIES[n as usize]),
                         p => format!("${}", thousands(p)),
                     });
                 } else {
@@ -2466,6 +2470,7 @@ mod tests {
             .init_resource::<crate::input::Selection>()
             .init_resource::<crate::input::Placement>()
             .init_resource::<crate::sim::Deliveries>()
+            .init_resource::<crate::settings::Settings>()
             .add_plugins(super::HudPlugin);
         let roots = |app: &mut App| {
             app.world_mut().query_filtered::<Entity, With<super::HudRoot>>().iter(app.world()).collect::<Vec<_>>()

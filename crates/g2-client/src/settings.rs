@@ -179,6 +179,7 @@ pub struct Settings {
     /// How loud the effects and voices, and the music, play, in percent.
     pub sound: u8,
     pub music: u8,
+    pub keys: crate::keys::Keys,
     /// Where it is saved; `None` keeps it in memory only (tests, headless runs).
     pub path: Option<PathBuf>,
 }
@@ -199,6 +200,7 @@ impl Default for Settings {
             hud: HudSize::default(),
             sound: 100,
             music: 60,
+            keys: crate::keys::Keys::default(),
             path: None,
         }
     }
@@ -262,6 +264,7 @@ impl Settings {
                 }
                 "sound" => s.sound = volume.unwrap_or(s.sound),
                 "music" => s.music = volume.unwrap_or(s.music),
+                "key" => s.keys.load(value),
                 _ => {}
             }
         }
@@ -277,7 +280,7 @@ impl Settings {
             Scheme::Modern => "modern",
         };
         let out = format!(
-            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nsound {}\nmusic {}\n",
+            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nsound {}\nmusic {}\n{}",
             self.camera.name(),
             self.pan.name(),
             on(self.alternate_pan),
@@ -290,6 +293,7 @@ impl Settings {
             self.hud.name(),
             self.sound,
             self.music,
+            self.keys.save(),
         );
         if let Err(e) = crate::platform::write(path, out.as_bytes()) {
             eprintln!("settings: can't save {}: {e}", path.display());
@@ -343,6 +347,8 @@ mod tests {
     fn settings_round_trip_through_the_file() {
         let dir = std::env::temp_dir().join(format!("g2-settings-{}", std::process::id()));
         let path = dir.join("settings");
+        let mut keys = crate::keys::Keys::default();
+        keys.bind(crate::keys::Action::Guard, KeyCode::KeyH, Some('h')).unwrap();
         let s = Settings {
             camera: Battlefield::Far,
             scheme: Scheme::Classic,
@@ -357,13 +363,14 @@ mod tests {
             hud: HudSize::Large,
             sound: 40,
             music: 0,
+            keys,
             path: Some(path.clone()),
         };
         s.save();
         assert_eq!(Settings::load(Some(path.clone())), s);
         std::fs::write(
             &path,
-            "camera huge\npan-speed 900\nzoom-speed fast\nedge-pan maybe\nwhat ever\nsound 300\nmusic loud\nscheme classic\n",
+            "camera huge\npan-speed 900\nzoom-speed fast\nedge-pan maybe\nwhat ever\nsound 300\nmusic loud\nkey guard Escape\nkey fly KeyA\nscheme classic\n",
         )
         .unwrap();
         let junk = Settings::load(Some(path.clone()));

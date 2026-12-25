@@ -188,7 +188,7 @@ pub(crate) fn action(sim: &Sim, id: EntityId, moved: Option<f32>) -> Action {
         return Action::Moving;
     }
     match e.order {
-        Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. } => Action::Attacking,
+        o if o.target().is_some() => Action::Attacking,
         Order::Construct { site } if sim.world.entity(site).is_some_and(|s| s.construction.is_some()) => {
             Action::Attacking
         }
@@ -453,12 +453,7 @@ fn update_aims(
 /// Where entity `id` is aiming: the entity it attacks, if it is still there.
 pub(crate) fn aim_point(sim: &Sim, id: EntityId) -> Option<Vec3> {
     let e = sim.world.entity(id)?;
-    let target = match e.order {
-        Order::Attack { target } => Some(target),
-        Order::AttackMove { engaged, .. } => engaged,
-        _ => None,
-    }?;
-    sim.world.entity(target).map(|t| to_world(t.pos))
+    sim.world.entity(e.order.target()?).map(|t| to_world(t.pos))
 }
 
 /// Turns each turret toward its unit's target at `TURRET_SPEED`; without a target, back

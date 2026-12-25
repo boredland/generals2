@@ -1,5 +1,5 @@
 use crate::ai::Ai;
-use crate::command::{Command, CommandKind, Reject};
+use crate::command::{Aim, Command, CommandKind, Reject};
 use crate::defs::{BuildingRole, Class, DefId, Effect, Faction, PowerKind, Rules, ScienceId, StatusKind, UpgradeId};
 use crate::entity::{
     DeployState, Entities, Entity, EntityId, GatherPhase, Order, PlayerId, Product, Production, Route,
@@ -24,6 +24,14 @@ const INFANTRY_MEND_PERCENT: i32 = 50;
 pub(crate) const SLACK: Fx = Fx::from_int(1);
 /// Armed units notice enemies this far beyond their weapon range (idle guard, attack-move).
 pub(crate) const ACQUIRE: Fx = Fx::from_int(15);
+/// Who guards something goes for enemies this much further from it than their weapon reaches, and
+/// follows them for `GUARD_CHASE` more. Ours, as the next two.
+const GUARD: Fx = Fx::from_int(40);
+const GUARD_CHASE: Fx = Fx::from_int(30);
+/// How far from what it guards a lone unit stays, edge to edge.
+const GUARD_NEAR: Fx = Fx::from_int(8);
+/// Orders a unit can have waiting (`CommandKind::Queue`).
+pub const MAX_STEPS: usize = 32;
 /// A unit keeps its planned route while its target moves less than this from where the route
 /// was planned: replanning a chase every tick would run an A* per attacker per tick.
 const REPLAN: Fx = Fx::from_int(8);
@@ -611,6 +619,7 @@ impl World {
             pos,
             hp,
             order: Order::Idle,
+            steps: Vec::new(),
             cargo: 0,
             construction: None,
             queue: Vec::new(),
@@ -1403,9 +1412,7 @@ impl World {
                 let units = self.own_units(player, units, |_| true)?;
                 let pace = self.group_pace(&units);
                 for (u, dest) in self.formation(&units, *target) {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::Move { target: dest, pace };
-                    e.home = None;
+                    self.give(u, Order::Move { target: dest, pace });
                 }
                 Ok(())
             }
@@ -1420,10 +1427,8 @@ impl World {
                 for u in units {
                     let home = self.entities.get(u).unwrap().home.filter(|&h| self.owned(player, h).is_ok());
                     let Some(home) = home.or_else(|| self.find_depot(player, pile_pos)) else { continue };
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.home = Some(home);
-                    let phase = if e.cargo > 0 { GatherPhase::ToDepot { depot: home } } else { GatherPhase::ToPile };
-                    e.order = Order::Gather { pile: *pile, phase };
+                    self.give(u, Order::Gather { pile: *pile, phase: GatherPhase::ToPile });
+                    self.set_out(u, Some(home));
                     result = Ok(());
                 }
                 result
@@ -1452,9 +1457,7 @@ impl World {
                 self.pay(player, Product::Unit(*def), 1);
                 let site = self.spawn_owned(*def, player, pos);
                 self.entities.get_mut(site).unwrap().construction = Some(0);
-                let b = self.entities.get_mut(*builder).unwrap();
-                b.order = Order::Construct { site };
-                b.home = None;
+                self.give(*builder, Order::Construct { site });
                 Ok(())
             }
             CommandKind::Construct { units, site } => {
@@ -1463,9 +1466,7 @@ impl World {
                     return Err(Reject::NoSuchEntity);
                 }
                 for u in self.own_units(player, units, |d| d.is_constructor())? {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::Construct { site: *site };
-                    e.home = None;
+                    self.give(u, Order::Construct { site: *site });
                 }
                 Ok(())
             }
@@ -1565,9 +1566,7 @@ impl World {
                             result = Ok(());
                             continue;
                         }
-                        let e = self.entities.get_mut(u).unwrap();
-                        e.order = Order::Repair { target: *target };
-                        e.home = None;
+                        self.give(u, Order::Repair { target: *target });
                         result = Ok(());
                     }
                 }
@@ -1575,9 +1574,7 @@ impl World {
             }
             CommandKind::Stop { units } => {
                 for u in self.own_units(player, units, |_| true)? {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::Idle;
-                    e.home = None;
+                    self.give(u, Order::Idle);
                 }
                 Ok(())
             }
@@ -1609,9 +1606,7 @@ impl World {
                     return Err(Reject::CannotAttack);
                 }
                 for u in units {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::Attack { target: *target };
-                    e.home = None;
+                    self.give(u, Order::Attack { target: *target });
                 }
                 Ok(())
             }
@@ -1623,9 +1618,7 @@ impl World {
                     .own_units(player, units, |d| d.weapon().is_some_and(|w| w.targets.hits(false)))
                     .map_err(|_| Reject::CannotAttack)?;
                 for u in units {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::AttackBridge { bridge: *bridge };
-                    e.home = None;
+                    self.give(u, Order::AttackBridge { bridge: *bridge });
                 }
                 Ok(())
             }
@@ -1634,9 +1627,7 @@ impl World {
                     return Err(Reject::NoSuchEntity);
                 }
                 for u in self.own_units(player, units, |d| d.is_constructor())? {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::RepairBridge { bridge: *bridge };
-                    e.home = None;
+                    self.give(u, Order::RepairBridge { bridge: *bridge });
                 }
                 Ok(())
             }
@@ -1645,9 +1636,7 @@ impl World {
                     self.own_units(player, units, |d| d.weapon().is_some()).map_err(|_| Reject::CannotAttack)?;
                 let pace = self.group_pace(&units);
                 for (u, dest) in self.formation(&units, *target) {
-                    let e = self.entities.get_mut(u).unwrap();
-                    e.order = Order::AttackMove { dest, pace, engaged: None };
-                    e.home = None;
+                    self.give(u, Order::AttackMove { dest, pace, engaged: None });
                 }
                 Ok(())
             }
@@ -1661,9 +1650,7 @@ impl World {
                     let ticks = self.rules.def(def).deploy.map_or(0, |d| d.ticks);
                     match (deployed, state) {
                         (true, DeployState::Packed) => {
-                            let e = self.entities.get_mut(u).unwrap();
-                            e.order = Order::Idle;
-                            e.home = None;
+                            self.give(u, Order::Idle);
                             self.start_deploy(u, ticks);
                         }
                         (false, DeployState::Deployed) => self.pack(u),
@@ -1681,10 +1668,8 @@ impl World {
                     return Err(Reject::CannotGarrison);
                 }
                 for u in units {
-                    let e = self.entities.get_mut(u).unwrap();
-                    if e.inside.is_none() {
-                        e.order = Order::Garrison { container: *container };
-                        e.home = None;
+                    if self.entities.get(u).unwrap().inside.is_none() {
+                        self.give(u, Order::Garrison { container: *container });
                     }
                 }
                 Ok(())
@@ -1707,7 +1692,133 @@ impl World {
                 Ok(())
             }
             CommandKind::Ability { units, slot, aim } => self.order_ability(player, units, *slot, *aim),
+            CommandKind::Hold { units } => {
+                for u in self.own_units(player, units, |_| true)? {
+                    let flies_on = self.rules.def(self.entities.get(u).unwrap().def).jet.is_some();
+                    self.give(u, if flies_on { Order::Idle } else { Order::Hold { engaged: None } });
+                }
+                Ok(())
+            }
+            CommandKind::Guard { units, what } => self.order_guard(player, units, *what),
+            CommandKind::Queue(kind) => self.enqueue(player, kind),
         }
+    }
+
+    /// Gives unit `u` the order `order` in place of all it had.
+    pub(crate) fn give(&mut self, u: EntityId, order: Order) {
+        let e = self.entities.get_mut(u).unwrap();
+        e.order = order;
+        e.home = None;
+        e.steps.clear();
+    }
+
+    /// Collector `u` begins the gathering it is ordered to do, from the supply center `home`
+    /// (by itself, the nearest): with a load, it takes that there first.
+    fn set_out(&mut self, u: EntityId, home: Option<EntityId>) {
+        let e = self.entities.get(u).unwrap();
+        let (Order::Gather { pile, .. }, Some(owner)) = (e.order, e.owner) else { return };
+        let at = self.entities.get(pile).map_or(e.pos, |p| p.pos);
+        let home = home.or_else(|| self.find_depot(owner, at));
+        let e = self.entities.get_mut(u).unwrap();
+        e.home = home;
+        e.order = match home {
+            Some(depot) if e.cargo > 0 => Order::Gather { pile, phase: GatherPhase::ToDepot { depot } },
+            Some(_) => Order::Gather { pile, phase: GatherPhase::ToPile },
+            None => Order::Idle,
+        };
+    }
+
+    fn order_guard(&mut self, player: PlayerId, units: &[EntityId], what: Aim) -> Result<(), Reject> {
+        let mut units = self.own_units(player, units, |d| d.jet.is_none()).map_err(|_| Reject::CannotAttack)?;
+        match what {
+            Aim::Unit(ward) => {
+                let w = self.entities.get(ward).filter(|w| w.hp > 0).ok_or(Reject::NoSuchEntity)?;
+                if w.owner.is_none() || self.hostile(player, w.owner) {
+                    return Err(Reject::InvalidTarget);
+                }
+                units.retain(|&u| u != ward);
+                if units.is_empty() {
+                    return Err(Reject::InvalidTarget);
+                }
+                // Room for all of them round it.
+                let widest = units.iter().map(|&u| self.radius_of(u)).max().unwrap_or(SLACK);
+                let within = GUARD_NEAR + widest * Fx::from_int(ceil_sqrt(units.len() as i64));
+                for u in units {
+                    let at = self.entities.get(u).unwrap().pos;
+                    self.give(u, Order::Guard { ward: Some(ward), at, within, engaged: None });
+                }
+            }
+            Aim::Point(p) if self.map.contains(p) => {
+                for (u, at) in self.formation(&units, p) {
+                    self.give(u, Order::Guard { ward: None, at, within: Fx::ZERO, engaged: None });
+                }
+            }
+            _ => return Err(Reject::InvalidTarget),
+        }
+        Ok(())
+    }
+
+    /// `CommandKind::Queue`: `kind` is carried out as if its units were free, and what it has
+    /// them do is put behind what the busy ones are doing.
+    fn enqueue(&mut self, player: PlayerId, kind: &CommandKind) -> Result<(), Reject> {
+        if !kind.queues() {
+            return Err(Reject::InvalidTarget);
+        }
+        let mut kind = kind.clone();
+        // A plane lands for repairs at once or not at all.
+        if let CommandKind::Repair { units, .. } = &mut kind {
+            units.retain(|&u| self.entities.get(u).is_some_and(|e| e.flight.is_none()));
+        }
+        let mut units = match &mut kind {
+            CommandKind::Build { builder, .. } => vec![*builder],
+            k => k.units_mut().cloned().unwrap_or_default(),
+        };
+        units.sort_unstable();
+        units.dedup();
+        let busy: Vec<EntityId> = units
+            .into_iter()
+            .filter(|&u| {
+                self.entities.get(u).is_some_and(|e| {
+                    e.owner == Some(player) && e.inside.is_none() && !(e.steps.is_empty() && e.order.endless())
+                })
+            })
+            .collect();
+        if busy.iter().any(|&u| self.entities.get(u).unwrap().steps.len() >= MAX_STEPS) {
+            return Err(Reject::QueueFull);
+        }
+        let mut before = Vec::with_capacity(busy.len());
+        for &u in &busy {
+            let e = self.entities.get_mut(u).unwrap();
+            before.push((core::mem::replace(&mut e.order, Order::Idle), e.home, core::mem::take(&mut e.steps)));
+        }
+        let result = self.apply(&Command { tick: self.tick, player, kind });
+        for (u, (order, home, mut steps)) in busy.into_iter().zip(before) {
+            let e = self.entities.get_mut(u).unwrap();
+            let step = core::mem::replace(&mut e.order, order);
+            if step != Order::Idle {
+                // Nothing comes after one that never ends.
+                if steps.last().is_some_and(|s| s.endless()) {
+                    steps.pop();
+                }
+                steps.push(step);
+            }
+            (e.home, e.steps) = (home, steps);
+        }
+        result
+    }
+
+    /// A unit done with its order turns to the next one in line. A plane that has fired its load
+    /// fetches another first.
+    fn next_step(&mut self, id: EntityId) {
+        let e = self.entities.get(id).unwrap();
+        let set = matches!(e.deploy, DeployState::Packed | DeployState::Deployed);
+        if e.steps.is_empty() || e.order != Order::Idle || !set || e.inside.is_some() || e.stunned() || self.spent(e) {
+            return;
+        }
+        let e = self.entities.get_mut(id).unwrap();
+        e.order = e.steps.remove(0);
+        e.route = Route::default();
+        self.set_out(id, None);
     }
 
     /// The slowest selected unit's speed: a group moves at one pace and arrives together.
@@ -2431,6 +2542,8 @@ impl World {
         if e.owner.is_none() {
             return;
         }
+        self.next_step(id);
+        let e = self.entities.get(id).unwrap();
         if let Order::Sortie { aim, exit, slot, dropped } = e.order {
             self.fly_sortie(id, aim, exit, slot, dropped);
             return;
@@ -2515,7 +2628,13 @@ impl World {
         // A deployed unit given anything that moves it packs up first; the order waits. On an
         // attack-move it stays set up while its howitzer has a target, and moves on after.
         let moves = match order {
-            Order::Idle | Order::Attack { .. } => false,
+            Order::Idle | Order::Attack { .. } | Order::Hold { .. } => false,
+            Order::Guard { ward, at, within, .. } => {
+                let (post, near) = self.post(ward, at, within, radius);
+                let near = near.max(radius * Fx::from_int(3)) + ACQUIRE;
+                pos.distance(post) > near
+                    && weapon.is_none_or(|w| self.enemy_in_band(owner, pos, w, Fx::ZERO).is_none())
+            }
             Order::AttackMove { dest, .. } if dest == pos => false,
             Order::AttackMove { .. } => weapon.is_none_or(|w| self.enemy_in_band(owner, pos, w, Fx::ZERO).is_none()),
             _ => true,
@@ -2543,6 +2662,62 @@ impl World {
                 match weapon.and_then(|w| self.enemy_in_band(owner, pos, w, acquire)) {
                     Some(t) => (pos, Order::AttackMove { dest: pos, pace: speed, engaged: Some(t) }),
                     None => (pos, Order::Idle),
+                }
+            }
+            Order::Hold { engaged } => {
+                if let Some(dep) = deploy.filter(|_| !deployed)
+                    && self.enemy_in_band(owner, pos, dep.weapon, Fx::ZERO).is_some()
+                {
+                    self.start_deploy(id, dep.ticks);
+                    return;
+                }
+                let waits = d.armour != crate::defs::Armour::Infantry;
+                let weapon = weapon.filter(|w| !(w.suicidal && waits));
+                let target = weapon.and_then(|w| {
+                    engaged
+                        .filter(|&t| self.in_reach(owner, t, pos, w, Fx::ZERO))
+                        .or_else(|| self.enemy_in_band(owner, pos, w, Fx::ZERO))
+                });
+                if let (Some(w), Some(t)) = (weapon, target) {
+                    self.engage(id, t, w, Fx::ZERO);
+                }
+                (pos, Order::Hold { engaged: target })
+            }
+            Order::Guard { ward, at, within, engaged } => {
+                // What it guarded is gone: it guards the place it is at.
+                let lost = ward
+                    .is_some_and(|w| self.entities.get(w).is_none_or(|e| e.hp <= 0 || self.hostile(owner, e.owner)));
+                let (ward, at) = if lost { (None, pos) } else { (ward, at) };
+                let (post, near) = self.post(ward, at, within, radius);
+                let waits = d.armour != crate::defs::Armour::Infantry;
+                let weapon = weapon.filter(|w| !(w.suicidal && waits));
+                let target = weapon.and_then(|w| {
+                    let any = crate::defs::Weapon { min_range: Fx::ZERO, ..w };
+                    engaged
+                        .filter(|&t| {
+                            self.in_reach(owner, t, post, any, GUARD + GUARD_CHASE)
+                                || self.in_reach(owner, t, pos, w, Fx::ZERO)
+                        })
+                        .or_else(|| self.enemy_in_band(owner, pos, w, Fx::ZERO))
+                        .or_else(|| self.enemy_in_band(owner, post, any, GUARD))
+                });
+                let guard = |engaged| Order::Guard { ward, at, within, engaged };
+                match (target, weapon) {
+                    (Some(t), Some(w)) if !deployed || self.in_reach(owner, t, pos, w, Fx::ZERO) => {
+                        (self.engage(id, t, w, speed), guard(Some(t)))
+                    }
+                    _ if deployed => (pos, guard(None)),
+                    _ => {
+                        if let Some(dep) = deploy
+                            && self.enemy_in_band(owner, pos, dep.weapon, Fx::ZERO).is_some()
+                        {
+                            self.start_deploy(id, dep.ticks);
+                            return;
+                        }
+                        let there = ward.is_none() && self.slot_taken(id, pos, at);
+                        let p = if there { pos } else { self.approach(id, post, near, speed).0 };
+                        (p, guard(None))
+                    }
                 }
             }
             Order::Move { target, pace } => {
@@ -2699,7 +2874,7 @@ impl World {
         let (Some(a), Some(b)) = (first, second) else { return first.or(second) };
         if second_leads {
             let target = match order {
-                Order::Attack { target } | Order::AttackMove { engaged: Some(target), .. } => Some(target),
+                o if o.target().is_some() => o.target(),
                 _ => self.enemy_in_band(owner, pos, a, ACQUIRE),
             };
             let hard = target.and_then(|t| self.entities.get(t)).is_some_and(|t| {
@@ -2731,6 +2906,7 @@ impl World {
         e.carrier = None;
         e.pos = cpos;
         e.order = Order::Idle;
+        e.steps.clear();
         e.home = None;
         e.route = Route::default();
         let c = self.entities.get_mut(container).unwrap();
@@ -2829,6 +3005,26 @@ impl World {
     pub(crate) fn attackable(&self, owner: PlayerId, target: EntityId) -> bool {
         let vision = &self.visions[owner.0 as usize];
         self.live_enemy(owner, target).is_some_and(|t| self.sees(owner, t) || vision.memory.contains_key(&target))
+    }
+
+    /// Whether enemy `t` lives, can be seen and hurt, and is within `w`'s reach of `pos`, or up
+    /// to `extra` beyond it.
+    fn in_reach(&self, owner: PlayerId, t: EntityId, pos: Vec2, w: crate::defs::Weapon, extra: Fx) -> bool {
+        self.live_enemy(owner, t).is_some_and(|e| {
+            let (d, aloft) = (self.rules.def(e.def), self.aloft(e));
+            let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
+            e.inside.is_none()
+                && self.sees(owner, e)
+                && w.harms_at(d, aloft)
+                && gap >= w.min_range
+                && w.range_vs(aloft).is_some_and(|r| gap <= r + extra)
+        })
+    }
+
+    /// Where who guards `ward`, else the spot `at`, stands (`Order::Guard`), and how near.
+    fn post(&self, ward: Option<EntityId>, at: Vec2, within: Fx, radius: Fx) -> (Vec2, Fx) {
+        ward.and_then(|w| self.entities.get(w))
+            .map_or((at, Fx::ZERO), |w| (w.pos, self.rules.def(w.def).radius + radius + within))
     }
 
     /// The visible enemy whose edge is nearest `pos`, in the band weapon `w` can fire at: of a

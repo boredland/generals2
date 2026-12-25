@@ -332,8 +332,8 @@ fn pan_slot(offset: f32) -> usize {
     ((pan + 1.0) / 2.0 * (PANS - 1) as f32).round() as usize
 }
 
-fn toggle_mute(keys: Res<ButtonInput<KeyCode>>, mut muted: ResMut<Muted>) {
-    if keys.just_pressed(KeyCode::KeyM) {
+fn toggle_mute(keys: crate::keys::Pressed, mut muted: ResMut<Muted>) {
+    if keys.just(crate::keys::Action::Mute) {
         muted.0 = !muted.0;
     }
 }

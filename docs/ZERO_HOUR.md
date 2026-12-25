@@ -111,6 +111,11 @@ In the order they were built.
    The **Challenge** (`g2-client/src/challenge.rs`) is a general of the player's choice against the eight
    others in turn, after Zero Hour's Generals' Challenge. Ladder, maps and words are ours; the opponent
    starts with $2,500 more on every rung.
+8. **Orders (done).** Guard keeps units to a spot, or with a unit or building of their side: they fight
+   who comes up to 40 beyond their reach of it, chase only so far, and go back. Hold position fires without a step.
+   Orders given with Shift wait in line, up to 32 of them, for units and constructors alike, and the
+   line shows on the ground. Every letter key can be changed. Distances, hold and the line are ours;
+   guarding is after Zero Hour's.
 
 ## Balance
 
