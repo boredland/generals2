@@ -2,6 +2,7 @@
 //!
 //! Left click/drag: select own units (click on a building selects it); a double click on an
 //! own unit or building adds every one of its kind on screen (OpenRA's `SelectActorsOnScreen`).
+//! A drag over units that fight leaves the others out, unless Ctrl is held.
 //! Right click: context order (enemy → attack, supply pile → gather, own foundation →
 //! construct, ground → move), on release, so a right-button drag that panned the camera
 //! orders nothing. Ctrl + click on the ground attack-moves. With only own production buildings
@@ -670,12 +671,19 @@ fn mouse(
             }
         } else {
             let (lo, hi) = (start.min(end), start.max(end));
+            let mut boxed = Vec::new();
             for e in sim.world.entities().filter(|e| selectable(e) && sim.world.rules.def(e.def).is_unit()) {
                 if let Ok(p) = cam.0.world_to_viewport(cam.1, sim.to_world(e.pos))
                     && p.cmpge(lo).all()
                     && p.cmple(hi).all()
                 {
-                    sel.0.push(e.id);
+                    boxed.push(e.id);
+                }
+            }
+            let all = crate::select::Mods::of(&keys.keys).ctrl;
+            for id in crate::select::fighters_first(&sim, boxed, all) {
+                if !sel.0.contains(&id) {
+                    sel.0.push(id);
                 }
             }
         }
@@ -1427,5 +1435,47 @@ mod tests {
         frame(&mut c, end, Some(false));
         assert_eq!(band(&mut c), None, "released: gone");
         assert!(c.app.world().resource::<Selection>().0.contains(&squads[0]), "and it selected what it covered");
+    }
+
+    /// A box over a worker and squads takes the squads alone; with Ctrl the worker too; and over
+    /// a worker alone, the worker.
+    #[test]
+    fn a_box_takes_those_that_fight_first() {
+        let (sim, squads) = crate::select::tests::sim_with_units();
+        let me = sim.local;
+        let mine = sim.world.entities().filter(|e| e.owner == Some(me) && sim.world.rules.def(e.def).is_unit());
+        let units: Vec<(EntityId, Vec3)> = mine.map(|e| (e.id, sim.to_world(e.pos))).collect();
+        let all: Vec<EntityId> = units.iter().map(|u| u.0).collect();
+        assert!(all.len() > squads.len(), "a worker among them");
+        let mut c = Clicks::new(sim, Vec::new(), units[0].1);
+        let drag = |c: &mut Clicks, over: &[Vec3], ctrl: bool| {
+            let at: Vec<Vec2> = over.iter().map(|&p| c.screen(p)).collect();
+            let lo = at.iter().copied().reduce(Vec2::min).unwrap() - Vec2::splat(6.0);
+            let hi = at.iter().copied().reduce(Vec2::max).unwrap() + Vec2::splat(6.0);
+            let w = c.app.world_mut();
+            let mut k = w.resource_mut::<ButtonInput<KeyCode>>();
+            k.release_all();
+            if ctrl {
+                k.press(if cfg!(target_os = "macos") { KeyCode::SuperLeft } else { KeyCode::ControlLeft });
+            }
+            for (press, at) in [(true, lo), (false, hi)] {
+                let w = c.app.world_mut();
+                w.query::<&mut Window>().single_mut(w).unwrap().set_cursor_position(Some(at));
+                let mut b = w.resource_mut::<ButtonInput<MouseButton>>();
+                b.clear();
+                if press {
+                    b.press(MouseButton::Left)
+                } else {
+                    b.release(MouseButton::Left)
+                }
+                c.app.update();
+            }
+            c.app.world().resource::<Selection>().0.clone()
+        };
+        let everywhere: Vec<Vec3> = units.iter().map(|u| u.1).collect();
+        assert_eq!(drag(&mut c, &everywhere, false), squads);
+        assert_eq!(drag(&mut c, &everywhere, true), all);
+        let worker = units.iter().find(|u| !squads.contains(&u.0)).unwrap();
+        assert_eq!(drag(&mut c, &[worker.1], false), [worker.0]);
     }
 }
