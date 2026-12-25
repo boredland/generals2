@@ -860,7 +860,7 @@ length = 200
 sway = 50
 speed = 20
 
-# From the Tech Lab, for no point.
+# From the Tech Lab, for no point; five bombs are ours (Zero Hour: ten).
 [[support]]
 faction = "eu"
 generals = ["skyhammer"]
@@ -869,7 +869,7 @@ requires = "eu_tech_lab"
 recharge = 240
 kind = "flyby"
 aircraft = "eu_cargo_plane"
-count = 10
+count = 5
 every = 0.3
 spacing = 37.5
 fall = 1.5

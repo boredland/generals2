@@ -55,17 +55,21 @@ faction = "eu"
 text = "Air power: cheaper, tougher planes with lasers of their own against missiles"
 without = ["eu_aegis", "eu_laser"]
 without_sciences = ["eu_laser", "eu_stealth", "eu_gunship"]
-ranks = { repair_1 = 1, eu_strike_1 = 1 }
+ranks = { repair_1 = 1 }
+# Ours where noted: with Zero Hour's figures it won nine matches in ten.
 change.eu_airfield = { cost = 800, hp = 2500, researches = ["stealth_longbow"] }
-change.eu_fighter = { name = "EU Storm Fighter", cost = 1100, hp = 240, guard = { range = 65, every = 0.25 }, weapon = { damage = 125, kind = "jet_missile", splash = 5, range = 350, min_range = 100, targets = "both", cooldown = 0.075, clip = { shots = 6, reload = 2 }, missile = true } }
+# The prices of the planes are ours (Zero Hour: 1100, 1200 and 2000); the fighter's missiles are the
+# side's, in place of six of 125 every 2 s.
+change.eu_fighter = { name = "EU Storm Fighter", cost = 1300, hp = 240, guard = { range = 65, every = 0.25 }, weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 350, min_range = 100, targets = "both", cooldown = 0.15, clip = { shots = 4, reload = 8 }, missile = true } }
 change.eu_stealth = { cost = 1250, hp = 180, guard = { range = 65, every = 0.25 }, drop = ["science"] }
-change.eu_bomber = { cost = 2000, hp = 120, guard = { range = 65, every = 0.25 }, weapon = { damage = 1000, kind = "explosion", splash = 100, range = 300, cooldown = 1, clip = { shots = 1, reload = 5 } } }
-change.eu_longbow = { cost = 1200, guard = { range = 65, every = 0.25 }, stealth_by = "stealth_longbow" }
+change.eu_bomber = { cost = 2300, hp = 120, guard = { range = 65, every = 0.25 }, weapon = { damage = 1000, kind = "explosion", splash = 100, range = 300, cooldown = 1, clip = { shots = 1, reload = 5 } } }
+change.eu_longbow = { cost = 1400, guard = { range = 65, every = 0.25 }, stealth_by = "stealth_longbow" }
 change.eu_harvester = { build_time = 25, hp = 350, guard = { range = 65, every = 0.25 } }
 change.eu_fox = { cost = 800 }
 change.eu_apc = { cost = 700 }
 change.eu_sentry = { cost = 850 }
-change.eu_howitzer = { cost = 1300 }
+# Ours (Zero Hour: 1300): without a tank it lives off these.
+change.eu_howitzer = { cost = 1800 }
 change.eu_assault_apc = { needs = ["eu_tech_lab"] }
 
 # ---- APA -------------------------------------------------------------------------------------

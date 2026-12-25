@@ -137,15 +137,17 @@ won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 26-21 | 20-26 | 43-5 | 28-20 | 31-14 | 29-19 | 29-17 | 28-20 | 29-19 |
+| 26-21 | 20-26 | 29-17 | 28-20 | 31-14 | 29-19 | 29-17 | 28-20 | 29-19 |
 
 With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
 marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,
 cheaper vehicles for Mirage and Short Fuse, a cheaper Laser Tank for Prism, and a parting blast for
-Short Fuse that does twice as much. Skyhammer is
-far too strong in the AI's hands. No single one of its changes does it (its planes, their prices, the
-Carpet Bombing it gets for no point, the tanks it does without), so its figures are Zero Hour's.
-`g2-tools generals` measures it again.
+Short Fuse that does twice as much. Skyhammer won 43
+of 48: without a tank the AI bought twice as many Howitzers, which shot away three times their price, and its
+Storm Fighters four times theirs. Now its Howitzer costs 1,800, its planes are a little cheaper than the side's
+instead of a lot, the Storm Fighter fires the side's four missiles, its free Carpet Bombing drops five bombs, and the
+Missile Strike waits for rank 3 as everyone's.
+`g2-tools generals` measures it again (`--general NAME` for one).
 
 The AI plays differently too, whichever side it has:
 - Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare

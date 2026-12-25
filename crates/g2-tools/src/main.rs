@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
+const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--general NAME] [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
 
 fn level(s: &str) -> Result<AiLevel, String> {
     match s.to_ascii_lowercase().as_str() {
@@ -183,13 +183,15 @@ fn survey(args: &[String]) -> Result<(), String> {
 
 /// Every general against no general, Hard against Hard, on
 /// `--map` (repeatable; default the three survey maps): the general's side against each
-/// faction, from both starts. Prints each general's wins and losses, then the totals.
+/// faction, from both starts; `--general NAME` for just one. Prints each general's wins and losses, then the totals.
 fn generals(args: &[String]) -> Result<(), String> {
     let mut names = Vec::new();
+    let mut only = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--map" => names.push(it.next().ok_or("--map needs a name")?.clone()),
+            "--general" => only = Some(it.next().ok_or("--general needs a name")?.clone()),
             _ => return Err(USAGE.to_owned()),
         }
     }
@@ -230,12 +232,17 @@ fn generals(args: &[String]) -> Result<(), String> {
         }
         score
     };
+    let picked: Vec<_> =
+        rules().generals.iter().enumerate().filter(|(_, g)| only.as_ref().is_none_or(|o| g.name == *o)).collect();
+    if picked.is_empty() {
+        return Err("no general of that name".to_owned());
+    }
     let scores: Vec<[u32; 3]> = std::thread::scope(|s| {
-        let runs: Vec<_> = rules().generals.iter().enumerate().map(|(i, g)| s.spawn(move || play(i, g))).collect();
+        let runs: Vec<_> = picked.iter().map(|&(i, g)| s.spawn(move || play(i, g))).collect();
         runs.into_iter().map(|r| r.join().unwrap()).collect()
     });
     let mut total = [0; 3];
-    for (g, score) in rules().generals.iter().zip(scores) {
+    for (g, score) in picked.iter().map(|p| p.1).zip(scores) {
         println!("{:<13} {:<22} {}-{}, {} undecided", g.name, g.faction.name(), score[0], score[1], score[2]);
         for (t, s) in total.iter_mut().zip(score) {
             *t += s;
