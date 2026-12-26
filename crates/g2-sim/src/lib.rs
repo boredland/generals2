@@ -9,8 +9,10 @@
 //! platform and build profile. `tests/determinism.rs` and the golden replay enforce that.
 
 pub mod ability;
+mod aboard;
 mod acts;
 pub mod ai;
+mod avenge;
 pub mod bridge;
 pub mod command;
 pub mod defs;

@@ -219,7 +219,8 @@ fn hard_mans_its_cannon_turrets() {
             // Money comes in: without any, everyone goes out for a last attack.
             Force::new(1, EU_SUPPLY, 100, 75),
             Force::new(1, EU_HARVESTER, 120, 75),
-            // Some of the men are there.
+            // An army that can spare them, and some of the men.
+            Force::new(1, EU_AEGIS, 150, 110).times(14),
             Force::new(1, EU_ROCKETS, 95, 95).times(2),
             Force::new(0, rules().command_center(Faction::Gla), 340, 340),
         ];

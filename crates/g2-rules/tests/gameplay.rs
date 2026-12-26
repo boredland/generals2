@@ -119,7 +119,7 @@ fn hits(w: &mut World, shooter: EntityId, ticks: u32) -> Vec<(u32, EntityId, i32
 #[test]
 fn armour_says_how_much_of_each_kind_gets_through() {
     for (target, damage) in
-        [("GLA Rebel", 500), ("GLA Scorpion Tank", 125), ("GLA Technical", 250), ("GLA Barracks", 250)]
+        [("GLA Rebel", 500), ("GLA Scorpion Tank", 125), ("GLA Technical", 250), ("APA Bunker", 250)]
     {
         // At the edge of a building the size of a barracks, or a few steps from a unit.
         let gap = rules().def(def(target)).radius.floor_int() + 10;
@@ -221,7 +221,7 @@ fn rockets_get_faster() {
 /// The rifle fires bursts of three, 0.1 s between shots and 0.7 s between bursts.
 #[test]
 fn a_clip_empties_and_reloads() {
-    let mut w = scene(&[(0, "EU Recon Trooper", 200, 200), (1, "GLA Barracks", 221, 200)]);
+    let mut w = scene(&[(0, "EU Recon Trooper", 200, 200), (1, "APA Bunker", 221, 200)]);
     let gun = the(&w, P0, "EU Recon Trooper");
     let ticks: Vec<u32> = hits(&mut w, gun, 60).iter().map(|h| h.0).collect();
     let gaps: Vec<u32> = ticks.windows(2).map(|p| p[1] - p[0]).collect();
@@ -274,6 +274,12 @@ fn a_rank_is_a_percentage_of_everything() {
     let (mut before, mut promoted) = (0, false);
     for _ in 0..100 * S {
         before = w.entity(tank).unwrap().hp;
+        // It leaves the barracks alone until told.
+        let gone = !w.entities().any(|e| e.def == def("GLA Technical"));
+        let next = w.entities().find(|e| e.owner == Some(P1) && e.def == def("GLA Barracks")).map(|e| e.id);
+        if let Some(target) = next.filter(|_| gone && w.entity(tank).unwrap().order == Order::Idle) {
+            w.submit(P0, CommandKind::Attack { units: vec![tank], target });
+        }
         w.step();
         if w.events().iter().any(|e| matches!(e, Event::Promoted { unit, .. } if *unit == tank)) {
             promoted = true;
@@ -419,7 +425,7 @@ fn a_short_grid_slows_work_and_stops_turrets() {
             (0, "APA Gatling Turret", 60, 100),
             (0, "APA Gatling Turret", 80, 100),
             (0, "APA Gatling Turret", 100, 100),
-            (1, "GLA Supply Stash", 240, 200),
+            (1, "APA Bunker", 240, 200),
         ];
         forces.extend([(0, "APA Power Plant", 100, 250), (0, "APA Power Plant", 130, 250)].into_iter().take(plants));
         let mut w = scene(&forces);
@@ -446,7 +452,7 @@ fn a_short_grid_slows_work_and_stops_turrets() {
 /// the seventh. Ordered away for a few seconds, it starts from the beginning.
 #[test]
 fn a_gatling_spins_up_and_down_again() {
-    let mut w = scene(&[(0, "APA Gatling Tank", 200, 200), (1, "GLA Barracks", 200, 240)]);
+    let mut w = scene(&[(0, "APA Gatling Tank", 200, 200), (1, "APA Bunker", 200, 240)]);
     let tank = the(&w, P0, "APA Gatling Tank");
     let gaps = |w: &mut World| {
         let at: Vec<u32> = hits(w, tank, 10 * S).iter().map(|h| h.0).collect();
@@ -461,7 +467,7 @@ fn a_gatling_spins_up_and_down_again() {
     for _ in 0..4 * S {
         w.step();
     }
-    let target = the(&w, P1, "GLA Barracks");
+    let target = the(&w, P1, "APA Bunker");
     w.submit(P0, CommandKind::Attack { units: vec![tank], target });
     assert_eq!(gaps(&mut w), spun);
 }
@@ -585,6 +591,8 @@ fn a_microwaved_building_stops_working() {
     ]);
     let (barracks, worker, van) =
         (the(&w, P1, "GLA Barracks"), the(&w, P1, "GLA Worker"), the(&w, P1, "GLA Radar Van"));
+    let tank = the(&w, P0, "EU Railgun Tank");
+    w.submit(P0, CommandKind::Attack { units: vec![tank], target: barracks });
     run(&mut w, 5);
     assert!(w.entity(barracks).unwrap().stunned());
     assert_eq!(w.entity(barracks).unwrap().hp, 100_000);
@@ -712,8 +720,8 @@ fn heavy_ordnance_goes_off() {
 #[test]
 fn a_marked_target_draws_faster_fire() {
     let shots = |marked: bool| {
-        let r = rules().def(def("GLA Barracks")).radius.floor_int();
-        let mut forces = vec![(0, "EU Aegis Tank", 200, 200), (1, "GLA Barracks", 230 + r, 200)];
+        let r = rules().def(def("APA Bunker")).radius.floor_int();
+        let mut forces = vec![(0, "EU Aegis Tank", 200, 200), (1, "APA Bunker", 230 + r, 200)];
         if marked {
             forces.push((0, "EU Assault APC", 200, 215));
         }
@@ -952,7 +960,7 @@ fn charges_bring_a_building_down() {
 fn a_mob_thins_out_and_a_terrorist_goes_off() {
     let mut w = scene(&[
         (0, "GLA Angry Mob", 200, 200),
-        (1, "GLA Black Market", 235, 200),
+        (1, "APA Bunker", 235, 200),
         (1, "GLA Combat Cycle", 200, 238),
         (1, "GLA Combat Cycle", 200, 162),
     ]);
@@ -964,7 +972,7 @@ fn a_mob_thins_out_and_a_terrorist_goes_off() {
     let last = shots.last().unwrap().2;
     assert!(hurt < 50_000 && last < 10_000 && last % 1_000 == 0, "{hurt} left, last did {last}");
 
-    let mut w = scene(&[(0, "GLA Angry Mob", 200, 200), (1, "GLA Black Market", 230, 200)]);
+    let mut w = scene(&[(0, "GLA Angry Mob", 200, 200), (1, "APA Bunker", 230, 200)]);
     let mob = the(&w, P0, "GLA Angry Mob");
     assert_eq!(hits(&mut w, mob, 5 * S)[0].2, 10_000);
     let mut w = scene(&[(0, "GLA Terrorist", 200, 200), (1, "GLA Scorpion Tank", 220, 200)]);
@@ -1007,11 +1015,8 @@ fn hackers_work_faster_in_their_center() {
 #[test]
 fn propaganda_mends_and_spurs_on() {
     let shots = |plant: bool| {
-        let mut forces = vec![
-            (0, "APA Propaganda Tower", 200, 180),
-            (0, "EU Aegis Tank", 200, 200),
-            (1, "GLA Black Market", 200, 236),
-        ];
+        let mut forces =
+            vec![(0, "APA Propaganda Tower", 200, 180), (0, "EU Aegis Tank", 200, 200), (1, "APA Bunker", 200, 236)];
         forces.extend(plant.then_some((0, "APA Power Plant", 100, 250)));
         let mut w = scene(&forces);
         let tank = the(&w, P0, "EU Aegis Tank");
@@ -1044,7 +1049,7 @@ fn propaganda_mends_and_spurs_on() {
 /// Five men fire out of a bunker; there is no room for a sixth, and it can be sold.
 #[test]
 fn a_bunker_holds_five_who_fire_out() {
-    let mut forces = vec![(0, "APA Bunker", 200, 200), (1, "GLA Barracks", 200, 238)];
+    let mut forces = vec![(0, "APA Bunker", 200, 200), (1, "APA Bunker", 200, 238)];
     forces.extend((0..6).map(|k| (0, "EU Recon Trooper", 180 + 6 * k, 185)));
     let mut w = scene(&forces);
     let container = the(&w, P0, "APA Bunker");
@@ -1079,7 +1084,7 @@ fn a_tunnel_brings_its_crew_and_shoots() {
 #[test]
 fn rocket_defences_fire_in_bursts() {
     let gaps = |name: &str, plant: bool| {
-        let mut forces = vec![(0, name, 200, 200), (1, "GLA Barracks", 200, 250)];
+        let mut forces = vec![(0, name, 200, 200), (1, "APA Bunker", 200, 250)];
         forces.extend(plant.then_some((0, "EU Power Plant", 100, 250)));
         let mut w = scene(&forces);
         let gun = the(&w, P0, name);

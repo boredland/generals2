@@ -164,11 +164,11 @@ fn battle_plans() {
             (0, "EU Tech Lab", 200, 200),
             (0, "EU Aegis Tank", 260, 260),
             (0, "EU Harvester", 235, 230),
-            (1, "GLA Barracks", 280, 200),
+            (1, "APA Bunker", 280, 200),
         ],
     );
     let w = &mut s.w;
-    let (lab, tank, foe) = (the(w, P0, "EU Tech Lab"), the(w, P0, "EU Aegis Tank"), the(w, P1, "GLA Barracks"));
+    let (lab, tank, foe) = (the(w, P0, "EU Tech Lab"), the(w, P0, "EU Aegis Tank"), the(w, P1, "APA Bunker"));
     let whole = hp(w, lab);
     assert_eq!(does(w, P0, lab, "Bombardment", Aim::Here), vec![]);
     assert_eq!(w.plans(P0), [false; 3]);

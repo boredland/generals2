@@ -123,9 +123,12 @@ struct Plan {
 /// and so many others (`hand`).
 ///
 /// src: Zero Hour's SkirmishScripts.scb: "USA H Fire Base Units 1" and "2", three Missile Defenders
-/// and a Ranger each, on Hard only.
+/// and a Ranger each, on Hard only, and not before its count of `_ESCALATION` is past 20: they come
+/// on top of an army that is there already. Taken off the front at once, they cost it missions.
 const POSTS: usize = 2;
 const CREW: [usize; 2] = [3, 1];
+/// From how big an army in the field on it builds turrets that take men, and mans them.
+const POSTS_FROM: usize = 17;
 
 /// A turret with a gun of its own that men fire from (the EU's cannon).
 pub(super) fn takes_men(d: &Def) -> bool {
@@ -139,11 +142,15 @@ pub(super) fn hand(d: &Def) -> Option<usize> {
 }
 
 /// Its first `POSTS` turrets that take men, with who is missing from each: neither inside nor on
-/// the way.
+/// the way. Nobody is, while its army is too small to spare them.
 pub(super) fn posts<'a>(world: &World, mine: &[&'a Entity]) -> Vec<(&'a Entity, [usize; 2])> {
     let turrets = mine.iter().copied().filter(|e| e.is_complete() && takes_men(world.rules.def(e.def)));
+    let out = mine.iter().filter(|e| e.inside.is_none()).map(|e| world.rules.def(e.def));
+    let out = out.filter(|d| d.is_unit() && d.weapon().is_some() && !roles::apart(d));
+    let army = out.map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>() / FIGHTER;
+    let crew = if army < POSTS_FROM as i64 { [0; 2] } else { CREW };
     let missing = |t: &'a Entity| {
-        let mut left = CREW;
+        let mut left = crew;
         for e in mine {
             let bound = matches!(e.order, crate::entity::Order::Garrison { container } if container == t.id);
             if (bound || e.inside == Some(t.id))
@@ -529,7 +536,7 @@ impl Ai {
                 (ramp, 1, 12),
                 (find(&role(BuildingRole::Superweapon)), 1, 13),
                 (gun(true), 3, 15),
-                (manned, 2, 17),
+                (manned, 2, POSTS_FROM),
                 (ear, 2, 18),
                 (labs(true), 3, 19),
             ]);

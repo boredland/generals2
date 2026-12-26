@@ -123,6 +123,8 @@ In the order they were built.
 9. **Tanks against infantry (done).** What Zero Hour's engine does for a tank and ours didn't:
    vehicles run over soldiers, all but the heroes (the Sentry Drone and the Combat Cycle don't), and the APA
    Heavy Tank over heroes and any vehicle but another of its kind as well (`CrusherLevel` over `CrushableLevel`); turrets fire while they drive; ranges count from edge to edge.
+   A person's units fire only at what is in their reach, leave buildings that can't fight alone until told, and
+   go together after an enemy who hits one of them from near by (`avenge.rs`).
    Units drive round parked vehicles and never shove them; where there is no way round, idle friends drive aside.
    The computer
    drives its tanks at people. Hordes: five of the APA's soldiers within 30, or five Warlords within 75, fire
@@ -199,7 +201,8 @@ The AI plays differently too, whichever side it has:
   and loudspeakers in turn. It lays no booby traps, fills no Heavy Tank's bunker and fires no neutron shells.
 - As the EU, Normal and Hard build two Cannon Turrets late on, where they used to build Rocket Turrets only. Hard
   keeps three men with rockets and a rifleman in each, as the original's Hard does ("USA H Fire Base Units" in its
-  scripts), and trains them for it. Over 198 matches (Hard) the EU won 51% with that, 52% without.
+  scripts), and trains them for it once its army is big enough to spare them. Manned from the first minute they
+  cost it a mission. The EU won 55% of 198 matches (Hard) with that and without.
 - Once it can pay for a few fighters, a side whose research hides its buildings (Mirage's netting) saves for
   that before anything else it trains.
 - Once somebody unseen has shot at it, it makes two of those who find what hides (Sentry Drone, Listening Post,

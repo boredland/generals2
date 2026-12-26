@@ -211,7 +211,8 @@ Ours, each after the bargain of one of Zero Hour's (`generals.toml`):
 | **Open Secret**: spies | Stealth | Passer-By (hidden), Garden Gnome (a hidden Eavesdropper) | *Nobody Home* hides the units in one place for good; Doorstops and Babushkas hidden; the Neighbour for 600 without a Garage | Loaner, Torpedo |
 
 Hard against each of the four sides without a general, both starts of 32 maps, 256 matches each (won-lost, the rest
-undecided): Hive Mind 116-111, Long Shot 114-108, Open Secret 129-97. Eight maps are too few to tell: on those alone they went from
+undecided): Hive Mind 120-97, Long Shot 109-102, Open Secret 115-96, with Zero Hour's sight and waiting artillery; before those
+116-111, 114-108 and 129-97. Eight maps are too few to tell: on those alone they went from
 35-22, 27-27, 31-26 to 35-24, 28-23, 38-19 as `main`'s houses and building ground came in. Without
 the Budget Cruise as well, Open Secret once won 15 of those and lost 40.
 

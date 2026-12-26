@@ -70,8 +70,8 @@ fn a_heavy_tank_flattens_vehicles() {
 #[test]
 fn a_turret_fires_on_the_move() {
     for (def, fires) in [(APA_WARLORD, true), (GLA_SHRAPNEL_TANK, false), (APA_RED_GUARD, false)] {
-        let mut w = field(&[Force::new(0, def, 180, 200), Force::new(1, GLA_BARRACKS, 200, 220)]);
-        let (u, target) = (first(&w, P0, def), first(&w, P1, GLA_BARRACKS));
+        let mut w = field(&[Force::new(0, def, 180, 200), Force::new(1, APA_BUNKER, 200, 220)]);
+        let (u, target) = (first(&w, P0, def), first(&w, P1, APA_BUNKER));
         order(&mut w, P0, CommandKind::Move { units: vec![u], target: Vec2::from_int(230, 200) });
         let (mut shots, from) = (0, w.entity(u).unwrap().pos);
         run(&mut w, 1);

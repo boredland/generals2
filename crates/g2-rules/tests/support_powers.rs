@@ -123,7 +123,13 @@ fn kills_bring_ranks_and_points() {
     );
     assert_eq!((w.match_rank(P0), w.player(P0).points), (1, 1));
     let mut ranked = Vec::new();
+    let tank = the(&w, P0, "EU Aegis Tank");
     for _ in 0..60 * S {
+        // It leaves the barracks alone until told.
+        let next = w.entities().find(|e| e.owner == Some(P1) && e.def == def("GLA Barracks")).map(|e| e.id);
+        if let Some(target) = next.filter(|_| w.entity(tank).unwrap().order == Order::Idle) {
+            w.submit(P0, CommandKind::Attack { units: vec![tank], target });
+        }
         w.step();
         ranked.extend(w.events().iter().filter_map(|e| match e {
             Event::Ranked { player: P0, rank } => Some(*rank),
@@ -527,7 +533,7 @@ fn a_cash_hack_empties_a_supply_center() {
 /// Frenzied units do a tenth more damage for ten seconds.
 #[test]
 fn a_frenzy_adds_to_the_damage() {
-    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Warlord Tank", 200, 200), (1, "GLA Supply Stash", 235, 200)]);
+    let mut w = scene(Faction::Apa, ALL, &[(0, "APA Warlord Tank", 200, 200), (1, "APA Bunker", 235, 200)]);
     let tank = the(&w, P0, "APA Warlord Tank");
     let shot = |w: &World| {
         w.events().iter().find_map(|e| match e {

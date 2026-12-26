@@ -15,8 +15,8 @@ use g2_sim::defs::{
     Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
     DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
     HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Origin, Outer, Plan, Power, PowerKind, Residue, Resists, Rules,
-    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Teams, Turret, Unasked, Upgrade,
-    UpgradeId, Veterancy, Weapon,
+    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, StrikesBack, Taps, Targets, Teams, Turret,
+    Unasked, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -1300,6 +1300,11 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         unasked: t.or("unasked", Unasked::InSight, |v| {
             v.pick(&[("never", Unasked::Never), ("in_sight", Unasked::InSight), ("hidden", Unasked::Hidden)])
         })?,
+        watch: t.or("watch", Fx::from_ratio(150, PER_UNIT), Val::dist)?,
+        strikes_back: t.or("strikes_back", StrikesBack::Yes, |v| {
+            v.pick(&[("yes", StrikesBack::Yes), ("never", StrikesBack::Never), ("drone", StrikesBack::Drone)])
+        })?,
+        razes: t.or("razes", false, Val::bool)?,
         aura: t.get("aura", aura)?,
         guard: t.get("guard", |v| {
             let mut g = v.table()?;

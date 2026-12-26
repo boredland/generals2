@@ -860,6 +860,13 @@ pub struct Def {
     pub damaged_speed: Fx,
     /// Whether it fires at what comes near without being told.
     pub unasked: Unasked,
+    /// How far it takes notice of enemies when it strikes back (Zero Hour's `VisionRange`, less than
+    /// it sees).
+    pub watch: Fx,
+    /// Whether it goes after who hits it or somebody near it (`Order::Avenge`).
+    pub strikes_back: StrikesBack,
+    /// Whether it fires at buildings that can't fight without being told, a person's too.
+    pub razes: bool,
     pub aura: Option<Aura>,
     pub guard: Option<Guard>,
     /// What turns its gun onto a target before it fires. A unit without one turns as a whole; a
@@ -970,6 +977,18 @@ pub enum Unasked {
     InSight,
     /// Even then (`Yes Stealthed`).
     Hidden,
+}
+
+/// What a unit does when an enemy hits it or a friend near it, if a person commands it (Zero Hour's
+/// `CANNOT_RETALIATE` and `DRONE`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StrikesBack {
+    /// It goes after them.
+    Yes,
+    /// It doesn't, but others do for it.
+    Never,
+    /// Nor does anybody for it.
+    Drone,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only

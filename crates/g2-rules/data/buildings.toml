@@ -9,7 +9,8 @@
 # goes off once an enemy is that near. `crew`: the men who fire its weapon, killed one by one, and how
 # long until they are replaced. `assist`: the weapon it helps with when one of its kind near it
 # fires. `overcharge`: percent of its power once switched over, and of its hit points lost a second.
-# `taps`: the enemy satellites it listens in on.
+# `taps`: the enemy satellites it listens in on. `razes`: it fires at buildings that can't fight
+# without being told, for a person too (ATTACK_BUILDINGS).
 
 [[building]]
 id = "supply_pile"
@@ -649,6 +650,7 @@ experience = 200
 needs = ["gla_barracks"]
 crew = { men = 3, hp = 100, back = 30, resists = "infantry" }
 abilities = ["netting"]
+razes = true
 
 # Hidden until it goes off: when an enemy comes near, when it is destroyed, or on command.
 

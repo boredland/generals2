@@ -368,15 +368,24 @@ fn razing_every_base_building_defeats_a_player() {
     let factory = build(&mut w, APA_FACTORY, 130, 150);
     let tanks: Vec<EntityId> = (0..4).map(|_| train(&mut w, factory, APA_WARLORD)).collect();
     let target = setup.map.spawns[1];
-    order(&mut w, P0, CommandKind::AttackMove { units: tanks, target });
+    order(&mut w, P0, CommandKind::AttackMove { units: tanks.clone(), target });
     // The dozer watches from far away.
     let dozer = first(&w, P1, EU_DOZER);
     w.submit(P1, CommandKind::Move { units: vec![dozer], target: Vec2::from_int(380, 20) });
     let mut alive = false;
-    until(&mut w, 600 * S, "the base falls", |w| {
+    for _ in 0..600 * S {
+        // Buildings that can't fight are only fired at on an order.
+        let idle = tanks.iter().all(|&t| w.entity(t).is_none_or(|e| e.order == Order::Idle));
+        let next = w.entities().find(|e| e.owner == Some(P1) && rules().def(e.def).is_building()).map(|e| e.id);
+        if let Some(target) = next.filter(|_| idle) {
+            w.submit(P0, CommandKind::Attack { units: tanks.clone(), target });
+        }
+        w.step();
         alive |= w.entity(dozer).is_some() && w.winner().is_none();
-        w.winner().is_some()
-    });
+        if w.winner().is_some() {
+            break;
+        }
+    }
     assert!(alive && w.player(P1).defeated && w.winner() == Some(P0));
     Stage { w, setup, rules: rules() }.replays();
 }
