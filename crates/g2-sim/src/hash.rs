@@ -65,6 +65,15 @@ impl crate::map::MapDef {
                 h.i64(v);
             }
         }
+        // Hashed only when present, so maps without trains keep their fingerprint.
+        for t in &self.trains {
+            for p in &t.line {
+                for v in [p.at.x.0, p.at.y.0, p.along.0, p.under as i64] {
+                    h.i64(v);
+                }
+            }
+            t.cars.iter().for_each(|c| h.i64(c.0));
+        }
         h.0
     }
 }
@@ -76,6 +85,11 @@ impl World {
         let (s, inc) = self.rng.raw_state();
         h.u64(s);
         h.u64(inc);
+        // None on a map without a railway, so matches there hash as before.
+        for t in &self.trains {
+            h.i64(t.along.0);
+            h.i64(t.speed.0);
+        }
         for p in &self.players {
             h.u64(p.faction as u64);
             h.i64(p.credits);

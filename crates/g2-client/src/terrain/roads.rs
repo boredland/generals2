@@ -13,6 +13,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use super::tones::Fleck;
 use super::{Layout, fbm, hash, mip_chain};
 
+/// How far apart a railway's sleepers are.
+const SLEEPERS: f32 = 1.25;
 /// Texels per world unit, at which a rail is about one texel wide, and the most texels a map may
 /// have: the biggest maps are painted coarser, so that a phone can hold them (24 MB).
 const PER_UNIT: f32 = 4.0;
@@ -123,16 +125,35 @@ pub(super) struct Road {
     ctrl: Vec2,
     b: Vec2,
     straight: bool,
+    /// A railway's way from `a` to `b`, in straight steps too short to tell from a curve.
+    way: Vec<Vec2>,
 }
 
 impl Road {
     pub fn new(kind: Kind, a: Vec2, b: Vec2, bend: f32) -> Road {
         let mid = (a + b) / 2.0;
         let normal = (b - a).perp().normalize_or_zero();
-        Road { kind, a, ctrl: mid + normal * bend, b, straight: bend == 0.0 }
+        Road { kind, a, ctrl: mid + normal * bend, b, straight: bend == 0.0, way: Vec::new() }
+    }
+
+    /// Railway track along `way`.
+    pub fn track(kind: Kind, way: Vec<Vec2>) -> Road {
+        let ends = Road::new(kind, *way.first().unwrap(), *way.last().unwrap(), 0.0);
+        Road { way, ..ends }
     }
 
     pub fn point(&self, t: f32) -> Vec2 {
+        if self.way.len() > 2 {
+            let steps = || self.way.windows(2).map(|w| (w[0], w[1], w[0].distance(w[1])));
+            let mut left = t * steps().map(|s| s.2).sum::<f32>();
+            for (a, b, len) in steps() {
+                if left <= len {
+                    return a.lerp(b, left / len.max(1e-6));
+                }
+                left -= len;
+            }
+            return self.b;
+        }
         let u = 1.0 - t;
         self.a * u * u + self.ctrl * 2.0 * u * t + self.b * t * t
     }
@@ -140,10 +161,18 @@ impl Road {
     /// Distance from `p` to the road's edge, negative on it. A curve is sampled; plenty accurate
     /// at its width.
     pub fn distance(&self, p: Vec2) -> f32 {
+        let straight = |a: Vec2, b: Vec2| {
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            p.distance(a.lerp(b, t))
+        };
         let to_middle = if self.straight {
-            let ab = self.b - self.a;
-            let t = ((p - self.a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            p.distance(self.a + ab * t)
+            let chord = straight(self.a, self.b);
+            // Its curve is a few units from the chord at most: far off, that is near enough.
+            if self.way.len() > 2 && chord < 20.0 {
+                self.way.windows(2).map(|w| straight(w[0], w[1])).fold(f32::MAX, f32::min)
+            } else {
+                chord
+            }
         } else {
             (0..=48).map(|i| self.point(i as f32 / 48.0).distance(p)).fold(f32::MAX, f32::min)
         };
@@ -250,7 +279,24 @@ impl Paint {
     }
 
     fn road(&mut self, road: &Road, seed: u32) {
-        let (a, b, half) = (road.a, road.b, road.kind.half);
+        if road.way.is_empty() {
+            return self.piece(road.kind, [road.a, road.b], None, seed);
+        }
+        let whole: f32 = road.way.windows(2).map(|w| w[0].distance(w[1])).sum();
+        // As many sleepers as fit, so that the next piece goes on in step.
+        let pace = (whole / SLEEPERS).round().max(1.0) * SLEEPERS / whole.max(1e-3);
+        let mut gone = 0.0;
+        for w in road.way.windows(2) {
+            self.piece(road.kind, [w[0], w[1]], Some((gone, pace)), seed);
+            gone += w[0].distance(w[1]);
+        }
+    }
+
+    /// A straight piece. One of a railway's has square ends, or its ballast would cover the rails
+    /// of the one before; `track` is how far along that it begins and what its sleepers are
+    /// spaced by.
+    fn piece(&mut self, kind: Kind, [a, b]: [Vec2; 2], track: Option<(f32, f32)>, seed: u32) {
+        let half = kind.half;
         let len = a.distance(b);
         if len < 1e-3 {
             return;
@@ -267,11 +313,15 @@ impl Paint {
                 let across = (p - a).perp_dot(dir);
                 // Round ends, so that pieces meeting at an angle join up.
                 let off = across.hypot(past);
-                if off > half + 1.0 {
+                if off > half + 1.0 || track.is_some() && past > 0.5 / self.per_unit {
                     continue;
                 }
                 let grain = hash(i as i32, j as i32, seed.wrapping_add(3700)) - 0.5;
-                let (c, k) = road.kind.texel(p, across, off, (past == 0.0).then_some(along), grain);
+                let on = match track {
+                    Some((from, pace)) => Some((from + along) * pace),
+                    None => (past == 0.0).then_some(along),
+                };
+                let (c, k) = kind.texel(p, across, off, on, grain);
                 if k > 0.0 {
                     self.lay(j * self.w + i, c, k);
                 }
@@ -358,7 +408,7 @@ impl Kind {
                 let mut c = self.colour * (1.0 + blotch * 0.25 + grain * 0.45);
                 let mut k = ragged(0.8) * 0.95;
                 if let Some(v) = along {
-                    let sleeper = within((v.rem_euclid(1.25) - 0.625).abs(), 0.26) * within(wide, 1.2);
+                    let sleeper = within((v.rem_euclid(SLEEPERS) - SLEEPERS / 2.0).abs(), 0.26) * within(wide, 1.2);
                     c = c.lerp(Vec3::new(0.27, 0.22, 0.18) * (1.0 + grain * 0.3), sleeper * 0.9);
                     let rail = within((wide - 0.72).abs(), 0.12);
                     c = c.lerp(Vec3::new(0.66, 0.65, 0.63), rail);
