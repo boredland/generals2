@@ -628,9 +628,11 @@ impl World {
         for &(pos, reserve) in &setup.map.oil_wells {
             world.spawn_neutral(rules.oil_well(), pos, reserve);
         }
-        for &(pos, radius) in &setup.map.civilians {
-            if let Some(def) = rules.civilian_for(radius) {
-                world.spawn_neutral(def, pos, 0);
+        for house in &setup.map.civilians {
+            if let Some(def) = rules.civilian_for(house.radius) {
+                let id = world.spawn_neutral(def, house.at, 0);
+                let e = world.entities.get_mut(id).unwrap();
+                (e.body, e.hull) = (Some(house.body), house.facing);
             }
         }
         for (i, p) in setup.players.iter().enumerate() {
@@ -716,6 +718,7 @@ impl World {
             subdued: 0,
             guard_at: 0,
             hull: Angle(0),
+            body: None,
             turret: Angle(0),
             laid: 0,
             laying: None,
@@ -1173,7 +1176,7 @@ impl World {
             let od = self.rules.def(e.def);
             let source = depot && matches!(od.class, Class::SupplyPile);
             let border = if source { crate::defs::SUPPLY_BORDER } else { Fx::ZERO };
-            !od.is_unit() && e.pos.distance(pos) < od.radius + r + border
+            !od.is_unit() && e.pos.distance(pos) < self.girth(e, pos) + r + border
         });
         if !inside || blocked || self.map.terrain_within(pos, r) {
             return Err(Reject::InvalidPlacement);
@@ -2484,15 +2487,21 @@ impl World {
     /// Rebuilds the blocked-cell grid when the set of statics (buildings, foundations, piles,
     /// wells) changed since the last build. Units notice through `Route::key`.
     fn refresh_nav(&mut self) {
-        let statics: Vec<(Vec2, Fx, [Fx; 2])> = self
+        let statics: Vec<crate::nav::Obstacle> = self
             .entities
             .iter()
-            .map(|e| (e.pos, self.rules.def(e.def)))
+            .map(|e| (e, self.rules.def(e.def)))
             .filter(|(_, d)| !d.is_unit())
-            .map(|(at, d)| (at, d.radius, footprint(d)))
+            .map(|(e, d)| crate::nav::Obstacle {
+                at: e.pos,
+                radius: d.radius,
+                half: self.walls(e),
+                // Only the map's own buildings stand at an angle.
+                ahead: if e.body.is_some() { e.hull.ahead() } else { Vec2::new(Fx::ZERO, Fx::ONE) },
+            })
             .collect();
-        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, &(p, r, _)| {
-            [p.x.0, p.y.0, r.0].iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
+        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, o| {
+            [o.at.x.0, o.at.y.0, o.radius.0].iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
         });
         if key != self.nav_key {
             self.nav = crate::nav::Grid::new(self.map.width, self.map.height, &statics, &self.nav_terrain());
@@ -3042,8 +3051,10 @@ impl World {
             // Walk to the container's edge and get in, if there is still room; else stop.
             Order::Garrison { container } => match self.entities.get(container) {
                 Some(c) if self.enterable(owner, container, id) => {
+                    // At the wall of a long house, wherever that is.
                     let (cpos, cr) = (c.pos, self.rules.def(c.def).radius);
-                    let (p, arrived) = self.approach(id, cpos, cr + radius, speed);
+                    let contact = if c.body.is_some() { self.touch(id, container) } else { cr + radius };
+                    let (p, arrived) = self.approach(id, cpos, contact, speed);
                     if arrived && self.crewless(container) {
                         self.acts.push((id, container, crate::defs::Act::Hijack));
                         return;
@@ -3322,7 +3333,7 @@ impl World {
     fn in_reach(&self, owner: PlayerId, t: EntityId, pos: Vec2, w: crate::defs::Weapon, extra: Fx) -> bool {
         self.live_enemy(owner, t).is_some_and(|e| {
             let (d, aloft) = (self.rules.def(e.def), self.aloft(e));
-            let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
+            let gap = (e.pos.distance(pos) - self.girth(e, pos)).max(Fx::ZERO);
             e.inside.is_none()
                 && self.sees(owner, e)
                 && w.harms_at(d, aloft)
@@ -3360,11 +3371,12 @@ impl World {
             let Some(range) = w.range_vs(aloft) else { continue };
             let reach = range + extra;
             // Cheap box test first: almost every entity is far away, and `distance` is a sqrt.
-            let far = reach + d.radius;
+            let girth = self.girth(e, pos);
+            let far = reach + girth;
             if (e.pos.x - pos.x).abs() > far || (e.pos.y - pos.y).abs() > far {
                 continue;
             }
-            let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
+            let gap = (e.pos.distance(pos) - girth).max(Fx::ZERO);
             if gap > reach || gap < near || !w.harms_at(d, aloft) || !self.sees(owner, e) {
                 continue;
             }
@@ -3384,8 +3396,8 @@ impl World {
     pub(crate) fn engage(&mut self, id: EntityId, target: EntityId, w: crate::defs::Weapon, speed: Fx) -> Vec2 {
         let t = self.entities.get(target).unwrap();
         let (tpos, tdef) = (t.pos, self.rules.def(t.def));
-        let (tr, flying) = (tdef.radius, self.aloft(t));
         let e = self.entities.get(id).unwrap();
+        let (tr, flying) = (self.girth(t, e.pos), self.aloft(t));
         let (pos, ready, owner, deployed) =
             (e.pos, e.cooldown == 0, e.owner.unwrap(), e.deploy == DeployState::Deployed);
         // Whoever holds the building is got at from nearer.
@@ -3755,7 +3767,7 @@ impl World {
                 continue;
             }
             let d = self.rules.def(e.def);
-            let gap = e.pos.distance(at) - d.radius;
+            let gap = e.pos.distance(at) - self.girth(e, at);
             if let Some(c) = d.crew
                 && let Some(damage) = burst.damage_to(c.resists, gap)
             {
@@ -4462,7 +4474,7 @@ impl World {
         }
         let ahead = to.scale(Fx::ONE / far);
         let hull = |pos, ahead, half| Hull { id, pos, ahead, half, layer: 0, course: Course::Fixed, step: Fx::ZERO };
-        let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), footprint(td)));
+        let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), self.walls(t)));
         // Apart along any one of these is apart.
         let along = [ahead, wall.right(), wall.ahead].into_iter().filter_map(|n| {
             let slope = dot(ahead, n).abs();
@@ -4500,7 +4512,7 @@ impl World {
                 id: e.id,
                 pos: e.pos,
                 ahead: e.hull.ahead(),
-                half: footprint(d),
+                half: self.walls(e),
                 layer: 0,
                 course: Course::Fixed,
                 step: Fx::ZERO,
@@ -4681,9 +4693,31 @@ impl World {
         }
     }
 
+    /// Half the width and half the length of the box `e` fills on the ground.
+    pub fn walls(&self, e: &Entity) -> [Fx; 2] {
+        e.body.unwrap_or_else(|| footprint(self.rules.def(e.def)))
+    }
+
+    /// How far `e` reaches from its middle toward `from`: its radius, or to the wall of a building
+    /// of the map's own, which may be much longer than wide.
+    pub(crate) fn girth(&self, e: &Entity, from: Vec2) -> Fx {
+        let r = self.rules.def(e.def).radius;
+        let Some(half) = e.body else { return r };
+        let (to, ahead) = (from - e.pos, e.hull.ahead());
+        let far = to.length();
+        let (along, across) = (dot(to, ahead).abs(), dot(to, Vec2::new(ahead.y, Fx::ZERO - ahead.x)).abs());
+        // Where the way there crosses the wall, by whichever side it comes to first.
+        let to_wall = [(half[0], across), (half[1], along)]
+            .into_iter()
+            .filter(|&(_, part)| part > Fx::from_ratio(1, 16))
+            .map(|(half, part)| far * half / part)
+            .min();
+        to_wall.map_or(r, |w| w.max(r))
+    }
+
     /// The hull of `e` if it stood at `pos`.
     pub(crate) fn hull_at(&self, e: &Entity, pos: Vec2) -> Hull {
-        let half = footprint(self.rules.def(e.def));
+        let half = self.walls(e);
         Hull { id: e.id, pos, ahead: e.hull.ahead(), half, layer: 0, course: Course::Fixed, step: Fx::ZERO }
     }
 

@@ -716,7 +716,7 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         .iter()
         .map(|&(p, _)| (p, rules.def(rules.supply_pile()).radius))
         .chain(map.oil_wells.iter().map(|&(p, _)| (p, rules.def(rules.oil_well()).radius)))
-        .chain(map.civilians.iter().copied())
+        .chain(map.civilians.iter().map(|c| (c.at, c.reach())))
         .collect();
     let clear = |p: Vec2, r: Fx, of: &[(Vec2, Fx)]| of.iter().all(|&(q, qr)| q.distance(p) >= qr + r);
     // Buildings first, so units are checked against every one of them.

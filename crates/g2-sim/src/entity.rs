@@ -185,6 +185,9 @@ pub struct Entity {
     pub aim: Option<(EntityId, u32)>,
     /// Which way it faces.
     pub hull: Angle,
+    /// Half the width and half the length of its walls, for a building of the map's own, which are
+    /// all of their own size; others have their def's (`World::walls`).
+    pub body: Option<[Fx; 2]>,
     /// Which way its turret points from there, and when that last had a target (`Def::turret`).
     pub turret: Angle,
     pub laid: u32,
@@ -551,6 +554,7 @@ mod tests {
             subdued: 0,
             guard_at: 0,
             hull: Angle(0),
+            body: None,
             turret: Angle(0),
             laid: 0,
             laying: None,
