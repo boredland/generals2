@@ -128,17 +128,13 @@ pub fn rehome(
     let home = sim.world.entities().find(|e| e.owner == Some(sim.local)).map_or(Vec3::ZERO, |e| sim.to_world(e.pos));
     cam.pivot = home;
     cam.distance = settings.map_or(DEFAULT_DISTANCE, |s| s.camera.distance());
-    // On a phone the HUD covers the lower third: the base goes in the middle of what is left,
-    // or the first builder starts behind the build grid.
-    if let Ok(size) = window.single().map(Window::size)
-        && size.y < PHONE
-    {
-        cam.drag_ground(size / 2.0, Vec2::new(size.x * 0.5, size.y * 0.33), size);
+    // The HUD covers the lower part of the screen, on a phone the lower third: the base goes in the
+    // middle of what is left, or the first builder starts behind the build tray.
+    if let Ok(size) = window.single().map(Window::size) {
+        let middle = if size.y < crate::hud::COMPACT { 0.33 } else { 0.36 };
+        cam.drag_ground(size / 2.0, Vec2::new(size.x * 0.5, size.y * middle), size);
     }
 }
-
-/// A window lower than this (logical pixels) is a phone's.
-const PHONE: f32 = 500.0;
 
 #[allow(clippy::too_many_arguments)]
 fn control(
