@@ -66,8 +66,7 @@ what does another job than in Zero Hour, unit by unit.
 - **Look** (`crates/g2-client`, [docs/STYLE.md](docs/STYLE.md)): Bevy 0.20 on WebGL 2. Every model is
   sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
-  Players who own Generals or Zero Hour can use its voices and effects instead: *Sound sources* reads them from their folder, in the browser.
-  The original soundtrack can play from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces: off until turned on there, and nothing is loaded from YouTube before.
+  In a browser the original soundtrack plays from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces; our own music plays until it is there, when it fails and once that player is closed.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
 Not yet: recorded music and voices (what is there is synthesized).
@@ -104,7 +103,7 @@ crates/g2-client   Bevy 0.20 app: look (camera/light/grade), terrain, models, vi
 crates/g2-maps     reader for Generals / Zero Hour .map files: chunks, heights, textures, objects, water
 crates/g2-frostbite reader for the 2013 alpha's Frostbite data (your own copy): containers, ebx, sound, video, textures, meshes, the importer
 crates/g2-tools    CLI: verify / record / bench / summary / maps / alpha
-web/               the page the game runs in, and the import of a player's own sounds; site/ the website around it
+web/               the page the game runs in; site/ the website around it
 server/            the multiplayer server: a Cloudflare Worker with Durable Objects (server/moved: the old address's redirect)
 scripts/igpu-only/ LD_PRELOAD shim + wrapper that restricts Vulkan to the integrated GPU on the build host
 archive/           research material, local-only and untracked (fetch scripts in scripts/)
@@ -276,7 +275,7 @@ The difference: Strong Hold reimplements an existing game and checks it against 
 
 ## Legal
 
-The voices in `crates/g2-client/voice/lines.pack` were spoken by two open text-to-speech models, [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (Apache-2.0) and [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (MIT, which marks its speech inaudibly as generated); the words are ours. Every voice was made up by VoxCPM2 from a description in words; none is a real person's (`crates/g2-client/voice/refs/` has a clip of each). The models aren't in this repository. *Sound sources* (`web/sounds.js`) reads EA's sounds from a copy the player owns and keeps them in their browser: none are in this repository, on the server or linked to.
+The voices in `crates/g2-client/voice/lines.pack` were spoken by two open text-to-speech models, [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (Apache-2.0) and [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (MIT, which marks its speech inaudibly as generated); the words are ours. Every voice was made up by VoxCPM2 from a description in words; none is a real person's (`crates/g2-client/voice/refs/` has a clip of each). The models aren't in this repository. None of EA's sounds are in this repository or on the server; the original soundtrack plays from YouTube, in YouTube's own player.
 
 `vendor/` contains GPL-3.0 code; the EA release carries GPL §7 additional terms (no trademark use, no claims of EA affiliation, modifications must be marked). No code from it is in `crates/`; `crates/g2-maps` is our own reader written from the file format. Imported map data is read from `vendor/ea/CnC_Modding_Support` (or `$G2_MAPS_DIR`, for a binary run outside this tree) at runtime and never copied into the repository. Everything under `archive/` (videos, Wayback captures, wiki text, press pages, concept art, and their manifests) is third-party material kept local-only: it is gitignored, has never been in this repository's history, and is never redistributed. Our own notes on that material stay outside the repository too.
 

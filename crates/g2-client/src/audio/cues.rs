@@ -136,28 +136,6 @@ impl Cue {
         Mix { level, priority, limit, gap }
     }
 
-    /// Its name among a player's own sounds (`EFFECTS` in `web/sounds.js`); `None` keeps ours.
-    pub fn key(self) -> Option<&'static str> {
-        Some(match self {
-            Cue::Shot(Gun::Rifle) => "rifle",
-            Cue::Shot(Gun::Machine) => "machine",
-            Cue::Shot(Gun::Cannon) => "cannon",
-            Cue::Shot(Gun::Rocket) => "rocket",
-            Cue::Launch => "launch",
-            Cue::Burst => "burst",
-            Cue::Ping => "ping",
-            Cue::Blast => "blast",
-            Cue::Strike => "strike",
-            Cue::Kill { building: true } => "building",
-            Cue::Kill { building: false } => "unit",
-            Cue::Cash => "cash",
-            Cue::Click => "click",
-            Cue::Refused => "refused",
-            Cue::Promoted => "promoted",
-            _ => return None,
-        })
-    }
-
     /// Whether it is part of a fight, for the music.
     pub fn is_fight(self) -> bool {
         matches!(
