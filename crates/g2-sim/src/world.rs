@@ -2116,8 +2116,10 @@ impl World {
         // pocket walled in by buildings (measured: 85% of units held up 5 s or more on a move
         // were headed for one), and a unit sent there would push at the wall for good.
         let grid = self.grid_of(self.rules.def(self.entities.get(order[0]).unwrap().def)).0;
-        let slots: Vec<Vec2> = open.iter().map(|&p| grid.reachable_point(p, centre)).collect();
         let from: Vec<Vec2> = order.iter().map(|&u| pos(u)).collect();
+        // From where one of them is: the middle of a group may lie on a cliff between them.
+        let amid = from.iter().copied().min_by_key(|p| p.distance(centre)).unwrap_or(centre);
+        let slots: Vec<Vec2> = open.iter().map(|&p| grid.reachable_point(p, amid)).collect();
         let mut slot_of: Vec<usize> = (0..order.len()).collect();
         // Bounded for safety: each swap shortens the total, so it converges long before this.
         for _ in 0..order.len() * order.len() {
@@ -2137,7 +2139,10 @@ impl World {
         order
             .iter()
             .enumerate()
-            .map(|(i, &u)| (u, if flies[i] { open[slot_of[i]] } else { slots[slot_of[i]] }))
+            // Whoever is cut off from the others gets as near as it can.
+            .map(|(i, &u)| {
+                (u, if flies[i] { open[slot_of[i]] } else { grid.reachable_point(slots[slot_of[i]], from[i]) })
+            })
             .collect()
     }
 
@@ -3057,6 +3062,20 @@ impl World {
         })
     }
 
+    /// Whether unit `id` has come as near as it can to a spot it can't reach, one that was built on
+    /// since it was sent there, say: its move is then done.
+    fn no_nearer(&self, id: EntityId) -> bool {
+        let e = self.entities.get(id).unwrap();
+        // What was built there may keep a wide one off the last of its way.
+        let close = |w: Vec2| e.pos.distance(w) <= self.rules.def(e.def).radius + SLACK;
+        e.route.partial
+            && match e.route.waypoints[..] {
+                [] => true,
+                [last] => close(last),
+                _ => false,
+            }
+    }
+
     fn update_unit(&mut self, id: EntityId) {
         let e = self.entities.get(id).unwrap();
         // One with its crew dead stands where it is.
@@ -3306,7 +3325,7 @@ impl World {
             }
             Order::Move { target, pace } => {
                 let (p, arrived) = self.approach(id, target, Fx::ZERO, pace.min(speed));
-                (p, if arrived || self.slot_taken(id, p, target) { Order::Idle } else { order })
+                (p, if arrived || self.slot_taken(id, p, target) || self.no_nearer(id) { Order::Idle } else { order })
             }
             Order::Construct { site } => match self.entities.get(site).filter(|s| s.construction.is_some()) {
                 None => (pos, Order::Idle),
@@ -3418,7 +3437,7 @@ impl World {
                                 return;
                             }
                             let (p, arrived) = self.approach(id, dest, Fx::ZERO, pace.min(speed));
-                            let done = arrived || self.slot_taken(id, p, dest);
+                            let done = arrived || self.slot_taken(id, p, dest) || self.no_nearer(id);
                             (p, if done { Order::Idle } else { Order::AttackMove { dest, pace, engaged: None } })
                         }
                     }
