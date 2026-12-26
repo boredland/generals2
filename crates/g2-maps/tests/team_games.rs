@@ -7,10 +7,7 @@ use g2_sim::{AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, World, verify_
 /// A 2v2 of Hard AIs on Tournament Tundra (the west starts on team 1, the east on team 2),
 /// each faction in each seat once: every match ends within 40 minutes with one side standing
 /// and everyone on it winning, no one ever hits an ally (direct fire, shells or powers), and
-/// the replay plays back to the same state. Measured: the three end at 395, 418 and 548 s
-/// (1244, 626 and 819 s with the alpha's unit times and the cards' building values, the first
-/// stalled past 40 minutes until an AI with no income left sent what it had; 695, 563 and
-/// 426 s before either).
+/// the replay plays back to the same state. Measured: the three end at 784, 1143 and 665 s.
 #[test]
 fn normal_ais_play_a_two_on_two_to_the_end() {
     let map = g2_maps::resolve("gen:Tournament Tundra").unwrap();
@@ -26,11 +23,13 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
             })
             .collect();
         let s = MatchSetup { map: map.clone(), seed: 1, players };
+        // To the end and no further: the winners go on building, and that takes long to play.
+        let mut w = World::new(&s, rules());
+        while w.winner().is_none() && w.tick() < 30 * 60 * 40 {
+            w.step();
+        }
         let mut ally_hits = 0;
-        let (end, replay) = g2_sim::record(World::new(&s, rules()), &s, 30 * 60 * 40, |w| {
-            if w.winner().is_some() {
-                return;
-            }
+        let (end, replay) = g2_sim::record(World::new(&s, rules()), &s, w.tick(), |w| {
             ally_hits += w
                 .events()
                 .iter()

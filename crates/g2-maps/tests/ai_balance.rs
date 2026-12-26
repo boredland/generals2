@@ -183,13 +183,41 @@ fn easy_and_normal_give_a_new_player_time() {
     }
 }
 
+/// Mirage hides its base before long, and whom its hidden guns hit brings somebody along who
+/// finds them.
+#[test]
+fn hard_hides_and_finds_what_hides() {
+    let r = rules();
+    let mirage = g2_sim::defs::GeneralId(r.generals.iter().position(|g| g.name == "Mirage").unwrap() as u16);
+    let netting = r.upgrades.iter().position(|u| u.name == "Camouflage Netting").unwrap() as u16;
+    let seen = share(&Faction::ALL, |&f| {
+        let mut s = setup(MAPS[0], [(Faction::Gla, AiLevel::Hard), (f, AiLevel::Hard)]);
+        s.players[0].general = Some(mirage);
+        let mut w = World::new(&s, r);
+        let (mut hid, mut found) = (None, false);
+        while w.winner().is_none() && w.tick() < 20 * 60 * S {
+            w.step();
+            if hid.is_none() && w.player(PlayerId(0)).upgrades.contains(&g2_sim::defs::UpgradeId(netting)) {
+                hid = Some(w.tick() / S);
+            }
+            found |= w.entities().any(|e| {
+                let finds = r.def(e.def).detection > g2_sim::Fx::ZERO;
+                e.owner == Some(PlayerId(1)) && finds && matches!(e.order, g2_sim::Order::Guard { ward: Some(_), .. })
+            });
+        }
+        (hid, found)
+    });
+    assert!(seen.iter().all(|s| s.0.is_some_and(|t| t < 10 * 60)), "{seen:?}");
+    assert!(seen.iter().filter(|s| s.1).count() >= 2, "{seen:?}");
+}
+
 /// The Onslaught's waves are a real threat that can be held: a Hard AI of every side against
-/// every side's waves (measured: 7 of 9 held here, 27 of 54 over six maps).
+/// every side's waves (measured: 5 of 9 held here, 37 of 54 over six maps).
 #[test]
 fn hard_holds_some_onslaughts() {
     let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
     let held = share(&pairs, |&(f, g)| {
-        let mut w = game("gen:Heartland Shield", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
+        let mut w = game("zh:Winter Wolf", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
         while w.winner().is_none() && w.tick() < 30 * 60 * S {
             w.step();
         }
@@ -205,7 +233,7 @@ fn hard_holds_some_onslaughts() {
 #[test]
 fn hard_plays_the_whole_game() {
     // A long way apart: the matches last until a superweapon is charged.
-    let maps = ["zh:Killing Fields", "gen:Heartland Shield", "gen:Dark Mountain"];
+    let maps = ["zh:Killing Fields", "gen:Heartland Shield", "zh:Winding River"];
     let jobs: Vec<_> = Faction::ALL.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
     let seen = share(&jobs, |&(f, map)| {
         let s = setup(map, [(f, AiLevel::Hard); 2]);

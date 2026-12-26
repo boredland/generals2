@@ -112,12 +112,14 @@ fn splash_hits_allies() {
     ]);
     let (crane, dozer) = (first(&w, P2, APA_CRANE).unwrap(), first(&w, P1, EU_DOZER).unwrap());
     for _ in 0..30 * 60 {
+        // It may not outlive the shell.
+        let stood = w.entity(dozer).map(|e| (e.pos, rules().def(e.def).radius));
         w.step();
         let Some(&Event::Landed { at, .. }) = w.events().iter().find(|e| matches!(e, Event::Landed { .. })) else {
             continue;
         };
         let hit = |id| w.events().iter().any(|e| matches!(e, Event::Hit { target, .. } if *target == id));
-        let inside = w.entity(dozer).is_some_and(|e| e.pos.distance(at) - rules().def(e.def).radius <= blast);
+        let inside = stood.is_some_and(|(pos, radius)| pos.distance(at) - radius <= blast);
         assert_eq!(hit(dozer), inside, "the ally's dozer");
         if hit(crane) && inside {
             let dead = |id| w.entity(id).is_none_or(|e| e.hp <= 0) as u32;

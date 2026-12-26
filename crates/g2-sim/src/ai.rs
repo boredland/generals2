@@ -9,7 +9,7 @@
 //! guns at the far end of their band and route constructors home around enemies.
 
 use crate::command::CommandKind;
-use crate::defs::{BuildingRole, Class};
+use crate::defs::{BuildingRole, Class, DefId};
 use crate::entity::{DeployState, Entity, EntityId, Order, PlayerId};
 use crate::fixed::{Fx, Vec2};
 use crate::map::{AiLevel, Pace};
@@ -28,6 +28,8 @@ const NORMAL_WAVE: usize = 7;
 const DEFEND_RADIUS: Fx = Fx::from_int(40);
 /// A wave's own fight: enemies this close to its centre count against it.
 const BATTLE_RADIUS: Fx = Fx::from_int(60);
+/// One enemy unit in `Ai::known`: it is forgotten over some minutes.
+const SEEN: i64 = 64;
 /// Constructors move home when an armed enemy comes this close.
 const DANGER_RADIUS: Fx = Fx::from_int(45);
 
@@ -46,6 +48,9 @@ pub struct Ai {
     /// Combat strength of the largest enemy army seen lately (see `strength`), fading by a
     /// 64th every second, so an army out of sight still counts for a while.
     enemy_seen: i64,
+    /// By kind, the most of the enemy's armed units seen at once lately, times `SEEN`, fading
+    /// likewise: what it arms against (`Ai::foes`).
+    known: Vec<(DefId, i64)>,
     /// No new wave before this tick: set by a retreat, so the army regroups first.
     regroup_until: u32,
 }
@@ -76,7 +81,7 @@ impl Ai {
         let level = if mission && level == AiLevel::Normal { AiLevel::Hard } else { level };
         let pace = if mission { AiLevel::Hard.pace() } else { level.pace() };
         let handicapped = !mission && level == AiLevel::Easy;
-        Ai { player, level, pace, handicapped, enemy_seen: 0, regroup_until: 0 }
+        Ai { player, level, pace, handicapped, enemy_seen: 0, known: Vec::new(), regroup_until: 0 }
     }
 
     pub fn level(&self) -> AiLevel {
@@ -93,6 +98,9 @@ impl Ai {
     pub(crate) fn hash_into(&self, mut put: impl FnMut(u64)) {
         if self.level.judges() {
             put(self.enemy_seen as u64);
+            for &(d, n) in &self.known {
+                put((d.0 as u64) << 48 | n as u64);
+            }
             put(self.regroup_until as u64);
         }
     }
@@ -154,8 +162,35 @@ impl Ai {
         // Before the decisions below, so an order to build given this second replaces it.
         self.mend(world, &mine, idle_constructor, out);
         let home = cc.map(|c| c.pos).or_else(|| mine.first().map(|e| e.pos));
+        self.remember(world);
         let busy = self.manage(world, &mine, home, &fleeing, out);
         self.fight(world, &mine, home, &busy, out);
+    }
+
+    /// Keeps count of what the enemy has in the field (`Ai::known`).
+    fn remember(&mut self, world: &World) {
+        if !self.level.judges() {
+            return;
+        }
+        let mut now: Vec<(DefId, i64)> = Vec::new();
+        for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
+            if strength(world, e) > 0 {
+                match now.iter_mut().find(|k| k.0 == e.def) {
+                    Some(k) => k.1 += SEEN,
+                    None => now.push((e.def, SEEN)),
+                }
+            }
+        }
+        for k in &mut self.known {
+            k.1 -= k.1 / SEEN + 1;
+        }
+        for (d, n) in now {
+            match self.known.iter_mut().find(|k| k.0 == d) {
+                Some(k) => k.1 = k.1.max(n),
+                None => self.known.push((d, n)),
+            }
+        }
+        self.known.retain(|k| k.1 > 0);
     }
 
     /// The army: armed units (not base defences, which don't move) but for the `busy`. Units
@@ -551,7 +586,10 @@ impl Ai {
         let growing =
             mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit()).any(|u| rules.def(u).weapon().is_some());
         let size = if growing { wave(world) } else { NORMAL_WAVE };
-        let strong = idle.len() >= size && ready * 2 >= self.enemy_seen * 3;
+        // Four heavy tanks are as good as a dozen riflemen.
+        let price = idle.iter().map(|e| rules.def(e.def)).map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>();
+        let heads = idle.len().max((price / base::FIGHTER) as usize);
+        let strong = heads >= size && ready * 2 >= self.enemy_seen * 3;
         if (strong || (!base::earning(world, me, mine) && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {

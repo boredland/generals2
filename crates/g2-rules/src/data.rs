@@ -13,9 +13,9 @@ use std::path::Path;
 
 use g2_sim::defs::{
     Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
-    DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Gains, Garrison, General, GeneralId, Guard, HP_SCALE,
-    Hangar, Jet, MAX_ABILITIES, Outer, Plan, Power, PowerKind, Residue, Resists, Rules, Science, ScienceId, Shell,
-    Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
+    HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Outer, Plan, Power, PowerKind, Residue, Resists, Rules, Science,
+    ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -679,6 +679,7 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
         air_damage: t.get("air_damage", Val::points)?,
         clears: t.get("clears", Val::dist)?,
         jolt_radius: t.or("jolt_radius", Fx::ZERO, Val::dist)?,
+        neutron: t.or("neutron", Fx::ZERO, Val::dist)?,
     };
     t.done()?;
     Ok(w)
@@ -808,6 +809,7 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
             ("plan", 9),
             ("salvo", 10),
             ("spy", 11),
+            ("fit", 12),
         ])
     })?;
     let kind = match kind {
@@ -843,6 +845,15 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
             v.pick(&[("bombardment", Plan::Bombardment), ("hold", Plan::Hold), ("search", Plan::Search)])
         })?),
         11 => AbilityKind::Spy { ticks: t.need("lasts", Val::time)? },
+        12 => AbilityKind::Fit {
+            what: match t.need("fitting", |v| v.pick(&[("rods", 0), ("netting", 1), ("mines", 2)]))? {
+                0 => Fitting::Rods { power: t.need("power", Val::int)? },
+                1 => Fitting::Netting,
+                _ => Fitting::Mines { better: t.need("better", |v| v.upgrade(ids))? },
+            },
+            credits: t.need("cost", Val::int)?,
+            ticks: t.need("takes", Val::time)?,
+        },
         _ => AbilityKind::Salvo {
             range: t.need("range", Val::dist)?,
             count: t.or("count", 1, Val::int)?,
@@ -874,6 +885,7 @@ fn act(v: &Val) -> Res<Act> {
             ("disguise", 9),
             ("storm", 10),
             ("rig", 11),
+            ("trap", 12),
         ])
     })?;
     let a = match what {
@@ -891,6 +903,7 @@ fn act(v: &Val) -> Res<Act> {
         9 => Act::Disguise,
         10 => Act::Storm,
         11 => Act::Rig { blast: t.need("blast", blast)? },
+        12 => Act::Trap { blast: t.need("blast", blast)? },
         _ => Act::Charge { fuse: t.get("fuse", Val::time)?, blast: t.need("blast", blast)? },
     };
     t.done()?;
@@ -1129,16 +1142,27 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         Class::Unit { speed, .. } => speed,
         _ => Fx::ZERO,
     };
+    let armour = if unit { t.need("armour", Val::armour)? } else { t.or("armour", Armour::Structure, Val::armour)? };
+    let vehicle = matches!(class, Class::Unit { flies: false, .. }) && armour != Armour::Infantry;
+    let crusher = t.or("crusher", if vehicle { 2 } else { 0 }, Val::int)?;
+    let radius = t.need("radius", Val::dist)?;
+    // Without one, the proportions of most.
+    let hull = t.or("hull", [radius, radius * Fx::from_ratio(2, 3)], |v| {
+        let size = v.array()?;
+        let [length, width] = size.as_slice() else { return Err(v.err("expected [length, width]")) };
+        // Halves, as every other extent is.
+        Ok([length.dist()?, width.dist()?].map(|d| d / Fx::from_int(2)))
+    })?;
     let d = Def {
         name,
         faction,
         class,
         resists: t.need("resists", |v| v.lookup(&ids.resists, "armour table"))?,
         hp: t.need("hp", Val::points)?,
-        armour: if unit { t.need("armour", Val::armour)? } else { t.or("armour", Armour::Structure, Val::armour)? },
+        armour,
         cost: Cost { credits: t.or("cost", 0, Val::int)? },
         build_ticks: t.or("build_time", 0, Val::time)?,
-        radius: t.need("radius", Val::dist)?,
+        radius,
         produces: t.or("produces", &[][..], |v| v.defs(ids))?,
         builds: t.or("builds", &[][..], |v| v.defs(ids))?,
         deploy: t.get("deploy", |v| {
@@ -1176,20 +1200,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         second: t.get("second_weapon", |v| weapon(v, ids))?,
         still: t.or("still", false, Val::bool)?,
         sight: t.or("sight", Fx::ZERO, Val::dist)?,
-        aura: t.get("aura", |v| {
-            let mut a = v.table()?;
-            let aura = Aura {
-                radius: a.need("radius", Val::dist)?,
-                infantry: a.or("infantry", 0, Val::points)?,
-                vehicles: a.or("vehicles", 0, Val::points)?,
-                share: a.or("share", 0, Val::int)?,
-                rate: a.or("rate", 100, Val::int)?,
-                damage: a.or("damage", 0, Val::points)?,
-                kind: a.or("kind", DamageKind::Microwave, Val::kind)?,
-            };
-            a.done()?;
-            Ok(aura)
-        })?,
+        aura: t.get("aura", aura)?,
         guard: t.get("guard", |v| {
             let mut g = v.table()?;
             let guard = Guard { range: g.need("range", Val::dist)?, ticks: g.need("every", Val::time)? };
@@ -1239,7 +1250,25 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         crowd: t.or("crowd", 0, Val::int)?,
         science: t.get("science", |v| v.science(ids))?,
         like: None,
+        version_of: None,
         drain: t.or("drain", 0, Val::int)?,
+        crusher,
+        crushable: t.or("crushable", if vehicle { 2 } else { 0 }, Val::int)?,
+        hull,
+        turret: t.or("turret", false, Val::bool)?,
+        wary: t.or("wary", false, Val::bool)?,
+        horde: t.get("horde", |v| {
+            let mut h = v.table()?;
+            let horde = Horde {
+                count: h.need("count", Val::int)?,
+                radius: h.need("radius", Val::dist)?,
+                rub_off: h.need("rub_off", Val::dist)?,
+                same: h.or("same", false, Val::bool)?,
+                rate: h.need("rate", Val::int)?,
+            };
+            h.done()?;
+            Ok(horde)
+        })?,
         veteran: t.or("veteran", false, Val::bool)?,
         stealth_by: t.get("stealth_by", |v| v.upgrade(ids))?,
         blast_by: t.get("blast_by", |v| v.upgrade(ids))?,
@@ -1282,26 +1311,84 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
             Ok(taps)
         })?,
         mends: t.or("mends", 0, Val::points)?,
+        guns: [t.get("top_gun", |v| weapon(v, ids))?, t.get("top_gun_air", |v| weapon(v, ids))?],
+        fitted: t.or("fitted", false, Val::bool)?,
     };
     t.done()?;
     Ok(d)
 }
 
-/// `{ unit, effect, ... }`: what an upgrade changes for one unit or building.
+fn aura(v: &Val) -> Res<Aura> {
+    let mut a = v.table()?;
+    let aura = Aura {
+        radius: a.need("radius", Val::dist)?,
+        infantry: a.or("infantry", 0, Val::points)?,
+        vehicles: a.or("vehicles", 0, Val::points)?,
+        share: a.or("share", 0, Val::int)?,
+        rate: a.or("rate", 100, Val::int)?,
+        damage: a.or("damage", 0, Val::points)?,
+        kind: a.or("kind", DamageKind::Microwave, Val::kind)?,
+    };
+    a.done()?;
+    Ok(aura)
+}
+
+/// `{ unit, effect, ... }`: what an upgrade changes for one unit or building; `units` names
+/// several it does the same for.
 fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
     let mut out = Vec::new();
     for item in v.array()? {
         let mut t = item.table()?;
-        let def = t.need("unit", |v| v.def(ids))?;
-        let kind = t.need("effect", |v| v.pick(&[("damage", 0), ("health", 1), ("rate", 2), ("range", 3)]))?;
+        let defs = match t.get("units", |v| v.defs(ids))? {
+            Some(defs) => defs,
+            None => leak(vec![t.need("unit", |v| v.def(ids))?]),
+        };
+        let kind = t.need("effect", |v| {
+            v.pick(&[
+                ("damage", 0),
+                ("health", 1),
+                ("rate", 2),
+                ("range", 3),
+                ("horde", 4),
+                ("experience", 5),
+                ("speed", 6),
+                ("resists", 7),
+                ("evade", 8),
+                ("mend", 9),
+                ("load", 10),
+                ("weapon", 11),
+                ("second_weapon", 12),
+                ("leaves", 13),
+                ("aura", 14),
+                ("safe", 15),
+                ("busts", 16),
+            ])
+        })?;
+        let kept = |w: Weapon| -> &'static Weapon { Box::leak(Box::new(w)) };
         let effect = match kind {
-            0 => Effect::Damage { percent: t.need("percent", Val::int)? },
+            0 => Effect::Damage { percent: t.need("percent", Val::int)?, top: t.or("top", false, Val::bool)? },
             1 => Effect::Health { add: t.need("add", Val::points)? },
             2 => Effect::Rate { percent: t.need("percent", Val::int)? },
-            _ => Effect::Range { percent: t.need("percent", Val::int)? },
+            3 => Effect::Range { percent: t.need("percent", Val::int)? },
+            4 => Effect::Horde { percent: t.need("percent", Val::int)? },
+            5 => Effect::Experience { percent: t.need("percent", Val::int)? },
+            6 => Effect::Speed { speed: t.need("speed", Val::speed)? },
+            7 => Effect::Resists(t.need("resists", |v| v.lookup(&ids.resists, "armour table"))?),
+            8 => Effect::Evade { percent: t.need("percent", percent)? },
+            9 => Effect::Mend { hp: t.need("hp", Val::points)? },
+            10 => Effect::Load { credits: t.need("credits", Val::int)? },
+            11 => Effect::Weapon(kept(t.need("weapon", |v| weapon(v, ids))?)),
+            12 => Effect::Second {
+                weapon: kept(t.need("weapon", |v| weapon(v, ids))?),
+                leads: t.or("leads", false, Val::bool)?,
+            },
+            13 => Effect::Leaves(t.need("cloud", residue)?),
+            14 => Effect::Aura { share: t.need("share", Val::int)?, rate: t.need("rate", Val::int)? },
+            15 => Effect::Safe,
+            _ => Effect::Busts { damage: t.need("damage", Val::points)? },
         };
         t.done()?;
-        out.push((def, effect));
+        out.extend(defs.iter().map(|&d| (d, effect)));
     }
     Ok(leak(out))
 }
@@ -1342,6 +1429,7 @@ fn general<'a>(mut t: Entry<'a>, ids: &Ids, bases: &[(&str, bool, Fields<'a>)], 
             own.fill(&bases[base].2)?;
             let mut d = def(own, ids, bases[base].1)?;
             d.like = defs[base].like.or(Some(DefId(base as u16)));
+            d.version_of = Some(DefId(base as u16));
             changes.push((DefId(base as u16), DefId(defs.len() as u16)));
             defs.push(d);
         }

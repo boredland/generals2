@@ -117,57 +117,76 @@ In the order they were built.
    line shows on the ground. Every letter key can be changed. Distances, hold and the line are ours;
    guarding is after Zero Hour's.
 
+9. **Tanks against infantry (done).** What Zero Hour's engine does for a tank and ours didn't:
+   vehicles run over soldiers, all but the heroes (the Sentry Drone and the Combat Cycle don't), and the APA Heavy Tank
+   over other vehicles as well; turrets fire while they drive; ranges count from edge to edge. The computer
+   drives its tanks at people. Hordes: five of the APA's soldiers within 30, or five Warlords within 75, fire
+   half as fast again, a quarter more with Nationalism and another with Ten Thousand's Fanaticism.
+   The upgrades that better figures: Composite Armour, Drone Armour, Laser Missiles, Nationalism, Chain Guns,
+   Uranium Shells, Aircraft Armour, AP Bullets, AP Rockets.
+10. **The other upgrades (done).** For the EU: Advanced Training, Chemical Suits, Supply Lines, the Fox's TOW
+   missile, Countermeasures, Bunker Busters, and Control Rods for each power plant. For the APA: Nuclear Tanks
+   (and Isotope Stability for Critical Mass), Neutron Shells, Subliminal Messaging, mines around any building,
+   Neutron Mines, and the Heavy Tank's gatling gun, loudspeakers or bunker, one of the three; Iron Tide's
+   Colossus has its tower already and takes the gun beside it, Ten Thousand's Strongholds come with
+   mines. For the GLA: the Scorpion's rocket, Toxin Shells, Arm the Mob, Camouflage, Fortified Structures,
+   Junk Repair, Buggy Ammo, Worker Shoes, the Rebels' Booby Trap, and netting for a tunnel or rocket site.
+   Ours: Chain Guns are at the tech lab and the Scorpion's rocket at the GLA's, since a building's menu has
+   twelve places; what Zero Hour sells vehicle by vehicle for the Air Transport's bomb and Mirage's netting is
+   researched once for all. `g2-rules/tests/upgrades.rs` checks what each of them does.
+   Still missing: what Supply Lines add to oil derricks, which this game doesn't have, China's radar upgrade, and
+   the GLA's fake buildings.
+
 ## Balance
 
-With Zero Hour's figures as they are, two Hard AIs were no match for each other: the GLA won 94% of
-its games, the EU 25% and the APA 27%. With the figures of our own below, each side against each other from
-both starts of all 33 two-player maps, with six different sums of starting money (396 matches a pairing
-and level; won-lost, the rest undecided, and the first side's share of those decided):
+Every price and figure is Zero Hour's; those of our own that once evened out the computer's games are
+gone. So the sides are as far apart as its figures and this AI put them. Each against each other from both
+starts of 17 of the 33 two-player maps, with four different sums of starting money (136 matches a pairing and
+level; won-lost, the rest undecided, and the first side's share of those decided):
 
 | | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|
-| Hard | 198-159, 55% | 167-186, 47% | 208-166, 56% |
-| Normal | 210-151, 58% | 151-169, 47% | 158-177, 47% |
+| Hard | 68-51, 57% | 64-50, 56% | 90-43, 67% |
+| Normal | 53-74, 41% | 64-46, 58% | 63-59, 51% |
 
-One sum alone can be off by 10 points either way: the seed changes next to nothing, the money does. The
-worst pairings had been 65% (EU-GLA at Hard) and 30% (APA-GLA at Normal). What moves one pairing
-moves another against it. The figures:
-
-| Figure | Zero Hour | Ours |
-|---|---|---|
-| GLA Gun Truck, damage a shot at the ground | 10 | 7 |
-| GLA Rocket Artillery, damage of a rocket | 300 | 175 |
-| EU Howitzer, damage of a missile | 150 | 100 |
-| EU battle plans: more damage, less taken, more range | 20%, 10%, 20% | 10%, 5%, 10% |
-| APA Dragon Tank, cost | $800 | $700 |
-
-The last three came with the battle plans: at full strength they had the EU win 76% of its games at Hard.
+The APA used to win 18% (Hard) and 10% (Normal) against the GLA, whose Gun Trucks mowed down the soldiers its
+barracks went on training. The trucks are as they were, 10 damage a shot; the AI learnt (below). Staged,
+$11,200 of Warlords beat as much of Gun Trucks with two thirds of them left, Red Guards don't scratch them.
+One sum of money alone can be off by 10 points either way.
 
 A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
-load makes its income fit. The roster below keeps Zero Hour's figures.
+load makes its income fit.
 
 The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
 won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 25-21 | 16-28 | 29-12 | 23-24 | 24-19 | 24-15 | 26-22 | 31-14 | 26-22 |
+| 24-21 | 15-29 | 41-7 | 26-19 | 29-14 | 28-15 | 11-36 | 9-34 | 26-22 |
 
-With Zero Hour's prices, over 36 matches each, Iron Tide won 31 and Short Fuse 7. Prices of ours,
-marked in `generals.toml`, brought them closer: dearer tanks for Iron Tide and infantry for Ten Thousand,
-cheaper vehicles for Mirage and Short Fuse, a cheaper Laser Tank for Prism, and a parting blast for
-Short Fuse that does twice as much. Skyhammer won 43
-of 48: without a tank the AI bought twice as many Howitzers, which shot away three times their price, and its
-Storm Fighters four times theirs. Now its Howitzer costs 1,800, its planes are a little cheaper than the side's
-instead of a lot, the Storm Fighter fires the side's four missiles, its free Carpet Bombing drops five bombs, and the
-Missile Strike waits for rank 3 as everyone's.
+Their prices are Zero Hour's as well. Mirage has no tank, and lived off enemies who sent soldiers. It
+is still the weakest, though it hides its base now: on 16 maps that took it from 12-79 to 21-57. Tried and
+dropped, as it lost more often with them: raids on the enemy's base by hidden soldiers, and more hidden
+turrets. Its men are only hidden while they stand, and seldom get to a building alive.
 `g2-tools generals` measures it again (`--general NAME` for one).
 
 The AI plays differently too, whichever side it has:
 - Its army counts by price, not by heads: a crowd of cheap riflemen passed for an army that could spare
   the money for a superweapon. Nor does a side facing the stronger army save for one.
 - It looks for the enemy at the starts first, not at every supply pile round its own base.
-- A longer reach counts for more when it picks units, by its square.
+- A longer reach counts for more when it picks units, by its square, but only that of the gun it would use on
+  each enemy: a Gatling Tank's gun against aircraft used to make it the answer to everything on the ground.
+- It remembers for some minutes what the enemy had in the field, and arms against that.
+- A unit worth less than half of the best it could make waits until the next two of those are paid for:
+  the barracks no longer spends the war factory's money.
+- An army's size counts by price as well, so a few dear tanks attack as soon as many cheap soldiers would.
+- It puts control rods in when short of power, mines and netting when rich, and fits Heavy Tanks with guns
+  and loudspeakers in turn. It lays no booby traps, fills no Heavy Tank's bunker and fires no neutron shells.
+- Once it can pay for a few fighters, a side whose research hides its buildings (Mirage's netting) saves for
+  that before anything else it trains.
+- Once somebody unseen has shot at it, it makes two of those who find what hides (Sentry Drone, Listening Post,
+  Radar Van) and sends them along with whoever is furthest out. That shows up the GLA's Rebels as well, which
+  helps the EU against it most. Easy does neither.
 - One armed flying transport is enough; the EU and the APA used to sink their money into them.
 - Normal builds a second war factory, too, once it has the money; a third stays Hard's.
 - An army that has stopped growing attacks instead of waiting for more.
