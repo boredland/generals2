@@ -567,7 +567,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         ("Options", Act::OpenOptions),
         ("Controls", Act::ShowControls),
         // Only a page takes them in, and it is left by closing it.
-        ("Your sounds", Act::OwnSounds),
+        ("Sound sources", Act::OwnSounds),
         ("Exit", Act::QuitGame),
     ];
     let here = |a: &Act| match a {

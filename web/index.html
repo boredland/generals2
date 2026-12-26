@@ -43,6 +43,13 @@
   #own button.plain, #more { color: #f0f4f7; background: #ffffff14; border: 1px solid #ffffff1f; }
   #more { padding: 8px 18px; font-size: 14px; }
   #own #state { color: #f0f4f7; }
+  /* YouTube's terms: a player is no smaller than 200 by 200, and nothing lies over it. */
+  #tube { position: fixed; top: calc(56px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 240px;
+    overflow: hidden; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
+  #tube header { display: flex; align-items: center; justify-content: space-between; padding-left: 12px; font-size: 13px;
+    color: #a4b0bb; cursor: move; touch-action: none; }
+  #tube button { padding: 4px 12px; color: #f0f4f7; background: none; border: 0; }
+  #tube iframe { display: block; width: 240px; height: 200px; border: 0; }
   [hidden] { display: none !important; }
   @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
 </style>
@@ -54,27 +61,27 @@
   <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
   <progress id="bar" max="1" value="0"></progress>
   <button id="play" disabled>Play</button>
-  <button id="more" onclick="soundsPanel()">Your sounds</button>
+  <button id="more" onclick="soundsPanel()">Sound sources</button>
   <p id="said">Loading the game…</p>
   <p id="detail"></p>
 </div>
+<div id="tube" hidden><header>Soundtrack<button aria-label="Turn off the YouTube player">✕</button></header><div id="video"></div></div>
 <div id="own" hidden><div>
-  <h2>Your sounds</h2>
+  <h2>Sound sources</h2>
   <p>The game has its own voices, effects and music. If you own Command &amp; Conquer Generals or Zero Hour,
-    it can play that game’s instead: pick the folder it is installed in. For the most music, add both games’ folders, one after
-    the other.</p>
-  <p>Music files you have work too, and play in turn. The original soundtrack is
-    <a href="https://www.prestomusic.com/classical/products/8732276--command-conquer-generals-original-soundtrack" target="_blank" rel="noopener">sold as an album</a>.</p>
-  <p>Nothing is uploaded: the sounds stay in this browser. Those of Generals are Electronic Arts’, which has no part in this game.</p>
+    it can use that game’s voices and effects instead: pick the folder it is installed in.</p>
+  <p>The original soundtrack can play from <a href="https://www.youtube.com/playlist?list=PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z" target="_blank" rel="noopener">a
+    YouTube playlist</a>, in a small player over the game. That connects this browser to YouTube, which sees that you watch and may show ads.</p>
+  <p>It is also <a href="https://www.prestomusic.com/classical/products/8732276--command-conquer-generals-original-soundtrack" target="_blank" rel="noopener">sold as an album</a>.</p>
+  <p>Nothing is uploaded: your files stay in this browser. Those of Generals are Electronic Arts’, which has no part in this game.</p>
   <p id="state"></p>
   <nav>
     <button id="folder">Pick the game’s folder</button>
-    <button id="songs">Add music files</button>
-    <button id="remove" class="plain">Remove all</button>
+    <button id="youtube">Play from YouTube</button>
+    <button id="remove" class="plain">Remove the game’s sounds</button>
     <button id="close" class="plain">Close</button>
   </nav>
   <input id="files" type="file" webkitdirectory multiple hidden>
-  <input id="tracks" type="file" accept="audio/*" multiple hidden>
 </div></div>
 <p id="note" hidden></p>
 <div id="turn"><h1>Half Past Zero</h1><p>Turn your device sideways to play.</p>
@@ -121,51 +128,103 @@
   // Earlier versions kept an imported copy of the 2013 alpha here, about 200 MB nothing reads now.
   (async () => (await navigator.storage.getDirectory()).removeEntry('alpha.pack'))().catch(() => {});
 
-  // A player's own sounds and music (sounds.js). The game asks for them by these names.
+  // A player's own sounds (sounds.js). The game asks for them by these names.
   let own = null, changed = false, busy = false;
   window.ownSounds = (key) => own?.sounds[key]?.length ?? 0;
   window.ownSound = (key, turn) => { const all = own?.sounds[key]; return all?.[turn % all.length]; };
-  const player = { audio: null, gain: null, url: '', pool: '', list: [], next: 0, volume: 0 };
-  const song = () => {
-    const { audio, list } = player;
-    URL.revokeObjectURL(player.url);
-    audio.src = player.url = URL.createObjectURL(list[player.next++ % list.length].blob);
-    play();
+  // The soundtrack from YouTube, for those who turned it on: nothing is loaded from there before.
+  // The game's music plays until the player is ready, and again should it fail.
+  const tube = { on: false, player: null, ready: false, begun: false, failures: 0, volume: 0 };
+  try { tube.on = localStorage.getItem('youtube') === 'on'; } catch {}
+  const tubeOff = () => {
+    tube.player?.destroy();
+    Object.assign(tube, { player: null, ready: false, begun: false, failures: 0, volume: 0 });
+    $('tube').hidden = true;
   };
-  // Some browsers start music only right after a tap: then the next one does.
-  const play = () => player.volume > 0 && player.audio.play().catch((e) => {
-    if (e.name === 'NotAllowedError') addEventListener('pointerup', play, { once: true });
+  const tubeFailed = () => { tubeOff(); tube.on = false; note('YouTube’s player didn’t work; the game plays its own music.'); };
+  const tubeSet = (on) => {
+    if (!on) tubeOff();
+    tube.on = on;
+    try { localStorage.setItem('youtube', on ? 'on' : 'off'); } catch {}
+    if (!$('own').hidden) panel();
+  };
+  const tubeApi = () => tubeApi.loading ??= new Promise((done, failed) => {
+    window.onYouTubeIframeAPIReady = done;
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.onerror = () => { tubeApi.loading = null; script.remove(); failed(); };
+    document.head.append(script);
   });
-  window.ownMusic = (track, side, volume) => {
-    const of = (s) => own?.music.filter((m) => m.side === s) ?? [];
-    const [pool, list] = [track === 'menu' ? 'menu' : side, ''].map((s) => [s, of(s)]).find(([, l]) => l.length) ?? [];
-    if (!list) return false;
-    player.volume = volume;
-    if (!player.audio) {
-      player.audio = new window.Audio();
-      let failures = 0;
-      player.audio.onended = song;
-      player.audio.onplaying = () => { failures = 0; };
-      // A file the browser can't play is passed over, but not in circles.
-      player.audio.onerror = () => { if (++failures < player.list.length) song(); };
-      const context = new AudioContext();
-      player.gain = context.createGain();
-      context.createMediaElementSource(player.audio).connect(player.gain).connect(context.destination);
+  const tubeOpen = async () => {
+    const mine = tube.player = { destroy() {} };
+    try { await tubeApi(); } catch { if (tube.player === mine) tubeFailed(); return; }
+    if (tube.player !== mine) return;
+    $('tube').hidden = false;
+    const made = tube.player = new YT.Player('video', {
+      width: 240, height: 200, host: 'https://www.youtube-nocookie.com',
+      playerVars: { listType: 'playlist', list: 'PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z', loop: 1, playsinline: 1, disablekb: 1, fs: 0 },
+      events: {
+        onReady: () => {
+          if (tube.player !== made) return;
+          tube.ready = true;
+          made.setShuffle(true); made.setLoop(true);
+        },
+        onStateChange: ({ data }) => { if (data === YT.PlayerState.PLAYING) tube.failures = 0; },
+        // A video that is gone or barred here is passed over, but not in circles.
+        onError: () => { if (tube.player === made) ++tube.failures < 5 ? made.nextVideo() : tubeFailed(); },
+      },
+    });
+  };
+  // Only turning the volume off or on stops or starts it: a pause pressed in the player holds.
+  const tubeMusic = (volume) => {
+    if (!tube.player) tubeOpen();
+    if (!tube.ready) return false;
+    if (volume !== tube.volume) {
+      if (volume <= 0) tube.player.pauseVideo();
+      else {
+        tube.player.setVolume(volume * 60);
+        // The shuffle leaves the first piece where it is: the first time, start anywhere.
+        const songs = tube.begun ? 0 : tube.player.getPlaylist()?.length;
+        if (songs) tube.player.playVideoAt(Math.floor(Math.random() * songs));
+        else if (tube.volume <= 0) tube.player.playVideo();
+        tube.begun = true;
+      }
+      tube.volume = volume;
     }
-    player.gain.gain.setTargetAtTime(volume * 0.6, player.gain.context.currentTime, 0.15);
-    if (pool !== player.pool || player.list.length !== list.length) {
-      Object.assign(player, { pool, list, next: Math.floor(Math.random() * list.length) });
-      song();
-    } else if (volume <= 0) player.audio.pause();
-    else if (player.audio.paused) play();
     return true;
   };
+  document.addEventListener('visibilitychange', () => {
+    if (!tube.ready) return;
+    if (document.hidden) {
+      tube.resume = tube.player.getPlayerState() === YT.PlayerState.PLAYING;
+      tube.player.pauseVideo();
+    } else if (tube.resume && tube.volume > 0) tube.player.playVideo();
+  });
+  // A click in the player takes the keyboard along; the game gets it back.
+  addEventListener('blur', () => setTimeout(() => {
+    if (started && $('own').hidden && $('tube').contains(document.activeElement)) $('game').focus();
+  }, 100));
+  $('tube').querySelector('button').onclick = () => { tubeSet(false); if (started) $('game').focus(); };
+  $('tube').querySelector('header').onpointerdown = (e) => {
+    if (e.target.tagName === 'BUTTON') return;
+    const box = $('tube'), at = box.getBoundingClientRect(), [dx, dy] = [e.clientX - at.left, e.clientY - at.top];
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.onpointermove = (m) => {
+      if (!m.buttons) return;
+      box.style.right = 'auto';
+      box.style.left = `${Math.max(0, Math.min(innerWidth - at.width, m.clientX - dx))}px`;
+      box.style.top = `${Math.max(0, Math.min(innerHeight - at.height, m.clientY - dy))}px`;
+    };
+  };
+  // The game asks about once a second, and whenever its volume changes.
+  window.pageMusic = (volume) => tube.on && (!!tube.player || volume > 0) && tubeMusic(volume);
   const panel = (state) => {
-    const voices = Object.keys(own?.sounds ?? {}).length, music = own?.music.length ?? 0;
-    $('state').textContent = state ?? (voices || music
-      ? `Yours: ${voices ? 'voices and effects of Generals, ' : ''}${music} piece${music === 1 ? '' : 's'} of music.` : 'Now playing the game’s own.');
-    for (const id of ['folder', 'songs', 'remove']) $(id).disabled = busy;
-    $('remove').hidden = !voices && !music;
+    const voices = Object.keys(own?.sounds ?? {}).length > 0;
+    $('state').textContent = state ?? (voices ? 'Now playing the voices and effects of Generals.' : 'Now playing the game’s own voices and effects.')
+      + (tube.on ? ' The music comes from YouTube once the game runs.' : ' The music is the game’s own.');
+    $('youtube').textContent = tube.on ? 'Stop playing from YouTube' : 'Play from YouTube';
+    for (const id of ['folder', 'remove']) $(id).disabled = busy;
+    $('remove').hidden = !voices;
     // The game takes its effects in as it starts.
     $('close').textContent = changed && started ? 'Restart the game' : 'Close';
   };
@@ -175,17 +234,17 @@
     $('own').hidden = true; if (started) $('game').focus();
   };
   $('folder').onclick = () => $('files').click();
-  $('songs').onclick = () => $('tracks').click();
-  for (const id of ['files', 'tracks']) $(id).onchange = async () => {
-    const files = [...$(id).files]; $(id).value = '';
+  $('youtube').onclick = () => tubeSet(!tube.on);
+  $('files').onchange = async () => {
+    const files = [...$('files').files]; $('files').value = '';
     if (!files.length || busy) return;
     busy = true; panel('Reading…');
     let state;
     try {
       const { gather, merge, save } = await import('./sounds.js');
       const found = await gather(files, panel);
-      if (!Object.keys(found.sounds).length && !found.music.length) {
-        state = id === 'files' ? 'No sounds of Generals or Zero Hour in there. Pick the folder with the game’s .big files.' : 'No music in there this browser could play.';
+      if (!Object.keys(found.sounds).length) {
+        state = 'No sounds of Generals or Zero Hour in there. Pick the folder with the game’s .big files.';
       } else {
         panel('Keeping them in this browser…');
         const both = merge(own, found);
@@ -193,13 +252,13 @@
         navigator.storage?.persist?.();
       }
     } catch (e) {
-      state = `That didn’t work: ${e.message || e}. A private window can’t keep files, and the browser needs some 300 MB of space.`;
+      state = `That didn’t work: ${e.message || e}. A private window can’t keep files, and the browser needs some space.`;
     }
     busy = false; panel(state);
   };
   $('remove').onclick = async () => {
     try { await (await import('./sounds.js')).clear(); } catch (e) { return panel(`That didn’t work: ${e.message || e}`); }
-    own = null; changed = true; player.audio?.pause(); panel();
+    own = null; changed = true; panel();
   };
 
   // What stopped the game goes on the page: a phone has no console to look in.

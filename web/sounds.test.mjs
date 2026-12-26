@@ -42,7 +42,6 @@ End`,
   'Data\\INI\\Voice.ini': 'AudioEvent AVoice\n  Sounds = one two ;three\n  Attack = four\nEnd\nAudioEvent BVoice\n  Sounds= five\nEnd',
   'Data\\INI\\Speech.ini': 'DialogEvent EvaUSA_LowPower\n  Filename =  low.wav\nEnd',
   'Data\\INI\\Default\\Voice.ini': 'AudioEvent AVoice\n  Sounds = wrong\nEnd',
-  'Data\\INI\\Music.ini': 'MusicTrack Shell\n Filename = Menu.mp3\nEnd\nMusicTrack Game_USA_01\n Filename = usa.mp3\nEnd',
 };
 
 test('an archive lists its files', async () => {
@@ -64,27 +63,20 @@ test('the lists say which files a unit speaks', () => {
   assert.deepEqual(w['eu/power'], ['low.wav']);
 });
 
-test('a folder gives its sounds and music, Zero Hour before Generals', async () => {
+test('a folder gives its sounds, Zero Hour before Generals', async () => {
   const mine = wav(0x11, 4);
   const files = [
     big('INI.big', { 'Data\\INI\\Voice.ini': 'AudioEvent AVoice\n  Sounds = old\nEnd', 'one.wav': wav() }),
     big('INIZH.big', LISTS),
     big('AudioZH.big', { 'Data\\Audio\\Sounds\\English\\one.wav': mine, 'Data\\Audio\\Sounds\\five.wav': wav() }),
-    big('Music.big', { 'Data\\Audio\\Tracks\\menu.mp3': 'm', 'Data\\Audio\\Tracks\\USA.mp3': 'u' }),
   ];
   const own = await gather(files);
   assert.deepEqual(own.sounds['EU Recon Trooper/select'], [mine]);
   assert.equal(own.sounds['EU Recon Trooper/create'].length, 1);
   assert.equal(own.missing, 2, 'two.wav and low.wav');
-  assert.deepEqual(own.music.map((m) => [m.name, m.side]), [['menu.mp3', 'menu'], ['usa.mp3', 'eu']]);
-  assert.equal(await own.music[1].blob.text(), 'u');
 });
 
-test('music files alone play for every side, and imports add up', async () => {
-  const a = await gather([new File(['x'], 'Song.MP3'), new File(['y'], 'cover.jpg')]);
-  assert.deepEqual(a.music.map((m) => [m.name, m.side]), [['song.mp3', '']]);
-  const b = merge(a, await gather([new File(['z'], 'song.mp3'), new File(['z'], 'other.ogg')]));
-  assert.equal(b.music.length, 2);
-  assert.equal(await b.music[0].blob.text(), 'z');
-  assert.deepEqual(merge(undefined, a).sounds, {});
+test('a second import replaces its like and keeps the rest', () => {
+  assert.deepEqual(merge({ sounds: { a: [1], b: [2] } }, { sounds: { b: [3] } }).sounds, { a: [1], b: [3] });
+  assert.deepEqual(merge(undefined, { sounds: { a: [1] } }).sounds, { a: [1] });
 });
