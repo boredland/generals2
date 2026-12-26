@@ -303,6 +303,83 @@ fn garrisons_are_cleared() {
     }
 }
 
+/// An EU Cannon Turret with `men` told to get in, and what stands around it.
+fn manned_turret(men: usize, around: &[(u8, &str, i64, i64)]) -> (World, EntityId) {
+    let mut forces = vec![(0, "EU Cannon Turret", 200, 200)];
+    forces.extend((0..men as i64).map(|i| (0, "EU Recon Trooper", 185 + 5 * i, 175)));
+    forces.extend(around);
+    let mut w = scene([Faction::Eu; 2], &forces);
+    let (turret, squad) = (the(&w, P0, "EU Cannon Turret"), all(&w, P0, def("EU Recon Trooper")));
+    assert_eq!(order(&mut w, P0, CommandKind::Garrison { units: squad, container: turret }), vec![]);
+    until(&mut w, 20 * S, "them in it", |w| w.occupants(turret).len() == men.min(4));
+    (w, turret)
+}
+
+/// Four men fit in an EU Cannon Turret, and no vehicle. They fire from it while its gun does,
+/// and die with it.
+#[test]
+fn a_cannon_turret_holds_four_men() {
+    let mut around = vec![(0, "EU Fox LRV", 180, 190)];
+    around.extend([(1, "APA Heavy Tank", 330, 215), (1, "APA Heavy Tank", 330, 230), (1, "APA Red Guard", 330, 200)]);
+    let (mut w, turret) = manned_turret(5, &around);
+    let fox = the(&w, P0, "EU Fox LRV");
+    let drive_in = CommandKind::Garrison { units: vec![fox], container: turret };
+    assert_eq!(order(&mut w, P0, drive_in), vec![Reject::CannotGarrison]);
+    let men = w.occupants(turret);
+    run(&mut w, S);
+    assert_eq!((w.occupants(turret).len(), w.garrison_room(P0, turret)), (4, Some(0)), "the fifth stays out");
+
+    let mut foes = all(&w, P1, def("APA Heavy Tank"));
+    foes.push(the(&w, P1, "APA Red Guard"));
+    let near = Vec2::from_int(235, 200);
+    assert_eq!(order(&mut w, P1, CommandKind::AttackMove { units: foes, target: near }), vec![]);
+    let (mut gun, mut rifles) = (false, false);
+    for _ in 0..120 * S {
+        run(&mut w, 1);
+        for e in w.events() {
+            match *e {
+                Event::Loosed { shooter, .. } | Event::Hit { shooter, .. } => {
+                    gun |= shooter == turret;
+                    rifles |= men.contains(&shooter);
+                }
+                _ => {}
+            }
+        }
+        if w.entity(turret).is_none() {
+            break;
+        }
+    }
+    assert!(gun && rifles, "gun {gun}, men {rifles}");
+    assert!(w.entity(turret).is_none(), "it still stands");
+    assert!(men.iter().all(|&m| w.entity(m).is_none()), "someone survived it");
+}
+
+/// What empties a bunker gets at nobody in an EU Cannon Turret.
+#[test]
+fn a_cannon_turret_cannot_be_cleared() {
+    for who in ["EU Recon Trooper", "EU Railgun Tank"] {
+        let mut around = vec![(1, "EU Barracks", 340, 60)];
+        around.extend((0..12).map(|i| (1, who, 290 + 12 * (i / 6), 160 + 14 * (i % 6))));
+        let (mut w, turret) = manned_turret(4, &around);
+        let men = w.occupants(turret);
+        let units = all(&w, P1, def(who));
+        if who == "EU Recon Trooper" {
+            research(&mut w, P1, "EU Barracks", "Flash Bangs");
+            // Not each of them is still there after the research.
+            let units = all(&w, P1, def(who));
+            assert!(units.iter().any(|&u| does(&mut w, P1, u, "Flash Bangs", Aim::Here).is_empty()));
+        }
+        order(&mut w, P1, CommandKind::Attack { units, target: turret });
+        for _ in 0..20 * S {
+            run(&mut w, 1);
+            if w.entity(turret).is_none() {
+                break;
+            }
+            assert_eq!(w.occupants(turret), men, "{who}");
+        }
+    }
+}
+
 /// Vehicles use the tunnels as men do, and a helicopter lifts one with two men.
 #[test]
 fn vehicles_ride_too() {

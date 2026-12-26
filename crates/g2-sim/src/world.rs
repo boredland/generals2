@@ -4171,10 +4171,12 @@ impl World {
 
     /// The first of those who hold `building` against all comers, if any do: a house or a
     /// bunker, not a network's tunnels, nor what is its owner's own (Zero Hour's palace is
-    /// proof against it).
+    /// proof against it), nor one that is `Garrison::proof`.
     pub(crate) fn holed_up(&self, building: EntityId) -> Option<EntityId> {
         let d = self.rules.def(self.entities.get(building)?.def);
-        if !matches!(d.role(), Some(BuildingRole::Civilian | BuildingRole::Bunker | BuildingRole::Defense)) {
+        if !matches!(d.role(), Some(BuildingRole::Civilian | BuildingRole::Bunker | BuildingRole::Defense))
+            || d.garrison.is_some_and(|g| g.proof)
+        {
             return None;
         }
         self.occupants(building).into_iter().find(|&u| self.entities.get(u).is_some_and(|u| u.hp > 0))

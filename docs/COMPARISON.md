@@ -192,7 +192,7 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 | Retaliation | Hit within 200, a human player's idle units within 120 strike back and return | They stand by |
 | Poison | Goes on for 3 s after each touch, the same damage every 0.1 s, on infantry; healing stops it | Only while in the cloud, once a second |
 | Fire | The Inferno Cannon's shells leave burning ground, three close together a firestorm; what is flamed burns on | None of it |
-| Garrison | +33% range, +25% damage | **Done.** Houses, bunkers, the GLA's Tech Lab and the Air Transport; vehicles give nothing there either |
+| Garrison | +33% range, +25% damage | **Done.** Houses, bunkers, the EU Cannon Turret (four men), the GLA's Tech Lab and the Air Transport; vehicles give nothing there either |
 | EU Harvester | Carries eight, drops men by rope | Supplies only |
 | EU Sniper | Hidden while still, even shooting; detects at 200 | Neither |
 
@@ -210,7 +210,7 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 | Starting and stopping | Overlord, bulldozers, Nuke Cannon, helicopters take their time, and tracks turn before they drive | Full speed at once |
 | Groups | Each at its own pace, unless in formation | All at the slowest one's |
 | Who is inside when it dies | Nothing for houses, bunker and palace, 10% for four carriers, 50% for the Internet Center, death in the rest | Death everywhere but tunnels and the Battle Bus |
-| Emptying a garrison | A flash bang kills up to ten, flame and toxin shots two each; bunkers are proof; below 35% a house throws its men out | A flash bang kills one, the others none; bunkers can be emptied |
+| Emptying a garrison | A flash bang kills up to ten, flame and toxin shots two each; bunkers are proof; below 35% a house throws its men out | A flash bang kills one, the others none; bunkers can be emptied, the EU Cannon Turret can't |
 | Veterans | From elite on 10 hit points a second, after 5 s of peace | **Done** |
 | Empty houses | Can be shot down | Can't be harmed |
 

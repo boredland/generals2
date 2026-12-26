@@ -1152,6 +1152,7 @@ fn garrison(v: &Val, ids: &Ids) -> Res<Garrison> {
         })?,
         vehicles: t.or("vehicles", 0, Val::int)?,
         fort: t.or("fort", false, Val::bool)?,
+        proof: t.or("proof", false, Val::bool)?,
     };
     t.done()?;
     Ok(g)
