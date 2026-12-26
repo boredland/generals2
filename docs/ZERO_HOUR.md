@@ -197,6 +197,9 @@ The AI plays differently too, whichever side it has:
 - An army's size counts by price as well, so a few dear tanks attack as soon as many cheap soldiers would.
 - It puts control rods in when short of power, mines and netting when rich, and fits Heavy Tanks with guns
   and loudspeakers in turn. It lays no booby traps, fills no Heavy Tank's bunker and fires no neutron shells.
+- As the EU, Normal and Hard build two Cannon Turrets late on, where they used to build Rocket Turrets only. Hard
+  keeps three men with rockets and a rifleman in each, as the original's Hard does ("USA H Fire Base Units" in its
+  scripts), and trains them for it. Over 198 matches (Hard) the EU won 51% with that, 52% without.
 - Once it can pay for a few fighters, a side whose research hides its buildings (Mirage's netting) saves for
   that before anything else it trains.
 - Once somebody unseen has shot at it, it makes two of those who find what hides (Sentry Drone, Listening Post,
