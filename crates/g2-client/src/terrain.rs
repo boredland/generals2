@@ -500,6 +500,8 @@ impl<'a> Layout<'a> {
         Vec2::new(dx, dz).length() / (2.0 * e)
     }
 
+    /// The ground's colour at `p` (linear), and in its fourth part how much of it is bare rock, which
+    /// the shader draws as such.
     fn color(&self, p: Vec2) -> [f32; 4] {
         // Measured against the 2013 alpha frames: its ground is warm brown-ochre dry grass
         // (about sRGB 135/103/62), with darker olive only in scattered tufts and patches.
@@ -519,6 +521,7 @@ impl<'a> Layout<'a> {
         let dense = ((0.42 - fbm(p.x * 0.07, p.y * 0.07, 3, 47)) * 3.0).clamp(0.0, 0.45);
         let grass = grass.lerp(straw, bleach).lerp(olive * 0.85, dense);
         let compacted = Vec3::new(0.60, 0.46, 0.29);
+        let mut bare = 0.0;
         let (mut c, compacted, rock) = match self.ground_tone(p) {
             // Mostly dry grass, with large dirt patches and fine breakup.
             None => {
@@ -538,6 +541,8 @@ impl<'a> Layout<'a> {
                 // Steep faces read as cliffs whatever was painted on them.
                 let steep = ((self.slope(p) - 0.6) * 2.0).clamp(0.0, 1.0);
                 let c = c.lerp(self.cliff * (0.8 + fine * 0.4), steep);
+                let painted = self.ground_mix(p).map_or(0.0, |m| m[Ground::Rock as usize]);
+                bare = (painted * 0.75).max(steep).max((self.border(p) * 1.4).min(1.0));
                 // Trodden ground is the ground itself, darker and earthier.
                 (c, (tone * 0.8).lerp(compacted * 0.8, 0.35), self.cliff * 0.5)
             }
@@ -570,7 +575,8 @@ impl<'a> Layout<'a> {
         let speckle = if fbm(p.x * 1.9, p.y * 1.9, 1, 67) > 0.78 { 0.8 } else { 1.0 };
         let c = c * grain * speckle;
         // Authored in sRGB; vertex colours are linear.
-        Color::srgb(c.x, c.y, c.z).to_linear().to_f32_array()
+        let c = Color::srgb(c.x, c.y, c.z).to_linear();
+        [c.red, c.green, c.blue, bare]
     }
 
     fn is_clear(&self, p: Vec2, margin: f32) -> bool {
@@ -675,9 +681,49 @@ fn ground_mesh(layout: &Layout) -> Mesh {
 const DETAIL_TILE: f32 = 14.0;
 const DETAIL_SIZE: u32 = 256;
 
-/// Tiling grayscale detail (grass tufts, pebbles, cracks) multiplied over the vertex colours, so
-/// the ground has a fine, busy texture at close zoom. Mean is ~1.0 so it
-/// modulates without darkening. Periodic noise keeps the tile seamless.
+/// How steep the rock's fine relief is stored: its height's change over two texels, times this.
+const ROCK_LEAN: f32 = 6.0;
+
+/// Relief of bare rock (0 to 1) on an `n` × `n` tile that repeats: jagged crests and creases, finer
+/// ones upon them, broken into ledges, with grit on it all.
+fn rock_heights(n: usize) -> Vec<f32> {
+    let tiled = |p: Vec2, cells: i32, seed: u32| {
+        let q = p * cells as f32;
+        let (c, f) = (q.floor(), q - q.floor());
+        let g = |i: i32, j: i32| hash((c.x as i32 + i).rem_euclid(cells), (c.y as i32 + j).rem_euclid(cells), seed);
+        let s = f * f * (Vec2::splat(3.0) - f * 2.0);
+        (g(0, 0).lerp(g(1, 0), s.x)).lerp(g(0, 1).lerp(g(1, 1), s.x), s.y)
+    };
+    let mut out = Vec::with_capacity(n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let p = Vec2::new(x as f32, y as f32) / n as f32;
+            let bend = |cells, by: f32| Vec2::new(tiled(p, cells, 1801) - 0.5, tiled(p, cells, 1802) - 0.5) * by;
+            let q = p + bend(4, 0.16) + bend(11, 0.06);
+            // Noise folded at its middle: sharp crests on the odd layers, sharp creases on the even.
+            let (mut h, mut amp, mut sum, mut cells) = (0.0, 1.0, 0.0, 3);
+            for layer in 0..5 {
+                let fold = ((tiled(q, cells, 1810 + layer) - 0.5).abs() * 3.0).min(1.0);
+                h += amp * if layer % 2 == 0 { fold.sqrt() } else { 1.0 - fold };
+                sum += amp;
+                amp *= 0.62;
+                cells = cells * 2 + 1;
+            }
+            let h = h / sum;
+            // Ledges: the height gathers at steps.
+            let step = h * 7.0;
+            let ledge = (step.floor() + (step.fract() * 2.2 - 0.6).clamp(0.0, 1.0)) / 7.0;
+            let grit = tiled(p, 128, 1831) - 0.5;
+            out.push(((h.lerp(ledge, 0.4) - 0.2) * 1.5 + grit * 0.12).clamp(0.0, 1.0));
+        }
+    }
+    out
+}
+
+/// The ground's fine grain in red (grass tufts, pebbles, cracks), multiplied over the vertex colours
+/// of all of it: about 1 on average, so it doesn't darken. In the other channels bare rock, for
+/// the shader to lay on cliffs: its height, and how that leans along u and v. One texture for both,
+/// as a browser's shaders may read only 16.
 fn detail_image() -> Image {
     let n = DETAIL_SIZE as usize;
     let period = 16;
@@ -693,6 +739,7 @@ fn detail_image() -> Image {
         let bot = c + (d - c) * s(tx);
         top + (bot - top) * s(ty)
     };
+    let rock = rock_heights(n);
     let mut data = Vec::with_capacity(n * n * 4);
     for y in 0..n {
         for x in 0..n {
@@ -708,7 +755,11 @@ fn detail_image() -> Image {
             let tuft = ((tufts - 0.5) * 4.0).clamp(0.0, 1.0);
             let shade = 0.91 + blades * 0.38 - tuft * 0.3 + (pebbles - 0.5) * 0.16 + (grit - 0.5) * 0.2;
             let l = (shade.clamp(0.4, 1.3) / 1.3 * 255.0) as u8;
-            data.extend_from_slice(&[l, l, l, 255]);
+            let at = |dx: usize, dy: usize| rock[(y + dy) % n * n + (x + dx) % n];
+            // The rock's slope along u and v, 128 for level.
+            let lean = |d: f32| (d * ROCK_LEAN * 127.0 + 128.0).clamp(0.0, 255.0) as u8;
+            let (gu, gv) = (at(1, 0) - at(n - 1, 0), at(0, 1) - at(0, n - 1));
+            data.extend_from_slice(&[l, (at(0, 0) * 255.0) as u8, lean(gu), lean(gv)]);
         }
     }
     let mut image = Image::new(
