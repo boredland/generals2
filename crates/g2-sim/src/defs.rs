@@ -472,6 +472,8 @@ pub struct Garrison {
     pub vehicles: u32,
     /// Whoever fires from it shoots further and hits harder (`FORT_RANGE`, `FORT_DAMAGE`).
     pub fort: bool,
+    /// Nobody inside can be got at from outside (Zero Hour's `ImmuneToClearBuildingAttacks`).
+    pub proof: bool,
 }
 
 /// What a soldier's range and damage are, in percent, while he fires from a building or a Helix

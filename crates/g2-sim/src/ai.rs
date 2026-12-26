@@ -233,7 +233,8 @@ impl Ai {
             .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. } | Order::Strike { .. }))
             .collect();
         let placed = self.place_guns(world, &army, home, out);
-        let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
+        let posted = self.man_turrets(world, mine, &army, out);
+        let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id) && !posted.contains(&e.id)).collect();
         // One that fires only set up (the Sunstorm) has no place in the army: it guards the base.
         let siege = |e: &&&Entity| {
             let d = rules.def(e.def);
@@ -248,6 +249,42 @@ impl Ai {
         } else {
             self.command_army(world, mine, &army, home, out);
         }
+    }
+
+    /// `Hard` puts men into its first turrets that take any (`base::posts`); returns those on their
+    /// way in, whom the army leaves alone. Idle ones near the base go, the nearest first.
+    fn man_turrets(
+        &self,
+        world: &World,
+        mine: &[&Entity],
+        army: &[&Entity],
+        out: &mut Vec<CommandKind>,
+    ) -> Vec<EntityId> {
+        // With nothing coming in they are wanted for the last attack.
+        if self.level != AiLevel::Hard || !base::earning(world, self.player, mine) {
+            return Vec::new();
+        }
+        let posts = base::posts(world, mine);
+        let post = |id: EntityId| posts.iter().any(|p| p.0.id == id);
+        let bound = |e: &&&Entity| matches!(e.order, Order::Garrison { container } if post(container));
+        let mut sent: Vec<EntityId> = army.iter().filter(bound).map(|e| e.id).collect();
+        for &(turret, wanted) in &posts {
+            let mut men: Vec<&&Entity> = army
+                .iter()
+                .filter(|e| e.order == Order::Idle && !sent.contains(&e.id) && near_base(world, mine, e.pos))
+                .collect();
+            men.sort_by_key(|e| (e.pos.distance(turret.pos), e.id));
+            let mut units = Vec::new();
+            for (k, &n) in wanted.iter().enumerate() {
+                let fit = men.iter().filter(|e| base::hand(world.rules.def(e.def)) == Some(k));
+                units.extend(fit.take(n).map(|e| e.id));
+            }
+            if !units.is_empty() {
+                sent.extend(&units);
+                out.push(CommandKind::Garrison { units, container: turret.id });
+            }
+        }
+        sent
     }
 
     /// Whoever doesn't fire unasked (`World::waits`: artillery, the hidden) and stands about with an
@@ -668,11 +705,12 @@ impl Ai {
             self.regroup_until = world.tick() + 20 * TICKS_PER_SECOND;
         }
 
-        // Nothing comes in and nobody is left outside: whoever sits in a house comes out for a last
+        // Nothing comes in and nobody is left outside: whoever sits in a house or a turret comes out for a last
         // attack, or two such sides would sit there for good.
         let broke = !base::earning(world, me, mine);
         if broke && army.is_empty() {
-            let houses = mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Civilian));
+            let holds = |d: &crate::defs::Def| d.role() == Some(BuildingRole::Civilian) || base::takes_men(d);
+            let houses = mine.iter().filter(|e| holds(rules.def(e.def)));
             out.extend(houses.map(|e| CommandKind::Evacuate { container: e.id }));
             return;
         }

@@ -10,7 +10,7 @@ use g2_rules::{crater_ridge, rules};
 use g2_sim::command::Reject;
 use g2_sim::map::House;
 use g2_sim::mission::Force;
-use g2_sim::{Angle, CommandKind, EntityId, Faction, Fx, MapDef, Order, PlayerId, Vec2, World};
+use g2_sim::{AiLevel, Angle, CommandKind, EntityId, Faction, Fx, MapDef, Order, PlayerId, Vec2, World};
 
 /// Crater Ridge with a town house in the middle.
 fn town(sides: [Faction; 2], forces: &[Force]) -> Stage {
@@ -201,4 +201,40 @@ fn matches_with_garrisons_replay_exactly() {
     assert_eq!(order(&mut s.w, P0, CommandKind::Evacuate { container: house }), vec![]);
     run(&mut s.w, 5 * S);
     assert!(s.replays().commands.iter().any(|c| matches!(c.kind, CommandKind::Garrison { .. })));
+}
+
+/// A Hard AI keeps three men with rockets and another in each of its first two cannon turrets, and
+/// trains those it lacks, as Zero Hour's does. Easy leaves them empty (and so does Normal, which in a
+/// mission plays as Hard).
+#[test]
+fn hard_mans_its_cannon_turrets() {
+    for level in [AiLevel::Easy, AiLevel::Hard] {
+        let forces = vec![
+            Force::new(1, rules().command_center(Faction::Eu), 60, 60),
+            Force::new(1, EU_POWER, 60, 110),
+            Force::new(1, EU_BARRACKS, 110, 60),
+            Force::new(1, EU_CANNON_TURRET, 110, 110),
+            Force::new(1, EU_CANNON_TURRET, 135, 85),
+            Force::new(1, EU_CANNON_TURRET, 85, 135),
+            // Money comes in: without any, everyone goes out for a last attack.
+            Force::new(1, EU_SUPPLY, 100, 75),
+            Force::new(1, EU_HARVESTER, 120, 75),
+            // An army that can spare them, and some of the men.
+            Force::new(1, EU_AEGIS, 150, 110).times(14),
+            Force::new(1, EU_ROCKETS, 95, 95).times(2),
+            Force::new(0, rules().command_center(Faction::Gla), 340, 340),
+        ];
+        let mut w = seated(crater_ridge(), &[(Faction::Gla, None), (Faction::Eu, Some(level))], forces).w;
+        let turrets = all(&w, P1, EU_CANNON_TURRET);
+        let crews = |w: &World| -> Vec<[usize; 2]> {
+            let count = |t, def| w.occupants(t).into_iter().filter(|&m| w.entity(m).unwrap().def == def).count();
+            turrets.iter().map(|&t| [count(t, EU_ROCKETS), count(t, EU_RANGER)]).collect()
+        };
+        run(&mut w, 150 * S);
+        let want = if level == AiLevel::Hard { [[3, 1], [3, 1], [0, 0]] } else { [[0, 0]; 3] };
+        assert_eq!(crews(&w), want, "{level:?}");
+        // They stay in there.
+        run(&mut w, 60 * S);
+        assert_eq!(crews(&w), want, "{level:?}, later");
+    }
 }

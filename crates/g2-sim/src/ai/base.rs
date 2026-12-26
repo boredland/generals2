@@ -119,6 +119,51 @@ struct Plan {
     first: bool,
 }
 
+/// How many turrets `Hard` keeps men in, and who sits in each: so many with rockets against aircraft
+/// and so many others (`hand`).
+///
+/// src: Zero Hour's SkirmishScripts.scb: "USA H Fire Base Units 1" and "2", three Missile Defenders
+/// and a Ranger each, on Hard only, and not before its count of `_ESCALATION` is past 20: they come
+/// on top of an army that is there already. Taken off the front at once, they cost it missions.
+const POSTS: usize = 2;
+const CREW: [usize; 2] = [3, 1];
+/// From how big an army in the field on it builds turrets that take men, and mans them.
+const POSTS_FROM: usize = 17;
+
+/// A turret with a gun of its own that men fire from (the EU's cannon).
+pub(super) fn takes_men(d: &Def) -> bool {
+    d.role() == Some(BuildingRole::Defense) && d.weapon().is_some() && d.garrison.is_some_and(|g| g.fires)
+}
+
+/// Which of `CREW` a plain soldier can be; none for a hero, a sniper or a specialist.
+pub(super) fn hand(d: &Def) -> Option<usize> {
+    let w = d.weapon().filter(|_| d.can_garrison() && !d.unique && !d.stealth && !d.is_constructor())?;
+    Some(!w.targets.hits(true) as usize)
+}
+
+/// Its first `POSTS` turrets that take men, with who is missing from each: neither inside nor on
+/// the way. Nobody is, while its army is too small to spare them.
+pub(super) fn posts<'a>(world: &World, mine: &[&'a Entity]) -> Vec<(&'a Entity, [usize; 2])> {
+    let turrets = mine.iter().copied().filter(|e| e.is_complete() && takes_men(world.rules.def(e.def)));
+    let out = mine.iter().filter(|e| e.inside.is_none()).map(|e| world.rules.def(e.def));
+    let out = out.filter(|d| d.is_unit() && d.weapon().is_some() && !roles::apart(d));
+    let army = out.map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>() / FIGHTER;
+    let crew = if army < POSTS_FROM as i64 { [0; 2] } else { CREW };
+    let missing = |t: &'a Entity| {
+        let mut left = crew;
+        for e in mine {
+            let bound = matches!(e.order, crate::entity::Order::Garrison { container } if container == t.id);
+            if (bound || e.inside == Some(t.id))
+                && let Some(k) = hand(world.rules.def(e.def))
+            {
+                left[k] = left[k].saturating_sub(1);
+            }
+        }
+        (t, left)
+    };
+    turrets.take(POSTS).map(missing).collect()
+}
+
 /// Everything one second's decisions look at.
 pub(super) struct Look<'a> {
     pub(super) world: &'a World,
@@ -452,6 +497,8 @@ impl Ai {
                 d.role() == Some(BuildingRole::Defense) && hits(air) && d.blast.is_none()
             })
         };
+        // Against the ground rather one that takes men as well (the EU's cannon).
+        let manned = find(&takes_men).or(gun(false));
         // What finds who hides, where the guns don't.
         let blind = gun(true).is_some_and(|g| rules.def(g).detection == Fx::ZERO);
         let ear = find(&|d| d.weapon().is_none() && d.detection > Fx::ZERO).filter(|_| blind);
@@ -489,7 +536,7 @@ impl Ai {
                 (ramp, 1, 12),
                 (find(&role(BuildingRole::Superweapon)), 1, 13),
                 (gun(true), 3, 15),
-                (gun(false), 2, 17),
+                (manned, 2, POSTS_FROM),
                 (ear, 2, 18),
                 (labs(true), 3, 19),
             ]);
@@ -850,6 +897,8 @@ impl Ai {
             .max()
             .unwrap_or((0, 0));
         let mut chosen: Vec<DefId> = Vec::new();
+        let posts = if self.level == AiLevel::Hard { posts(world, look.mine) } else { Vec::new() };
+        let wanted = posts.iter().fold([0; 2], |s, p| [s[0] + p.1[0], s[1] + p.1[1]]);
         for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
             let fd = rules.def(f.def);
             if fd.researches.is_empty() && !matches!(fd.role(), Some(BuildingRole::Factory | BuildingRole::Lab)) {
@@ -919,14 +968,27 @@ impl Ai {
                     .max()
                     .map(|b| b.1.0)
             };
-            let pick = special.or_else(|| {
+            // Men for the turrets.
+            let crew = || {
+                let rules = |u: DefId| hand(rules.def(u));
+                offers.iter().copied().find(|&u| {
+                    rules(u).is_some_and(|k| {
+                        let coming = look.mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit());
+                        coming.chain(chosen.iter().copied()).filter(|&c| rules(c) == Some(k)).count() < wanted[k]
+                    })
+                })
+            };
+            let crew = special.is_none().then(crew).flatten();
+            let pick = special.or(crew).or_else(|| {
                 let room = army_price < limit && (!airfield(rules, f.def) || planes * 3 <= army);
                 room.then(fights).flatten()
             });
             let Some(unit) = pick else { continue };
             let price = world.cost_of(unit).credits;
             // What does poorly against this enemy waits until the next two good ones are paid for.
-            let poor = guns(rules.def(unit)).next().is_some() && worth(rules, unit, &foes) * 100 < best.0 * POOR;
+            let poor = crew.is_none()
+                && guns(rules.def(unit)).next().is_some()
+                && worth(rules, unit, &foes) * 100 < best.0 * POOR;
             if credits >= price + if poor { 2 * best.1 } else { 0 } {
                 credits -= price;
                 chosen.push(unit);

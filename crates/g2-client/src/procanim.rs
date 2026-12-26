@@ -367,7 +367,8 @@ pub fn drive(
                     (per_tick * g2_sim::TICKS_PER_SECOND as f32, false)
                 }
                 Action::Attacking => (0.0, aim.is_some()),
-                _ => (0.0, false),
+                // Whoever fires from inside has no order to.
+                _ => (0.0, e.inside.is_some() && aim.is_some()),
             }
         } else {
             (0.0, false)

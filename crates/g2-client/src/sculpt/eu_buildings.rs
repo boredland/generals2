@@ -331,6 +331,9 @@ pub(super) fn barracks(c: &mut Clay) -> Finish {
     done(finish())
 }
 
+/// How far from the middle of the cannon turret, and how high, its men stand between the gun and the walls.
+pub(crate) const CANNON_WALKWAY: (f32, f32) = (2.35, G + 0.42);
+
 /// The cannon turret: a faceted gun house on a turntable, sunk in a ring of sloping armour that is
 /// lower in front, its magazine and a hoist behind.
 pub(super) fn cannon_turret(c: &mut Clay) -> Finish {

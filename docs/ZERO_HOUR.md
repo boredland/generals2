@@ -67,7 +67,7 @@ In the order they were built.
    defences, a bunker to build, demo traps that hide until an enemy is near, and a blast from a
    destroyed silo.
    EU rocket turrets call each other for help, a rocket site's men fall one by one and come back,
-   vehicles use the tunnels, the GLA's tech lab takes men who fire from it, the network center hacks
+   vehicles use the tunnels, the GLA's tech lab and the EU cannon turret take men who fire from them, the network center hacks
    satellites, and the EU tech lab has its three battle plans and, for one of them, a gun.
 4. **Aircraft** that take off from an airfield, fly their load and return to rearm: done, six of
    them. A plane needs a stand on an airfield to be built, goes home when its load is spent, and
@@ -199,6 +199,10 @@ The AI plays differently too, whichever side it has:
 - An army's size counts by price as well, so a few dear tanks attack as soon as many cheap soldiers would.
 - It puts control rods in when short of power, mines and netting when rich, and fits Heavy Tanks with guns
   and loudspeakers in turn. It lays no booby traps, fills no Heavy Tank's bunker and fires no neutron shells.
+- As the EU, Normal and Hard build two Cannon Turrets late on, where they used to build Rocket Turrets only. Hard
+  keeps three men with rockets and a rifleman in each, as the original's Hard does ("USA H Fire Base Units" in its
+  scripts), and trains them for it once its army is big enough to spare them. Manned from the first minute they
+  cost it a mission. The EU won 55% of 198 matches (Hard) with that and without.
 - Once it can pay for a few fighters, a side whose research hides its buildings (Mirage's netting) saves for
   that before anything else it trains.
 - Once somebody unseen has shot at it, it makes two of those who find what hides (Sentry Drone, Listening Post,

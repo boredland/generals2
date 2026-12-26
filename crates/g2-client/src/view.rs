@@ -959,7 +959,9 @@ fn sync_entities(
                     tf.rotation = sim.quay(def, e.pos);
                 }
             }
-            vis.set_if_neq(if sim.shows(e) { Visibility::Inherited } else { Visibility::Hidden });
+            // Those in an open turret can be seen in it, though they can't be picked.
+            let crew = || crate::crew::stands_in(world, e).is_some_and(|c| sim.sees(c)) && assets.sculpted_look();
+            vis.set_if_neq(if sim.shows(e) || crew() { Visibility::Inherited } else { Visibility::Hidden });
         }
         // A remembered building out of sight keeps the look it had when last seen.
         if !sim.sees(e) {
@@ -1058,12 +1060,26 @@ fn interpolate(
     prev: Res<Previous>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
+    fire: Option<Res<crate::sim::Fire>>,
     mut q: Query<(&SimRef, &mut Transform)>,
 ) {
     let alpha = if sim.speed == 0 { 1.0 } else { fixed.overstep_fraction() };
     for (r, mut tf) in &mut q {
         let Some(e) = sim.world.entity(r.0) else { continue };
         if !sim.world.rules.def(e.def).is_unit() {
+            continue;
+        }
+        if let Some(c) = crate::crew::stands_in(&sim.world, e) {
+            let gun: f32 = prev.bearings(c, alpha).iter().sum();
+            let off = crate::crew::place(&sim.world, e, gun).unwrap_or(Vec3::ZERO);
+            let at = sim.to_world(c.pos) + off;
+            // He faces what he shoots at, and looks out over the wall between fights.
+            let fights = fire.as_ref().is_some_and(|f| f.0.contains_key(&e.id));
+            let way = if fights { prev.bearings(e, alpha)[0] } else { off.x.atan2(off.z) };
+            let first = sim.speed == 0 || tf.translation.distance(at) > 2.0;
+            let k = if first { 1.0 } else { (10.0 * time.delta_secs() * sim.speed as f32).min(1.0) };
+            tf.translation = at;
+            tf.rotation = tf.rotation.slerp(Quat::from_rotation_y(way), k);
             continue;
         }
         // Lerp on the flat sim plane, then sample the ground once, so a unit follows the

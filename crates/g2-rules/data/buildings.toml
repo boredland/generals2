@@ -132,6 +132,7 @@ name = "EU Cannon Turret"
 faction = "eu"
 role = "defense"
 weapon = { damage = 75, kind = "explosion", splash = 10, scatter_infantry = 15, range = 275, speed = 300, min_range = 50, cooldown = 2 }
+garrison = { capacity = 4, fires = true, fort = true, proof = true }
 hp = 1000
 resists = "fire_base"
 cost = 1000
