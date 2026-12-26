@@ -1,0 +1,247 @@
+# The AntiOrcCoalition: plan
+
+The fourth side, **not built yet** but for its 29 models (`sculpt/aoc*.rs`). Checked against the
+balance work (`5b8a993`), which must be merged first: it changes the figures, the units' sizes, the
+upgrades and the AI this stands on.
+
+Every figure is that of the Zero Hour unit named beside it, under our names (`ZERO_HOUR.md`). **Ours**
+marks what has no such source; those are first guesses for the prototype to settle.
+
+**How it plays:** cheap, long-reaching and sneaky, thin-skinned. It wins by trading drones for tanks. It
+loses when its operators are found, when the enemy has massed fire against aircraft, and when it has
+built nothing but drones and the link goes.
+
+## 1. New rules
+
+Seven, the first of which carries most of the side.
+
+### 1.1 Things sent (`Weapon::sends`)
+
+A shot that is an entity of its own: it flies to its target, can be shot down on the way, and does the
+weapon's harm where it arrives. The Gamer's drones, the Special Delivery's, the Beekeeper's bees, the
+Budget Cruise's missile and both volleys (1.6) are this one rule.
+
+- Firing spawns the def beside the shooter, or its carrier, with a new order `Strike { target, at, by }`.
+- It flies straight at the target at its own speed. Once the target is dead or out of its side's sight, it
+  goes on to where that was last seen and goes off there. It doesn't look for another.
+- On arrival it deals the weapon's damage to that target, with the weapon's splash. Shot down, it does **nothing**.
+- Kills and experience are the shooter's. It can't be selected or ordered, sees nothing for its player, and
+  counts neither as a unit built or lost nor as army strength.
+- How many are out at once is the weapon's `clip`: that is the cap per operator.
+- Weapons against the air hit it like any aircraft. Lasers against missiles (`guard`) shoot it down as well.
+- Why not the EU's drones (`AbilityKind::Drone`, `Order::Escort`): those follow one vehicle, die with it and
+  can't be sent at anything.
+
+### 1.2 Jamming
+
+The APA Shadow Tank also fires at drones: its beam becomes `targets = "both"`, and a new armour table for
+the AOC's drones takes `subdual_vehicle`. Aircraft have 0% of it, so nothing else in the air is affected.
+
+- A thing sent that has taken its hit points in interference **falls**. The Babushka and the Swatter hang
+  still until it wears off, as a vehicle stands still.
+- **Watch out:** the EU's Battle, Scout and Hellfire Drones use a tank's armour table, which takes interference in full. They
+  need one without it, or the Shadow Tank would start shooting at them, which wasn't agreed.
+- The APA's Pulse Bomb already brings down whatever is in the air. It needs nothing.
+- *Fibre Optics* (research) makes the Gamer's drones and the Special Delivery's proof against jamming and outages, for a
+  range of 250 in place of 300. A drone sent before the research stays as it was.
+
+### 1.3 Outages ("Skylink")
+
+An agreed exception to Zero Hour's figures. All of it is ours.
+
+| | |
+|---|---|
+| First one | not before 5:00 |
+| Between two | 2:30 to 4:30, drawn from the simulation's own generator |
+| Warning | 8 s, to every player |
+| Length | 12 s |
+| Hits | Gamers and Special Deliveries (no launch), their drones, Babushkas and Swatters (they hang still, and can be shot) |
+| Spares | fibre optics, the Beekeeper, the Doorstop, everything with a warhead or a trigger |
+
+- One timetable for the match, the same for every AOC player. Without one nothing is drawn, so matches
+  between the other sides stay as they are, tick for tick.
+- On a def: `linked = true`. In the world: when the next one starts and ends, in the state hash.
+- Setting **Outages: on/off** in the skirmish and network lobby, on by default. It goes into `MatchSetup`,
+  so into replays and the network's handshake.
+- The AI is told no more than a player: from the warning on it starts no attack that leans on drones, and an
+  enemy AI may attack early.
+- HUD: a banner and a countdown for everybody, a struck-through dish over units that are cut off.
+
+### 1.4 Bugging (`Act::Bug`)
+
+The Nosy Neighbour, 5 s at a building: her player sees what it sees for 120 s (ours). Selling or destroying it
+ends that. `fog::Extra::spots` does the seeing; new is who has bugged a building and until when. Its owner is shown nothing;
+a detector near it that belongs to its owner finds the bug and ends it.
+
+### 1.5 Towing (`Act::Tow`)
+
+The Tractor, 5 s at a vehicle without a crew: it is its player's. Unlike `Hijack`, the Tractor stays and enemies' manned
+vehicles are safe. Today only infantry can take an empty vehicle.
+
+On its own that would hardly ever come up, since **nothing in the side empties a vehicle**. So the Beekeeper gets
+the GLA Agent's *Kill Vehicle Crew* (225, every 30 s): bees in the hatch, the crew gets out, the Tractor hooks on.
+
+### 1.6 Volleys (`PowerKind::Volley`)
+
+`count` things sent (1.1), `every` so often, at spots within `spread`, from the building that launches them or
+the map's edge. The powers that exist can't do it: shells can't be shot down, and planes drop their load and fly on.
+
+### 1.7 Small ones
+
+- **Ramming.** A suicidal weapon does its harm by the unit's blast, and blasts never reach aircraft. The Swatter
+  needs a hit on what it runs into (`rams = true`).
+- **Laying mines.** A `lay` ability for the Babushka; the mines are the APA's (`Mine`).
+- **Nobody inside.** `robot = true` for the Doorstop and the Dry-Dock Torpedo: no hijacking, no killing the crew.
+  The EU Sentry Drone has the same gap today; whether to close it there is a question for the balance work.
+
+## 2. Units
+
+| Unit | Figures of | Cost | HP | What it does | Rules |
+|---|---|---|---|---|---|
+| Tractor | Dozer | 1000 | 250 | builds, clears mines, tows | 1.5 |
+| Combine | APA Supply Truck | 600 | 300 | collects | data |
+| Volunteer | Rebel | 150 | 120 | rifle; captures once researched | data |
+| Can Opener | Tunnel Defender | 300 | 100 | rockets at ground and air | data |
+| Gamer | Pathfinder's price, Hacker's HP | 600 | 100 | see below | 1.1 |
+| Nosy Neighbour | Saboteur | 800 | 120 | hidden; bugs, sabotages, marks | 1.4 |
+| Beekeeper (one) | Colonel Burton | 1500 | 200 | hidden; bees, timed charges, empties vehicles | 1.1 |
+| Hand-Me-Down | Scorpion | 600 | 370 | the only tank; rocket by research | data |
+| Doorstop | Sentry Drone | 800 | 300 | machine gun, detects 225; sets up to reach further | data |
+| Dry-Dock Torpedo | Demo Trap's charge, Bomb Truck's HP | 400 | 220 | drives into something: 600 | data |
+| Special Delivery | Bomb Truck | 1200 | 220 | see below | 1.1 |
+| Budget Cruise | Tomahawk, Inferno Cannon's price | 900 | 180 | 150 at 350; its missile can be shot down | 1.1 |
+| The Loaner | Nuke Cannon, without the fallout | 1600 | 240 | sets up; 400 at 350, not under 150; shells nobody stops | data |
+| Babushka | Comanche | 1500 | 220 | four bombs, 15 s to refill; mines | 1.7 |
+| Swatter | Terrorist's price, Raptor's missile | 200 | 40 (ours) | rams one aircraft or drone: 100 | 1.7 |
+
+**Gamer.** Hidden while standing still. Two drones of 100 (the Stealth Fighter's load), then 8 s; range 300 (Rocket Buggy). A drone
+has 40 HP (ours), so **one rocket brings it down**. He *sees* only 150: beyond that somebody else
+has to look. That gives the Neighbour, the Doorstop and a bugged building their point, and keeps him from sniping alone.
+
+**Nosy Neighbour.** Her "weapon" is the Assault APC's designator: whoever is marked draws faster fire from all.
+
+**Special Delivery.** Passes for an enemy's vehicle (the Bomb Truck's *Disguise*), then lets six drones go in 3 s and shows itself;
+a minute to restock (ours). It also **carries five soldiers**, for the side has no transport otherwise (section 5). Seen by its own
+side the roof is open; the disguise makes a closed model needless.
+
+**Doorstop.** "Strongest when it holds" is the existing `deploy`: 3 s to set up, then range 200 in place of 150 (ours).
+
+**Beekeeper.** Four bees of 30 (ours) at 200, proof against outages: he talks to them himself.
+
+## 3. Buildings
+
+| Building | Figures of | Cost | HP | Power | Makes or does |
+|---|---|---|---|---|---|
+| Dugout | Command Center | 2000 | 5000 | 0 | Tractor; powers |
+| Generator | two fifths of the USA's plant | 320 | 320 | +2 | many small ones, hard to put out all at once |
+| Post Office | China's Supply Center | 1500 | 2000 | -1 | Combine, the first one free |
+| Internet Cafe | China's Barracks | 500 | 1000 | 0 | the five soldiers |
+| Garage | War Factory | 2000 | 2000 | -1 | Hand-Me-Down, Doorstop, Torpedo, Special Delivery, Budget Cruise, Loaner |
+| Drone Meadow | Airfield | 1000 | 1500 | -1 | Babushka, Swatter; no stands or runway |
+| Think Shed | Propaganda Center | 2000 | 1000 | -2 | research |
+| Crowdfunder | Black Market | 2500 | 1000 | 0 | $20 every 2 s |
+| Pitchfork | Patriot, as Prism's laser | 1000 | 1000 | -5 | laser at **ground and air**, 225 and 350 |
+| Eavesdropper | Speaker Tower's price, Listening Outpost's ear | 500 | 300 | -1 | detects within 300 |
+| Flamingo Pond | Scud Storm | 5000 | 4000 | -10 | the superweapon |
+
+Order: Generator -> Post Office -> Garage or Meadow -> Think Shed -> Crowdfunder, Pond, and the Loaner, Budget Cruise, Special Delivery, Beekeeper.
+Cafe from the start; Gamer and Neighbour need the Garage. Pitchfork needs a Generator.
+The Tractor's menu has 11 buildings of 12 places.
+
+## 4. Research and points
+
+| Research | Where | Effect | Model |
+|---|---|---|---|
+| Capture Building | Cafe | Volunteers capture | every side's |
+| Fibre Optics | Think Shed | 1.2 | ours |
+| Cope Cages | Garage | tanks and trucks take less from missiles | another armour table |
+| Duct Tape | Garage | vehicles mend themselves | Junk Repair |
+| Turret on Backwards | Garage | the Hand-Me-Down's rocket | Scorpion Rocket |
+| Night Shift | Meadow | Babushkas hidden until they drop | `stealth_by` |
+| Armour-piercing Memes | Think Shed | small arms +25% | AP Bullets |
+| Bigger Batteries | Think Shed | the drones' damage +25% | AP Rockets |
+
+| Rank | Science | Brings |
+|---|---|---|
+| 1 | Basic Training | Volunteers and Can Openers come out as veterans |
+| 1 | Neighbourhood Watch | a spy drone (the USA's) |
+| 1 | Swarm Practice | Gamers come out as veterans |
+| 3 | The Loaner | the unit, as China's Nuke Cannon needs one |
+| 3 | Attack 'Ems 1-3 | volley of 1, 2, 3 missiles; the Missile Strike's damage in all and its 240 s |
+| 3 | Loot Points 1-3 | 5, 10, 20% of what a kill cost (Cash Bounty) |
+| 3 | Emergency Repair 1-3 | every side's |
+| 5 | Cobweb | eight drones appear over a spot, even deep in enemy land, and go for what is there (`ambush`) |
+
+**The Flamboyance** (Pond, 5:00): eight missiles of 500, one every half second, within 120 of the spot. No poison, and each can be shot
+down (150 HP, ours), so it needs measuring: against no defence it should do about as much as a Scud Storm.
+
+That is five powers of the nine a side may have, which leaves room for the generals'.
+
+*Torpedo Run* (bridges and the waterside) moves to the naval step: nothing knows what "the waterside" is yet, and it has no model.
+
+## 5. What was missing
+
+Found by holding the approved list against what the other three sides can do.
+
+| Gap | Others have | Settled here by |
+|---|---|---|
+| **Nothing holds a base against tanks**: the Pitchfork was meant for drones only | Patriot, Fire Base, Gatling, Bunker, Tunnel | it fires at the ground too |
+| **No transport** | APC, Troop Carrier, Helix, Battle Bus, tunnels | Special Delivery carries five |
+| **Towing has nothing to tow** | - | the Beekeeper empties vehicles |
+| **A collector** | all | Combine (made) |
+| No mobile detector | Sentry Drone, Listening Post, Radar Van | Doorstop, 225 |
+| No upgrades, one science | about ten each | section 4 |
+| Swatter can't hurt aircraft by the rules as they are | - | 1.7 |
+| Shadow Tank would fire at the EU's drones | - | a table of their own |
+| Jets | EU, APA | none on purpose, like the GLA; Swatter and Pitchfork instead |
+
+**Still to make**
+- *Models (4):* the Budget Cruise's missile in flight, a bee, an FPV drone with its spool of fibre, and a building site in the side's
+  own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
+- *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. Waits
+  for the choice of a better voice model.
+- *Client:* wherever the three sides are listed: names, colour and emblem, portrait, materials and roofs, music, lobby, menu,
+  command line. About 20 files; the compiler finds most, not the lists.
+- *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley.
+- *Text:* the Dossier page, tooltips for five new abilities.
+
+**Outside the match**
+- Replay and network format: a fourth side and the outage setting, so a new `SIM_VERSION` and `PROTOCOL`. Old replays no longer play.
+- Co-op waves take the first side nobody plays. With three defenders that is now the AOC; its waves
+  must not be made of Swatters and Torpedoes alone.
+- Challenge, campaign and training go by generals and by hand: the AOC can't be met there until it has its generals.
+
+## 6. The AI
+
+Most of it works from the figures: a weapon that `sends` has damage and range, so the AI rates and uses it. It has to learn:
+
+1. Gamers stay behind the army and out of sight, near something that sees for them.
+2. Swatters are built only against what flies, and kept at home until it comes.
+3. Torpedoes go at buildings and slow tanks, the Special Delivery at harvesters and artillery (the new `ai/raid.rs`).
+4. The Neighbour bugs the tech lab or war factory; the Tractor fetches empty vehicles nearby.
+5. Outages (1.3); volleys at the dearest cluster.
+6. **The other three** against drones: count them as aircraft when arming (`Ai::known` remembers units, and things sent are none), and
+   shoot the operator, not the drones.
+
+## 7. Risks
+
+1. **EU early.** It has nothing cheap and mobile that fires fast at aircraft: Rocket Troopers, the Rocket Turret, later the Assault APC. If it can't cope,
+   the AOC's drones get weaker, slower or fewer, not the EU stronger.
+2. **Numbers.** 30 Gamers and a few trucks put up to a hundred more entities in the air. Measure a tick with 200 before going on.
+3. **Fun of outages.** 12 s of helplessness is long if it comes mid-attack. Length and gap are the first figures to turn.
+4. **Balance runs** double: six pairings instead of three.
+5. The Zero Hour rule bends in few places, each marked *ours* above.
+
+## 8. Order of work
+
+Each step ends with all tests green and something to play.
+
+0. Balance merged; this branch brought up to it; models checked against the new sizes; `shade.bin` baked.
+1. **The side exists:** fourth faction in simulation, replay, network and client; section 3 and the units that are data alone, with
+   placeholder voices. Hidden from the menus until step 4.
+2. **Prototype:** things sent, Gamer, jamming, Fibre Optics, outages. Tests: a drone shot down does nothing; a jammed one falls, a fibre one doesn't;
+   an outage repeats exactly from a replay. Then AI matches against all three sides. **Stop here and decide whether it is fun.**
+3. The rest of sections 1 to 4.
+4. AI for both ends, balance over six pairings, then into the menus.
+5. Voices, effects, music, texts.
+6. Boats, Torpedo Run, the harbour mission; after that the three generals.
