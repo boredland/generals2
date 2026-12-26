@@ -93,8 +93,6 @@ pub enum Act {
     ShowGeneral(GeneralId),
     /// The options page, from the main menu or the in-game menu (it returns to either).
     OpenOptions,
-    /// Opens the page's panel for the player's own sounds and the soundtrack from YouTube.
-    OwnSounds,
     /// An options cell's choice (its place in `option_choices`); changes apply at once and
     /// Save keeps them.
     SetOption(Opt, u8),
@@ -903,7 +901,6 @@ fn apply_one(world: &mut World, act: Act) {
                 }
             }
             Act::ShowGeneral(g) => world.resource_mut::<Ui>().shown_general = g,
-            Act::OwnSounds => crate::platform::sounds_panel(),
             Act::OpenKeys => {
                 let before = world.resource::<Settings>().clone();
                 let mut ui = world.resource_mut::<Ui>();

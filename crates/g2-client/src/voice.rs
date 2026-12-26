@@ -131,12 +131,6 @@ pub fn side_key(side: Faction) -> &'static str {
     }
 }
 
-/// The player's own sound for `key`, which is named like the lines here (`web/sounds.js`).
-pub fn own(key: &str, turn: usize) -> Option<Sound> {
-    let bytes = crate::platform::own_sound(key, turn)?;
-    crate::alpha::read_wav(&bytes).map_err(|e| warn!("{key}: {e}")).ok().map(crate::alpha::Wav::into_sound)
-}
-
 /// The pack on its way.
 #[derive(Resource)]
 pub struct Coming(Mutex<Receiver<Vec<u8>>>);

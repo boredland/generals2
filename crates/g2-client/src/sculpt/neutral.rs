@@ -6,6 +6,7 @@ use super::kit::*;
 use super::tanks::{turn, v};
 use super::yard::*;
 use super::*;
+use crate::models::Gear;
 
 fn olive() -> Vec3 {
     rgb(0.33, 0.35, 0.21)
@@ -46,7 +47,7 @@ fn case(c: &mut Clay, at: Vec3, yaw: f32, size: Vec3, tint: Vec3) {
         for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             c.cuboid(v(sx * x, size.y / 2.0 + 0.03, sz * z), v(0.14, size.y - 0.06, 0.14));
         }
-        c.metal(rgb(0.16, 0.16, 0.16));
+        c.matte(rgb(0.16, 0.16, 0.16));
         for z in [-z * 0.5, z * 0.5] {
             c.cuboid(v(0.0, size.y / 2.0 + 0.05, z), v(size.x + 0.09, size.y - 0.04, 0.07));
         }
@@ -71,7 +72,8 @@ fn sacks(c: &mut Clay, at: Vec3, yaw: f32, n: u32, seed: u32) {
     });
 }
 
-/// The supply pile: cases, sacks and drums stacked on a bed of planks, a net over the tallest.
+/// The supply pile: cases, sacks and drums stacked on a bed of planks, an oilcloth over the tallest. They go one by one
+/// as it is used up, from the top down.
 pub(super) fn supply_pile(c: &mut Clay) -> Finish {
     c.speck = 0.6;
     c.bevel = 0.03;
@@ -81,31 +83,48 @@ pub(super) fn supply_pile(c: &mut Clay) -> Finish {
         c.cuboid(v(x, 0.08, 0.05 * (scatter(k + 30) - 0.5)), v(0.68, 0.16, 7.0 + 0.5 * scatter(k + 50)));
     }
     let (blue, tan) = (rgb(0.27, 0.38, 0.46), gla::tan());
+    // The last to go have the lowest numbers.
+    let nth = |c: &mut Clay, k: u8| c.moving(Motion::Haul(Gear::Load { k, of: 12 }));
     // The heap in the middle, three high.
-    for (x, z, yaw, tint) in [
+    for (k, (x, z, yaw, tint)) in [
         (-0.95, -0.9, 0.03, olive()),
         (0.95, -0.95, -0.04, pine()),
         (-0.95, 0.95, -0.02, pine() * 0.85),
         (0.98, 0.95, 0.05, olive() * 1.15),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        nth(c, k as u8 / 2);
         case(c, v(x, 0.16, z), yaw, v(1.75, 1.45, 1.75), tint);
     }
+    nth(c, 8);
     case(c, v(-0.55, 1.62, -0.6), 0.1, v(1.6, 1.25, 1.75), tan);
+    nth(c, 9);
     case(c, v(0.95, 1.62, 0.55), -0.12, v(1.4, 1.1, 1.6), olive());
+    nth(c, 10);
     case(c, v(-0.35, 2.88, -0.5), -0.2, v(1.15, 0.85, 1.2), pine());
     // Round it: a long blue case, sacks, drums, a smaller stack and an open one.
+    nth(c, 2);
     case(c, v(-2.75, 0.16, 0.9), 0.05, v(1.15, 1.0, 2.6), blue);
+    nth(c, 7);
     case(c, v(-2.7, 1.17, 0.5), -0.1, v(1.0, 0.75, 1.2), olive());
+    nth(c, 3);
     sacks(c, v(-2.6, 0.16, -1.9), 0.1, 4, 11);
+    nth(c, 6);
     sacks(c, v(2.75, 0.16, -0.2), -0.12, 3, 47);
     case(c, v(2.6, 0.16, 2.5), 0.3, v(1.3, 0.95, 1.3), tan * 0.9);
+    nth(c, 4);
     case(c, v(0.3, 0.16, 2.95), -0.06, v(2.2, 0.8, 1.1), olive());
+    nth(c, 5);
     for (k, (x, z)) in [(2.3, -2.4), (2.98, -2.2), (2.65, -2.95), (1.6, -2.85)].into_iter().enumerate() {
-        c.paint([rgb(0.50, 0.24, 0.12), blue, rgb(0.50, 0.24, 0.12), olive()][k]);
+        c.matte([rgb(0.50, 0.24, 0.12), blue, rgb(0.50, 0.24, 0.12), olive()][k]);
         drum(c, v(x, 0.16, z), Vec3::Y, 1.05, 0.33);
     }
-    c.paint(blue);
+    nth(c, 3);
+    c.matte(blue);
     drum(c, v(-1.6, 0.5, 2.95), v(1.0, 0.0, 0.15), 1.05, 0.33);
+    nth(c, 11);
     // Oilcloth thrown over the back of the heap, its edge lashed down in folds.
     c.matte(rgb(0.30, 0.34, 0.24));
     c.sheet((14, 10), 0.05, |u, t| {

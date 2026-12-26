@@ -4,6 +4,8 @@ use super::kit::eu::*;
 use super::kit::*;
 use super::tanks::{grille, hatch, headlight, smoke, turn, v};
 use super::*;
+use crate::models::{Gear, Rig};
+use crate::procanim::SLING;
 
 /// Six corners at height `y`, `w` to either side from `z0` to a nose at `z1` cut back by `cut`.
 fn prow(y: f32, w: f32, z0: f32, z1: f32, cut: f32) -> [Vec3; 6] {
@@ -223,8 +225,8 @@ fn black() -> Vec3 {
     rgb(0.04, 0.04, 0.04)
 }
 
-/// The collector flies: a blunt body between four ducted fans on stub wings, a ribbed container
-/// gripped by four hinged claws beneath.
+/// The collector flies: a blunt body between four ducted fans on stub wings, crates gripped by four
+/// hinged claws beneath, and a winch between them that fetches those two at a time.
 pub(super) fn harvester(c: &mut Clay) -> Finish {
     let y = 7.2;
     c.bevel = 0.05;
@@ -355,36 +357,57 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
         c.moving(Motion::Still);
     }
 
-    // The container, ribbed and strapped, a warning band about it.
-    let h = y - 1.0;
-    c.paint(rgb(0.42, 0.41, 0.34));
-    c.cuboid(v(0.0, h, 0.0), v(1.3, 1.2, 2.3));
-    c.paint(rgb(0.34, 0.33, 0.27));
-    c.both(|c| {
-        for k in 0..9 {
-            c.cuboid(v(0.66, h, -0.96 + k as f32 * 0.24), v(0.07, 0.98, 0.1));
+    // Eight crates in two layers, the upper one first to come and last to be seen from above.
+    let rig = Rig { top: v(0.0, y, 0.0), foot: None };
+    let tints = [rgb(0.42, 0.41, 0.34), rgb(0.46, 0.33, 0.2), rgb(0.33, 0.39, 0.27)];
+    let was = (c.bevel, c.speck);
+    (c.bevel, c.speck) = (0.03, 0.3);
+    for k in 0..crate::haul::HOISTS {
+        let at = v(0.0, y - SLING - 0.58 * (k / 2) as f32, if k % 2 == 0 { 0.57 } else { -0.57 });
+        c.moving(Motion::Haul(Gear::Slung { k, of: crate::haul::HOISTS, rig }));
+        for (n, x) in [-0.3f32, 0.3].into_iter().enumerate() {
+            let tint = tints[(k as usize + n * 2) % 3];
+            c.matte(tint).cuboid(at + v(x, 0.0, 0.0), v(0.56, 0.54, 1.06));
+            // Battens round it, and a band about the pair.
+            c.matte(tint * 0.62);
+            for z in [-0.5, 0.5] {
+                c.cuboid(at + v(x, 0.0, z), v(0.6, 0.56, 0.08));
+            }
         }
-    });
-    for s in [-1.0, 1.0] {
-        for k in 0..5 {
-            c.cuboid(v(-0.46 + k as f32 * 0.23, h, s * 1.16), v(0.1, 0.98, 0.06));
+        c.matte(rgb(0.62, 0.55, 0.36));
+        for z in [-0.24, 0.24] {
+            c.cuboid(at + v(0.0, 0.0, z), v(1.2, 0.575, 0.07));
         }
     }
-    c.paint(slate());
+    // The line and its hook: a weight in warning paint over four short slings.
+    c.moving(Motion::Haul(Gear::Line(rig)));
+    c.speck = 0.0;
+    c.matte(rgb(0.05, 0.05, 0.05)).rod(rig.top, rig.top - Vec3::Y * 0.3, 0.05, 6);
+    c.moving(Motion::Haul(Gear::Hook(rig)));
+    c.matte(orange()).turned(
+        v(0.0, y - 0.46, 0.0),
+        Vec3::Y,
+        &[(0.0, 0.1), (0.06, 0.18), (0.17, 0.18), (0.2, 0.06)],
+        10,
+    );
+    c.matte(black());
     for (x, z) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-        c.cuboid(v(x * 0.64, h, z * 1.14), v(0.13, 1.26, 0.13));
+        c.rod(v(x * 0.1, y - 0.42, z * 0.1), v(x * 0.4, y - 0.56, z * 0.36), 0.025, 4);
     }
-    for (y, z) in [(-0.58, 1.14), (0.58, 1.14), (-0.58, -1.14), (0.58, -1.14)] {
-        c.cuboid(v(0.0, h + y, z), v(1.36, 0.1, 0.1));
-    }
+    (c.bevel, c.speck) = was;
+    c.moving(Motion::Still);
+    // The drum it winds on, in the keel.
+    gunmetal(c).turned(
+        v(-0.3, y - 0.06, 0.0),
+        Vec3::X,
+        &[(0.0, 0.17), (0.05, 0.17), (0.06, 0.11), (0.54, 0.11), (0.55, 0.17), (0.6, 0.17)],
+        12,
+    );
     c.both(|c| {
-        for y in [-0.58, 0.58] {
-            c.cuboid(v(0.65, h + y, 0.0), v(0.1, 0.1, 2.3));
-        }
-        // The claws: a shoulder under the body, a ram, a jaw under the container's edge.
+        // The claws: a shoulder under the body, a ram, a jaw under the load's edge.
         for z in [-0.72, 0.72] {
             c.paint(orange());
-            let arm = [v(0.6, y + 0.02, z), v(0.86, y - 0.3, z), v(0.86, y - 1.5, z), v(0.6, y - 1.68, z)];
+            let arm = [v(0.6, y + 0.02, z), v(0.86, y - 0.3, z), v(0.86, y - 1.5, z), v(0.66, y - 1.68, z)];
             strap(c, &arm, Vec3::Z, 0.2, 0.09);
             gunmetal(c).turned(v(0.8, y - 0.3, z - 0.13), Vec3::Z, &[(0.0, 0.09), (0.26, 0.09)], 9);
             c.metal(rgb(0.55, 0.55, 0.55)).rod(v(0.45, y - 0.12, z), v(0.8, y - 0.36, z), 0.035, 6);

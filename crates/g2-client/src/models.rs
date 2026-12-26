@@ -158,6 +158,40 @@ pub enum Motion {
         hip: f32,
         limb: Limb,
     },
+    /// A collector's load and what it is lifted with, or part of a supply pile (`haul.rs`).
+    Haul(Gear),
+}
+
+/// What of a load, or of the gear that lifts it, a part is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Gear {
+    /// The `k`th of `of` things that lie in their places: there while more than `k` are.
+    Load {
+        k: u8,
+        of: u8,
+    },
+    /// The same, but brought there on the hook of this rig, and let down on it with the rest.
+    Slung {
+        k: u8,
+        of: u8,
+        rig: Rig,
+    },
+    /// The line from the rig to its hook, modelled as long as it is reeled in.
+    Line(Rig),
+    Hook(Rig),
+    /// What hangs on the hook, there while something does.
+    Held(Rig),
+    /// The crane's arm, and what slides out of it, as long as from the arm's foot to the line.
+    Boom(Rig),
+    Slide(Rig),
+}
+
+/// Where a line runs down from: `top` at rest, on a crane turning about the upright through `foot`,
+/// its arm along -Z.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rig {
+    pub top: Vec3,
+    pub foot: Option<Vec3>,
 }
 
 impl Motion {
@@ -173,11 +207,42 @@ impl Motion {
             Motion::Flag { pole, k, len } => Motion::Flag { pole: pole * s, k, len: len * s },
             Motion::Wheel(radius) => Motion::Wheel(radius * s),
             Motion::Soldier { k, feet, hip, limb } => {
-                let limb = if let Limb::Arms(shoulder) = limb { Limb::Arms(shoulder * s) } else { limb };
+                let limb = match limb {
+                    Limb::Arms(y) => Limb::Arms(y * s),
+                    Limb::Hold(y) => Limb::Hold(y * s),
+                    Limb::Parcel(y) => Limb::Parcel(y * s),
+                    l => l,
+                };
                 Motion::Soldier { k, feet: feet * s, hip: hip * s, limb }
+            }
+            Motion::Haul(gear) => {
+                let of = |r: Rig| Rig { top: r.top * s, foot: r.foot.map(|f| f * s) };
+                Motion::Haul(match gear {
+                    Gear::Load { .. } => gear,
+                    Gear::Slung { k, of: n, rig } => Gear::Slung { k, of: n, rig: of(rig) },
+                    Gear::Line(r) => Gear::Line(of(r)),
+                    Gear::Hook(r) => Gear::Hook(of(r)),
+                    Gear::Held(r) => Gear::Held(of(r)),
+                    Gear::Boom(r) => Gear::Boom(of(r)),
+                    Gear::Slide(r) => Gear::Slide(of(r)),
+                })
             }
             m => m,
         }
+    }
+
+    /// Whether a part is only there at times, so that it neither shades nor buries the others.
+    pub fn comes_and_goes(self) -> bool {
+        matches!(
+            self,
+            Motion::Haul(Gear::Load { .. } | Gear::Slung { .. } | Gear::Held(_))
+                | Motion::Soldier { limb: Limb::Hold(_) | Limb::Parcel(_), .. }
+        )
+    }
+
+    /// Whether a model standing still for its picture does without it.
+    pub fn out_of_sight(self) -> bool {
+        matches!(self, Motion::Haul(Gear::Held(_)) | Motion::Soldier { limb: Limb::Hold(_) | Limb::Parcel(_), .. })
     }
 }
 
@@ -190,6 +255,9 @@ pub enum Limb {
     /// Arms and what they hold, modelled as it is fired and lowered otherwise, turning about
     /// the shoulders this high.
     Arms(f32),
+    /// A worker's arms round a box, instead of `Arms` while he has one or bends for one, and the box.
+    Hold(f32),
+    Parcel(f32),
     LeftLeg,
     RightLeg,
 }

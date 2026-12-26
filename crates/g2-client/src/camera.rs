@@ -69,7 +69,12 @@ impl RtsCamera {
 /// Keyboard and screen-edge panning in camera distances per second at the default Pan Speed
 /// (30), so a pan covers the same share of the view at every zoom.
 const PAN_SPEED: f32 = 1.2;
+/// Logical pixels at the window's rim where edge panning runs at full speed.
 const EDGE: f32 = 8.0;
+/// How far in from the rim edge panning starts, as a share of the window's shorter side and
+/// within these logical pixels. It gathers speed from there to `EDGE`.
+const EDGE_REACH: f32 = 0.06;
+const EDGE_REACH_PIXELS: (f32, f32) = (32.0, 80.0);
 /// A drag with the pan button shorter than this (logical pixels) is a click (OpenRA's
 /// `MouseScrollDeadzone`).
 pub const PAN_DEADZONE: f32 = 8.0;
@@ -80,6 +85,13 @@ const JOYSTICK_RATE: f32 = 0.6;
 const KEY_ZOOM: f32 = 0.25;
 /// Pixel-unit scrolling (touchpads) counts as one wheel notch per this many pixels.
 const PIXELS_PER_NOTCH: f32 = 100.0;
+
+/// Which way, and at what share of full speed, a cursor at `c` in a window of `size` pans the
+/// view when panning starts `reach` pixels from the rim.
+fn edge_push(c: Vec2, size: Vec2, reach: f32) -> Vec2 {
+    let push = |gap: f32| ((reach - gap) / (reach - EDGE).max(1.0)).clamp(0.0, 1.0);
+    Vec2::new(push(size.x - c.x) - push(c.x), push(size.y - c.y) - push(c.y))
+}
 
 pub struct CameraPlugin;
 
@@ -186,16 +198,12 @@ fn control(
         && let Some(w) = window.filter(|w| w.focused)
         && let Some(c) = cursor
     {
-        if c.x < EDGE {
-            dir.x -= 1.0;
-        } else if c.x > w.width() - EDGE {
-            dir.x += 1.0;
-        }
-        if c.y < EDGE {
-            dir.y -= 1.0;
-        } else if c.y > w.height() - EDGE {
-            dir.y += 1.0;
-        }
+        // Over the HUD, or while a selection box is drawn, only the rim itself pans: the cursor is
+        // there for something else.
+        let busy = buttons.pressed(MouseButton::Left) || crate::hud::over_hud(&panels, c);
+        let (least, most) = EDGE_REACH_PIXELS;
+        let reach = if busy { EDGE } else { (w.size().min_element() * EDGE_REACH).clamp(least, most) };
+        dir += edge_push(c, w.size(), reach);
     }
     if keys.pressed(settings.keys.code(Action::TurnLeft)) {
         cam.yaw += 1.5 * dt;
@@ -206,7 +214,7 @@ fn control(
     let pace = settings.pan_speed / 30.0;
     let rot = Quat::from_rotation_y(cam.yaw);
     if dir != Vec2::ZERO {
-        let step = dir.normalize() * PAN_SPEED * pace * cam.distance * dt;
+        let step = dir.clamp_length_max(1.0) * PAN_SPEED * pace * cam.distance * dt;
         cam.pivot += rot * Vec3::new(step.x, 0.0, step.y);
     }
 
@@ -457,6 +465,29 @@ mod tests {
             self.frame(&[], &[button], &[], 0.0);
             self.app.world().resource::<PanDrag>().ended
         }
+    }
+
+    /// The screen edge pans from well inside the window, faster toward the rim; with the left button
+    /// held only the rim does, and off the edge or with the setting off nothing does.
+    #[test]
+    fn the_screen_edge_pans_faster_toward_the_rim() {
+        let moved = |at: Vec2, press: &[MouseButton], edge_pan: bool| {
+            let mut rig = Rig::new(Settings { edge_pan, ..Settings::default() });
+            let before = rig.cam().0;
+            rig.cursor(at);
+            rig.frame(press, &[], &[], 0.0);
+            rig.cam().0 - before
+        };
+        let left = |x: f32| -moved(Vec2::new(x, 360.0), &[], true).x;
+        assert_eq!(left(60.0), 0.0, "further in than 6% of 720");
+        assert!(left(35.0) > 0.0 && left(20.0) > left(35.0) && left(5.0) > left(20.0));
+        assert_eq!(left(5.0), left(0.0), "full speed at the rim");
+        assert!((moved(Vec2::new(1279.0, 360.0), &[], true).x - left(0.0)).abs() < 1e-3, "right as fast as left");
+        let corner = moved(Vec2::ZERO, &[], true);
+        assert!((corner.xz().length() - left(0.0)).abs() < 1e-3, "a corner is no faster");
+        assert_eq!(moved(Vec2::new(20.0, 360.0), &[MouseButton::Left], true).x, 0.0, "drawing a box");
+        assert!(moved(Vec2::new(2.0, 360.0), &[MouseButton::Left], true).x < 0.0, "a box can still reach on");
+        assert_eq!(moved(Vec2::new(2.0, 360.0), &[], false).x, 0.0, "switched off");
     }
 
     /// OpenRA's pan behaviours, through the real system: Standard drags the battlefield with
