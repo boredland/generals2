@@ -93,9 +93,11 @@ pub(crate) enum Icon {
     Right,
     Check,
     Cross,
+    /// A dish struck through: no link.
+    Unlinked,
 }
 
-const ICONS: [Icon; 38] = [
+const ICONS: [Icon; 39] = [
     Icon::Infantry,
     Icon::Vehicle,
     Icon::Aircraft,
@@ -134,6 +136,7 @@ const ICONS: [Icon; 38] = [
     Icon::Right,
     Icon::Check,
     Icon::Cross,
+    Icon::Unlinked,
 ];
 
 impl Icon {
@@ -576,6 +579,17 @@ fn shape(icon: Icon, p: Vec2) -> f32 {
             seg(v(q.x.abs(), q.y), v(18.0, -9.0), v(0.0, 9.0), 4.0)
         }
         Icon::Check => union(&[seg(p, v(12.0, 33.0), v(26.0, 47.0), 4.0), seg(p, v(26.0, 47.0), v(52.0, 18.0), 4.0)]),
+        Icon::Unlinked => {
+            // A bowl looking up to the right, its feed on an arm, a foot; and a bar across.
+            let bowl = minus(circle(p, v(27.0, 31.0), 19.0), circle(p, v(39.0, 19.0), 20.5));
+            let dish = union(&[
+                bowl,
+                seg(p, v(24.0, 34.0), v(41.0, 17.0), 1.8),
+                circle(p, v(42.0, 16.0), 4.0),
+                poly(p, &[v(20.0, 44.0), v(30.0, 47.0), v(36.0, 58.0), v(12.0, 58.0)]),
+            ]);
+            union(&[minus(dish, seg(p, v(8.0, 8.0), v(56.0, 56.0), 6.0)), seg(p, v(8.0, 8.0), v(56.0, 56.0), 3.2)])
+        }
         Icon::Cross => union(&[seg(p, v(16.0, 16.0), v(48.0, 48.0), 4.0), seg(p, v(48.0, 16.0), v(16.0, 48.0), 4.0)]),
     }
 }

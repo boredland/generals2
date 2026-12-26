@@ -383,6 +383,9 @@ impl Assets3d {
     fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
         if !self.alpha.contains_key(def.name) {
             self.sculpts.stock(def.name, meshes);
+            if def.name == "AOC FPV Drone" {
+                self.sculpts.stock(crate::sculpt::WIRED_FPV, meshes);
+            }
         }
     }
 
@@ -733,7 +736,13 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
     let team = owner.map_or(0, |o| sim.teams[o.0 as usize]);
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
-    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def) };
+    let parts = match crate::sculpt::model_of(crate::sculpt::WIRED_FPV) {
+        _ if alpha.is_some() => Vec::new(),
+        Some(k) if e.sent.as_ref().is_some_and(|s| s.wired) && def.name == "AOC FPV Drone" => {
+            crate::sculpt::parts_for(k, def.radius.to_f32())
+        }
+        _ => models::parts_for(def),
+    };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
         SimRef(e.id),
@@ -991,6 +1000,30 @@ fn interpolate(
         let ground = sim.ground_y(at.x, at.z);
         let heading = now - before;
         let yaw = |d: Vec3| Quat::from_rotation_y(d.x.atan2(d.z));
+        if let Some(height) = way_height(&sim, e, at) {
+            // Something sent looks where it goes: up from its sender, down at its target.
+            let ahead = heading.with_y(0.0).normalize_or_zero() * 0.5;
+            let rise = way_height(&sim, e, at + ahead).unwrap_or(height) - height;
+            let mut nose = -(rise * 2.0).atan();
+            let def = sim.world.rules.def(e.def);
+            // A drone leans into its flight, and one whose link is cut hangs level.
+            if def.linked && ahead != Vec3::ZERO {
+                nose += 0.35;
+            }
+            at.y = ground + height;
+            let first = tf.translation.distance(at) > 8.0;
+            tf.translation = at;
+            let facing = || Quat::from_rotation_y(prev.bearings(e, alpha)[0]);
+            let way = if ahead == Vec3::ZERO { facing() } else { yaw(ahead) };
+            // Interference shakes it.
+            let shaken = (e.subdued as f32 / sim.world.max_hp(e).max(1) as f32).min(1.0) * 0.7;
+            let t = time.elapsed_secs() * 23.0 + e.id.index as f32;
+            let want = way * Quat::from_rotation_x(nose) * Quat::from_rotation_z(shaken * t.sin());
+            let dt = time.delta_secs() * sim.speed as f32;
+            let k = if first || sim.speed == 0 { 1.0 } else { (12.0 * dt).min(1.0) };
+            tf.rotation = tf.rotation.slerp(want, k);
+            continue;
+        }
         let Some(flight) = e.flight else {
             let want = flight_height(&sim, e);
             at.y = ground + want;
@@ -1097,6 +1130,15 @@ fn launcher(sim: &Sim, e: &g2_sim::Entity, by: EntityId) -> Option<g2_sim::Vec2>
     ours.map(|b| b.pos).min_by_key(|p| p.distance(e.pos))
 }
 
+/// How high above the ground something sent (`Order::Strike`) flies at `at`, which is on its way: it
+/// comes up from what sent it and down on what it was sent at. `None` for anything else.
+fn way_height(sim: &Sim, e: &g2_sim::Entity, at: Vec3) -> Option<f32> {
+    let g2_sim::Order::Strike { at: to, by, .. } = e.order else { return None };
+    let far = |p: g2_sim::Vec2| to_world(p).with_y(0.0).distance(at.with_y(0.0));
+    let from = launcher(sim, e, by).map_or(f32::MAX, |p| 1.5 + far(p) * 0.6);
+    Some(cruise(sim.world.rules.def(e.def), e.id).min(1.0 + far(to) * 0.5).min(from))
+}
+
 /// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
 /// plane in between as it comes in to land. The collector's model hovers of itself; this is how
 /// much higher it goes.
@@ -1106,11 +1148,7 @@ pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     match e.flight {
         _ if !def.flies() => 0.0,
         _ if def.collector().is_some() => lift(sim, e),
-        // Something sent comes up from what sent it and down on what it was sent at.
-        _ if let g2_sim::Order::Strike { at, by, .. } = e.order => {
-            let from = launcher(sim, e, by).map_or(f32::MAX, |p| 1.5 + e.pos.distance(p).to_f32() * 0.6);
-            cruise(def, e.id).min(1.0 + e.pos.distance(at).to_f32() * 0.5).min(from)
-        }
+        _ if let Some(height) = way_height(sim, e, to_world(e.pos)) => height,
         _ if def.is_support_jet() => cruise(def, e.id),
         Some(f) if !f.aloft() => STAND_HEIGHT,
         Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {

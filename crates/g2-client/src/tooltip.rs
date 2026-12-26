@@ -97,6 +97,19 @@ fn weapon_lines(label: &str, w: Weapon) -> Vec<Line> {
     if w.jolt > 0 {
         out.push(Line::Info(format!("Stops the vehicle it hits for {}", seconds(w.jolt))));
     }
+    if let Some(d) = w.sends {
+        let d = g2_rules::rules().def(d);
+        let name = d.name.split_once(' ').map_or(d.name, |n| n.1);
+        let many = w.clip.map_or(1, |c| c.shots);
+        let count = if many > 1 { format!(", up to {many} at once") } else { String::new() };
+        out.push(Line::Info(format!("Sends: {name}, {} hp, can be shot down{count}", d.hp / HP_SCALE)));
+    }
+    if w.rams {
+        out.push(Line::Info("Runs into its target, and is gone".into()));
+    }
+    if w.mark.is_some() {
+        out.push(Line::Info("Everyone fires faster at what it points out".into()));
+    }
     if let Some(c) = w.residue {
         out.push(Line::Info(format!("Leaves {} a second on the ground for {}", shown(c.damage), seconds(c.ticks))));
     }
@@ -294,6 +307,10 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
                 out.push(Line::Info(format!("Pays ${credits} every {}", seconds(every))));
             }
             out.extend(ability_lines(def, keys).into_iter().map(Line::Info));
+            if def.linked {
+                let does = if def.flies() { "hangs still" } else { "sends nothing" };
+                out.push(Line::Info(format!("Needs the Skylink: {does} during an outage")));
+            }
             if let Some(u) = def.stealth_by {
                 out.push(Line::Info(format!("Hidden once {} is researched", rules.upgrade(u).name)));
             }

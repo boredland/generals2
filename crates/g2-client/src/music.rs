@@ -3,6 +3,10 @@
 //! with the lowered second of the maqam-coloured desert scores the setting calls for. Each is
 //! a loop: a note's tail past the end is mixed into the beginning, so the repeat has no seam.
 //! An imported alpha's menu music replaces the menu theme.
+//!
+//! The AntiOrcCoalition has two of its own, for a bandura: a calm one in the mode Ukrainian ballads
+//! are sung in, and for its fights Mykola Leontovych's "Shchedryk" (1916, in the public domain), the
+//! rest of the world's Carol of the Bells, in our own arrangement.
 
 use std::f32::consts::TAU;
 
@@ -18,6 +22,9 @@ pub enum Track {
     Calm,
     /// A match in a fight.
     Fight,
+    /// The AntiOrcCoalition's own two.
+    AocCalm,
+    AocFight,
 }
 
 impl Track {
@@ -25,8 +32,8 @@ impl Track {
     pub fn level(self) -> f32 {
         match self {
             Track::Menu => 0.8,
-            Track::Calm => 0.45,
-            Track::Fight => 0.5,
+            Track::Calm | Track::AocCalm => 0.45,
+            Track::Fight | Track::AocFight => 0.5,
         }
     }
 }
@@ -171,6 +178,26 @@ impl Band {
         });
     }
 
+    /// A bandura's note: a pluck with its octave beside it. Its many strings ring on.
+    fn bandura(&mut self, start: f32, n: i32, gain: f32) {
+        self.pluck(start, n, 0.3, gain);
+        self.pluck(start + 0.012, n + 12, -0.25, gain * 0.45);
+    }
+
+    /// A wooden flute's note: nearly a pure tone, with breath in it.
+    fn flute(&mut self, start: f32, secs: f32, n: i32, gain: f32) {
+        let f = pitch(n);
+        let noise = &mut self.noise;
+        let mut breath = 0.0;
+        self.mix.add(start, secs + 0.2, -0.3, |t| {
+            breath += 0.3 * (noise.next() - breath);
+            let shape = (t / 0.06).min(1.0) * if t > secs { (1.0 - (t - secs) / 0.2).max(0.0) } else { 1.0 };
+            let bend = 0.05 * (t / 0.6).min(1.0) * (TAU * 5.4 * t).sin();
+            let tone = (TAU * f * t + bend).sin() + 0.18 * (2.0 * TAU * f * t).sin();
+            (tone + breath * 0.25) * shape * gain
+        });
+    }
+
     fn shaker(&mut self, start: f32, gain: f32) {
         let noise = &mut self.noise;
         let mut last = 0.0;
@@ -196,6 +223,8 @@ fn mix(track: Track) -> Vec<f32> {
         Track::Menu => menu(),
         Track::Calm => calm(),
         Track::Fight => battle(),
+        Track::AocCalm => ballad(),
+        Track::AocFight => shchedryk(),
     };
     let mut s = band.mix.0;
     let peak = s.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-6);
@@ -334,6 +363,117 @@ fn battle() -> Band {
     b
 }
 
+/// 18 bars at 72 beats a minute, minor with a raised fourth, whose second step is a major chord: a
+/// bandura under a flute, and the four notes of `shchedryk` going by far off.
+fn ballad() -> Band {
+    const TWO: (i32, [i32; 3]) = (-10, [2, 6, 9]);
+    let beat = 60.0 / 72.0;
+    let bar = 4.0 * beat;
+    let mut b = Band::new(18.0 * bar);
+    let chords = [HOME, TWO, HOME, SEVEN, HOME, TWO, SIX, TWO, HOME];
+    for (k, (root, notes)) in chords.into_iter().enumerate() {
+        let at = 2.0 * bar * k as f32;
+        b.strings(at, 2.0 * bar, &notes, 0.04);
+        b.strings(at, 2.0 * bar, &[root], 0.05);
+        b.bass(at, root, 0.2);
+        b.bass(at + bar, root, 0.14);
+        b.drum(at, 0.22, -0.2);
+        // Broken chords, up and down again.
+        for (e, i) in [0usize, 1, 2, 3, 2, 1, 2, 3, 0, 1, 2, 3, 2, 1, 2, 1].into_iter().enumerate() {
+            let n = if i == 3 { notes[0] + 12 } else { notes[i] };
+            b.bandura(at + e as f32 * beat / 2.0, n, if e % 4 == 0 { 0.11 } else { 0.07 });
+        }
+    }
+    // In beats, and how long each is held.
+    let song = [
+        (0.0, 1.5, 7),
+        (1.5, 0.5, 9),
+        (2.0, 1.0, 10),
+        (3.0, 1.0, 9),
+        (4.0, 0.5, 7),
+        (4.5, 0.5, 6),
+        (5.0, 2.5, 7),
+        (8.0, 1.0, 6),
+        (9.0, 0.5, 7),
+        (9.5, 0.5, 9),
+        (10.0, 1.0, 6),
+        (11.0, 1.0, 3),
+        (12.0, 1.0, 2),
+        (13.0, 2.5, 0),
+    ];
+    for from in [2.0, 8.0] {
+        for (at, len, n) in song {
+            b.flute(from * bar + at * beat, len * beat * 0.95, n + 12, 0.075);
+        }
+    }
+    for k in 0..4 {
+        for (at, n) in BELLS {
+            b.bandura(14.0 * bar + (k as f32 * 3.0 + at) * beat, n + 12, 0.12);
+        }
+    }
+    b
+}
+
+/// The four notes "Shchedryk" is made of, by the beat of a bar of three.
+const BELLS: [(f32, i32); 4] = [(0.0, 3), (1.0, 2), (1.5, 3), (2.0, 0)];
+
+/// 56 bars of three at 150 beats a minute: the four notes from first to last, over a bass that
+/// steps down under them; the drums come in, then the strings, then the horns.
+fn shchedryk() -> Band {
+    let beat = 60.0 / 150.0;
+    let bar = 3.0 * beat;
+    let mut b = Band::new(56.0 * bar);
+    let steps = [HOME, (-14, [-2, 2, 7]), SIX, (-17, [-5, -1, 2])];
+    for k in 0..56 {
+        let at = bar * k as f32;
+        let (root, notes) = steps[k / 2 % 4];
+        let part = k / 8;
+        for (t, n) in BELLS {
+            b.bandura(at + t * beat, n + 12, if t == 0.0 { 0.2 } else { 0.14 });
+            if matches!(part, 2 | 4 | 6) {
+                b.pluck(at + t * beat, n + 24, -0.4, 0.09);
+            }
+        }
+        if part >= 1 {
+            for (t, gain) in [(0.0, 0.28), (1.0, 0.13), (1.5, 0.13), (2.0, 0.2)] {
+                b.bass(at + t * beat, root, gain);
+            }
+        }
+        b.drum(at, if part == 0 { 0.35 } else { 0.6 }, -0.1);
+        if part >= 1 {
+            b.drum(at + 1.5 * beat, 0.32, 0.2);
+            b.drum(at + 2.0 * beat, 0.4, -0.2);
+        }
+        if part >= 2 && k % 4 == 3 {
+            for t in [1.0, 1.25, 1.75, 2.25, 2.5, 2.75] {
+                b.drum(at + t * beat, 0.26, 0.35);
+            }
+        }
+        for e in 0..6 {
+            b.shaker(at + e as f32 * beat / 2.0, if e % 2 == 1 { 0.05 } else { 0.1 });
+        }
+        if part >= 2 && k % 2 == 0 {
+            b.strings(at, 2.0 * bar, &notes, 0.045);
+        }
+    }
+    // Over it a line that falls as the bass does, then a run up to its top.
+    let falls = [(0.0, 6.0, 12), (6.0, 6.0, 10), (12.0, 6.0, 8), (18.0, 3.0, 7), (21.0, 3.0, 11)];
+    for from in [24.0, 40.0, 48.0] {
+        for (at, len, n) in falls {
+            b.horn(from * bar + at * beat, len * beat * 0.95, n, 0.09);
+            b.horn(from * bar + at * beat, len * beat * 0.95, n - 12, 0.07);
+        }
+    }
+    for from in [32.0, 36.0] {
+        for (k, n) in [7, 9, 11, 12, 14, 15, 14, 12, 11, 12, 14, 7].into_iter().enumerate() {
+            let at = from * bar + k as f32 * beat;
+            b.horn(at, beat * 0.9, n, 0.1);
+            b.bandura(at, n + 12, 0.12);
+        }
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,7 +482,7 @@ mod tests {
     /// without a click: the step over the seam is no bigger than steps elsewhere.
     #[test]
     fn the_tracks_are_clean_loops() {
-        for track in [Track::Menu, Track::Calm, Track::Fight] {
+        for track in [Track::Menu, Track::Calm, Track::Fight, Track::AocCalm, Track::AocFight] {
             let s = mix(track);
             let secs = s.len() as f32 / 2.0 / RATE as f32;
             assert!((50.0..90.0).contains(&secs), "{track:?}: {secs} s");

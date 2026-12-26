@@ -88,7 +88,7 @@ impl Look {
         if has("Railgun") {
             return Look::Beam { rail: true };
         }
-        if has("Laser") || has("Assault APC") {
+        if has("Laser") || has("Assault APC") || has("Pitchfork") {
             return Look::Beam { rail: false };
         }
         // Machine guns fire often for little; guns fire seldom for a lot.
@@ -369,6 +369,8 @@ pub enum Fade {
     Soot,
     /// Alpha-blended pale grey steam from stacks; also powder thrown up on snow.
     Steam,
+    /// Alpha-blended pink smoke, thick from the start: what flamingos leave behind.
+    Pink,
     /// Alpha-blended pale sand the wind lifts off open ground: faint, swelling then thinning.
     Sand,
     /// Alpha-blended dark brown dust thrown up on grass and rock.
@@ -382,7 +384,10 @@ pub enum Fade {
 impl Fade {
     /// Haze that drifts with the `WIND`.
     fn drifts(self) -> bool {
-        matches!(self, Fade::Smoke | Fade::Dust | Fade::Fumes | Fade::Soot | Fade::Steam | Fade::Earth | Fade::Sand)
+        matches!(
+            self,
+            Fade::Smoke | Fade::Dust | Fade::Fumes | Fade::Soot | Fade::Steam | Fade::Pink | Fade::Earth | Fade::Sand
+        )
     }
 }
 
@@ -488,7 +493,7 @@ pub struct Palette {
     /// tracks on the same square (`Fade::Scar`, `Fade::Tread`).
     pub decal: Handle<Mesh>,
     pub scorch: Handle<StandardMaterial>,
-    tracks: [(Fade, [Handle<StandardMaterial>; STAGES]); 18],
+    tracks: [(Fade, [Handle<StandardMaterial>; STAGES]); 19],
 }
 
 impl Palette {
@@ -717,6 +722,17 @@ pub fn setup(
         ],
         &haze,
     );
+    let pink = track(
+        [
+            Color::srgba(0.98, 0.36, 0.56, 0.8),
+            Color::srgba(0.97, 0.4, 0.59, 0.62),
+            Color::srgba(0.95, 0.45, 0.62, 0.45),
+            Color::srgba(0.92, 0.5, 0.65, 0.29),
+            Color::srgba(0.88, 0.56, 0.68, 0.16),
+            Color::srgba(0.84, 0.62, 0.71, 0.05),
+        ],
+        &haze,
+    );
     // Dark loam kicked up off grass and rock, where the pale dust track would glow.
     let earth = track(
         [
@@ -815,6 +831,7 @@ pub fn setup(
             (Fade::Brass, brass),
             (Fade::Soot, soot),
             (Fade::Steam, steam),
+            (Fade::Pink, pink),
             (Fade::Earth, earth),
             (Fade::Sand, sand),
             (Fade::Tread, tread),
@@ -1405,7 +1422,24 @@ pub fn spawn_shots(
                     living.jolt(b, 1);
                     continue;
                 }
-                let rocket = matches!(Look::of_bolt(d), Look::Rocket { .. });
+                // What was sent carries a charge of its own size: a bee's pops, a cruise missile's leaves a
+                // crater.
+                let sends = d.weapon().filter(|w| w.sends.is_some());
+                let wide = sends.and_then(|w| w.outer).map_or(0.0, |o| o.radius.to_f32());
+                if wide > 3.0 {
+                    let on_ground = hit.is_none_or(|t| !sim.world.aloft(t));
+                    s.explosion(b - Vec3::Y * 0.8, wide * 0.85, &mut rng, Blast::Fire);
+                    if on_ground {
+                        crater(&mut s, living, sim.to_world(at), wide * 0.7, 0.0, &mut rng);
+                    }
+                    living.jolt(b, 1);
+                    continue;
+                }
+                if sends.is_some_and(|w| w.damage < 50 * g2_sim::defs::HP_SCALE) {
+                    s.detonation(b, 0.45, false, &mut rng);
+                    continue;
+                }
+                let rocket = sends.is_some() || matches!(Look::of_bolt(d), Look::Rocket { .. });
                 s.detonation(
                     b,
                     if Look::of_bolt(d) == (Look::Cannon { heavy: false }) { 0.8 } else { 1.0 },
@@ -1458,7 +1492,11 @@ pub fn spawn_shots(
                     let r = 1.0 + d.radius.to_f32() * 0.8;
                     // What dies burns, whatever killed it; green is a toxin shell's own blast.
                     let infantry = d.armour == g2_sim::Armour::Infantry;
-                    if infantry {
+                    if d.flies() && look == Some(Look::Ray { jam: true }) {
+                        // Its electronics give out: it sparks and drops, and goes up where it lands.
+                        s.ricochet(b, Vec3::NEG_Y, false, &mut rng);
+                        s.puff(b, Vec3::ZERO, 0.3, (r * 0.5, r * 1.4), Fade::Plasma, 0.0);
+                    } else if infantry {
                         // A squad goes down in a puff of dust; only what has fuel aboard goes up.
                         s.impact(b - Vec3::Y * 0.6, 0.8, &mut rng, 2, Fade::Spark);
                     } else if let Some(secs) = on.filter(|_| !crushed).and_then(|id| burns(d, id)) {
@@ -2208,6 +2246,145 @@ struct Trail {
 
 const DUST_SLOT: usize = 4;
 
+/// Something sent as the last frame left it: where the last of its trail is, and whether it was
+/// there in this frame.
+struct Flown {
+    last: Vec3,
+    frame: u32,
+}
+
+/// What something sent draws behind it through the air.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tail {
+    /// A drone's propellers leave nothing.
+    None,
+    /// The fibre it flies on, as long as it lasts.
+    Fibre,
+    /// A motor's fire and smoke of this kind.
+    Smoke(Fade),
+}
+
+impl Tail {
+    fn of(world: &g2_sim::World, e: &g2_sim::Entity) -> Tail {
+        let def = world.rules.def(e.def);
+        match def.name {
+            _ if e.sent.as_ref().is_some_and(|s| s.wired) => Tail::Fibre,
+            "AOC Flamboyant" => Tail::Smoke(Fade::Pink),
+            // Its motor is a lawnmower's.
+            "AOC Cruise Missile" => Tail::Smoke(Fade::Smoke),
+            "AOC Attack 'Ems" => Tail::Smoke(Fade::Steam),
+            _ => Tail::None,
+        }
+    }
+
+    /// The metres between two of its puffs or lengths, and the seconds each stays.
+    fn step(self) -> (f32, f32) {
+        match self {
+            Tail::None => (f32::MAX, 0.0),
+            Tail::Fibre => (1.5, 5.0),
+            Tail::Smoke(_) => (0.7, 1.9),
+        }
+    }
+
+    /// One more length of it from `a` to `b`, which is behind something of radius `r`, laid `age`
+    /// seconds ago.
+    fn lay(self, s: &mut Spawner, a: Vec3, b: Vec3, r: f32, age: f32) {
+        let life = self.step().1;
+        match self {
+            Tail::None => {}
+            Tail::Fibre => s.streak(a, b, 0.035, life - age, Fade::Contrail),
+            Tail::Smoke(fade) => {
+                let k = (r / 2.5).clamp(0.65, 1.0);
+                let puff = |life: f32, size: (f32, f32), fade: Fade, rise: f32| Particle {
+                    age: 0.0,
+                    life,
+                    vel: Vec3::Y * rise,
+                    drag: 1.2,
+                    gravity: -rise * 0.5,
+                    size: (Vec3::splat(size.0 * k), Vec3::splat(size.1 * k)),
+                    fade,
+                    spin: 0.6,
+                    ground: 0.0,
+                };
+                if age < 0.25 {
+                    s.card(b, puff(0.25, (1.1, 1.7), Fade::Flame, 0.0), age);
+                }
+                s.card(b, puff(life, (1.7, 4.2), fade, 0.4), age);
+            }
+        }
+    }
+}
+
+/// The trails of everything the player sees on its way, and the puff or the flash it leaves its
+/// sender with. `still`: all of a trail at once, as far as it goes back.
+fn in_flight(
+    s: &mut Spawner,
+    sim: &Sim,
+    living: &mut Living,
+    roots: &dyn Fn(g2_sim::EntityId) -> Option<(Vec3, Quat)>,
+    still: bool,
+) {
+    let (world, frame) = (&sim.world, living.frame);
+    for e in world.entities() {
+        let g2_sim::Order::Strike { by, .. } = e.order else { continue };
+        if e.hp <= 0 || !sim.sees(e) {
+            continue;
+        }
+        let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(sim, e);
+        let (at, rot) = roots(e.id).unwrap_or((ground, Quat::IDENTITY));
+        let r = world.rules.def(e.def).radius.to_f32();
+        let tail = Tail::of(world, e);
+        let behind = at + rot * Vec3::NEG_Z * r + Vec3::Y * r * 0.4;
+        let (step, life) = tail.step();
+        if still {
+            let from = world.entity(by).map(|b| sim.to_world(b.pos) + Vec3::Y * 2.0);
+            let speed = world.rules.def(e.def).speed().to_f32() * g2_sim::TICKS_PER_SECOND as f32;
+            let (dir, far) = match (from, tail) {
+                (_, Tail::None) => continue,
+                // The fibre runs back to whoever holds its other end.
+                (Some(from), Tail::Fibre) => (from - behind, from.distance(behind)),
+                _ => (rot * Vec3::NEG_Z, speed * life * 0.6),
+            };
+            let dir = dir.normalize_or(Vec3::NEG_Z);
+            for k in 0..(far / step) as usize {
+                let (a, b) = (k as f32 * step, (k + 1) as f32 * step);
+                let age = (a / speed.max(1.0)).min(life * 0.9);
+                tail.lay(s, behind + dir * b, behind + dir * a, r, age);
+            }
+            continue;
+        }
+        let Some(flown) = living.sent.get_mut(&e.id) else {
+            // It has just left, or comes into sight.
+            let near = world.entity(by).is_some_and(|b| b.pos.distance(e.pos).to_f32() < 6.0);
+            let mut rng = Rng(e.id.index.wrapping_mul(0x9e37_79b1));
+            match tail {
+                Tail::Smoke(_) if near => {
+                    s.backblast(at, (rot * Vec3::Z + Vec3::Y * 0.6).normalize(), true, &mut rng);
+                    s.puff(at, Vec3::Y * 2.0, 1.6, (1.2, 4.6), Fade::Smoke, -1.0);
+                }
+                _ if near => s.ring(at.with_y(sim.ground_y(at.x, at.z) + 0.15), (0.4, 2.2 + r), 0.45),
+                _ => {}
+            }
+            living.sent.insert(e.id, Flown { last: behind, frame });
+            continue;
+        };
+        flown.frame = frame;
+        let way = behind - flown.last;
+        // One that jumped leaves no line across the map.
+        if way.length() > 25.0 {
+            flown.last = behind;
+            continue;
+        }
+        let n = (way.length() / step) as usize;
+        for _ in 0..n.min(16) {
+            let next = flown.last + way.normalize() * step;
+            tail.lay(s, flown.last, next, r, 0.0);
+            flown.last = next;
+        }
+    }
+    living.sent.retain(|_, f| f.frame == frame);
+}
+
 /// What the ambient effects remember between frames; reset with each new scene (`setup`).
 #[derive(Resource, Default)]
 pub struct Living {
@@ -2229,6 +2406,8 @@ pub struct Living {
     fires: Vec<(f32, Vec3, f32)>,
     /// What shakes the view (`camera::shake`): where and how hard.
     pub jolts: Vec<(Vec3, f32)>,
+    /// What is on its way to its target (`Order::Strike`): where it was last seen and drawn to.
+    sent: std::collections::BTreeMap<g2_sim::EntityId, Flown>,
     /// When something last showed a hit.
     struck: std::collections::BTreeMap<g2_sim::EntityId, u32>,
     frame: u32,
@@ -2381,6 +2560,8 @@ enum Cue {
     Stun,
     Fury,
     Weak,
+    /// Interference builds up in something that flies: it crackles before it falls.
+    Jam,
 }
 
 impl Cue {
@@ -2400,6 +2581,7 @@ impl Cue {
             Cue::Stun => (8.0, 0.3),
             Cue::Fury => (4.0, 0.6),
             Cue::Weak => (2.5, 1.4),
+            Cue::Jam => (12.0, 0.22),
         }
     }
 
@@ -2435,6 +2617,13 @@ impl Cue {
                 }
                 s.card(top, mote(rng.dir(0.5) * 1.5, (1.2, 0.3), Fade::Plasma, 0.0), age);
             }
+            Cue::Jam => {
+                let hub = at + Vec3::Y * 0.8 + around(rng, 0.7);
+                if age < life {
+                    s.streak(hub, hub + rng.dir(0.0) * rng.range(0.8, 1.6), 0.12, life - age, Fade::Plasma);
+                }
+                s.card(hub, mote(Vec3::ZERO, (0.7, 1.3), Fade::Plasma, 0.0), age);
+            }
             Cue::Fury => {
                 let p = mote(Vec3::Y * 2.0 + around(rng, 0.3), (0.35, 0.1), Fade::Flame, -1.0);
                 s.card(at + Vec3::Y * (r * 0.6 + 1.2) + around(rng, 0.5), p, age);
@@ -2459,13 +2648,15 @@ fn status_cues(
 ) {
     let world = &sim.world;
     let tick = world.tick();
-    for e in world.entities().filter(|e| !e.statuses.is_empty() && e.inside.is_none() && sim.sees(e)) {
+    let jammed = |e: &g2_sim::Entity| e.subdued > 0 && world.rules.def(e.def).flies();
+    let shows = |e: &&g2_sim::Entity| !e.statuses.is_empty() || jammed(e);
+    for e in world.entities().filter(shows).filter(|e| e.inside.is_none() && sim.sees(e)) {
         let def = world.rules.def(e.def);
         let ground = sim.to_world(e.pos) + Vec3::Y * crate::view::flight_height(sim, e);
         let at = roots(e.id).map_or(ground, |(at, _)| at);
         let r = def.radius.to_f32();
         let mut rng = Rng(e.id.index.wrapping_mul(0x2c1b_3c6d) ^ tick.wrapping_mul(0x297a_2d39) ^ dt.to_bits());
-        for cue in e.statuses.iter().filter_map(Cue::of) {
+        for cue in e.statuses.iter().filter_map(Cue::of).chain(jammed(e).then_some(Cue::Jam)) {
             let (rate, life) = cue.rate();
             if prime {
                 for k in 0..(rate * life).ceil() as usize {
@@ -2484,9 +2675,13 @@ fn status_cues(
 }
 
 /// The statuses on `e` for its selection line: "  ·  shielded 0:07  ·  stunned 0:02".
-pub fn status_text(e: &g2_sim::Entity, tick: u32) -> String {
+pub fn status_text(world: &g2_sim::World, e: &g2_sim::Entity) -> String {
     use g2_sim::defs::StatusKind;
+    let tick = world.tick();
     let mut out = String::new();
+    if world.cut_off(e) {
+        out += "  ·  no Skylink";
+    }
     for st in &e.statuses {
         let what = match (st.kind, st.raises()) {
             (StatusKind::Damage, true) => "damage up",
@@ -2657,6 +2852,7 @@ pub fn live(
         }
     }
     living.trails.retain(|_, t| t.frame == frame);
+    in_flight(&mut s, sim, living, roots, false);
     status_cues(&mut s, sim, roots, dt, false, &mut budget);
     building_sites(&mut s, living, tick, frame, dt, &mut budget);
     // Wrecks smoulder for their life, thinning out.
@@ -2903,6 +3099,7 @@ fn prime(
             }
         }
     }
+    in_flight(s, sim, living, roots, true);
     status_cues(s, sim, roots, 0.0, true, &mut budget);
     // Wrecks: each column's last seconds, thinning as the wreck has aged.
     let mut rng = Rng(tick.wrapping_mul(0x2545_f491));

@@ -69,7 +69,7 @@ what does another job than in Zero Hour, unit by unit.
   sculpted by code (`sculpt/`), every texture made at startup or in the build, the interface our own.
   Effects are cut from public-domain recordings (`sound/`).
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
-  In a browser the original soundtrack plays from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces; our own music plays until it is there, when it fails and once that player is closed.
+  In a browser the original soundtrack plays from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces (but the AntiOrcCoalition, which has our own music); our own music plays until it is there, when it fails and once that player is closed.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
 Not yet: recorded music and voices (what is there is synthesized).

@@ -69,6 +69,9 @@ pub enum Engine {
     Wheels,
     Bike,
     Rotor,
+    /// Small propellers, wound up tight.
+    Drone,
+    Bees,
     Jet,
 }
 
@@ -79,6 +82,12 @@ impl Engine {
             return None;
         }
         Some(match def.armour {
+            _ if def.name == "AOC Bee" => Engine::Bees,
+            _ if def.flies() && (def.linked || def.name.ends_with(" Drone") || def.name == "AOC Lookout") => {
+                Engine::Drone
+            }
+            // Missiles that are things of their own.
+            _ if def.flies() && def.name.starts_with("AOC ") => Engine::Jet,
             _ if def.jet.is_some() || def.is_support_jet() => Engine::Jet,
             _ if def.flies() => Engine::Rotor,
             Armour::Heavy => Engine::Tracks,
@@ -112,6 +121,10 @@ pub enum Cue {
     Kill { building: bool },
     /// A machine setting off.
     Off(Engine),
+    /// A drone coming down on its target.
+    Dive,
+    /// The satellite link lost, or a drone's.
+    Static,
     /// One of our units rolled out, or one of our researches finished.
     Ready,
     /// One of our buildings finished.
@@ -131,7 +144,7 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 34] = [
+    pub const ALL: [Cue; 38] = [
         Cue::Shot(Gun::Rifle),
         Cue::Shot(Gun::Machine),
         Cue::Shot(Gun::Gatling),
@@ -157,7 +170,11 @@ impl Cue {
         Cue::Off(Engine::Wheels),
         Cue::Off(Engine::Bike),
         Cue::Off(Engine::Rotor),
+        Cue::Off(Engine::Drone),
+        Cue::Off(Engine::Bees),
         Cue::Off(Engine::Jet),
+        Cue::Dive,
+        Cue::Static,
         Cue::Ready,
         Cue::Built,
         Cue::Cash,
@@ -196,7 +213,10 @@ impl Cue {
             Cue::Kill { building: true } => (0.5, 5, 3, 0.1),
             // A column setting off is a few engines, not one each.
             Cue::Off(Engine::Jet) => (0.3, 2, 2, 0.5),
+            Cue::Off(Engine::Drone | Engine::Bees) => (0.2, 2, 3, 0.15),
             Cue::Off(_) => (0.24, 2, 3, 0.3),
+            Cue::Dive => (0.26, 3, 3, 0.12),
+            Cue::Static => (0.34, 5, 2, 0.3),
             Cue::Cash => (0.15, 6, 2, 0.08),
             Cue::Ready | Cue::Built | Cue::Promoted => (0.45, 7, 1, 0.4),
             Cue::Click => (0.3, 8, 2, 0.03),
@@ -236,7 +256,11 @@ impl Cue {
             Cue::Off(Engine::Wheels) => "off-wheels",
             Cue::Off(Engine::Bike) => "off-bike",
             Cue::Off(Engine::Rotor) => "off-rotor",
+            Cue::Off(Engine::Drone) => "off-drone",
+            Cue::Off(Engine::Bees) => "off-bees",
             Cue::Off(Engine::Jet) => "off-jet",
+            Cue::Dive => "dive",
+            Cue::Static => "static",
             Cue::Ready => "ready",
             Cue::Built => "built",
             Cue::Cash => "cash",
@@ -258,6 +282,7 @@ impl Cue {
                 | Cue::Ping
                 | Cue::Blast
                 | Cue::Strike
+                | Cue::Dive
                 | Cue::Crush
                 | Cue::Fall
                 | Cue::Kill { .. }
@@ -309,6 +334,8 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                     let cue = match d.armour {
                         _ if burns => Cue::Burst,
                         Armour::Infantry => Cue::Fall,
+                        // Interference brings it down: that is heard first.
+                        _ if d.flies() && shooter.is_some_and(|s| Gun::of_hit(world, s) == Gun::Pulse) => Cue::Static,
                         _ => Cue::Kill { building: d.is_building() },
                     };
                     out.push((cue, Some(at)));
@@ -344,6 +371,7 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
             Event::Garrisoned { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
             Event::Fitted { player, at, .. } if player == me => out.push((Cue::Ready, Some(at))),
             Event::Cleared { player, at, .. } if player == me => out.push((Cue::Click, Some(at))),
+            Event::Link(g2_sim::link::Signal::Lost) => out.push((Cue::Static, None)),
             Event::Washed { at, .. } if seen(at) => out.push((Cue::Shot(Gun::Spray), Some(at))),
             _ => {}
         }

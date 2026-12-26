@@ -1,6 +1,6 @@
 # The AntiOrcCoalition: plan
 
-The fourth side. **Built so far:** steps 0 to 4 of section 8, and the voices. It is in the menus, with an AI that
+The fourth side. **Built so far:** steps 0 to 5 of section 8. It is in the menus, with an AI that
 plays it.
 
 Every figure is that of the Zero Hour unit named beside it, under our names (`ZERO_HOUR.md`). **Ours**
@@ -200,7 +200,7 @@ Found by holding the approved list against what the other three sides can do.
 
 **Still to make**
 - *Models (2):* an FPV drone with its spool of fibre, and a building site in the side's
-  own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
+  own style (`sculpt/site.rs`). **Done** (step 5). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
 - *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. **Every
   AOC voice, the announcer's too, speaks English with a Ukrainian accent**, each unit in a voice of its own. The accent is how they
   sound, never the joke: lines are written in good English. **Done**, all 157 lines (`voice/lines.toml`). Chosen by ear from samples: VoxCPM2, continuing from a clip of genuine Ukrainian speech (Piper's `uk_UA-ukrainian_tts-medium`, CC0
@@ -208,8 +208,8 @@ Found by holding the approved list against what the other three sides can do.
   recogniser takes for Russian.
 - *Client:* wherever the three sides are listed: names, colour and emblem, portrait, materials and roofs, music, lobby, menu,
   command line. About 20 files; the compiler finds most, not the lists.
-- *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley.
-- *Text:* the Dossier page, tooltips for five new abilities.
+- *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley. **Done** (step 5).
+- *Text:* tooltips for five new abilities: **done** (step 5). The Dossier shows generals, so its page waits for the side's own (step 6).
 
 **Outside the match**
 - Replay and network format: a fourth side and the outage setting, so a new `SIM_VERSION` and `PROTOCOL`. Old replays no longer play.
@@ -273,5 +273,12 @@ Each step ends with all tests green and something to play.
    skirmish page and the lobby. Not in the challenge, campaign or training: those go by generals and by hand.
    The two-on-two that never ended now does, and so do all 32 tried; in one-on-ones 15 of 198 of the side's Hard matches are
    still open after 30 minutes, 14 of 198 among the others.
-5. Effects, music, texts.
+5. **Done. Effects, music, texts;** the simulation is untouched.
+   *Seen* (`fx.rs`, `view.rs`): drones lean into their flight and trail a thread once wired, missiles trail smoke, the
+   Flamboyance's pink; a jammed drone crackles, wobbles and drops in sparks; the Pitchfork fires a beam from its tines; whoever an
+   outage cuts off carries a red struck-out dish. The side builds with a grain auger for a crane, behind a sign with the struck orc.
+   *Heard* (`audio/engines.rs`, `sound/sounds.toml`): drones, bees, the dive, the static of a lost link. Chosen by measurement, not yet by ear.
+   *Music* (`music.rs`): a calm piece for bandura and flute, and for the fight our own arrangement of Leontovych's "Shchedryk" (1916, public domain).
+   In a browser the YouTube player rests while one plays the side, as the original has no pieces for it.
+   *Texts* (`tooltip.rs`): what a weapon sends, its hit points and how many at once; what needs the Skylink.
 6. Boats, Torpedo Run, the harbour mission; after that the three generals.

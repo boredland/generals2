@@ -183,6 +183,27 @@ pub(super) fn fpv(c: &mut Clay) -> Finish {
     Finish { dusty: 0.1, grain: 0.6, reach: 0.8, ..finish() }
 }
 
+/// The same drone with a spool of fibre under its tail, which runs out behind it as it flies.
+pub(super) fn fpv_wired(c: &mut Clay) -> Finish {
+    let fin = fpv(c);
+    let at = v(0.0, 0.72, -1.02);
+    c.paint(chalk());
+    c.turned(at - Vec3::X * 0.42, Vec3::X, &[(0.0, 0.0), (0.0, 0.46), (0.07, 0.46), (0.07, 0.2)], 22);
+    c.turned(at + Vec3::X * 0.35, Vec3::X, &[(0.0, 0.2), (0.0, 0.46), (0.07, 0.46), (0.07, 0.0)], 22);
+    // The windings, and the end that leaves.
+    c.paint(rgb(0.95, 0.62, 0.14));
+    c.turned(at - Vec3::X * 0.35, Vec3::X, &[(0.0, 0.34), (0.1, 0.38), (0.35, 0.36), (0.6, 0.38), (0.7, 0.34)], 22);
+    c.wire(&[at + v(0.1, 0.34, -0.1), at + v(0.05, 0.3, -0.5), at + v(0.0, 0.1, -1.0)], 0.02, 5);
+    // Two straps to the arms, and the maker's sign on its side.
+    c.matte(tape());
+    c.both(|c| c.rod(at + v(0.3, 0.1, 0.3), v(0.3, 0.98, -0.42), 0.05, 6));
+    c.set(at + Vec3::X * 0.425, turn(0.0, 0.0, -PI / 2.0), |c| {
+        c.matte(loam() * 0.6);
+        orc(c, 0.5, chalk());
+    });
+    fin
+}
+
 /// One of the Beekeeper's: as big as a cat, or nobody would see it from up here.
 pub(super) fn bee(c: &mut Clay) -> Finish {
     c.speck = 0.12;

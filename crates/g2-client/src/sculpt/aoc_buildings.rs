@@ -777,6 +777,7 @@ pub(super) fn pitchfork(c: &mut Clay) -> Finish {
     for x in [-0.6, 0.0, 0.6] {
         c.metal(tape()).turned(v(x, 2.15, 1.55), Vec3::Z, &[(0.0, 0.1), (1.35, 0.075)], 10);
         c.glow().turned(v(x, 2.15, 2.85), Vec3::Z, &[(0.0, 0.09), (0.2, 0.06), (0.34, 0.0)], 9);
+        c.muzzle(v(x, 2.15, 3.19));
         c.paint(sunflower()).turned(v(x, 2.15, 2.1), Vec3::Z, &[(0.0, 0.12), (0.1, 0.12)], 10);
     }
     done(finish())

@@ -59,7 +59,10 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 159] = [
+/// The Gamer's drone on a fibre: what `AOC FPV Drone` looks like once that is researched.
+pub const WIRED_FPV: &str = "AOC FPV Drone (Fibre)";
+
+static MODELS: [Model; 160] = [
     model("EU Aegis Tank", 4.04, tanks::aegis),
     model("APA Warlord Tank", 4.67, tanks::warlord),
     model("GLA Scorpion Tank", 4.45, tanks::scorpion),
@@ -219,6 +222,7 @@ static MODELS: [Model; 159] = [
     model("AOC Bee", 0.75, aoc::bee),
     model("AOC Cruise Missile", 1.25, aoc_vehicles::cruise_missile),
     model("AOC Lookout", 1.4, aoc::lookout),
+    model(WIRED_FPV, 1.79, aoc::fpv_wired),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -1483,6 +1487,8 @@ mod tests {
     fn sculpted_models_are_sound_and_within_budget() {
         let mut heavy = Vec::new();
         for (k, &Model { name, .. }) in MODELS.iter().enumerate() {
+            // The drone on a fibre is a second look of the plain one.
+            let name = if name == WIRED_FPV { "AOC FPV Drone" } else { name };
             let radius = def(name).unwrap_or_else(|| panic!("no def is called {name}")).radius.to_f32();
             let built = built(k);
             let pieces = &built.near;
