@@ -4,6 +4,7 @@ use super::kit::apa::*;
 use super::kit::*;
 use super::tanks::{grille, hatch, headlight, rope, smoke, turn, v};
 use super::*;
+use crate::models::{Gear, Rig};
 
 /// The constructor: a six-wheeled crane truck, its lattice boom laid forward over the cab.
 pub(super) fn crane(c: &mut Clay) -> Finish {
@@ -67,8 +68,8 @@ pub(super) fn crane(c: &mut Clay) -> Finish {
     finish()
 }
 
-/// The collector: a snub-nosed truck with round wings and a barred red grille, a loading arm
-/// behind the cab, an open hopper heaped with whatever was found.
+/// The collector: a snub-nosed truck with round wings and a barred red grille, a crane behind the
+/// cab whose arm slides out over it, an open hopper for whatever was found.
 pub(super) fn harvester(c: &mut Clay) -> Finish {
     let zs = [2.05, -1.05, -2.15];
     for z in zs {
@@ -201,31 +202,48 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
     for y in [1.5, 1.72, 1.94] {
         c.turned(v(-0.92, y, 0.5), Vec3::Y, &[(0.0, 0.152), (0.08, 0.152)], 10);
     }
+    use crate::haul::{CRANE, GRABS, JIB};
+    let rig = Rig { top: CRANE - Vec3::Z * JIB, foot: Some(CRANE) };
+    let gear = |c: &mut Clay, g: Gear| c.moving(Motion::Haul(g));
     c.paint(deep());
-    c.turned(v(0.72, 0.95, 0.46), Vec3::Y, &[(0.0, 0.24), (0.9, 0.2), (0.92, 0.25), (1.05, 0.25)], 12);
-    c.paint(red());
-    c.slab(0.6, 0.84, &[(0.3, 1.95), (0.62, 1.95), (0.66, 2.9), (0.36, 3.02), (0.24, 2.85)]);
-    let (knee, end) = (v(0.72, 2.9, 0.42), v(0.2, 3.12, -1.35));
-    strap(c, &[knee, end], Vec3::X, 0.2, 0.24);
-    c.paint(steel());
-    strap(c, &[knee.lerp(end, 0.6), end + (end - knee) * 0.12], Vec3::X, 0.14, 0.17);
-    gunmetal(c).turned(knee - Vec3::X * 0.17, Vec3::X, &[(0.0, 0.13), (0.34, 0.13)], 10);
-    c.metal(rgb(0.55, 0.55, 0.54)).rod(v(0.72, 2.3, 0.2), knee.lerp(end, 0.36) - Vec3::Y * 0.1, 0.05, 7);
-    let hook = end + (end - knee) * 0.1;
-    c.metal(rgb(0.2, 0.2, 0.2)).rod(hook, hook - Vec3::Y * 0.35, 0.03, 5);
-    c.paint(red()).turned(hook - Vec3::Y * 0.5, Vec3::Y, &[(0.0, 0.1), (0.05, 0.17), (0.18, 0.12)], 10);
-    gunmetal(c);
+    let post = [(0.0, 0.24), (1.3, 0.2), (1.32, 0.25), (1.72, 0.25)];
+    c.turned(v(CRANE.x, 0.95, CRANE.z), Vec3::Y, &post, 12);
+    gear(c, Gear::Boom(rig));
+    c.set(CRANE, FLAT, |c| {
+        c.paint(red());
+        c.turned(v(0.0, -0.28, 0.0), Vec3::Y, &[(0.0, 0.26), (0.12, 0.26), (0.14, 0.2), (0.3, 0.2)], 12);
+        // The arm, a cheek either side of what slides in it, and a counterweight.
+        c.both(|c| c.slab(0.1, 0.16, &[(-1.5, -0.12), (0.4, -0.18), (0.4, 0.2), (-1.5, 0.12)]));
+        c.cuboid(v(0.0, 0.17, -0.5), v(0.3, 0.05, 1.8));
+        c.cuboid(v(0.0, 0.02, 0.42), v(0.42, 0.4, 0.26));
+    });
+    gear(c, Gear::Slide(rig));
+    c.paint(steel() * 1.3);
+    c.cuboid(CRANE - Vec3::Z * (JIB + 0.08) / 2.0, v(0.17, 0.19, JIB + 0.08));
+    gear(c, Gear::Line(rig));
+    let speck = std::mem::replace(&mut c.speck, 0.0);
+    c.matte(rgb(0.05, 0.05, 0.05)).rod(rig.top, rig.top - Vec3::Y * 0.3, 0.045, 6);
+    // Four claws half closed under a red weight, and the crate they bring.
+    gear(c, Gear::Hook(rig));
+    c.matte(red()).turned(rig.top - Vec3::Y * 0.46, Vec3::Y, &[(0.0, 0.12), (0.05, 0.18), (0.18, 0.12)], 10);
+    c.matte(rgb(0.12, 0.12, 0.12));
     for k in 0..4 {
         let a = k as f32 * TAU / 4.0 + 0.4;
-        let at = |r: f32, y: f32| hook + v(a.sin() * r, y, a.cos() * r);
-        strap(
-            c,
-            &[at(0.1, -0.45), at(0.3, -0.62), at(0.29, -0.82), at(0.12, -0.98)],
-            v(a.cos(), 0.0, -a.sin()),
-            0.13,
-            0.045,
-        );
+        let at = |r: f32, y: f32| rig.top + v(a.sin() * r, y, a.cos() * r);
+        let claw = [at(0.12, -0.42), at(0.46, -0.56), at(0.5, -0.8), at(0.36, -0.95)];
+        strap(c, &claw, v(a.cos(), 0.0, -a.sin()), 0.13, 0.045);
     }
+    c.speck = speck;
+    gear(c, Gear::Held(rig));
+    c.set(rig.top - Vec3::Y * 0.92, turn(0.2, 0.0, 0.0), |c| {
+        let tint = rgb(0.46, 0.33, 0.2);
+        c.matte(tint).cuboid(Vec3::ZERO, v(0.84, 0.66, 0.84));
+        c.matte(tint * 0.65);
+        for z in [-0.4, 0.4] {
+            c.cuboid(v(0.0, 0.0, z), v(0.9, 0.7, 0.1));
+        }
+    });
+    c.moving(Motion::Still);
 
     // The hopper: sides leaning out, bowed between their ribs, open to its floor.
     let (z0, z1) = (-3.05, 0.12);
@@ -269,7 +287,12 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
     c.cuboid(v(0.0, 0.78, z0 - 0.08), v(2.3, 0.16, 0.12));
     c.both(|c| c.paint(red()).cuboid(v(0.95, 0.8, z0 - 0.15), v(0.24, 0.1, 0.04)));
 
-    // The load: crates and drums below, sacks and bales thrown on top.
+    // The load, which comes in two goes: crates, drums and sacks at the back, more and a roll of
+    // canvas in front of them.
+    let go = |c: &mut Clay, z: f32| {
+        let k = u8::from(z > -1.2);
+        c.moving(Motion::Haul(Gear::Load { k, of: GRABS }));
+    };
     c.bevel = 0.03;
     let boxes = [
         (-0.62, 1.55, -0.45, 0.95, 0.1, 0),
@@ -278,6 +301,7 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
         (-0.55, 1.5, -1.5, 0.9, 0.3, 2),
     ];
     for (x, y, z, s, a, t) in boxes {
+        go(c, z);
         c.set(v(x, y, z), turn(a, 0.05, 0.04), |c| {
             let tint = [rgb(0.46, 0.33, 0.2), rgb(0.33, 0.39, 0.27), rgb(0.42, 0.40, 0.33)][t];
             c.matte(tint).cuboid(Vec3::ZERO, v(s, 0.9, s));
@@ -292,7 +316,8 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
     for (x, z, lean, tint) in
         [(0.35, -1.45, 0.1, red()), (0.86, -1.3, -0.12, rgb(0.24, 0.33, 0.38)), (0.68, -1.75, 0.05, brick())]
     {
-        c.paint(tint);
+        go(c, -2.0);
+        c.matte(tint);
         drum(c, v(x, 1.25, z), v(lean, 1.0, 0.05), 0.95, 0.25);
     }
     let heap = [
@@ -305,10 +330,12 @@ pub(super) fn harvester(c: &mut Clay) -> Finish {
         (-0.62, 2.12, -1.35, 0.9, 0.1),
     ];
     for (x, y, z, a, t) in heap {
+        go(c, z);
         c.matte(rgb(0.56, 0.49, 0.35) * (0.75 + 0.35 * t));
         c.lump(v(x, y, z), turn(a, 0.1, 0.15), v(0.72, 0.34, 0.48), 10);
     }
     // One roll of canvas across it all, roped down.
+    go(c, 0.0);
     c.matte(rgb(0.34, 0.38, 0.27));
     let roll = |x: f32, r: f32| (v(x, 2.24 + 0.03 * (x * 3.0).sin(), -1.02), Vec3::Y * r, Vec3::Z * r);
     c.skin(

@@ -43,6 +43,7 @@ mod feedback;
 mod front;
 mod fx;
 mod ghost;
+mod haul;
 mod hud;
 mod input;
 mod keys;
