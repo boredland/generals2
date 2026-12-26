@@ -481,9 +481,11 @@ fn speak(
     *speaker = Speaker { line: Some(e), until: now + SPEECH_GAP.max(secs + BREATH) };
 }
 
-/// What the page was last asked to play of the player's own music: where, for which side,
-/// how loud, and whether it has any.
-type Asked = Option<((&'static str, &'static str, f32), bool)>;
+/// The volume the page was last asked to play its music at, whether it does, and when that was.
+type Asked = Option<(f32, bool, f32)>;
+/// Seconds until the page is asked again though nothing changed: the player turns its music on
+/// and off, and it takes a moment to load.
+const ASK_AGAIN: f32 = 1.0;
 
 /// A piece of music playing: which, how far it has faded in (0-1), and the volume last set.
 #[derive(Component)]
@@ -537,7 +539,7 @@ fn play_music(
     movie: Option<Res<crate::movie::Playing>>,
     (time, mood, floor): (Res<Time>, Res<Mood>, Res<Floor>),
     mut duck: Local<Option<f32>>,
-    (sim, mut asked): (Option<Res<Sim>>, Local<Asked>),
+    mut asked: Local<Asked>,
 ) {
     let mut track = match ui {
         Some(u) if u.screen != crate::menu::Screen::Match && !u.paused => Track::Menu,
@@ -549,20 +551,13 @@ fn play_music(
         track = if track == Track::Calm { Track::Fight } else { Track::Calm };
     }
     let volume = settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
-    // The player's own music, which the page plays: it steps back for a voice as ours does.
-    let quiet = if time.elapsed_secs() < floor.0 { UNDER } else { 1.0 };
-    let loud = if muted.0 { 0.0 } else { volume * quiet };
-    let side = if track == Track::Menu {
-        ""
-    } else {
-        sim.map_or("", |s| crate::voice::side_key(s.world.player(s.local).faction))
-    };
-    let place = if track == Track::Menu { "menu" } else { "match" };
-    let now = (place, side, loud);
-    if asked.is_none_or(|(was, _)| was != now) {
-        *asked = Some((now, crate::platform::own_music(place, side, loud)));
+    // The soundtrack the page plays, if the player wants it: it steps back for a voice as ours does.
+    let now = time.elapsed_secs();
+    let loud = if muted.0 { 0.0 } else { volume * if now < floor.0 { UNDER } else { 1.0 } };
+    if asked.is_none_or(|(was, _, then)| was != loud || now - then >= ASK_AGAIN) {
+        *asked = Some((loud, crate::platform::page_music(loud), now));
     }
-    let theirs = asked.is_some_and(|(_, theirs)| theirs);
+    let theirs = asked.is_some_and(|(_, theirs, _)| theirs);
     // The intro movie has its own soundtrack; the music starts once it is over.
     if theirs || muted.0 || movie.is_some() || volume <= 0.0 {
         playing.iter().for_each(|(e, ..)| commands.entity(e).despawn());

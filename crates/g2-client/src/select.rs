@@ -11,10 +11,13 @@
 //! changed hands drop out every frame.
 //!
 //! OpenRA's `SelectAllUnits` (Q) and `SelectUnitsByType` (W) would rotate and pan the camera
-//! here, so they sit on Z and X: Z selects every own unit on screen, or, pressed again with
-//! nothing more on screen, every own unit on the map; X does the same for the kinds of unit
+//! here, so they sit on Z and X: Z selects every own unit that fights on screen, or, pressed
+//! again with nothing more on screen, on the map; X does the same for the kinds of unit
 //! already selected, added to the selection. A double click on an own unit or building selects
 //! every one of its kind on screen (`input.rs`).
+//!
+//! A dragged box and Z leave out builders, collectors and other unarmed units when they cover
+//! any that fight (`fighters_first`, OpenRA's selection priorities); with Ctrl they take all.
 
 use bevy::prelude::*;
 use g2_sim::EntityId;
@@ -51,14 +54,14 @@ pub struct Groups {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-struct Mods {
-    ctrl: bool,
+pub(crate) struct Mods {
+    pub(crate) ctrl: bool,
     shift: bool,
     alt: bool,
 }
 
 impl Mods {
-    fn of(keys: &ButtonInput<KeyCode>) -> Mods {
+    pub(crate) fn of(keys: &ButtonInput<KeyCode>) -> Mods {
         // OpenRA's create and add-to keys use Meta on macOS in place of Ctrl.
         let ctrl = if cfg!(target_os = "macos") {
             [KeyCode::SuperLeft, KeyCode::SuperRight]
@@ -194,6 +197,26 @@ fn own(sim: &Sim, keep: impl Fn(&g2_sim::Entity) -> bool) -> Vec<EntityId> {
         .collect()
 }
 
+/// Whether a unit goes with the army: it has a weapon, sets one up (the Sunstorm), or carries
+/// troops (the APC, the Battle Bus), which a box over the army must not leave behind.
+pub(crate) fn fights(def: &g2_sim::Def) -> bool {
+    def.is_unit()
+        && (def.weapon().is_some() || def.deploy.is_some() || def.garrison.is_some())
+        && !def.is_constructor()
+        && def.collector().is_none()
+        && !def.is_support_jet()
+}
+
+/// OpenRA's `SubsetWithHighestSelectionPriority`: only those that fight, if any do, else all of
+/// `ids`. `all` (Ctrl held, OpenRA's `PriorityModifiers`) keeps every one.
+pub(crate) fn fighters_first(sim: &Sim, mut ids: Vec<EntityId>, all: bool) -> Vec<EntityId> {
+    let fighter = |id: &EntityId| sim.world.entity(*id).is_some_and(|e| fights(sim.world.rules.def(e.def)));
+    if !all && ids.iter().any(fighter) {
+        ids.retain(fighter);
+    }
+    ids
+}
+
 /// Z and X: OpenRA's `SelectAllUnits` and `SelectUnitsByType`.
 pub(crate) fn select_keys(
     keys: crate::keys::Pressed,
@@ -206,8 +229,9 @@ pub(crate) fn select_keys(
     let unit = |e: &g2_sim::Entity| rules.def(e.def).is_unit();
     if keys.just(Action::SelectAll) {
         // Units only: OpenRA picks the highest selection priority, and units outrank buildings.
-        let screen = on_screen(&sim, (camera, cam_tf), unit);
-        sel.0 = if screen.len() > sel.0.len() { screen } else { own(&sim, unit) };
+        let all = Mods::of(&keys.keys).ctrl;
+        let screen = fighters_first(&sim, on_screen(&sim, (camera, cam_tf), unit), all);
+        sel.0 = if screen.len() > sel.0.len() { screen } else { fighters_first(&sim, own(&sim, unit), all) };
     }
     if keys.just(Action::SelectKind) && !sel.0.is_empty() {
         let kinds: Vec<g2_sim::DefId> = sel.0.iter().filter_map(|&id| sim.world.entity(id)).map(|e| e.def).collect();
@@ -411,8 +435,22 @@ pub(crate) mod tests {
         assert!(groups.groups.iter().all(Vec::is_empty), "a defeated player's units left every group");
     }
 
-    /// Z selects every own unit on screen, then, pressed again with no more on screen, every
-    /// own unit on the map; X adds the selected kinds, on screen first. Buildings are left out
+    /// Guns, guns set up first and transports go with the army; builders, collectors and
+    /// unarmed specialists don't.
+    #[test]
+    fn who_goes_with_the_army() {
+        let rules = g2_rules::rules();
+        let goes = |name: &str| fights(rules.def(rules.find(name).unwrap()));
+        for name in ["GLA Rebel", "APA Sunstorm", "GLA Battle Bus", "EU APC", "APA Troop Carrier"] {
+            assert!(goes(name), "{name}");
+        }
+        for name in ["EU Bulldozer", "EU Harvester", "GLA Worker", "GLA Radar Van", "APA Saboteur"] {
+            assert!(!goes(name), "{name}");
+        }
+    }
+
+    /// Z selects every own unit that fights on screen, then, pressed again with no more on
+    /// screen, on the map, and with Ctrl the others too; X adds the selected kinds, on screen first. Buildings are left out
     /// of Z, as OpenRA's selection priority leaves them out.
     #[test]
     fn select_all_and_by_type() {
@@ -426,13 +464,16 @@ pub(crate) mod tests {
             .collect();
         let mut rig = Rig::new(sim);
         rig.frame(&[KeyCode::KeyZ]);
-        assert_eq!(rig.sel(), units, "every own unit is near the base, so on screen");
+        assert_eq!(rig.sel(), squads, "those that fight are near the base, so on screen");
+        let ctrl = if cfg!(target_os = "macos") { KeyCode::SuperLeft } else { KeyCode::ControlLeft };
+        rig.frame(&[ctrl, KeyCode::KeyZ]);
+        assert_eq!(rig.sel(), units, "with Ctrl the workers too");
 
         // With the camera far away, Z finds nothing on screen and takes the whole map.
         rig.set_pivot(Vec3::new(5.0, 0.0, 5.0));
         rig.set_sel(&[]);
         rig.frame(&[KeyCode::KeyZ]);
-        assert_eq!(rig.sel(), units, "nothing on screen: every own unit on the map");
+        assert_eq!(rig.sel(), squads, "nothing on screen: those that fight on the map");
 
         rig.set_sel(&squads[..1]);
         rig.frame(&[KeyCode::KeyX]);

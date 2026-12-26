@@ -66,7 +66,8 @@ what does another job than in Zero Hour, unit by unit.
 - **Look** (`crates/g2-client`, [docs/STYLE.md](docs/STYLE.md)): Bevy 0.20 on WebGL 2. Every model is
   sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
-  Players who own Generals or Zero Hour can use its sounds instead: *Your sounds* reads them from their folder, in the browser.
+  Players who own Generals or Zero Hour can use its voices and effects instead: *Sound sources* reads them from their folder, in the browser.
+  The original soundtrack can play from a YouTube playlist, in a small player over the game: off until turned on there, and nothing is loaded from YouTube before.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
 Not yet: recorded music and voices (what is there is synthesized).
@@ -192,7 +193,7 @@ add `"wayland"` on a host that has them. It keeps the profile, saves, replays an
 
 | Input | Action |
 |---|---|
-| Left click / drag | Select own units (click selects buildings too); Shift adds. A drag shows the area as a green band, as Generals draws it. Double click: add every own unit or building of that kind on screen |
+| Left click / drag | Select own units (click selects buildings too); Shift adds. A drag shows the area as a green band, as Generals draws it, and takes only the units that fight, and transports, if there are any in it (OpenRA's selection priorities); with Ctrl (Meta on macOS) held it takes builders, collectors and other unarmed units too. Double click: add every own unit or building of that kind on screen |
 | Right click | Enemy → attack (unarmed units in the selection walk there); supply pile → gather; own foundation → help build; a damaged building of your side → repair (constructors); a building that trains the damaged unit's kind → get mended there; ground → move, and with your production buildings selected, sets their rally point. Given on release: a right-button drag that panned the camera orders nothing |
 | Ctrl + right click | Attack-move: armed units fight anything they meet on the way |
 | Shift, or L held, + an order | The units do it after the orders they have already (up to 32 in line); without Shift an order replaces them all. Works for moves, attacks, attack-moves, gathering, building, repairs, getting in, holding and guarding. A selected unit's line shows on the ground. L is there for Firefox, which opens its own menu on Shift and a right click |
@@ -201,7 +202,7 @@ add `"wayland"` on a host that has them. It keeps the profile, saves, replays an
 | Ctrl + `1`–`0` | Make the selection that control group (Meta on macOS) |
 | Shift + `1`–`0` / Ctrl + Shift + `1`–`0` | Add the group to the selection / add the selection to the group |
 | Alt + `1`–`0` | Centre the camera on the group |
-| Z / X | Select every own unit on screen (again: on the map) / add every unit of the selected kinds on screen (again: on the map). OpenRA's Q and W, which rotate and pan here |
+| Z / X | Select every own unit that fights, and transports, on screen (again: on the map; with Ctrl the unarmed ones too) / add every unit of the selected kinds on screen (again: on the map). OpenRA's Q and W, which rotate and pan here |
 | V | Centre the camera on the latest under-attack alert (OpenRA's Space, which pauses here) |
 | WASD / arrows / screen edge | Pan (the edge only with Screen Edge Panning on); Q/E rotate |
 | Middle drag (Classic scheme: right drag) | Pan, by the chosen Pan Behaviour (Alternate Mouse Panning swaps the button) |
@@ -249,7 +250,7 @@ The main menu and the pause menu open **Options**, OpenRA's camera and input set
 Tap to select, and with units selected to order them; a double tap selects every one of the kind on
 screen. Drag to look around, pinch to zoom, hold still and then drag to draw a selection box. Tap the
 build grid, then drag the building into place and let go; holding a grid cell cancels one. Buttons on
-the right stand in for the keys: ARMY (every unit that fights), BUILDER, and whatever the selection
+the right stand in for the keys: ARMY (every unit that fights, and transports), BUILDER, and whatever the selection
 can do, such as ATTACK (then tap: attack-move), GUARD (then tap a spot or a unit), HOLD, STOP, DEPLOY and
 DESELECT. While QUEUE is lit, orders wait for the ones before them.
 
@@ -275,7 +276,7 @@ The difference: Strong Hold reimplements an existing game and checks it against 
 
 ## Legal
 
-The voices in `crates/g2-client/voice/lines.pack` were spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), a text-to-speech model trained on permissively licensed audio; the words are ours. The model isn't in this repository. *Your sounds* (`web/sounds.js`) reads EA's sounds from a copy the player owns and keeps them in their browser: none are in this repository, on the server or linked to.
+The voices in `crates/g2-client/voice/lines.pack` were spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), a text-to-speech model trained on permissively licensed audio; the words are ours. The model isn't in this repository. *Sound sources* (`web/sounds.js`) reads EA's sounds from a copy the player owns and keeps them in their browser: none are in this repository, on the server or linked to.
 
 `vendor/` contains GPL-3.0 code; the EA release carries GPL §7 additional terms (no trademark use, no claims of EA affiliation, modifications must be marked). No code from it is in `crates/`; `crates/g2-maps` is our own reader written from the file format. Imported map data is read from `vendor/ea/CnC_Modding_Support` (or `$G2_MAPS_DIR`, for a binary run outside this tree) at runtime and never copied into the repository. Everything under `archive/` (videos, Wayback captures, wiki text, press pages, concept art, and their manifests) is third-party material kept local-only: it is gitignored, has never been in this repository's history, and is never redistributed. Our own notes on that material stay outside the repository too.
 

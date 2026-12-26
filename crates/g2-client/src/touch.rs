@@ -82,7 +82,7 @@ enum Tool {
     Key(KeyCode),
     Attack,
     Queue,
-    /// Selects every unit that fights, wherever it is: Z would take the harvesters along.
+    /// Selects every unit that fights, wherever it is.
     Army,
     Deselect,
 }
@@ -300,16 +300,8 @@ fn fingers(
 
 /// The local player's units that fight.
 fn army(sim: &Sim) -> Vec<g2_sim::EntityId> {
-    let fights = |e: &g2_sim::Entity| {
-        let def = sim.world.rules.def(e.def);
-        def.is_unit()
-            && def.weapon().is_some()
-            && !def.is_constructor()
-            && def.collector().is_none()
-            && !def.is_support_jet()
-    };
     let mine = sim.world.entities().filter(|e| e.owner == Some(sim.local) && e.inside.is_none());
-    mine.filter(|e| fights(e)).map(|e| e.id).collect()
+    mine.filter(|e| crate::select::fights(sim.world.rules.def(e.def))).map(|e| e.id).collect()
 }
 
 /// What the tray offers for the selection as it is: always the army and the next idle

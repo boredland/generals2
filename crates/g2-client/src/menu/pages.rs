@@ -567,7 +567,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         ("Options", Act::OpenOptions),
         ("Controls", Act::ShowControls),
         // Only a page takes them in, and it is left by closing it.
-        ("Your sounds", Act::OwnSounds),
+        ("Sound sources", Act::OwnSounds),
         ("Exit", Act::QuitGame),
     ];
     let here = |a: &Act| match a {
@@ -597,7 +597,7 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
         ("Tap", "Select one of yours; with units selected, order them: move, attack, gather, build, repair"),
         ("Double tap", "Select every one of its kind on screen"),
         ("Drag", "Look around"),
-        ("Hold still, then drag", "Draw a box: selects every unit in it"),
+        ("Hold still, then drag", "Draw a box: selects the units in it that fight, or all if none do"),
         ("Pinch", "Zoom; two fingers also look around"),
         ("Tap the grid", "Build, train, research; holding a cell cancels one (full refund)"),
         ("Drag a building or a power", "Lifting the finger sets it down; Cancel puts it away"),
@@ -610,7 +610,10 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
         ("Deselect", "Select nothing, so the next tap selects instead of ordering"),
     ];
     let keyboard = [
-        ("Left click, drag; double click", "Select; a double click adds every one of its kind on screen"),
+        (
+            "Left click, drag; double click",
+            "Select (a box: fighting units first, Ctrl takes all); add every one of its kind on screen",
+        ),
         (
             "Right click",
             "Context order: attack, gather, build, repair, move; with a factory on the ground: rally point",
@@ -624,7 +627,7 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
         ),
         ("Ctrl + 0–9, 0–9", "Make a control group, select it (twice: go there)"),
         ("Shift / Alt + 0–9", "Add the group to the selection / go to it; Ctrl + Shift adds to it"),
-        ("{select-all}, {select-kind}", "Select all units on screen, select more of the selected kinds"),
+        ("{select-all}, {select-kind}", "Select all fighting units on screen, select more of the selected kinds"),
         (
             "Wheel; edge, middle drag",
             "Zoom, look around; {up}, {left}, {down}, {right} and the arrows too, {turn-left} / {turn-right} turn",
