@@ -678,7 +678,7 @@ impl World {
             let cc = rules.command_center(p.faction);
             world.spawn_owned(cc, owner, spawn);
             let dozer = rules.starting_constructor(p.faction);
-            let offset = rules.def(cc).radius + rules.def(dozer).radius + SLACK;
+            let offset = front_edge(rules.def(cc)) + rules.def(dozer).radius + SLACK;
             let offset = offset * world.toward_centre(spawn);
             world.spawn_owned(dozer, owner, world.map.clamp(spawn + Vec2::new(Fx::ZERO, offset)));
         }
@@ -769,6 +769,12 @@ impl World {
     /// that side of their building, so starts that mirror each other produce mirrored units.
     fn toward_centre(&self, pos: Vec2) -> Fx {
         if pos.y * Fx::from_int(2) > self.map.height { -Fx::ONE } else { Fx::ONE }
+    }
+
+    /// The way units leave a building at `pos` that faces `facing`, a unit vector: out of its
+    /// front if it was turned, else toward the map's centre.
+    pub fn exit_way(&self, pos: Vec2, facing: Angle) -> Vec2 {
+        if facing == Angle(0) { Vec2::new(Fx::ZERO, self.toward_centre(pos)) } else { facing.ahead() }
     }
 
     /// `player`'s start, if the map has one for them. An `Onslaught` player beyond the map's
@@ -1172,26 +1178,62 @@ impl World {
         })
     }
 
-    /// Whether a building of `def` may stand at `pos`.
-    pub fn check_placement(&self, def: DefId, pos: Vec2) -> Result<(), Reject> {
+    /// The ground in front of a building of `def` that stays free for what it trains, if it keeps
+    /// any: its middle, and half its width and length. It lies the way `exit_way` goes.
+    pub fn exit_strip(&self, def: DefId, pos: Vec2, facing: Angle) -> Option<(Vec2, [Fx; 2])> {
         let d = self.rules.def(def);
-        let Some(role) = d.role() else { return Err(Reject::CannotBuild) };
-        let r = d.radius;
-        let inside = pos.x - r >= Fx::ZERO
-            && pos.y - r >= Fx::ZERO
-            && pos.x + r <= self.map.width
-            && pos.y + r <= self.map.height;
-        let depot = role == BuildingRole::SupplyCenter;
-        let blocked = self.entities.iter().any(|e| {
-            let od = self.rules.def(e.def);
-            let source = depot && matches!(od.class, Class::SupplyPile);
-            let border = if source { crate::defs::SUPPLY_BORDER } else { Fx::ZERO };
-            !od.is_unit() && e.pos.distance(pos) < self.girth(e, pos) + r + border
-        });
-        if !inside || blocked || self.map.terrain_within(pos, r) {
+        let half = d.exit / Fx::from_int(2);
+        let out = self.exit_way(pos, facing).scale(front_edge(d) + half);
+        (d.exit > Fx::ZERO).then(|| (pos + out, [d.body.map_or(d.radius, |b| b[0]), half]))
+    }
+
+    /// Whether a building of `def` that faces `facing` may stand at `pos`: as in Zero Hour the boxes
+    /// they stand on may touch but not overlap, and nothing stands in the way out of another.
+    pub fn check_placement(&self, def: DefId, pos: Vec2, facing: Angle) -> Result<(), Reject> {
+        let d = self.rules.def(def);
+        if d.role().is_none() {
+            return Err(Reject::CannotBuild);
+        }
+        let [across, down] = d.body.map_or([d.radius; 2], |b| crate::nav::span(b, facing));
+        let inside = pos.x - across >= Fx::ZERO
+            && pos.y - down >= Fx::ZERO
+            && pos.x + across <= self.map.width
+            && pos.y + down <= self.map.height;
+        let bad_ground = match d.body {
+            Some(half) => self.map.terrain_in_box(pos, half, facing),
+            None => self.map.terrain_within(pos, d.radius),
+        };
+        let blocked = self.entities.iter().any(|e| self.stands_in_way(e, def, pos, facing));
+        if !inside || blocked || bad_ground {
             return Err(Reject::InvalidPlacement);
         }
         Ok(())
+    }
+
+    /// Whether `e` is in the way of a building of `def` at `pos` that faces `facing`, or that would
+    /// stand in the way out of `e`.
+    pub fn stands_in_way(&self, e: &Entity, def: DefId, pos: Vec2, facing: Angle) -> bool {
+        let (d, od) = (self.rules.def(def), self.rules.def(e.def));
+        if od.is_unit() {
+            return false;
+        }
+        let source = d.role() == Some(BuildingRole::SupplyCenter) && matches!(od.class, Class::SupplyPile);
+        let border = if source { crate::defs::SUPPLY_BORDER } else { Fx::ZERO };
+        // Most are too far off to matter, and that is quickly told.
+        let reach = |d: &crate::defs::Def, body: Option<[Fx; 2]>| {
+            body.map_or(d.radius, |b| b[0] + b[1]) + d.exit * Fx::from_int(2)
+        };
+        let body = e.body.or(od.body);
+        let far = reach(d, d.body) + reach(od, body) + border;
+        if (e.pos.x - pos.x).abs() > far || (e.pos.y - pos.y).abs() > far {
+            return false;
+        }
+        let strip = |def, at, facing| self.exit_strip(def, at, facing).map(|(at, half)| Plot::boxed(at, half, facing));
+        let (mine, my_way) = (Plot::of(d.body, d.radius, pos, facing), strip(def, pos, facing));
+        let (theirs, their_way) = (Plot::of(body, od.radius, e.pos, e.hull).grown(border), strip(e.def, e.pos, e.hull));
+        mine.meets(&theirs)
+            || my_way.is_some_and(|w| w.meets(&theirs) || their_way.is_some_and(|t| w.meets(&t)))
+            || their_way.is_some_and(|t| t.meets(&mine))
     }
 
     // ---- input ---------------------------------------------------------------------------
@@ -1556,7 +1598,7 @@ impl World {
                 }
                 result
             }
-            CommandKind::Build { builder, def, pos } => {
+            CommandKind::Build { builder, def, pos, facing } => {
                 let b = self.owned(player, *builder)?;
                 let bd = self.rules.def(b.def);
                 if !bd.is_constructor() {
@@ -1575,11 +1617,12 @@ impl World {
                     return Err(Reject::LimitReached);
                 }
                 let pos = *pos;
-                self.check_placement(*def, pos)?;
+                self.check_placement(*def, pos, *facing)?;
                 self.afford(player, Product::Unit(*def))?;
                 self.pay(player, Product::Unit(*def), 1);
                 let site = self.spawn_owned(*def, player, pos);
-                self.entities.get_mut(site).unwrap().construction = Some(0);
+                let s = self.entities.get_mut(site).unwrap();
+                (s.construction, s.hull) = (Some(0), *facing);
                 self.give(*builder, Order::Construct { site });
                 Ok(())
             }
@@ -2230,7 +2273,7 @@ impl World {
                 continue;
             }
             e.queue.remove(0);
-            let (pos, radius, building, rally) = (e.pos, self.rules.def(e.def).radius, e.def, e.rally);
+            let (pos, hull, edge, building, rally) = (e.pos, e.hull, front_edge(self.rules.def(e.def)), e.def, e.rally);
             let def = match item {
                 Product::Unit(def) => def,
                 Product::Upgrade(upgrade) => {
@@ -2241,13 +2284,14 @@ impl World {
             };
             let is_depot = self.rules.def(building).role() == Some(BuildingRole::SupplyCenter);
             let ud = self.rules.def(def);
-            // On the side facing the map centre, so mirrored starts produce mirrored units.
-            let side = self.toward_centre(pos);
-            let front = pos + Vec2::new(Fx::ZERO, (radius + ud.radius + SLACK) * side);
+            let out = self.exit_way(pos, hull);
+            let front = pos + out.scale(edge + ud.radius + SLACK);
+            // Left to right as they come out, but for a building nobody turned: along +x.
+            let row = if hull == Angle(0) { Vec2::new(Fx::ONE, Fx::ZERO) } else { Vec2::new(out.y, Fx::ZERO - out.x) };
             for k in 0..ud.batch as i64 {
                 // Side by side, in the middle of that side.
                 let across = (ud.radius * Fx::from_int(2) + SLACK) * Fx::from_ratio(2 * k - (ud.batch as i64 - 1), 2);
-                let spawn_at = self.map.clamp(front + Vec2::new(across, Fx::ZERO));
+                let spawn_at = self.map.clamp(front + row.scale(across));
                 let unit = self.spawn_owned(def, owner, spawn_at);
                 let spawn_at = self.stand_on(unit, id).unwrap_or(spawn_at);
                 self.entities.get_mut(unit).unwrap().hull = (front - pos).bearing();
@@ -2450,7 +2494,7 @@ impl World {
     /// collector straight to work, and its crew (`Def::payload`) is inside.
     fn bring_along(&mut self, id: EntityId) {
         let b = self.entities.get(id).unwrap();
-        let (pos, owner, d) = (b.pos, b.owner.unwrap(), self.rules.def(b.def));
+        let (pos, owner, d, way) = (b.pos, b.owner.unwrap(), self.rules.def(b.def), self.exit_way(b.pos, b.hull));
         if d.fitted {
             for a in d.abilities {
                 if let crate::defs::AbilityKind::Fit { what, .. } = a.kind {
@@ -2468,8 +2512,8 @@ impl World {
         }
         let Some(def) = d.comes_with else { return };
         let ud = self.rules.def(def);
-        let out = (d.radius + ud.radius + SLACK) * self.toward_centre(pos);
-        let unit = self.spawn_owned(def, owner, self.map.clamp(pos + Vec2::new(Fx::ZERO, out)));
+        let out = way.scale(front_edge(d) + ud.radius + SLACK);
+        let unit = self.spawn_owned(def, owner, self.map.clamp(pos + out));
         self.stats[owner.0 as usize].units_built += 1;
         if ud.collector().is_some()
             && let Some(pile) = self.nearest_pile(pos)
@@ -2507,12 +2551,13 @@ impl World {
                 at: e.pos,
                 radius: d.radius,
                 half: self.walls(e),
-                // Only the map's own buildings stand at an angle.
-                ahead: if e.body.is_some() { e.hull.ahead() } else { Vec2::new(Fx::ZERO, Fx::ONE) },
+                ahead: Vec2::new(Fx::ZERO, Fx::ONE).turned(e.hull),
             })
             .collect();
         let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, o| {
-            [o.at.x.0, o.at.y.0, o.radius.0].iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
+            [o.at.x.0, o.at.y.0, o.radius.0, o.ahead.x.0, o.ahead.y.0]
+                .iter()
+                .fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
         });
         if key != self.nav_key {
             self.nav = crate::nav::Grid::new(self.map.width, self.map.height, &statics, &self.nav_terrain());
@@ -5089,6 +5134,50 @@ pub(crate) fn footprint(d: &crate::defs::Def) -> [Fx; 2] {
             [Fx::from_ratio(3, 5); 2]
         }
     })
+}
+
+/// How far from the middle of building `d` its front is, for what comes out there.
+pub(crate) fn front_edge(d: &crate::defs::Def) -> Fx {
+    d.body.map_or(d.radius, |b| b[1].max(d.radius))
+}
+
+/// The ground a building takes: a box, or a circle.
+#[derive(Clone, Copy)]
+enum Plot {
+    Box(Hull),
+    Round(Vec2, Fx),
+}
+
+impl Plot {
+    fn of(body: Option<[Fx; 2]>, radius: Fx, pos: Vec2, facing: Angle) -> Plot {
+        body.map_or(Plot::Round(pos, radius), |half| Plot::boxed(pos, half, facing))
+    }
+
+    fn boxed(pos: Vec2, half: [Fx; 2], facing: Angle) -> Plot {
+        let ahead = Vec2::new(Fx::ZERO, Fx::ONE).turned(facing);
+        let id = EntityId { index: 0, generation: 0 };
+        Plot::Box(Hull { id, pos, ahead, half, layer: 0, course: Course::Fixed, step: Fx::ZERO })
+    }
+
+    fn grown(self, by: Fx) -> Plot {
+        match self {
+            Plot::Box(h) => Plot::Box(Hull { half: h.half.map(|x| x + by), ..h }),
+            Plot::Round(at, r) => Plot::Round(at, r + by),
+        }
+    }
+
+    /// Whether they overlap; touching is no overlap.
+    fn meets(&self, other: &Plot) -> bool {
+        match (self, other) {
+            (Plot::Box(a), Plot::Box(b)) => a.overlap(b).is_some(),
+            (Plot::Round(a, r), Plot::Round(b, s)) => a.distance(*b) < *r + *s,
+            (Plot::Box(b), Plot::Round(at, r)) | (Plot::Round(at, r), Plot::Box(b)) => {
+                let to = *at - b.pos;
+                let past = |n: Vec2, half: Fx| (dot(to, n).abs() - half).max(Fx::ZERO);
+                Vec2::new(past(b.right(), b.half[0]), past(b.ahead, b.half[1])).length() < *r
+            }
+        }
+    }
 }
 
 /// The box a unit or building fills on the ground.

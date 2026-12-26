@@ -13,7 +13,7 @@
 
 use std::collections::BinaryHeap;
 
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 
 /// Cell edge in world units.
 pub const CELL: i64 = 2;
@@ -45,6 +45,17 @@ pub struct Grid {
     area: Vec<u32>,
 }
 
+/// How far a box of `half` its width and length that faces `facing` reaches from its middle along
+/// x and y.
+pub(crate) fn span(half: [Fx; 2], facing: Angle) -> [Fx; 2] {
+    if facing == Angle(0) {
+        return half;
+    }
+    let ahead = facing.ahead();
+    let (s, c) = (ahead.x.abs(), ahead.y.abs());
+    [half[0] * c + half[1] * s, half[0] * s + half[1] * c]
+}
+
 impl Grid {
     /// Builds the grid for a `width`×`height` map with `obstacles`, plus the map's impassable
     /// `terrain` cells (same layout, may be empty).
@@ -55,6 +66,8 @@ impl Grid {
             if terrain.len() == (w * h) as usize { terrain.to_vec() } else { vec![false; (w * h) as usize] };
         let clearance = Fx::from_int(CLEARANCE);
         for &Obstacle { at: c, radius, half: [wide, long], ahead } in obstacles {
+            // Hulls are kept out of the box itself (`World::part_hulls`), so it needs less room.
+            let (wide, long) = (wide + Fx::ONE, long + Fx::ONE);
             let round = radius + clearance;
             // Its box as far as it reaches across and down the map.
             let (ax, ay) = (ahead.x.abs(), ahead.y.abs());
@@ -415,6 +428,27 @@ mod tests {
         }
         assert!(path.len() >= 2, "goes around, not through: {path:?}");
         assert_eq!(grid.find(from, to, |c| c.distance(to) <= Fx::from_int(2)), Some(path));
+    }
+
+    /// A long box turned a quarter lies across, and one turned an eighth along the diagonal.
+    #[test]
+    fn a_turned_box_blocks_where_it_lies() {
+        let long = |d| Obstacle {
+            at: v(50, 50),
+            radius: Fx::from_int(4),
+            half: [Fx::from_int(6), Fx::from_int(20)],
+            ahead: Angle::degrees(d).ahead(),
+        };
+        let grid = |d| Grid::new(Fx::from_int(100), Fx::from_int(100), &[long(d)], &[]);
+        let at = |g: &Grid, x, y| {
+            let c = g.cell(v(x, y));
+            g.blocked(c.0, c.1)
+        };
+        let spots = |g: &Grid| [at(g, 50, 66), at(g, 66, 50), at(g, 62, 62), at(g, 62, 38)];
+        assert_eq!(spots(&grid(0)), [true, false, false, false]);
+        assert_eq!(spots(&grid(90)), [false, true, false, false]);
+        assert_eq!(spots(&grid(45)), [false, false, true, false]);
+        assert_eq!(spots(&grid(135)), [false, false, false, true]);
     }
 
     #[test]

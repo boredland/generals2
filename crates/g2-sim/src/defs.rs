@@ -832,9 +832,13 @@ pub struct Def {
     pub turret: Option<Turret>,
     /// Units: how far they turn in a tick (Zero Hour's `TurnRate`).
     pub turns: Angle,
-    /// Half the width and half the length of a vehicle's or aircraft's hull, or of a building that
-    /// isn't about square (`World::part_hulls`).
+    /// Half the width and half the length of a vehicle's or aircraft's hull, or of the box a
+    /// building stands on (`World::part_hulls`, `World::check_placement`). A building without is
+    /// round.
     pub body: Option<[Fx; 2]>,
+    /// How much ground in front of a building nothing may be built on (Zero Hour's
+    /// `FactoryExitWidth`), as wide as the building.
+    pub exit: Fx,
     /// How far off its target it may point and still fire (`AcceptableAimDelta`).
     pub within: Angle,
     /// Who is inside when it leaves the factory or is finished, and how many.
@@ -919,7 +923,7 @@ pub struct Jet {
     pub return_speed: Fx,
 }
 
-/// The stands of an airfield, one a plane, in a row along x.
+/// The stands of an airfield, one a plane, in a row along x while it faces 0; they turn with it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Hangar {
     pub stands: u8,

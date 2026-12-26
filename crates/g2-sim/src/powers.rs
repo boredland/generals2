@@ -252,7 +252,7 @@ impl World {
                 self.steal(player, victim, credits);
             }
             PowerKind::Raise { def, delay_ticks } => {
-                self.check_placement(def, at).map_err(|_| Reject::InvalidTarget)?;
+                self.check_placement(def, at, crate::fixed::Angle(0)).map_err(|_| Reject::InvalidTarget)?;
                 let lands = tick + delay_ticks;
                 self.drops.push(PendingDrop { owner: player, slot, at, lands, cargo: Cargo::Unit(def) });
             }
@@ -330,7 +330,7 @@ impl World {
                     self.events.push(Event::Delivered { player: d.owner, depot, credits });
                 }
                 Cargo::Unit(def) if self.rules.def(def).is_building() => {
-                    if self.check_placement(def, d.at).is_ok() {
+                    if self.check_placement(def, d.at, crate::fixed::Angle(0)).is_ok() {
                         let id = self.spawn_owned(def, d.owner, d.at);
                         let def = self.entities.get(id).unwrap().def;
                         self.stats[d.owner.0 as usize].buildings_built += 1;

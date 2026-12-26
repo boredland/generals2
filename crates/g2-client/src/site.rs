@@ -213,7 +213,7 @@ pub fn build(
                 let at = relief.work(part(3), part(17));
                 let edge = cut(Layer::Walls, done, site.top, site.slab)
                     .max(cut(Layer::Frame, done, site.top, site.slab) - 0.4 * k as f32);
-                sim.to_world(e.pos) + at.with_y(at.y.min(edge))
+                sim.to_world(e.pos) + Quat::from_rotation_y(crate::sim::facing(e)) * at.with_y(at.y.min(edge))
             };
             l.welds.extend([(r.0, spot(0)), (r.0, spot(3))]);
         }

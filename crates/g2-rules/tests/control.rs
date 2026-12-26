@@ -6,7 +6,7 @@ use common::*;
 use g2_rules::ids::*;
 use g2_sim::command::{Aim, Reject};
 use g2_sim::mission::Force;
-use g2_sim::{CommandKind, EntityId, Faction, Fx, Order, Vec2, World};
+use g2_sim::{Angle, CommandKind, EntityId, Faction, Fx, Order, Vec2, World};
 
 fn at(x: i64, y: i64) -> Vec2 {
     Vec2::from_int(x, y)
@@ -81,7 +81,7 @@ fn a_plain_order_drops_the_line_and_a_refused_one_does_not() {
 fn a_constructor_builds_what_is_queued_one_after_the_other() {
     let mut w = field(&[Force::new(0, EU_DOZER, 120, 90)]).w;
     let dozer = first(&w, P0, EU_DOZER);
-    let build = |x, y| CommandKind::Build { builder: dozer, def: EU_POWER, pos: at(x, y) };
+    let build = |x, y| CommandKind::Build { builder: dozer, def: EU_POWER, pos: at(x, y), facing: Angle(0) };
     assert_eq!(order(&mut w, P0, build(130, 110)), vec![]);
     assert_eq!(order(&mut w, P0, queue(build(160, 110))), vec![]);
     assert_eq!(order(&mut w, P0, queue(go(&[dozer], 120, 150))), vec![]);

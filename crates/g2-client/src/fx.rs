@@ -1335,7 +1335,7 @@ pub fn spawn_shots(
     living.jolts.truncate(64);
     for (k, shot) in shots.enumerate() {
         match shot {
-            Shot::Loosed { gun, from, at, target, ticks, done, flash, air, nth } => {
+            Shot::Loosed { gun, from, at, target, ticks, done, flash, air, hull, nth } => {
                 if !seen(from) && !seen(at) {
                     continue;
                 }
@@ -1343,7 +1343,7 @@ pub fn spawn_shots(
                 let look = Look::of_bolt(sim.world.rules.def(gun));
                 let arm = if matches!(look, Look::Rocket { .. }) { Arm::Rocket } else { Arm::Gun };
                 // Only buildings have several men with rockets, and those face the front.
-                let (a, b) = line(muzzle(gun, nth, arm), from, at, air, 0.0);
+                let (a, b) = line(muzzle(gun, nth, arm), from, at, air, hull);
                 let dir = (b - a).normalize_or(Vec3::Z);
                 let life = ticks as f32 * TICK_SECS;
                 let f = Flight {

@@ -111,12 +111,14 @@ pub fn berth(sim: &Sim, e: &Entity, alpha: f32) -> Vec3 {
 /// Where the lifter lets its load down at `dock`, from its middle.
 fn pad(sim: &Sim, dock: &Entity) -> Vec3 {
     let def = sim.world.rules.def(dock.def);
+    let turned = Quat::from_rotation_y(crate::sim::facing(dock));
     // The marked pad of the EU's own center (`eu_buildings::supply_center`), else the front yard.
-    match def.name {
-        "EU Supply Center" => Vec3::new(2.6, 0.0, 2.3) * def.radius.to_f32() / 7.09,
-        _ if def.is_building() => Vec3::Z * def.radius.to_f32() * 0.8,
-        _ => Vec3::ZERO,
-    }
+    turned
+        * match def.name {
+            "EU Supply Center" => Vec3::new(2.6, 0.0, 2.3) * def.radius.to_f32() / 7.09,
+            _ if def.is_building() => Vec3::Z * def.radius.to_f32() * 0.8,
+            _ => Vec3::ZERO,
+        }
 }
 
 /// How high what is left of a pile stands.

@@ -219,6 +219,16 @@ const HALVINGS: [i64; 16] =
     [2097152, 1238021, 654136, 332050, 166669, 83416, 41718, 20860, 10430, 5215, 2608, 1304, 652, 326, 163, 81];
 
 impl Vec2 {
+    /// Turned by `by`: what lies there from the middle of something that faces 0 when that faces
+    /// `by` instead. Exact for no turn at all.
+    pub fn turned(self, by: Angle) -> Vec2 {
+        if by == Angle(0) {
+            return self;
+        }
+        let ahead = by.ahead();
+        Vec2::new(self.x * ahead.y + self.y * ahead.x, self.y * ahead.y - self.x * ahead.x)
+    }
+
     /// Which way it points, in whole numbers alone, so it is the same on every machine. That of
     /// nothing is 0.
     pub fn bearing(self) -> Angle {
@@ -282,6 +292,19 @@ mod tests {
         }
         assert_eq!(Vec2::from_int(0, 5).bearing(), Angle(0));
         assert_eq!(Vec2::from_int(0, 3).bearing().off(Vec2::from_int(3, 0).bearing()), 16_384);
+    }
+
+    #[test]
+    fn a_point_turns_with_what_it_is_on() {
+        let p = Vec2::from_int(3, 40);
+        assert_eq!(p.turned(Angle(0)), p);
+        // The front goes to +x and the right side to -y.
+        let near = |a: Vec2, b: Vec2| a.distance(b) < Fx::from_ratio(1, 50);
+        assert!(near(p.turned(Angle::degrees(90)), Vec2::from_int(40, -3)));
+        for d in (0..360).step_by(15).map(Angle::degrees) {
+            assert!(near(p.turned(d).turned(Angle(0).minus(d)), p), "{d:?}");
+            assert!((p.turned(d).bearing().off(p.bearing().plus(d))).abs() <= 6, "{d:?}");
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@
 use crate::command::CommandKind;
 use crate::defs::{BuildingRole, Class, DefId};
 use crate::entity::{DeployState, Entity, EntityId, Order, PlayerId};
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
@@ -753,11 +753,9 @@ fn other_starts(world: &World, me: PlayerId, home: Vec2) -> Vec<Vec2> {
 /// Room a new unit needs where it leaves its building: a tank's footprint (3.5) and a margin.
 const EXIT_ROOM: Fx = Fx::from_int(6);
 
-/// Where units trained at a building of `radius` at `pos` appear: on the side facing the map
-/// centre, as `World` places them.
-fn exit_of(world: &World, pos: Vec2, radius: Fx) -> Vec2 {
-    let side = if pos.y * Fx::from_int(2) > world.map.height { -Fx::ONE } else { Fx::ONE };
-    pos + Vec2::new(Fx::ZERO, (radius + EXIT_ROOM) * side)
+/// Where units trained at a `d` at `pos` that faces `facing` appear, as `World` places them.
+fn exit_of(world: &World, pos: Vec2, facing: Angle, d: &crate::defs::Def) -> Vec2 {
+    pos + world.exit_way(pos, facing).scale(crate::world::front_edge(d) + EXIT_ROOM)
 }
 
 /// A building of `def` at `pos` would wall in a unit's way out: its own exit lies against
@@ -770,11 +768,12 @@ fn blocks_exit(world: &World, def: crate::defs::DefId, pos: Vec2) -> bool {
     let d = rules.def(def);
     let trains = |d: &crate::defs::Def| d.produces.iter().any(|&u| rules.def(u).is_unit());
     let statics = || world.entities().filter(|e| !rules.def(e.def).is_unit());
-    let exit = exit_of(world, pos, d.radius);
+    // The AI turns none of its own.
+    let exit = exit_of(world, pos, Angle(0), d);
     (trains(d) && statics().any(|e| e.pos.distance(exit) < rules.def(e.def).radius + EXIT_ROOM))
         || statics().any(|e| {
             let od = rules.def(e.def);
-            od.is_building() && trains(od) && exit_of(world, e.pos, od.radius).distance(pos) < d.radius + EXIT_ROOM
+            od.is_building() && trains(od) && exit_of(world, e.pos, e.hull, od).distance(pos) < d.radius + EXIT_ROOM
         })
 }
 
@@ -795,7 +794,7 @@ fn narrows(world: &World, def: crate::defs::DefId, pos: Vec2) -> bool {
         return true;
     }
     world.entities().filter(|e| !world.rules.def(e.def).is_unit()).any(|e| {
-        let other = crate::world::footprint(world.rules.def(e.def));
+        let other = crate::nav::span(world.walls(e), e.hull);
         let gap = |apart: Fx, k: usize| apart.abs() - half[k] - other[k];
         gap(e.pos.x - pos.x, 0) < LANE && gap(e.pos.y - pos.y, 1) < LANE
     })
@@ -807,7 +806,7 @@ pub(crate) fn find_spot(world: &World, def: crate::defs::DefId, around: Vec2) ->
     for ring in 1..12i64 {
         for k in 0..8 * ring {
             let pos = spiral_cell(world, around, step, ring, k);
-            if world.check_placement(def, pos).is_ok()
+            if world.check_placement(def, pos, Angle(0)).is_ok()
                 && !world.on_railway(def, pos)
                 && !blocks_exit(world, def, pos)
                 && !narrows(world, def, pos)
@@ -827,7 +826,7 @@ pub(crate) fn find_spot_toward(world: &World, def: crate::defs::DefId, around: V
     for ring in 1..4i64 {
         for k in 0..8 * ring {
             let pos = spiral_cell(world, around, step, ring, k);
-            if world.check_placement(def, pos).is_ok()
+            if world.check_placement(def, pos, Angle(0)).is_ok()
                 && !world.on_railway(def, pos)
                 && !blocks_exit(world, def, pos)
                 && !narrows(world, def, pos)

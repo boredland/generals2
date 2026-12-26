@@ -130,17 +130,30 @@ impl MapDef {
     /// Whether any cell where buildings may not stand (impassable terrain, bridge decks) has its
     /// centre within `r` of `c`.
     pub fn terrain_within(&self, c: Vec2, r: Fx) -> bool {
+        self.no_ground(c, [r; 2], |p| p.distance(c) < r)
+    }
+
+    /// The same for the box of `half` its width and length about `c` that faces `facing`.
+    pub fn terrain_in_box(&self, c: Vec2, half: [Fx; 2], facing: crate::fixed::Angle) -> bool {
+        let back = crate::fixed::Angle(0).minus(facing);
+        self.no_ground(c, crate::nav::span(half, facing), |p| {
+            let off = (p - c).turned(back);
+            off.x.abs() < half[0] && off.y.abs() < half[1]
+        })
+    }
+
+    /// Whether a cell nothing can stand on has its middle `under` what reaches `reach` from `c`.
+    fn no_ground(&self, c: Vec2, reach: [Fx; 2], under: impl Fn(Vec2) -> bool) -> bool {
         if self.terrain.is_empty() && self.decks.is_empty() {
             return false;
         }
         let (w, h) = crate::nav::Grid::dims(self.width, self.height);
         let cell = |v: Fx, n: usize| (v.floor_int().max(0) / crate::nav::CELL).min(n as i64 - 1) as i32;
-        let (x0, x1) = (cell(c.x - r, w), cell(c.x + r, w));
-        let (y0, y1) = (cell(c.y - r, h), cell(c.y + r, h));
+        let (x0, x1) = (cell(c.x - reach[0], w), cell(c.x + reach[0], w));
+        let (y0, y1) = (cell(c.y - reach[1], h), cell(c.y + reach[1], h));
         let no_build = |i: usize| self.terrain.get(i) == Some(&true) || self.decks.get(i) == Some(&true);
-        (y0..=y1).any(|y| {
-            (x0..=x1).any(|x| no_build(y as usize * w + x as usize) && crate::nav::Grid::centre(x, y).distance(c) < r)
-        })
+        (y0..=y1)
+            .any(|y| (x0..=x1).any(|x| no_build(y as usize * w + x as usize) && under(crate::nav::Grid::centre(x, y))))
     }
 }
 
