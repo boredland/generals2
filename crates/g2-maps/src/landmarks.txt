@@ -1,0 +1,30 @@
+# Big things on Generals / Zero Hour maps that nobody can enter: template, footprint radius,
+# half length, half width and height in SAGE units, as in garrisonable.txt. The first are from
+# GeneralsGamePatch2's INI (GPL-3.0); wagons and tunnels are as large as ours are drawn.
+ShippingContainer01 8 29 8 15
+ShippingContainer02 8 29 8 15
+ShippingContainer03 8 29 8 15
+Crane 16 25 16 50
+CargoLoadingCranes 16 25 16 50
+WaterTower 14 14 14 42
+GasStorageTank01 15 25 15 23
+OilStorageTank01 35 35 35 50
+StanOilTank01 19 38 19 40
+TrainCar01 7.5 29 7.5 22
+TrainCar02 7.5 29 7.5 22
+TrainCar023 7.5 29 7.5 22
+TrainCar03 7.5 29 7.5 22
+TrainCar04 7.5 29 7.5 22
+TrainCarFlat 7.5 29 7.5 22
+TrainCarRocket 7.5 29 7.5 22
+TrainTank 7.5 29 7.5 22
+TrainTank3 7.5 29 7.5 22
+TrainTankOrnament 7.5 29 7.5 22
+TrainCoal 7.5 29 7.5 22
+TrainCoal3 7.5 29 7.5 22
+TrainCoalOrnament 7.5 29 7.5 22
+TrainEngine 7.5 29 7.5 22
+TrainEngine3 7.5 29 7.5 22
+TrainEngineAlpine 7.5 29 7.5 22
+TrainEngineNoCars 7.5 29 7.5 22
+TrainTunnel 16 16 28 35

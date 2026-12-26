@@ -794,7 +794,7 @@ fn narrows(world: &World, def: crate::defs::DefId, pos: Vec2) -> bool {
         return true;
     }
     world.entities().filter(|e| !world.rules.def(e.def).is_unit()).any(|e| {
-        let other = crate::nav::span(crate::world::footprint(world.rules.def(e.def)), e.hull);
+        let other = crate::nav::span(world.walls(e), e.hull);
         let gap = |apart: Fx, k: usize| apart.abs() - half[k] - other[k];
         gap(e.pos.x - pos.x, 0) < LANE && gap(e.pos.y - pos.y, 1) < LANE
     })

@@ -156,8 +156,8 @@ fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, gh
         gizmos.linestrip(rim.into_iter().chain([first]).map(on), color);
     };
     let halves = |half: [g2_sim::Fx; 2]| Vec2::new(half[0].to_f32(), half[1].to_f32());
-    let far = |d: &Def| d.body.map_or(d.radius.to_f32(), |b| halves(b).length());
-    outline(at, facing, rim(d, 0.0), color);
+    let far = |d: &Def, body: Option<_>| body.map_or(d.radius.to_f32(), |b| halves(b).length());
+    outline(at, facing, rim(d, d.body, 0.0), color);
     if let Some((middle, half)) = world.exit_strip(ghost.def, spot, facing) {
         outline(sim.to_world(middle), facing, square(halves(half)), color);
     }
@@ -170,12 +170,13 @@ fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, gh
         // A supply center keeps further off a pile than anything else does.
         let border =
             if depot && matches!(od.class, Class::SupplyPile) { g2_sim::defs::SUPPLY_BORDER.to_f32() } else { 0.0 };
+        let body = e.body.or(od.body);
         let there = sim.to_world(e.pos);
-        if there.xz().distance(at.xz()) - far(od) - far(d) - border >= NEAR {
+        if there.xz().distance(at.xz()) - far(od, body) - far(d, d.body) - border >= NEAR {
             continue;
         }
         let color = if world.stands_in_way(e, ghost.def, spot, facing) { BAD } else { Color::WHITE.with_alpha(0.35) };
-        outline(there, e.hull, rim(od, border), color);
+        outline(there, e.hull, rim(od, body, border), color);
         if let Some((middle, half)) = world.exit_strip(e.def, e.pos, e.hull) {
             outline(sim.to_world(middle), e.hull, square(halves(half)), color);
         }
@@ -196,9 +197,9 @@ fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, gh
 /// How many points go round a building's ground.
 const ROUND: usize = 40;
 
-/// The edge of the ground a `d` takes, about its middle and facing +y, `border` further out.
-fn rim(d: &Def, border: f32) -> Vec<Vec2> {
-    if let Some([wide, long]) = d.body {
+/// The edge of the ground a `d` takes, or one with walls of its own (`body`), about its middle and facing +y, `border` further out.
+fn rim(d: &Def, body: Option<[g2_sim::Fx; 2]>, border: f32) -> Vec<Vec2> {
+    if let Some([wide, long]) = body {
         return square(Vec2::new(wide.to_f32(), long.to_f32()) + border);
     }
     let r = d.radius.to_f32() + border;
@@ -220,7 +221,7 @@ fn square(half: Vec2) -> Vec<Vec2> {
 /// The ground a `d` at `at` turned by `turned` takes, laid over its rise and fall, relative to `at`.
 fn ground(sim: &Sim, d: &Def, at: Vec3, turned: Quat) -> Mesh {
     const RINGS: u32 = 6;
-    let edge = rim(d, 0.0);
+    let edge = rim(d, d.body, 0.0);
     let round = edge.len() as u32;
     let mut points = vec![[0.0, LIFT, 0.0]];
     for ring in 1..=RINGS {

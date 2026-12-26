@@ -1,5 +1,5 @@
 use crate::defs::Faction;
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 
 #[derive(Clone, Debug)]
 pub struct MapDef {
@@ -16,12 +16,38 @@ pub struct MapDef {
     /// Cells on a bridge deck, same layout: walkable, but nothing may be built there, or a
     /// building could close the only crossing. Empty means no bridges.
     pub decks: Vec<bool>,
-    /// Neutral buildings infantry can garrison: centre and footprint radius.
-    pub civilians: Vec<(Vec2, Fx)>,
+    /// Neutral buildings infantry can garrison.
+    pub civilians: Vec<House>,
     /// The bridges whose decks `decks` marks, in map order (`World::bridges` follows it).
     pub bridges: Vec<BridgeDef>,
     /// Ground heights (`crate::sight`); empty on flat maps.
     pub heights: Heights,
+}
+
+/// A building of a map's own that infantry can garrison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct House {
+    pub at: Vec2,
+    /// The circle inside its walls, by which it is told what it is (`Rules::civilian_for`).
+    pub radius: Fx,
+    /// Half the width and half the length of its walls, and the way its length runs.
+    pub body: [Fx; 2],
+    pub facing: Angle,
+}
+
+impl House {
+    /// How far it reaches from its middle at most: its corners.
+    pub fn reach(&self) -> Fx {
+        Vec2::new(self.body[0], self.body[1]).length().max(self.radius)
+    }
+
+    /// How far `p` is from its walls, nothing inside them.
+    pub fn distance(&self, p: Vec2) -> Fx {
+        let (d, ahead) = (p - self.at, self.facing.ahead());
+        let along = (d.x * ahead.x + d.y * ahead.y).abs() - self.body[1];
+        let across = (d.x * ahead.y - d.y * ahead.x).abs() - self.body[0];
+        Vec2::new(along.max(Fx::ZERO), across.max(Fx::ZERO)).length()
+    }
 }
 
 /// Ground height samples on a square grid with `step` world units between samples, sample

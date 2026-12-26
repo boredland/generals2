@@ -8,13 +8,20 @@ use common::*;
 use g2_rules::ids::*;
 use g2_rules::{crater_ridge, rules};
 use g2_sim::command::Reject;
+use g2_sim::map::House;
 use g2_sim::mission::Force;
-use g2_sim::{CommandKind, EntityId, Faction, Fx, MapDef, Order, PlayerId, Vec2, World};
+use g2_sim::{Angle, CommandKind, EntityId, Faction, Fx, MapDef, Order, PlayerId, Vec2, World};
 
 /// Crater Ridge with a town house in the middle.
 fn town(sides: [Faction; 2], forces: &[Force]) -> Stage {
+    town_of([Fx::from_ratio(27, 10); 2], sides, forces)
+}
+
+/// The same, its walls `body` from the middle and turned by 30 degrees.
+fn town_of(body: [Fx; 2], sides: [Faction; 2], forces: &[Force]) -> Stage {
     let mut map: MapDef = crater_ridge();
-    map.civilians = vec![(Vec2::from_int(200, 200), Fx::from_int(3))];
+    let facing = Angle::degrees(30);
+    map.civilians = vec![House { at: Vec2::from_int(200, 200), radius: Fx::from_int(3), body, facing }];
     let cc = |f| rules().command_center(f);
     let mut all = vec![Force::new(0, cc(sides[0]), 60, 60), Force::new(1, cc(sides[1]), 340, 340)];
     all.extend_from_slice(forces);
@@ -28,12 +35,14 @@ fn garrison(w: &mut World, who: PlayerId, units: &[EntityId], container: EntityI
     });
 }
 
-/// A map's houses are the civilian buildings that fit their footprint best.
+/// A map's houses are the civilian buildings that fit their footprint best, a thin tower the
+/// smallest.
 #[test]
 fn a_maps_houses_become_buildings_by_size() {
     let r = rules();
-    assert_eq!(r.civilian_for(Fx::from_int(1)), None);
-    for (radius, def) in [(2, SHANTY), (3, TOWN_HOUSE), (4, TOWN_HOUSE), (5, URBAN_BLOCK), (30, URBAN_BLOCK)] {
+    for (radius, def) in
+        [(1, SHANTY), (2, SHANTY), (3, TOWN_HOUSE), (4, TOWN_HOUSE), (5, URBAN_BLOCK), (30, URBAN_BLOCK)]
+    {
         assert_eq!(r.civilian_for(Fx::from_int(radius)), Some(def), "{radius}");
     }
 }
@@ -60,6 +69,53 @@ fn infantry_take_a_civilian_building_up_to_its_capacity() {
         let gap = w.entity(s).unwrap().pos.distance(w.entity(house).unwrap().pos);
         assert!(gap >= rules().def(TOWN_HOUSE).radius, "stepped out at {gap:?}, inside the walls");
     }
+}
+
+/// A map's building may be much longer than wide: men get in at its end wall as well as at its
+/// side, a tank drives round it and not through its ends, and flamethrowers reach it.
+#[test]
+fn a_long_house_is_as_long_as_its_walls() {
+    let half = [Fx::from_int(3), Fx::from_int(14)];
+    let forces = [
+        // Off its end, off its side, and a tank beyond the far end.
+        Force::new(0, EU_RANGER, 220, 235).times(2),
+        Force::new(0, EU_RANGER, 180, 210).times(2),
+        Force::new(0, EU_AEGIS, 217, 182),
+        Force::new(1, APA_DRAGON, 270, 290).times(4),
+    ];
+    let mut w = town_of(half, [Faction::Eu, Faction::Apa], &forces).w;
+    let (house, tank) = (first(&w, None, TOWN_HOUSE), first(&w, P0, EU_AEGIS));
+    let squad = all(&w, P0, EU_RANGER);
+    // The end wall lies about there, 12 along the way it faces (30 degrees from +y).
+    let end = Vec2::from_int(206, 210);
+    order(&mut w, P0, CommandKind::Move { units: vec![tank], target: Vec2::from_int(190, 218) });
+    for _ in 0..30 * S {
+        run(&mut w, 1);
+        let gap = w.entity(tank).unwrap().pos.distance(end);
+        assert!(gap > Fx::from_int(3), "the tank is in the house, {gap:?} from its end");
+    }
+    assert!(w.entity(tank).unwrap().pos.distance(Vec2::from_int(190, 218)) < Fx::from_int(4), "it got round");
+    garrison(&mut w, P0, &squad, house);
+    assert_eq!(w.occupants(house).len(), 4, "all got in");
+    let dragons = all(&w, P1, APA_DRAGON);
+    let hp = w.entity(house).unwrap().hp;
+    let near = Vec2::from_int(212, 222);
+    assert_eq!(order(&mut w, P1, CommandKind::AttackMove { units: dragons, target: near }), vec![]);
+    until(&mut w, 60 * S, "the house burns", |w| w.entity(house).is_none_or(|h| h.hp < hp));
+}
+
+/// Building beside a long house, its walls count and not a circle: there is room off its side
+/// where there is none off its end.
+#[test]
+fn a_long_house_keeps_only_the_ground_within_its_walls() {
+    let half = [Fx::from_int(3), Fx::from_int(14)];
+    let w = town_of(half, [Faction::Eu, Faction::Apa], &[]).w;
+    let at = w.entity(first(&w, None, TOWN_HOUSE)).unwrap().pos;
+    let [wide, long] = rules().def(EU_POWER).body.unwrap();
+    let off = half[0] + wide + long;
+    let place = |deg| w.check_placement(EU_POWER, at + Angle::degrees(deg).ahead().scale(off), Angle(0));
+    assert_eq!([place(30), place(210)], [Err(Reject::InvalidPlacement); 2], "off its ends");
+    assert_eq!([place(120), place(300)], [Ok(()); 2], "off its sides");
 }
 
 /// Riflemen inside reach their range from the building's edge. They can't be targeted; the

@@ -76,6 +76,7 @@ mod theme;
 mod thumbs;
 mod tooltip;
 mod touch;
+mod town;
 mod training;
 mod utfwin;
 mod view;

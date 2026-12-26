@@ -628,9 +628,11 @@ impl World {
         for &(pos, reserve) in &setup.map.oil_wells {
             world.spawn_neutral(rules.oil_well(), pos, reserve);
         }
-        for &(pos, radius) in &setup.map.civilians {
-            if let Some(def) = rules.civilian_for(radius) {
-                world.spawn_neutral(def, pos, 0);
+        for house in &setup.map.civilians {
+            if let Some(def) = rules.civilian_for(house.radius) {
+                let id = world.spawn_neutral(def, house.at, 0);
+                let e = world.entities.get_mut(id).unwrap();
+                (e.body, e.hull) = (Some(house.body), house.facing);
             }
         }
         for (i, p) in setup.players.iter().enumerate() {
@@ -716,6 +718,7 @@ impl World {
             subdued: 0,
             guard_at: 0,
             hull: Angle(0),
+            body: None,
             turret: Angle(0),
             laid: 0,
             laying: None,
@@ -1207,14 +1210,17 @@ impl World {
         let source = d.role() == Some(BuildingRole::SupplyCenter) && matches!(od.class, Class::SupplyPile);
         let border = if source { crate::defs::SUPPLY_BORDER } else { Fx::ZERO };
         // Most are too far off to matter, and that is quickly told.
-        let reach = |d: &crate::defs::Def| d.body.map_or(d.radius, |b| b[0] + b[1]) + d.exit * Fx::from_int(2);
-        let far = reach(d) + reach(od) + border;
+        let reach = |d: &crate::defs::Def, body: Option<[Fx; 2]>| {
+            body.map_or(d.radius, |b| b[0] + b[1]) + d.exit * Fx::from_int(2)
+        };
+        let body = e.body.or(od.body);
+        let far = reach(d, d.body) + reach(od, body) + border;
         if (e.pos.x - pos.x).abs() > far || (e.pos.y - pos.y).abs() > far {
             return false;
         }
         let strip = |def, at, facing| self.exit_strip(def, at, facing).map(|(at, half)| Plot::boxed(at, half, facing));
-        let (mine, my_way) = (Plot::of(d, pos, facing), strip(def, pos, facing));
-        let (theirs, their_way) = (Plot::of(od, e.pos, e.hull).grown(border), strip(e.def, e.pos, e.hull));
+        let (mine, my_way) = (Plot::of(d.body, d.radius, pos, facing), strip(def, pos, facing));
+        let (theirs, their_way) = (Plot::of(body, od.radius, e.pos, e.hull).grown(border), strip(e.def, e.pos, e.hull));
         mine.meets(&theirs)
             || my_way.is_some_and(|w| w.meets(&theirs) || their_way.is_some_and(|t| w.meets(&t)))
             || their_way.is_some_and(|t| t.meets(&mine))
@@ -2530,10 +2536,17 @@ impl World {
             .iter()
             .map(|e| (e, self.rules.def(e.def)))
             .filter(|(_, d)| !d.is_unit())
-            .map(|(e, d)| (e.pos, d.radius, footprint(d), e.hull))
+            .map(|(e, d)| crate::nav::Obstacle {
+                at: e.pos,
+                radius: d.radius,
+                half: self.walls(e),
+                ahead: Vec2::new(Fx::ZERO, Fx::ONE).turned(e.hull),
+            })
             .collect();
-        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, &(p, r, _, way)| {
-            [p.x.0, p.y.0, r.0, way.0 as i64].iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
+        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, o| {
+            [o.at.x.0, o.at.y.0, o.radius.0, o.ahead.x.0, o.ahead.y.0]
+                .iter()
+                .fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
         });
         if key != self.nav_key {
             self.nav = crate::nav::Grid::new(self.map.width, self.map.height, &statics, &self.nav_terrain());
@@ -3083,8 +3096,10 @@ impl World {
             // Walk to the container's edge and get in, if there is still room; else stop.
             Order::Garrison { container } => match self.entities.get(container) {
                 Some(c) if self.enterable(owner, container, id) => {
+                    // At the wall of a long house, wherever that is.
                     let (cpos, cr) = (c.pos, self.rules.def(c.def).radius);
-                    let (p, arrived) = self.approach(id, cpos, cr + radius, speed);
+                    let contact = if c.body.is_some() { self.touch(id, container) } else { cr + radius };
+                    let (p, arrived) = self.approach(id, cpos, contact, speed);
                     if arrived && self.crewless(container) {
                         self.acts.push((id, container, crate::defs::Act::Hijack));
                         return;
@@ -3363,7 +3378,7 @@ impl World {
     fn in_reach(&self, owner: PlayerId, t: EntityId, pos: Vec2, w: crate::defs::Weapon, extra: Fx) -> bool {
         self.live_enemy(owner, t).is_some_and(|e| {
             let (d, aloft) = (self.rules.def(e.def), self.aloft(e));
-            let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
+            let gap = (e.pos.distance(pos) - self.girth(e, pos)).max(Fx::ZERO);
             e.inside.is_none()
                 && self.sees(owner, e)
                 && w.harms_at(d, aloft)
@@ -3401,11 +3416,12 @@ impl World {
             let Some(range) = w.range_vs(aloft) else { continue };
             let reach = range + extra;
             // Cheap box test first: almost every entity is far away, and `distance` is a sqrt.
-            let far = reach + d.radius;
+            let girth = self.girth(e, pos);
+            let far = reach + girth;
             if (e.pos.x - pos.x).abs() > far || (e.pos.y - pos.y).abs() > far {
                 continue;
             }
-            let gap = (e.pos.distance(pos) - d.radius).max(Fx::ZERO);
+            let gap = (e.pos.distance(pos) - girth).max(Fx::ZERO);
             if gap > reach || gap < near || !w.harms_at(d, aloft) || !self.sees(owner, e) {
                 continue;
             }
@@ -3425,8 +3441,8 @@ impl World {
     pub(crate) fn engage(&mut self, id: EntityId, target: EntityId, w: crate::defs::Weapon, speed: Fx) -> Vec2 {
         let t = self.entities.get(target).unwrap();
         let (tpos, tdef) = (t.pos, self.rules.def(t.def));
-        let (tr, flying) = (tdef.radius, self.aloft(t));
         let e = self.entities.get(id).unwrap();
+        let (tr, flying) = (self.girth(t, e.pos), self.aloft(t));
         let (pos, ready, owner, deployed) =
             (e.pos, e.cooldown == 0, e.owner.unwrap(), e.deploy == DeployState::Deployed);
         // Whoever holds the building is got at from nearer.
@@ -3796,7 +3812,7 @@ impl World {
                 continue;
             }
             let d = self.rules.def(e.def);
-            let gap = e.pos.distance(at) - d.radius;
+            let gap = e.pos.distance(at) - self.girth(e, at);
             if let Some(c) = d.crew
                 && let Some(damage) = burst.damage_to(c.resists, gap)
             {
@@ -4503,7 +4519,7 @@ impl World {
         }
         let ahead = to.scale(Fx::ONE / far);
         let hull = |pos, ahead, half| Hull { id, pos, ahead, half, layer: 0, course: Course::Fixed, step: Fx::ZERO };
-        let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), footprint(td)));
+        let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), self.walls(t)));
         // Apart along any one of these is apart.
         let along = [ahead, wall.right(), wall.ahead].into_iter().filter_map(|n| {
             let slope = dot(ahead, n).abs();
@@ -4541,7 +4557,7 @@ impl World {
                 id: e.id,
                 pos: e.pos,
                 ahead: e.hull.ahead(),
-                half: footprint(d),
+                half: self.walls(e),
                 layer: 0,
                 course: Course::Fixed,
                 step: Fx::ZERO,
@@ -4722,9 +4738,31 @@ impl World {
         }
     }
 
+    /// Half the width and half the length of the box `e` fills on the ground.
+    pub fn walls(&self, e: &Entity) -> [Fx; 2] {
+        e.body.unwrap_or_else(|| footprint(self.rules.def(e.def)))
+    }
+
+    /// How far `e` reaches from its middle toward `from`: its radius, or to the wall of a building
+    /// of the map's own, which may be much longer than wide.
+    pub(crate) fn girth(&self, e: &Entity, from: Vec2) -> Fx {
+        let r = self.rules.def(e.def).radius;
+        let Some(half) = e.body else { return r };
+        let (to, ahead) = (from - e.pos, e.hull.ahead());
+        let far = to.length();
+        let (along, across) = (dot(to, ahead).abs(), dot(to, Vec2::new(ahead.y, Fx::ZERO - ahead.x)).abs());
+        // Where the way there crosses the wall, by whichever side it comes to first.
+        let to_wall = [(half[0], across), (half[1], along)]
+            .into_iter()
+            .filter(|&(_, part)| part > Fx::from_ratio(1, 16))
+            .map(|(half, part)| far * half / part)
+            .min();
+        to_wall.map_or(r, |w| w.max(r))
+    }
+
     /// The hull of `e` if it stood at `pos`.
     pub(crate) fn hull_at(&self, e: &Entity, pos: Vec2) -> Hull {
-        let half = footprint(self.rules.def(e.def));
+        let half = self.walls(e);
         Hull { id: e.id, pos, ahead: e.hull.ahead(), half, layer: 0, course: Course::Fixed, step: Fx::ZERO }
     }
 
@@ -5100,8 +5138,8 @@ enum Plot {
 }
 
 impl Plot {
-    fn of(d: &crate::defs::Def, pos: Vec2, facing: Angle) -> Plot {
-        d.body.map_or(Plot::Round(pos, d.radius), |half| Plot::boxed(pos, half, facing))
+    fn of(body: Option<[Fx; 2]>, radius: Fx, pos: Vec2, facing: Angle) -> Plot {
+        body.map_or(Plot::Round(pos, radius), |half| Plot::boxed(pos, half, facing))
     }
 
     fn boxed(pos: Vec2, half: [Fx; 2], facing: Angle) -> Plot {
@@ -5292,14 +5330,14 @@ impl Rules {
     }
 
     /// The civilian building def for a map building of footprint `radius`: of those whose
-    /// radius is at most `radius` (so it never blocks ground the map left open), the largest;
-    /// `None` if every civilian def is larger. Ties go to the earlier def.
+    /// radius is at most `radius`, the largest, or else the smallest there is: a watch tower is
+    /// thinner than any house. Ties go to the earlier def.
     pub fn civilian_for(&self, radius: Fx) -> Option<DefId> {
-        self.defs
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.role() == Some(BuildingRole::Civilian) && d.radius <= radius)
+        let houses = || self.defs.iter().enumerate().filter(|(_, d)| d.role() == Some(BuildingRole::Civilian));
+        houses()
+            .filter(|(_, d)| d.radius <= radius)
             .max_by_key(|&(i, d)| (d.radius, std::cmp::Reverse(i)))
+            .or_else(|| houses().min_by_key(|&(i, d)| (d.radius, i)))
             .map(|(i, _)| DefId(i as u16))
     }
 }

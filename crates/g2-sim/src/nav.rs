@@ -15,15 +15,21 @@ use std::collections::BinaryHeap;
 
 use crate::fixed::{Angle, Fx, Vec2};
 
-/// What stands in the way: its middle, its radius, half the width and length of its box, and the way
-/// that faces.
-pub type Obstacle = (Vec2, Fx, [Fx; 2], Angle);
-
 /// Cell edge in world units.
 pub const CELL: i64 = 2;
 /// Extra margin around statics: the radius of a small unit. A wider one squeezes through what is
 /// free only for that (`World::separate_units`).
 pub const CLEARANCE: i64 = 2;
+
+/// Something that stands in the way, both a circle and the box of a building that fills it.
+#[derive(Clone, Copy, Debug)]
+pub struct Obstacle {
+    pub at: Vec2,
+    pub radius: Fx,
+    /// Half its width and half its length, and the way that runs (a unit vector).
+    pub half: [Fx; 2],
+    pub ahead: Vec2,
+}
 
 /// Blocked cells of the map. `w`×`h` cells, row-major.
 #[derive(Clone, Debug, Default)]
@@ -51,35 +57,31 @@ pub(crate) fn span(half: [Fx; 2], facing: Angle) -> [Fx; 2] {
 }
 
 impl Grid {
-    /// Builds the grid for a `width`×`height` map with `obstacles`, each both a circle and the
-    /// box of a building that fills it, plus the map's impassable `terrain` cells (same layout, may be empty).
+    /// Builds the grid for a `width`×`height` map with `obstacles`, plus the map's impassable
+    /// `terrain` cells (same layout, may be empty).
     pub fn new(width: Fx, height: Fx, obstacles: &[Obstacle], terrain: &[bool]) -> Grid {
         let (w, h) = Self::dims(width, height);
         let (w, h) = (w as i32, h as i32);
         let mut blocked =
             if terrain.len() == (w * h) as usize { terrain.to_vec() } else { vec![false; (w * h) as usize] };
         let clearance = Fx::from_int(CLEARANCE);
-        for &(c, r, half, facing) in obstacles {
+        for &Obstacle { at: c, radius, half: [wide, long], ahead } in obstacles {
             // Hulls are kept out of the box itself (`World::part_hulls`), so it needs less room.
-            let half = half.map(|h| h + Fx::ONE);
-            let (round, wide, long) = (r + clearance, half[0], half[1]);
-            let [across, down] = span(half, facing);
-            let reach = round.max(across).max(down);
-            let (ahead, turned) = (facing.ahead(), facing != Angle(0));
+            let (wide, long) = (wide + Fx::ONE, long + Fx::ONE);
+            let round = radius + clearance;
+            // Its box as far as it reaches across and down the map.
+            let (ax, ay) = (ahead.x.abs(), ahead.y.abs());
+            let reach = round.max(wide * ay + long * ax).max(wide * ax + long * ay);
             let (x0, x1) = (Self::cell_of(c.x - reach).max(0), Self::cell_of(c.x + reach).min(w - 1));
             let (y0, y1) = (Self::cell_of(c.y - reach).max(0), Self::cell_of(c.y + reach).min(h - 1));
             for cy in y0..=y1 {
                 for cx in x0..=x1 {
                     // Blocked when the cell centre is inside the grown circle or the grown box.
                     let at = Self::centre(cx, cy);
-                    let off = at - c;
-                    // Seen from the building, as `Vec2::turned` back would have it.
-                    let off = if turned {
-                        Vec2::new(off.x * ahead.y - off.y * ahead.x, off.x * ahead.x + off.y * ahead.y)
-                    } else {
-                        off
-                    };
-                    if at.distance(c) < round || off.x.abs() < wide && off.y.abs() < long {
+                    let to = at - c;
+                    let along = (to.x * ahead.x + to.y * ahead.y).abs();
+                    let across = (to.x * ahead.y - to.y * ahead.x).abs();
+                    if at.distance(c) < round || across < wide && along < long {
                         blocked[(cy * w + cx) as usize] = true;
                     }
                 }
@@ -386,14 +388,29 @@ mod tests {
         Vec2::from_int(x, y)
     }
 
+    fn round(at: Vec2, r: i64) -> Obstacle {
+        Obstacle { at, radius: Fx::from_int(r), half: [Fx::ZERO; 2], ahead: v(0, 1) }
+    }
+
+    /// A long building that stands at an angle blocks the ground under it and no more.
+    #[test]
+    fn a_turned_box_blocks_what_it_covers() {
+        let ahead = crate::fixed::Angle::degrees(45).ahead();
+        let house = Obstacle { at: v(50, 50), radius: Fx::ONE, half: [Fx::from_int(3), Fx::from_int(15)], ahead };
+        let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &[house], &[]);
+        let blocked = |x, y| {
+            let c = grid.cell(v(x, y));
+            grid.blocked(c.0, c.1)
+        };
+        assert!(blocked(58, 58) && blocked(42, 42), "along it");
+        assert!(!blocked(58, 42) && !blocked(42, 58), "beside it");
+        assert!(!blocked(65, 65), "past its end");
+    }
+
     #[test]
     fn walks_around_a_wall_of_buildings_and_is_deterministic() {
         // Three overlapping buildings form a wall across x = 50 between y = 20 and y = 80.
-        let wall = [
-            (v(50, 30), Fx::from_int(10), [Fx::ZERO; 2], Angle(0)),
-            (v(50, 50), Fx::from_int(10), [Fx::ZERO; 2], Angle(0)),
-            (v(50, 70), Fx::from_int(10), [Fx::ZERO; 2], Angle(0)),
-        ];
+        let wall = [round(v(50, 30), 10), round(v(50, 50), 10), round(v(50, 70), 10)];
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &wall, &[]);
         let (from, to) = (v(20, 50), v(80, 50));
         let path = grid.find(from, to, |c| c.distance(to) <= Fx::from_int(2)).expect("a way around");
@@ -403,7 +420,7 @@ mod tests {
         for &p in &path {
             for k in 0..=20 {
                 let q = prev + (p - prev).scale(Fx::from_ratio(k, 20));
-                for &(c, r, ..) in &wall {
+                for &Obstacle { at: c, radius: r, .. } in &wall {
                     assert!(q.distance(c) >= r + Fx::from_int(1), "leg {prev:?}->{p:?} enters {c:?} at {q:?}");
                 }
             }
@@ -416,7 +433,12 @@ mod tests {
     /// A long box turned a quarter lies across, and one turned an eighth along the diagonal.
     #[test]
     fn a_turned_box_blocks_where_it_lies() {
-        let long = |d| (v(50, 50), Fx::from_int(4), [Fx::from_int(6), Fx::from_int(20)], Angle::degrees(d));
+        let long = |d| Obstacle {
+            at: v(50, 50),
+            radius: Fx::from_int(4),
+            half: [Fx::from_int(6), Fx::from_int(20)],
+            ahead: Angle::degrees(d).ahead(),
+        };
         let grid = |d| Grid::new(Fx::from_int(100), Fx::from_int(100), &[long(d)], &[]);
         let at = |g: &Grid, x, y| {
             let c = g.cell(v(x, y));
@@ -438,10 +460,7 @@ mod tests {
 
     #[test]
     fn box_test_matches_a_scan_of_every_cell() {
-        let rocks = [
-            (v(30, 20), Fx::from_int(5), [Fx::ZERO; 2], Angle(0)),
-            (v(70, 60), Fx::from_int(3), [Fx::ZERO; 2], Angle(0)),
-        ];
+        let rocks = [round(v(30, 20), 5), round(v(70, 60), 3)];
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(80), &rocks, &[]);
         let cells: Vec<(i32, i32)> =
             (0..grid.h).step_by(3).flat_map(|y| (0..grid.w).step_by(3).map(move |x| (x, y))).collect();
@@ -463,12 +482,7 @@ mod tests {
         let ring: Vec<_> = (0..16)
             .map(|k| {
                 let a = k as f64 * std::f64::consts::TAU / 16.0;
-                (
-                    v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64),
-                    Fx::from_int(6),
-                    [Fx::ZERO; 2],
-                    Angle(0),
-                )
+                round(v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), 6)
             })
             .collect();
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &ring, &[]);
@@ -500,12 +514,7 @@ mod tests {
         let ring: Vec<_> = (0..16)
             .map(|k| {
                 let a = k as f64 * std::f64::consts::TAU / 16.0;
-                (
-                    v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64),
-                    Fx::from_int(6),
-                    [Fx::ZERO; 2],
-                    Angle(0),
-                )
+                round(v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), 6)
             })
             .collect();
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &ring, &[]);
