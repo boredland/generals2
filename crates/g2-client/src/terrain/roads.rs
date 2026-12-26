@@ -112,6 +112,21 @@ impl Kind {
         }
     }
 
+    /// The radius of its bends. The original's is one and a half times the width of its texture, of
+    /// which the road takes up a little over half.
+    pub fn bend(self) -> f32 {
+        self.half * 5.5
+    }
+
+    /// How long what repeats along it is: a sleeper and the gap after it, a dash, a slab.
+    fn period(self) -> f32 {
+        match self.surface {
+            Surface::Rails => SLEEPERS,
+            Surface::Pavement => 1.5,
+            _ => 4.0,
+        }
+    }
+
     /// Whether carts and lorries use it: junk gathers on its shoulders and poles run along it.
     pub fn is_highway(self) -> bool {
         !matches!(self.surface, Surface::Pavement | Surface::Rails) && self.half > 1.0
@@ -125,34 +140,42 @@ pub(super) struct Road {
     ctrl: Vec2,
     b: Vec2,
     straight: bool,
-    /// A railway's way from `a` to `b`, in straight steps too short to tell from a curve.
+    /// An imported road's way from `a` to `b`: straight, with bends in steps too short to tell from
+    /// a curve.
     way: Vec<Vec2>,
+    /// Whether another goes on from it at `a` and at `b`.
+    joined: [bool; 2],
 }
 
 impl Road {
     pub fn new(kind: Kind, a: Vec2, b: Vec2, bend: f32) -> Road {
         let mid = (a + b) / 2.0;
         let normal = (b - a).perp().normalize_or_zero();
-        Road { kind, a, ctrl: mid + normal * bend, b, straight: bend == 0.0, way: Vec::new() }
+        Road { kind, a, ctrl: mid + normal * bend, b, straight: bend == 0.0, way: Vec::new(), joined: [false; 2] }
     }
 
-    /// Railway track along `way`.
-    pub fn track(kind: Kind, way: Vec<Vec2>) -> Road {
+    /// A road along `way`.
+    pub fn along(kind: Kind, way: Vec<Vec2>, joined: [bool; 2]) -> Road {
         let ends = Road::new(kind, *way.first().unwrap(), *way.last().unwrap(), 0.0);
-        Road { way, ..ends }
+        Road { way, joined, ..ends }
+    }
+
+    /// Where on its way `t` is, and the step it is in.
+    fn step(&self, t: f32) -> (Vec2, [Vec2; 2]) {
+        let steps = || self.way.windows(2).map(|w| ([w[0], w[1]], w[0].distance(w[1])));
+        let mut left = t * steps().map(|s| s.1).sum::<f32>();
+        for (step, len) in steps().filter(|s| s.1 > 1e-4) {
+            if left <= len {
+                return (step[0].lerp(step[1], left / len), step);
+            }
+            left -= len;
+        }
+        (self.b, [self.a, self.b])
     }
 
     pub fn point(&self, t: f32) -> Vec2 {
         if self.way.len() > 2 {
-            let steps = || self.way.windows(2).map(|w| (w[0], w[1], w[0].distance(w[1])));
-            let mut left = t * steps().map(|s| s.2).sum::<f32>();
-            for (a, b, len) in steps() {
-                if left <= len {
-                    return a.lerp(b, left / len.max(1e-6));
-                }
-                left -= len;
-            }
-            return self.b;
+            return self.step(t).0;
         }
         let u = 1.0 - t;
         self.a * u * u + self.ctrl * 2.0 * u * t + self.b * t * t
@@ -181,7 +204,12 @@ impl Road {
 
     /// Unit vector to the left of the direction of travel at `t`.
     pub fn normal(&self, t: f32) -> Vec2 {
-        let along = (self.ctrl - self.a) * (1.0 - t) + (self.b - self.ctrl) * t;
+        let along = if self.way.len() > 2 {
+            let [a, b] = self.step(t).1;
+            b - a
+        } else {
+            (self.ctrl - self.a) * (1.0 - t) + (self.b - self.ctrl) * t
+        };
         along.perp().normalize_or(Vec2::Y)
     }
 
@@ -279,51 +307,62 @@ impl Paint {
     }
 
     fn road(&mut self, road: &Road, seed: u32) {
-        if road.way.is_empty() {
-            return self.piece(road.kind, [road.a, road.b], None, seed);
-        }
-        let whole: f32 = road.way.windows(2).map(|w| w[0].distance(w[1])).sum();
-        // As many sleepers as fit, so that the next piece goes on in step.
-        let pace = (whole / SLEEPERS).round().max(1.0) * SLEEPERS / whole.max(1e-3);
-        let mut gone = 0.0;
+        let (kind, half) = (road.kind, road.kind.half);
+        // Each step of the way: from where, which way, how long and how far along.
+        let mut steps: Vec<(Vec2, Vec2, f32, f32)> = Vec::new();
+        let mut whole = 0.0;
         for w in road.way.windows(2) {
-            self.piece(road.kind, [w[0], w[1]], Some((gone, pace)), seed);
-            gone += w[0].distance(w[1]);
+            let len = w[0].distance(w[1]);
+            if len > 1e-3 {
+                steps.push((w[0], (w[1] - w[0]) / len, len, whole));
+                whole += len;
+            }
         }
-    }
-
-    /// A straight piece. One of a railway's has square ends, or its ballast would cover the rails
-    /// of the one before; `track` is how far along that it begins and what its sleepers are
-    /// spaced by.
-    fn piece(&mut self, kind: Kind, [a, b]: [Vec2; 2], track: Option<(f32, f32)>, seed: u32) {
-        let half = kind.half;
-        let len = a.distance(b);
-        if len < 1e-3 {
-            return;
-        }
-        let dir = (b - a) / len;
-        let reach = Vec2::splat(half + 1.0);
-        let lo = ((a.min(b) - reach) * self.per_unit).max(Vec2::ZERO);
-        let hi = ((a.max(b) + reach) * self.per_unit).max(Vec2::ZERO);
-        for j in lo.y as usize..(hi.y as usize + 1).min(self.h) {
-            for i in lo.x as usize..(hi.x as usize + 1).min(self.w) {
-                let p = self.centre(i, j);
-                let along = (p - a).dot(dir);
-                let past = (-along).max(along - len).max(0.0);
-                let across = (p - a).perp_dot(dir);
-                // Round ends, so that pieces meeting at an angle join up.
-                let off = across.hypot(past);
-                if off > half + 1.0 || track.is_some() && past > 0.5 / self.per_unit {
-                    continue;
-                }
-                let grain = hash(i as i32, j as i32, seed.wrapping_add(3700)) - 0.5;
-                let on = match track {
-                    Some((from, pace)) => Some((from + along) * pace),
-                    None => (past == 0.0).then_some(along),
-                };
-                let (c, k) = kind.texel(p, across, off, on, grain);
-                if k > 0.0 {
-                    self.lay(j * self.w + i, c, k);
+        // As many sleepers or dashes as fit, so that the next piece goes on in step.
+        let times = (whole / kind.period()).round();
+        let pace = if times > 0.0 { times * kind.period() / whole } else { 1.0 };
+        let off = |&(from, dir, len, _): &(Vec2, Vec2, f32, f32), p: Vec2| {
+            let along = (p - from).dot(dir);
+            (p - from).perp_dot(dir).hypot((-along).max(along - len).max(0.0))
+        };
+        for (k, step) in steps.iter().enumerate() {
+            let &(from, dir, len, gone) = step;
+            let to = from + dir * len;
+            let reach = Vec2::splat(half + 1.0);
+            let lo = ((from.min(to) - reach) * self.per_unit).max(Vec2::ZERO);
+            let hi = ((from.max(to) + reach) * self.per_unit).max(Vec2::ZERO);
+            for j in lo.y as usize..(hi.y as usize + 1).min(self.h) {
+                for i in lo.x as usize..(hi.x as usize + 1).min(self.w) {
+                    let p = self.centre(i, j);
+                    let near = off(step, p);
+                    if near > half + 1.0 {
+                        continue;
+                    }
+                    let along = (p - from).dot(dir);
+                    // Beyond an end from which another road goes on, that one is painted. Any other
+                    // end is round, so that roads meeting at an angle join up, and has no lines; a
+                    // railway's has none either, or its ballast would cover the rails of another.
+                    let past = [(k == 0, -along), (k + 1 == steps.len(), along - len)];
+                    let past = past.map(|(end, by)| if end { by } else { 0.0 });
+                    let square = |n: usize| road.joined[n] || kind.surface == Surface::Rails;
+                    if (0..2).any(|n| square(n) && past[n] > 0.5 / self.per_unit) {
+                        continue;
+                    }
+                    // In a bend, each spot is the nearest step's.
+                    let nearer = |(n, s): (usize, &(Vec2, Vec2, f32, f32))| {
+                        let o = off(s, p);
+                        o < near || o == near && n < k
+                    };
+                    if steps.iter().enumerate().any(nearer) {
+                        continue;
+                    }
+                    let grain = hash(i as i32, j as i32, seed.wrapping_add(3700)) - 0.5;
+                    let bare = (0..2).any(|n| !square(n) && past[n] > 0.0);
+                    let on = (!bare).then_some((gone + along) * pace);
+                    let (c, k) = kind.texel(p, (p - from).perp_dot(dir), near, on, grain);
+                    if k > 0.0 {
+                        self.lay(j * self.w + i, c, k);
+                    }
                 }
             }
         }
