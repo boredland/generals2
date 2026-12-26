@@ -244,6 +244,7 @@ impl World {
             FlightPhase::Taxi { .. } => {}
             FlightPhase::Aloft { idle } => {
                 let done = order == Order::Idle;
+                // Since when, 0 being never: on a match's first tick that is one tick ahead.
                 let idle = if !done {
                     0
                 } else if idle == 0 {
@@ -253,7 +254,9 @@ impl World {
                 };
                 f.phase = FlightPhase::Aloft { idle };
                 free = true;
-                if stand.is_some() && (spent && (done || fires(order)) || done && tick - idle >= IDLE_TICKS) {
+                if stand.is_some()
+                    && (spent && (done || fires(order)) || done && tick.saturating_sub(idle) >= IDLE_TICKS)
+                {
                     // Its orders are carried out as far as its load went.
                     (f.phase, order, free) = (FlightPhase::Landing, Order::Idle, false);
                 } else if spent && stand.is_none() && second {
