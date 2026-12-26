@@ -175,7 +175,7 @@ fn next_after(list: &[EntityId], current: Option<EntityId>) -> Option<EntityId> 
 }
 
 /// Cursor ray → rendered ground.
-fn cursor_ground(sim: &Sim, window: &Window, cam: (&Camera, &GlobalTransform)) -> Option<Vec3> {
+pub(crate) fn cursor_ground(sim: &Sim, window: &Window, cam: (&Camera, &GlobalTransform)) -> Option<Vec3> {
     let ray = cam.0.viewport_to_world(cam.1, window.cursor_position()?).ok()?;
     ray_ground(sim, ray.origin, *ray.direction)
 }
@@ -885,14 +885,7 @@ fn goal(sim: &Sim, order: g2_sim::Order) -> Option<(g2_sim::Vec2, crate::feedbac
     })
 }
 
-fn draw_overlays(
-    mut gizmos: Gizmos,
-    sim: Res<Sim>,
-    sel: Res<Selection>,
-    placing: Res<Placement>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    cam: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
-) {
+fn draw_overlays(mut gizmos: Gizmos, sim: Res<Sim>, sel: Res<Selection>) {
     let flat = |p: Vec3| Isometry3d::new(p + Vec3::Y * 0.4, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
     for &id in &sel.0 {
         let Some(e) = sim.world.entity(id) else { continue };
@@ -920,16 +913,6 @@ fn draw_overlays(
             gizmos.linestrip([top, top + Vec3::new(2.5, -1.0, 0.0), top + Vec3::new(0.0, -2.0, 0.0)], c);
             gizmos.circle(flat(sim.to_world(rally)), 1.5, c);
         }
-    }
-    if let (Some(def), Ok(window), Ok(cam)) = (placing.0, window.single(), cam.single())
-        && let Some(ground) = cursor_ground(&sim, window, cam)
-    {
-        let ok = sim.world.check_placement(def, to_sim(ground));
-        let (pos, color) = match ok {
-            Ok(()) => (sim.to_world(to_sim(ground)), Color::srgb(0.3, 1.0, 0.4)),
-            Err(_) => (ground, Color::srgb(1.0, 0.25, 0.2)),
-        };
-        gizmos.circle(flat(pos), sim.world.rules.def(def).radius.to_f32(), color);
     }
 }
 
