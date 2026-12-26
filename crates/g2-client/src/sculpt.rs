@@ -10,6 +10,9 @@
 //! overhangs, which also stands in for ambient occlusion where the browser has none.
 
 mod aircraft;
+mod aoc;
+mod aoc_buildings;
+mod aoc_vehicles;
 mod apa_buildings;
 mod apa_vehicles;
 mod eu_buildings;
@@ -53,7 +56,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 123] = [
+static MODELS: [Model; 152] = [
     model("EU Aegis Tank", 3.5, tanks::aegis),
     model("APA Warlord Tank", 3.5, tanks::warlord),
     model("GLA Scorpion Tank", 3.5, tanks::scorpion),
@@ -177,6 +180,35 @@ static MODELS: [Model; 123] = [
     model("APA Air Transport (Bunker)", 6.0, outfits::transport_bunker),
     model("GLA Bomb Truck (High Explosive)", 3.5, outfits::bomb_truck_he),
     model("GLA Bomb Truck (Bio)", 3.5, outfits::bomb_truck_bio),
+    model("AOC Gamer", 1.5, infantry::gamer),
+    model("AOC FPV Drone", 1.79, aoc::fpv),
+    model("AOC Babushka", 3.0, aoc::babushka),
+    model("AOC Hand-Me-Down", 3.5, aoc::hand_me_down),
+    model("AOC Garage", 9.0, aoc::garage),
+    model("AOC Tractor", 3.0, aoc_vehicles::tractor),
+    model("AOC Combine", 3.25, aoc_vehicles::combine),
+    model("AOC Volunteer", 1.5, infantry::volunteer),
+    model("AOC Can Opener", 1.5, infantry::can_opener),
+    model("AOC Nosy Neighbour", 1.75, infantry::neighbour),
+    model("AOC Beekeeper", 1.75, infantry::beekeeper),
+    model("AOC Doorstop", 2.25, aoc_vehicles::doorstop),
+    model("AOC Dry-Dock Torpedo", 2.25, aoc_vehicles::torpedo),
+    model("AOC Swatter", 1.79, aoc_vehicles::swatter),
+    model("AOC Special Delivery", 3.5, aoc_vehicles::delivery),
+    model("AOC Budget Cruise", 3.5, aoc_vehicles::budget_cruise),
+    model("AOC Flamboyant", 2.5, aoc_vehicles::flamboyant),
+    model("AOC Dugout", 10.7, aoc_buildings::dugout),
+    model("AOC Generator", 4.64, aoc_buildings::generator),
+    model("AOC Post Office", 7.86, aoc_buildings::post_office),
+    model("AOC Internet Cafe", 8.57, aoc_buildings::cafe),
+    model("AOC Drone Meadow", 12.5, aoc_buildings::meadow),
+    model("AOC Think Shed", 9.29, aoc_buildings::think_shed),
+    model("AOC Crowdfunder", 6.25, aoc_buildings::crowdfunder),
+    model("AOC Pitchfork", 2.86, aoc_buildings::pitchfork),
+    model("AOC Eavesdropper", 1.9, aoc_buildings::eavesdropper),
+    model("AOC Flamingo Pond", 9.29, aoc_buildings::pond),
+    model("AOC Loaner", 3.5, aoc_vehicles::loaner),
+    model("AOC Attack 'Ems", 2.5, aoc_vehicles::attack_ems),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
