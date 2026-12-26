@@ -441,12 +441,12 @@ fn a_buggy_carries_twelve_rockets() {
     let rockets = |research_it: bool| {
         let mut w = scene(
             [Gla, Eu],
-            &[(0, "GLA Black Market", 60, 300), (0, "GLA Rocket Buggy", 60, 200), (1, "EU Barracks", 250, 200)],
+            &[(0, "GLA Black Market", 60, 300), (0, "GLA Rocket Buggy", 60, 200), (1, "APA Bunker", 250, 200)],
         );
         if research_it {
             research(&mut w, P0, "GLA Black Market", "Buggy Ammo");
         }
-        let (buggy, foe) = (the(&w, P0, "GLA Rocket Buggy"), the(&w, P1, "EU Barracks"));
+        let (buggy, foe) = (the(&w, P0, "GLA Rocket Buggy"), the(&w, P1, "APA Bunker"));
         w.submit(P0, CommandKind::Move { units: vec![buggy], target: Vec2::from_int(200, 200) });
         until(&mut w, 60 * S, "a rocket", |w| hit(w, buggy, foe));
         let mut n = 1;

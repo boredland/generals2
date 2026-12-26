@@ -69,7 +69,7 @@ fn a_drone_hurts_what_it_reaches() {
 #[test]
 fn a_gamer_needs_somebody_to_look() {
     let first_drone = |spotter: bool| {
-        let mut forces = vec![Force::new(0, AOC_GAMER, 100, 200), Force::new(1, APA_FACTORY, 180, 200)];
+        let mut forces = vec![Force::new(0, AOC_GAMER, 100, 200), Force::new(1, APA_BUNKER, 180, 200)];
         if spotter {
             forces.push(Force::new(0, AOC_VOLUNTEER, 165, 225));
         }
@@ -133,12 +133,12 @@ fn jamming_takes_drones_but_not_fibres() {
 #[test]
 fn an_outage_stops_drones() {
     for wired in [false, true] {
-        let mut forces = vec![Force::new(0, AOC_GAMER, 80, 200), Force::new(1, APA_FACTORY, 135, 200)];
+        let mut forces = vec![Force::new(0, AOC_GAMER, 80, 200), Force::new(1, APA_BUNKER, 135, 200)];
         forces.push(Force::new(0, AOC_TECH_LAB, 40, 300));
         forces.push(Force::new(0, AOC_POWER, 80, 340));
         let mut stage = scene(SIDES, forces);
         let w = &mut stage.w;
-        let (gamer, target) = (first(w, P0, AOC_GAMER), first(w, P1, APA_FACTORY));
+        let (gamer, target) = (first(w, P0, AOC_GAMER), first(w, P1, APA_BUNKER));
         if wired {
             fibre(w, P0);
         }

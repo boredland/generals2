@@ -3,7 +3,9 @@
 # `sight`: how far it sees from its middle, Zero Hour's ShroudClearingRange. `damaged_speed`: how
 # fast it is with 35% of its hit points or less (SpeedDamaged), if that is slower. `unasked`:
 # "never" fires without an order (artillery, planes), or even while it is "hidden"; without it, it
-# does so unless hidden (AutoAcquireEnemiesWhenIdle).
+# does so unless hidden (AutoAcquireEnemiesWhenIdle). `strikes_back`: "never" goes after who hits it or
+# a friend (CANNOT_RETALIATE); for a "drone" nobody else does either. `watch`: how far it takes notice of
+# enemies then (VisionRange), 150 without it.
 #
 # `still`: hidden (`stealth`) only while it stands. `aura`: what it does to all near it each second. `guard`: lasers that
 # shoot down missiles. `payload`: who is inside from the start. `wreck`: what is left of it.
@@ -89,6 +91,7 @@ radius = 7
 speed = 20
 damaged_speed = 10
 sight = 400
+watch = 100
 experience = [20, 20, 40, 60]
 ranks = { at = [40, 60, 120] }
 weapon = "burst_rifle"
@@ -126,6 +129,7 @@ radius = 7
 speed = 30
 damaged_speed = 20
 sight = 400
+strikes_back = "never"
 experience = [40, 40, 60, 80]
 ranks = { at = [50, 100, 200] }
 weapon = { damage = 100, kind = "sniper", range = 300, cooldown = 2 }
@@ -144,6 +148,7 @@ crushable = 2
 speed = 30
 damaged_speed = 20
 sight = 500
+strikes_back = "never"
 turns = 360
 experience = [50, 100, 100, 150]
 ranks = { at = [200, 300, 600] }
@@ -211,6 +216,7 @@ body = [21, 40]
 speed = 30
 damaged_speed = 25
 sight = 200
+watch = 180
 unasked = "never"
 turret = 60
 experience = [50, 50, 100, 150]
@@ -280,6 +286,7 @@ body = [17, 36]
 speed = 30
 damaged_speed = 20
 sight = 300
+strikes_back = "never"
 experience = [100, 100, 200, 400]
 ranks = { at = [200, 300, 600] }
 # Two lasers of 10 against aircraft; on the ground it only points targets out, at which everyone
@@ -304,6 +311,7 @@ body = [20, 36]
 speed = 30
 damaged_speed = 25
 sight = 300
+strikes_back = "never"
 experience = [100, 100, 200, 400]
 ranks = { at = [200, 300, 600] }
 # Zero Hour's microwave tank: its beam shuts a building down, its field cooks infantry near it
@@ -337,6 +345,7 @@ stealth = true
 still = true
 detection = 225
 sight = 350
+strikes_back = "drone"
 
 # ---- APA --------------------------------------------------------------------------------
 [[unit]]
@@ -390,6 +399,7 @@ radius = 7
 speed = 25
 damaged_speed = 15
 sight = 200
+watch = 100
 experience = [5, 5, 10, 20]
 ranks = { at = [20, 40, 80] }
 weapon = { damage = 15, kind = "small_arms", range = 100, cooldown = 1 }
@@ -447,6 +457,7 @@ crushable = 2
 speed = 30
 damaged_speed = 20
 sight = 400
+strikes_back = "never"
 experience = [50, 100, 150, 400]
 ranks = { at = [150, 450, 900] }
 abilities = ["lotus_capture", "lotus_disable", "lotus_steal"]
@@ -538,6 +549,7 @@ body = [19, 32]
 speed = 30
 damaged_speed = 25
 sight = 200
+watch = 100
 turret = 120
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
@@ -558,6 +570,7 @@ body = [18, 34]
 speed = 30
 damaged_speed = 20
 sight = 300
+watch = 180
 unasked = "never"
 turret = 100
 turns = 120
@@ -580,6 +593,7 @@ hull = [30, 20]
 body = [19, 32]
 speed = 40
 sight = 360
+strikes_back = "never"
 unasked = "never"
 turret = { rate = 180, rests = 0 }
 experience = [50, 50, 100, 150]
@@ -631,6 +645,7 @@ stealth = true
 still = true
 detection = 300
 sight = 500
+strikes_back = "never"
 
 [[unit]]
 id = "apa_sunstorm"
@@ -648,6 +663,7 @@ body = [26, 47]
 speed = 20
 damaged_speed = 18
 sight = 350
+watch = 180
 unasked = "never"
 turret = { rate = 80, rests = 5 }
 turns = 90
@@ -813,6 +829,7 @@ crushable = 2
 speed = 30
 damaged_speed = 20
 sight = 400
+strikes_back = "never"
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 180, kind = "sniper", range = 225, cooldown = 1 }
@@ -856,6 +873,7 @@ body = [16, 28]
 speed = 40
 damaged_speed = 30
 sight = 300
+watch = 125
 turret = { rate = 100, rests = 5 }
 experience = [60, 60, 120, 200]
 ranks = { at = [100, 200, 400] }
@@ -877,6 +895,7 @@ body = [19, 36]
 speed = 40
 damaged_speed = 30
 sight = 300
+watch = 125
 experience = [100, 100, 200, 300]
 ranks = { at = [200, 300, 600] }
 weapon = { damage = 60, kind = "armour_piercing", splash = 5, scatter_infantry = 10, range = 170, speed = 300, cooldown = 2 }
@@ -897,6 +916,7 @@ body = [15, 31]
 speed = 90
 damaged_speed = 80
 sight = 300
+watch = 180
 turret = 90
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
@@ -918,6 +938,7 @@ body = [14, 34]
 speed = 30
 damaged_speed = 20
 sight = 200
+watch = 100
 turret = 180
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
@@ -961,6 +982,7 @@ body = [6, 19]
 speed = 120
 damaged_speed = 90
 sight = 300
+watch = 180
 unasked = "never"
 turns = 120
 within = 20
@@ -1023,6 +1045,7 @@ speed = 50
 turns = 90
 experience = 50
 sight = 200
+strikes_back = "never"
 # It goes off beside what it was sent at, and wherever it is destroyed.
 weapon = { damage = 1000, kind = "explosion", range = 18, cooldown = 1, suicidal = true }
 blast = { damage = 1000, kind = "explosion", radius = 40, outer = { damage = 100, radius = 65 } }
@@ -1046,6 +1069,7 @@ body = [13, 30]
 speed = 20
 damaged_speed = 15
 sight = 300
+watch = 180
 unasked = "never"
 turret = 60
 turns = 50
@@ -1076,6 +1100,7 @@ radius = 14
 body = [37, 49]
 speed = 120
 sight = 600
+watch = 200
 flies = true
 experience = [50, 50, 100, 200]
 ranks = { at = [100, 200, 400] }
@@ -1189,6 +1214,7 @@ body = [78, 67]
 speed = 75
 damaged_speed = 60
 sight = 600
+watch = 200
 flies = true
 experience = [50, 100, 150, 200]
 ranks = { at = [100, 200, 400] }
@@ -1247,6 +1273,7 @@ radius = 5
 body = [13, 12]
 speed = 90
 sight = 150
+strikes_back = "drone"
 turret = 360
 flies = true
 experience = 5
@@ -1266,6 +1293,7 @@ speed = 90
 flies = true
 experience = 5
 sight = 500
+strikes_back = "drone"
 detection = 150
 
 [[unit]]
@@ -1279,6 +1307,7 @@ radius = 5
 body = [16, 13]
 speed = 90
 sight = 500
+strikes_back = "drone"
 turret = 360
 flies = true
 experience = 5
@@ -1301,6 +1330,7 @@ flies = true
 stealth = true
 detection = 250
 sight = 500
+strikes_back = "drone"
 experience = 0
 
 [[unit]]
@@ -1552,6 +1582,7 @@ body = [20, 35]
 speed = 40
 damaged_speed = 30
 sight = 300
+watch = 125
 turret = { rate = 100, rests = 5 }
 experience = [60, 60, 120, 200]
 ranks = { at = [100, 200, 400] }
@@ -1600,6 +1631,7 @@ speed = 50
 turns = 90
 experience = 50
 sight = 200
+strikes_back = "never"
 weapon = { damage = 600, kind = "explosion", range = 18, cooldown = 1, suicidal = true }
 blast = { damage = 600, kind = "explosion", radius = 25, outer = { damage = 400, radius = 50 } }
 
@@ -1620,6 +1652,7 @@ body = [21, 38]
 speed = 20
 damaged_speed = 18
 sight = 350
+watch = 180
 unasked = "never"
 turret = { rate = 80, rests = 5 }
 turns = 90
@@ -1644,6 +1677,7 @@ speed = 120
 flies = true
 linked = true
 sight = 200
+watch = 200
 experience = [50, 50, 100, 200]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 100, kind = "explosion", splash = 5, outer = { damage = 40, radius = 25 }, range = 20, speed = 60, cooldown = 0.5, clip = { shots = 4, reload = 15 } }
@@ -1664,6 +1698,7 @@ radius = 7
 speed = 30
 damaged_speed = 20
 sight = 300
+strikes_back = "never"
 unasked = "hidden"
 experience = [15, 15, 30, 40]
 ranks = { at = [40, 60, 120] }
@@ -1687,6 +1722,7 @@ crushable = 2
 speed = 30
 damaged_speed = 20
 sight = 500
+strikes_back = "never"
 experience = [50, 100, 100, 150]
 ranks = { at = [200, 300, 600] }
 weapon = { damage = 30, kind = "explosion", range = 200, cooldown = 0.25, clip = { shots = 4, reload = 3 }, targets = "both", sends = "aoc_bee" }
@@ -1712,6 +1748,7 @@ speed = 50
 turns = 90
 experience = 50
 sight = 200
+strikes_back = "never"
 garrison = { capacity = 5 }
 weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 300, cooldown = 0.5, clip = { shots = 6, reload = 60 }, sends = "aoc_fpv" }
 abilities = ["bomb_disguise"]
@@ -1735,6 +1772,7 @@ body = [14, 37]
 speed = 30
 damaged_speed = 25
 sight = 200
+watch = 180
 unasked = "never"
 experience = [50, 50, 100, 150]
 ranks = { at = [200, 400, 800] }
@@ -1805,6 +1843,7 @@ turns = 90
 floats = true
 stealth = true
 sight = 150
+strikes_back = "never"
 unasked = "hidden"
 experience = 50
 weapon = { damage = 600, kind = "explosion", range = 40, cooldown = 1, suicidal = true, rams = true }

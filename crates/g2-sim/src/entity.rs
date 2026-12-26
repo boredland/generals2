@@ -106,6 +106,12 @@ pub enum Order {
         within: Fx,
         engaged: Option<EntityId>,
     },
+    /// Go after `target`, who has hit it or a friend, and whoever else is near `post`, where it
+    /// stood; then go back there. Never ordered by a player (`crate::avenge`).
+    Avenge {
+        post: Vec2,
+        target: Option<EntityId>,
+    },
 }
 
 impl Order {
@@ -114,6 +120,7 @@ impl Order {
         match self {
             Order::Attack { target } => Some(target),
             Order::AttackMove { engaged, .. } | Order::Hold { engaged } | Order::Guard { engaged, .. } => engaged,
+            Order::Avenge { target, .. } => target,
             _ => None,
         }
     }
@@ -129,7 +136,10 @@ impl Order {
 
     /// Whether it goes on until another order comes, so one queued behind it needn't wait.
     pub fn endless(self) -> bool {
-        matches!(self, Order::Idle | Order::Hold { .. } | Order::Guard { .. } | Order::Gather { .. })
+        matches!(
+            self,
+            Order::Idle | Order::Hold { .. } | Order::Guard { .. } | Order::Gather { .. } | Order::Avenge { .. }
+        )
     }
 }
 

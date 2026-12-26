@@ -445,14 +445,18 @@ mod tests {
         while w.entities().filter(|e| e.def == GLA_REBEL).count() < 5 {
             w.step();
         }
-        let squads = w.entities().filter(|e| e.def == GLA_REBEL).map(|e| e.id).collect();
-        let cc = w.entities().find(|e| e.owner == Some(me) && e.def == EU_CC).unwrap().pos;
-        w.submit(them, CommandKind::AttackMove { units: squads, target: cc });
+        let squad: Vec<_> = w.entities().filter(|e| e.def == GLA_REBEL).map(|e| e.id).collect();
+        let (cc, at) = w.entities().find(|e| e.owner == Some(me) && e.def == EU_CC).map(|e| (e.id, e.pos)).unwrap();
+        w.submit(them, CommandKind::AttackMove { units: squad.clone(), target: at });
 
         let mut alerts = Alerts::default();
         let mut base = Vec::new();
         let mut hits_between = 0;
-        for _ in 0..30 * 150 {
+        for t in 0..30 * 150 {
+            // Refused until they see it.
+            if t % 30 == 0 {
+                sim.world.submit(them, CommandKind::Attack { units: squad.clone(), target: cc });
+            }
             sim.world.step();
             alerts.observe(&sim.world, me);
             let on_base = sim.world.events().iter().any(|e| {

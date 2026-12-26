@@ -819,15 +819,26 @@ fn give_orders(
             sim.order(kind);
         }
     }
+    // Turrets and bunkers fire at an enemy in their reach.
+    if let Some(t) = enemy {
+        let guns: Vec<_> =
+            sel.0.iter().copied().filter(|&id| !units.contains(&id) && sim.world.takes_on(id, t)).collect();
+        if !guns.is_empty() {
+            let kind = CommandKind::Attack { units: guns, target: t };
+            marks.order(&kind, here);
+            sim.order(kind);
+        }
+    }
     if units.is_empty() {
         return;
     }
     let armed = |id: &EntityId| sim.world.entity(*id).is_some_and(|e| rules.def(e.def).fights());
+    let armed_at = |id: &EntityId, t: EntityId| armed(id) || sim.world.takes_on(*id, t);
     let kinds = match target.and_then(|t| sim.world.entity(t)) {
         // Armed units attack; the rest of a mixed selection walks to the spot instead of
         // having the whole order rejected.
         Some(t) if t.owner.is_some_and(|o| o != me) => {
-            let (fighters, others): (Vec<_>, Vec<_>) = units.into_iter().partition(armed);
+            let (fighters, others): (Vec<_>, Vec<_>) = units.into_iter().partition(|u| armed_at(u, t.id));
             [
                 (!fighters.is_empty()).then_some(CommandKind::Attack { units: fighters, target: t.id }),
                 (!others.is_empty()).then_some(CommandKind::Move { units: others, target: here }),
@@ -894,13 +905,16 @@ fn give_orders(
 /// Classic's left click orders rather than selects (OpenRA's `InputOverridesSelection`): with
 /// units selected, anywhere but on one of our own entities, or on our own foundation or a
 /// building the selection repairs (at) or its infantry has room in, which the order uses; with production
-/// buildings selected, on open ground, where it sets their rally point.
+/// buildings selected, on open ground, where it sets their rally point; with turrets or bunkers, on an enemy in
+/// their reach.
 fn overrides_selection(sim: &Sim, sel: &Selection, here: g2_sim::Vec2) -> bool {
     let me = sim.local;
     let rules = sim.world.rules;
     let has_units = sel.0.iter().any(|&id| sim.world.entity(id).is_some_and(|e| rules.def(e.def).is_unit()));
     if !has_units {
-        return !selected_producers(sim, sel).is_empty() && pick(sim, here, |_| true).is_none();
+        let enemy = pick(sim, here, |e| e.owner.is_some_and(|o| o != me));
+        let fires = enemy.is_some_and(|t| sel.0.iter().any(|&id| sim.world.takes_on(id, t)));
+        return fires || !selected_producers(sim, sel).is_empty() && pick(sim, here, |_| true).is_none();
     }
     let Some(own) = pick(sim, here, |e| e.owner == Some(me)).and_then(|id| sim.world.entity(id)) else {
         return true;

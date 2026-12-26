@@ -266,7 +266,7 @@ mod tests {
             Force::new(1, EU_CC, 370, 30),
             Force::new(0, AOC_GAMER, 100, 200),
             Force::new(0, AOC_VOLUNTEER, 140, 200),
-            Force::new(1, EU_POWER, 165, 200),
+            Force::new(1, APA_BUNKER, 165, 200),
         ];
         let mission = Mission {
             key: "test",

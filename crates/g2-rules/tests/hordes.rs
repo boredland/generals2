@@ -8,7 +8,7 @@ use g2_rules::ids::*;
 use g2_rules::rules;
 use g2_sim::defs::UpgradeId;
 use g2_sim::mission::Force;
-use g2_sim::{CommandKind, DefId, EntityId, Faction, PlayerId, World};
+use g2_sim::{CommandKind, DefId, EntityId, Faction, Order, PlayerId, World};
 
 /// `men` of the APA's and a GLA palace to fire at, 100 away from the first of them.
 fn field(men: &[(DefId, i64, i64)]) -> World {
@@ -86,6 +86,9 @@ fn shots(n: i64, nationalism: bool) -> u32 {
     let (tank, cc) = (first(&w, P0, APA_WARLORD), first(&w, P1, GLA_CC));
     let units = all(&w, P0, APA_WARLORD);
     order(&mut w, P0, CommandKind::AttackMove { units, target: g2_sim::Vec2::from_int(300, 200) });
+    until(&mut w, 60 * S, "the walk", |w| w.entity(tank).unwrap().order == Order::Idle);
+    let units = all(&w, P0, APA_WARLORD);
+    order(&mut w, P0, CommandKind::Attack { units, target: cc });
     until(&mut w, 60 * S, "the first shot", |w| hit(w, tank, cc));
     (0..16 * S)
         .map(|_| {
