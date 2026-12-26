@@ -125,8 +125,8 @@ at half speed all game. Time a GLA building in the original before copying the r
 **Since fixed** (for all official maps): ground colours by terrain type, asphalt and the other road types at
 their real widths, the railway, frosted grass and fallen leaves, the scorch blotches, rock with cracks and
 ledges on cliffs, a texture for each kind of ground, town and freight yard buildings by what each is on the
-map, at its size and turned as it stands there, under snow on winter maps, the train on curved track and the roads with round corners. The table below is what was seen
-before. Still open: tree size, the skirt outside the map, the edge of sight.
+map, at its size and turned as it stands there, under snow on winter maps, the train on curved track, the roads with round corners, trees of the original's sizes, the map's own land outside it, a soft edge of sight and black
+unexplored ground. The table below is what was seen before. Still open: large rock formations.
 
 All on Alpine Assault. Places are given on our map view, with the EU base at the top.
 

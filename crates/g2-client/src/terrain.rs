@@ -10,6 +10,7 @@
 //! sim stays flat and models are lifted onto the ground (`Sim::to_world`).
 
 mod clutter;
+mod fog;
 mod grain;
 mod marks;
 mod plants;
@@ -30,6 +31,7 @@ use roads::Road;
 use shapes::{Clutter, Prims};
 
 type GroundMaterial = ExtendedMaterial<StandardMaterial, marks::GroundMarks>;
+type FoggedMaterial = ExtendedMaterial<StandardMaterial, fog::Fogged>;
 type WaterMaterial = ExtendedMaterial<StandardMaterial, water::Ripples>;
 
 /// Vertex spacing in world units. Imported maps are larger, so they use a coarser grid; the
@@ -51,8 +53,26 @@ fn commonest_rock(file: &MapFile) -> Vec3 {
     most.map_or(Vec3::new(0.50, 0.47, 0.42), |(class, _)| tones::tone(class).0)
 }
 
-/// Extra ground beyond the playable area, so the camera never sees the edge of the world.
+/// What an imported map's surroundings are filled with where its author didn't paint them: one type
+/// of ground nearly all over, or the asphalt that a new map is made of.
+fn unpainted(file: &MapFile) -> Option<&str> {
+    let (w, h, b) = (file.grid_w, file.grid_h, file.border);
+    let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
+    let around = |i, j| i < b || j < b || i >= w - b || j >= h - b;
+    for (i, j) in (0..h).flat_map(|j| (0..w).map(move |i| (i, j))).filter(|&(i, j)| around(i, j)) {
+        *count.entry(file.texture_class(i, j).unwrap_or("")).or_default() += 1;
+    }
+    let all: usize = count.values().sum();
+    let (class, n) = count.into_iter().max_by_key(|&(_, n)| n)?;
+    let share = if class == "AsphaltType1" { 0.4 } else { 0.8 };
+    (n as f32 >= all as f32 * share).then_some(class)
+}
+
+/// Ground beyond the playable area: a ridge round our own map, and about as much of an imported
+/// map's own surroundings. It lies in ever deeper dark (`Layout::dusk`), so that the camera never
+/// sees the edge of the world.
 const APRON: f32 = 120.0;
+const SURROUNDINGS: f32 = 60.0;
 
 pub struct TerrainPlugin;
 
@@ -60,9 +80,14 @@ impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "terrain/ground.wesl");
         bevy::asset::embedded_asset!(app, "terrain/water.wesl");
-        app.add_plugins((MaterialPlugin::<GroundMaterial>::default(), MaterialPlugin::<WaterMaterial>::default()))
-            .add_systems(Update, spawn_terrain.run_if(crate::menu::scene_start).after(crate::menu::MenuSet))
-            .add_systems(Update, (clear_under_buildings, hide_clutter, update_fog, show_bridges).after(spawn_terrain));
+        bevy::asset::embedded_asset!(app, "terrain/fog.wesl");
+        app.add_plugins((
+            MaterialPlugin::<GroundMaterial>::default(),
+            MaterialPlugin::<WaterMaterial>::default(),
+            MaterialPlugin::<FoggedMaterial>::default(),
+        ))
+        .add_systems(Update, spawn_terrain.run_if(crate::menu::scene_start).after(crate::menu::MenuSet))
+        .add_systems(Update, (clear_under_buildings, hide_clutter, fog::update, show_bridges).after(spawn_terrain));
     }
 }
 
@@ -100,7 +125,10 @@ fn covers(sim: &Sim) -> (Vec<(Vec2, f32)>, usize) {
 }
 
 fn hidden(sim: &Sim, buildings: &[(Vec2, f32)], at: Vec2, radius: f32) -> bool {
-    buildings.iter().any(|&(c, r)| c.distance(at) < r + radius) || !sim.explored_at(at.x, at.y)
+    let size = Vec2::new(sim.world.map.width.to_f32(), sim.world.map.height.to_f32());
+    // What stands outside the map is seen once the ground beside it is.
+    let by = at.clamp(Vec2::ZERO, size - 0.01);
+    buildings.iter().any(|&(c, r)| c.distance(at) < r + radius) || !sim.explored_at(by.x, by.y)
 }
 
 /// Props are placed once from the map; players build anywhere. Hides every prop `covers`
@@ -170,87 +198,6 @@ fn hide_clutter(
     *seen = now;
 }
 
-/// Darkness drawn over the playable ground: unexplored, explored but not seen, and visible.
-const FOG_ALPHA: [f32; 3] = [0.88, 0.5, 0.0];
-
-/// The fog overlay: a sheet just above the ground whose vertex alpha follows the local
-/// player's fog cells, interpolated between cell centres so edges are soft.
-#[derive(Component)]
-struct FogSheet {
-    mesh: Handle<Mesh>,
-    /// Vertex positions in sim units (x, y), in mesh order.
-    points: Vec<Vec2>,
-}
-
-fn fog_sheet(layout: &Layout) -> (Mesh, Vec<Vec2>) {
-    let cell = cell_size(layout);
-    let nx = (layout.width / cell) as usize + 1;
-    let nz = (layout.height / cell) as usize + 1;
-    let mut points = Vec::with_capacity(nx * nz);
-    let mut positions = Vec::with_capacity(nx * nz);
-    for j in 0..nz {
-        for i in 0..nx {
-            let p = Vec2::new((i as f32 * cell).min(layout.width), (j as f32 * cell).min(layout.height));
-            points.push(p);
-            // Over water the sheet lies on the surface, not the bed, or the water would cover it.
-            let top = layout.height(p) + layout.water_depth(p).unwrap_or(0.0);
-            positions.push([p.x, top + 0.25, p.y]);
-        }
-    }
-    let mut indices = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
-    for j in 0..nz - 1 {
-        for i in 0..nx - 1 {
-            let a = (j * nx + i) as u32;
-            let (b, c, d) = (a + 1, a + nx as u32, a + nx as u32 + 1);
-            indices.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32, 0.0, 0.0, FOG_ALPHA[0]]; nx * nz]);
-    mesh.insert_indices(Indices::U32(indices));
-    (mesh, points)
-}
-
-/// Fog darkness at sim point `p`: bilinear between the centres of the fog cells around it.
-fn fog_alpha(states: &[u8], w: i32, h: i32, p: Vec2) -> f32 {
-    let c = g2_sim::fog::CELL as f32;
-    let (fx, fy) = (p.x / c - 0.5, p.y / c - 0.5);
-    let (x0, y0) = (fx.floor(), fy.floor());
-    let (tx, ty) = (fx - x0, fy - y0);
-    let at = |x: i32, y: i32| FOG_ALPHA[states[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize] as usize];
-    let (x0, y0) = (x0 as i32, y0 as i32);
-    let top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
-    let bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
-    top + (bot - top) * ty
-}
-
-/// Rewrites the fog sheet's alpha when the local player's fog cells change.
-fn update_fog(
-    sim: Res<Sim>,
-    mut last: Local<Vec<u8>>,
-    mut now: Local<Vec<u8>>,
-    sheets: Query<&FogSheet>,
-    fresh: Query<(), Added<FogSheet>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    if !fresh.is_empty() {
-        last.clear();
-    }
-    sim.fog_states(&mut now);
-    if *now == *last {
-        return;
-    }
-    std::mem::swap(&mut *now, &mut *last);
-    let v = sim.world.vision(sim.local);
-    for sheet in &sheets {
-        let Some(mut mesh) = meshes.get_mut(&sheet.mesh) else { continue };
-        let colors: Vec<[f32; 4]> =
-            sheet.points.iter().map(|&p| [0.0, 0.0, 0.0, fog_alpha(&last, v.w, v.h, p)]).collect();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    }
-}
-
 // ---- deterministic value noise ------------------------------------------------------------
 
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
@@ -315,7 +262,9 @@ struct Layout<'a> {
     resources: Vec<(Vec2, bool)>,
     /// From the map's name: the same map always gets the same scatter, clutter and marks.
     seed: u32,
-    /// What an imported map's steep faces and outer ridge are made of: its commonest rock.
+    /// The type of ground its author left round it unpainted (`unpainted`).
+    unpainted: Option<&'a str>,
+    /// What an imported map's steep faces are made of: its commonest rock.
     cliff: Vec3,
     /// The original map when one is imported: heights, painted ground and water come from it.
     source: Option<&'a MapFile>,
@@ -418,6 +367,7 @@ impl<'a> Layout<'a> {
             bases: spawns,
             resources,
             seed,
+            unpainted: sim.source.as_ref().and_then(unpainted),
             cliff: sim.source.as_ref().map_or(Vec3::ZERO, commonest_rock),
             source: sim.source.as_ref(),
         }
@@ -428,23 +378,46 @@ impl<'a> Layout<'a> {
         self.roads.iter().map(|r| r.distance(p)).fold(f32::MAX, f32::min)
     }
 
-    /// 0 inside the playable area, rising to 1 a little past its edge.
+    /// How far the ground goes on past the playable area: whole cells, so that water and darkness
+    /// lie on the ground's own points.
+    fn margin(&self) -> f32 {
+        let cell = cell_size(self);
+        (if self.source.is_some() { SURROUNDINGS } else { APRON } / cell).ceil() * cell
+    }
+
+    /// How dark it is at `p`: 0 on the map, rising to 1 before the ground ends.
+    fn dusk(&self, p: Vec2) -> f32 {
+        let out = p.distance(p.clamp(Vec2::ZERO, Vec2::new(self.width, self.height)));
+        let (from, to) = self.dusk_falls();
+        let t = ((out - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// How far outside the map it begins to get dark, and how far outside it is.
+    fn dusk_falls(&self) -> (f32, f32) {
+        if self.source.is_some() { (3.0, self.margin() * 0.85) } else { (35.0, self.margin() * 0.95) }
+    }
+
+    /// 0 inside the playable area, rising to 1 a little past its edge; nothing stands or grows where
+    /// it isn't 0. An imported map goes on past its edge, so there it is 0 until it gets dark.
     fn border(&self, p: Vec2) -> f32 {
+        if self.source.is_some() {
+            return if self.dusk(p) < 0.35 { 0.0 } else { 1.0 };
+        }
         let out = (-p.x).max(-p.y).max(p.x - self.width).max(p.y - self.height);
         let wobble = (fbm(p.x * 0.03, p.y * 0.03, 7, 3) - 0.5) * 30.0;
         ((out + 18.0 + wobble) / 40.0).clamp(0.0, 1.0)
     }
 
     fn height(&self, p: Vec2) -> f32 {
-        let b = self.border(p);
-        let ridge = b * b * (14.0 + fbm(p.x * 0.05, p.y * 0.05, 4, 11) * 22.0);
         if let Some(file) = self.source {
-            // Inside: exactly the original relief, which models are placed on. Outside: the
-            // relief around the nearest edge point, averaged over a window that widens with
-            // distance (5×5 samples, clamped into the map), plus our ridge. Continuous at the
-            // edge and corners; the source's border cliffs soften instead of streaking outward.
-            let size = Vec2::new(self.width, self.height);
-            let edge = p.clamp(Vec2::ZERO, size);
+            // The original's relief, which models are placed on; past the playable area it is what
+            // the map's author made round it. Where even that ends, the relief around the nearest
+            // edge point, averaged over a window that widens with distance (5×5 samples), so that
+            // it softens instead of streaking outward.
+            let more = file.border as f32 * g2_maps::SAGE_PER_CELL as f32 / g2_maps::SAGE_PER_WORLD as f32;
+            let (lo, hi) = (Vec2::splat(-more), Vec2::new(self.width, self.height) + more);
+            let edge = p.clamp(lo, hi);
             let out = p.distance(edge);
             if out == 0.0 {
                 return file.ground_y(p.x, p.y);
@@ -453,14 +426,14 @@ impl<'a> Layout<'a> {
             let mut sum = 0.0;
             for j in -2..=2 {
                 for i in -2..=2 {
-                    let q = (edge + Vec2::new(i as f32, j as f32) * spread).clamp(Vec2::ZERO, size);
+                    let q = (edge + Vec2::new(i as f32, j as f32) * spread).clamp(lo, hi);
                     sum += file.ground_y(q.x, q.y);
                 }
             }
-            // Ridge rises from zero at the edge (`border` already ramps up inside the edge).
-            let rise = (out / 40.0).min(1.0);
-            return sum / 25.0 + ridge * rise;
+            return sum / 25.0;
         }
+        let b = self.border(p);
+        let ridge = b * b * (14.0 + fbm(p.x * 0.05, p.y * 0.05, 4, 11) * 22.0);
         // Gentle undulation only; the sim ground is flat, so keep it within ±0.3.
         let undulate = (fbm(p.x * 0.02, p.y * 0.02, 3, 5) - 0.5) * 0.6 * (1.0 - b);
         ridge + undulate
@@ -474,26 +447,38 @@ impl<'a> Layout<'a> {
         [(-1.5, -1.5), (1.5, -1.5), (-1.5, 1.5), (1.5, 1.5)].map(|(x, y)| p + warp + Vec2::new(x, y))
     }
 
+    /// The type of ground an imported map has at `p`. Where its author left the surroundings
+    /// unpainted, it is that of the map's own ground on the other side of the edge.
+    fn class(&self, p: Vec2) -> Option<&str> {
+        let file = self.source?;
+        let class = file.class_at(p.x, p.y);
+        let size = Vec2::new(self.width, self.height);
+        if class.is_none() || class != self.unpainted || p == p.clamp(Vec2::ZERO, size) {
+            return class;
+        }
+        let q = (size - (p.abs() - size).abs()).clamp(Vec2::ZERO, size - 0.01);
+        file.class_at(q.x, q.y)
+    }
+
     /// Painted ground around `p` as weights per `Ground` (Grass, Dirt, Sand, Rock, Snow, Paved).
     fn ground_mix(&self, p: Vec2) -> Option<[f32; 6]> {
-        let file = self.source?;
+        self.source?;
         let mut mix = [0.0; 6];
         for q in self.samples(p) {
-            mix[file.class_at(q.x, q.y).map_or(Ground::Dirt, Ground::of) as usize] += 0.25;
+            mix[self.class(q).map_or(Ground::Dirt, Ground::of) as usize] += 0.25;
         }
         Some(mix)
     }
 
     /// The colour an imported map's ground is painted around `p`.
     fn ground_tone(&self, p: Vec2) -> Option<Vec3> {
-        let file = self.source?;
-        Some(self.samples(p).map(|q| tones::tone(file.class_at(q.x, q.y).unwrap_or("")).0).iter().sum::<Vec3>() / 4.0)
+        self.source?;
+        Some(self.samples(p).map(|q| tones::tone(self.class(q).unwrap_or("")).0).iter().sum::<Vec3>() / 4.0)
     }
 
     /// How much of the ground around `p` has `fleck` scattered over it, 0 to 1.
     fn flecked(&self, p: Vec2, fleck: tones::Fleck) -> f32 {
-        let Some(file) = self.source else { return 0.0 };
-        let has = |q: &Vec2| file.class_at(q.x, q.y).is_some_and(|c| tones::tone(c).1 == fleck);
+        let has = |q: &Vec2| self.class(*q).is_some_and(|c| tones::tone(c).1 == fleck);
         self.samples(p).iter().filter(|q| has(q)).count() as f32 / 4.0
     }
 
@@ -558,7 +543,7 @@ impl<'a> Layout<'a> {
                 let steep = ((self.slope(p) - 0.6) * 2.0).clamp(0.0, 1.0);
                 let c = c.lerp(self.cliff * (0.8 + fine * 0.4), steep);
                 let painted = mix.map_or(0.0, |m| m[Ground::Rock as usize]);
-                bare = (painted * 0.75).max(steep).max((self.border(p) * 1.4).min(1.0));
+                bare = (painted * 0.75).max(steep);
                 // Trodden ground is the ground itself, darker and earthier.
                 (c, (tone * 0.8).lerp(compacted * 0.8, 0.35), self.cliff * 0.5)
             }
@@ -584,8 +569,8 @@ impl<'a> Layout<'a> {
             c = c.lerp(sand * 0.94, bank * 0.6).lerp(sand * Vec3::new(0.56, 0.52, 0.46), wet * 0.85);
             c = c.lerp(Vec3::new(0.18, 0.20, 0.16), (deep / 3.0).clamp(0.0, 0.9));
         }
-        // Ridges go dark and rocky.
-        let b = self.border(p);
+        // Our own map's ridges go dark and rocky.
+        let b = if self.source.is_some() { 0.0 } else { self.border(p) };
         c = c.lerp(rock * (0.7 + fine * 0.6), (b * 1.4).clamp(0.0, 1.0));
         // Fine luminance grain everywhere, and dark speckle (stones, burnt tufts) as in the
         // footage's busy ground.
@@ -664,16 +649,16 @@ fn inside(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
 
 fn ground_mesh(layout: &Layout) -> Mesh {
     let cell = cell_size(layout);
-    let (x0, z0) = (-APRON, -APRON);
-    let nx = ((layout.width + 2.0 * APRON) / cell) as usize + 1;
-    let nz = ((layout.height + 2.0 * APRON) / cell) as usize + 1;
+    let margin = layout.margin();
+    let nx = ((layout.width + 2.0 * margin) / cell) as usize + 1;
+    let nz = ((layout.height + 2.0 * margin) / cell) as usize + 1;
     let mut positions = Vec::with_capacity(nx * nz);
     let mut colors = Vec::with_capacity(nx * nz);
     let mut uvs = Vec::with_capacity(nx * nz);
     let mut uvs_b = Vec::with_capacity(nx * nz);
     for j in 0..nz {
         for i in 0..nx {
-            let p = Vec2::new(x0 + i as f32 * cell, z0 + j as f32 * cell);
+            let p = Vec2::new(i as f32, j as f32) * cell - margin;
             positions.push([p.x, layout.height(p), p.y]);
             let (color, kinds) = layout.ground(p);
             colors.push(color);
@@ -802,24 +787,26 @@ fn imported_scenery(layout: &Layout, file: &MapFile) -> Vec<(Prop, Vec2, f32, f3
         let Some((kind, size)) = Prop::of_template(&template) else { continue };
         let p = Vec2::from(file.to_world(o.x, o.y));
         // The original map already keeps scenery off roads and slopes; only bases and
-        // resources (our footprints differ) and the outer ridge need clearing.
+        // resources (our footprints differ) need clearing, and what is far outside in the dark.
         let clear = layout.clearings.iter().all(|&(c, r)| c.distance(p) > r + 2.0)
             && layout.border(p) < 0.05
             && layout.water_depth(p).is_none();
         if clear {
             let r = |n: u32| hash(k as i32, 0, 950 + n);
-            out.push((kind, p, (0.75 + r(0) * 0.6) * size, -o.angle));
+            out.push((kind, p, (0.9 + r(0) * 0.2) * size, -o.angle));
         }
     }
     out
 }
 
+/// The materials the land, its water and what lies in the fog are drawn with.
+type LandMaterials<'w> =
+    (ResMut<'w, Assets<GroundMaterial>>, ResMut<'w, Assets<WaterMaterial>>, ResMut<'w, Assets<FoggedMaterial>>);
+
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut ground_materials: ResMut<Assets<GroundMaterial>>,
-    mut water_materials: ResMut<Assets<WaterMaterial>>,
+    (mut ground_materials, mut water_materials, mut fogged_materials): LandMaterials,
     mut images: ResMut<Assets<Image>>,
     sim: Res<Sim>,
 ) {
@@ -832,7 +819,8 @@ fn spawn_terrain(
     // Nothing grows on burnt ground.
     items.extend(clutter::growth(&layout, &trees).into_iter().filter(|i| marks.at(i.at).2 < 0.15));
     let marks = images.add(marks.image());
-    let paint = images.add(roads::Paint::of(&layout).image());
+    let paint = roads::Paint::of(&layout);
+    let (painted, paint) = (paint.area(), images.add(paint.image()));
     let ground = ground_materials.add(GroundMaterial {
         base: StandardMaterial {
             // Both are only for the ground's own shader, which works out the colour itself.
@@ -842,53 +830,51 @@ fn spawn_terrain(
             reflectance: 0.2,
             ..default()
         },
-        extension: marks::GroundMarks::new(&layout, marks, paint),
+        extension: marks::GroundMarks::new(&layout, marks, paint, painted),
     });
     commands.spawn((crate::menu::MatchEntity, Mesh3d(meshes.add(ground_mesh(&layout))), MeshMaterial3d(ground)));
-    let (sheet, points) = fog_sheet(&layout);
-    let sheet = meshes.add(sheet);
-    let fog = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        // Distance haze would tint the black sheet; it sits on the ground and needs none.
-        fog_enabled: false,
-        ..default()
-    });
+    let water: Vec<Mesh> =
+        layout.source.iter().flat_map(|f| &f.water).filter_map(|w| water::mesh(&layout, w)).collect();
+    let (fog, [over, under]) = fog::Fog::new(&layout, &sim, &mut images);
     commands.spawn((
         crate::menu::MatchEntity,
-        Mesh3d(sheet.clone()),
-        MeshMaterial3d(fog),
-        FogSheet { mesh: sheet, points },
+        Mesh3d(meshes.add(fog::sheet(&layout, &water))),
+        MeshMaterial3d(fogged_materials.add(FoggedMaterial {
+            base: StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..default() },
+            extension: over,
+        })),
+        bevy::light::NotShadowCaster,
+        fog,
     ));
     if let Some(file) = layout.source {
-        spawn_bridges(&mut commands, &mut meshes, &mut materials, file);
+        spawn_bridges(&mut commands, &mut meshes, &mut fogged_materials, &under, file);
         // Opaque: blended water would be sorted against the blended fog sheet per mesh, and
         // draw over it wherever its centre lies nearer the camera.
-        let water = water_materials.add(WaterMaterial {
+        let surface = water_materials.add(WaterMaterial {
             base: StandardMaterial { perceptual_roughness: 0.13, reflectance: 0.4, ..default() },
             extension: water::Ripples::new(&mut images),
         });
-        for w in &file.water {
-            if let Some(mesh) = water::mesh(&layout, w) {
-                commands.spawn((
-                    crate::menu::MatchEntity,
-                    Mesh3d(meshes.add(mesh)),
-                    MeshMaterial3d(water.clone()),
-                    bevy::light::NotShadowCaster,
-                ));
-            }
+        for mesh in water {
+            commands.spawn((
+                crate::menu::MatchEntity,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(surface.clone()),
+                bevy::light::NotShadowCaster,
+            ));
         }
     }
 
     // Everything that grows and lies about carries its colours per vertex, under one white
     // material. Leaves are single sheets, seen from both sides.
-    let foliage = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.9,
-        reflectance: 0.25,
-        cull_mode: None,
-        ..default()
+    let foliage = fogged_materials.add(FoggedMaterial {
+        base: StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.9,
+            reflectance: 0.25,
+            cull_mode: None,
+            ..default()
+        },
+        extension: under,
     });
     let prims = Prims::new();
     // A handful of prebuilt shapes per kind, each one mesh, so a map's thousands of trees
@@ -911,15 +897,15 @@ fn spawn_terrain(
             MeshMaterial3d(foliage.clone()),
             Transform::from_xyz(p.x, layout.height(p), p.y)
                 .with_rotation(Quat::from_rotation_y(yaw))
-                .with_scale(Vec3::splat(scale)),
+                .with_scale(Vec3::new(1.0, prop.stretch, 1.0) * scale),
         ));
     }
-    // Broken rock along the map's edges: heaps with gaps between them, big ones up the slope,
+    // Broken rock along our own map's edges: heaps with gaps between them, big ones up the slope,
     // sunk in it and tipped with it.
     let (w, h) = (layout.width, layout.height);
     let perimeter = 2.0 * (w + h);
-    let snow = layout.ground_mix(Vec2::new(w, h) / 2.0).is_some_and(|m| m[Ground::Snow as usize] > 0.5);
-    for k in 0..(perimeter / 3.2) as i32 {
+    let heaps = if layout.source.is_some() { 0 } else { (perimeter / 3.2) as i32 };
+    for k in 0..heaps {
         let r = |n: i32| hash(k, n, 1700);
         let t = k as f32 * 3.2 + r(0) * 3.0;
         let heap = fbm(t * 0.045, 0.5, 3, 1701);
@@ -941,7 +927,9 @@ fn spawn_terrain(
         let tip = Quat::from_euler(EulerRot::YXZ, r(4) * std::f32::consts::TAU, (r(5) - 0.5) * 0.7, (r(6) - 0.5) * 0.7);
         commands.spawn((
             crate::menu::MatchEntity,
-            Mesh3d(shapes(Prop { kind: Kind::Rock, snow }, r(7))),
+            // Hidden until the ground beside it is explored; no building reaches it.
+            Scenery { at: p, radius: 0.0 },
+            Mesh3d(shapes(Prop::new(Kind::Rock), r(7))),
             MeshMaterial3d(foliage.clone()),
             Transform::from_xyz(p.x, layout.height(p) - s * 0.25, p.y).with_rotation(tip).with_scale(Vec3::splat(s)),
         ));
@@ -965,35 +953,23 @@ fn spawn_terrain(
 fn spawn_bridges(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<FoggedMaterial>,
+    fogged: &fog::Fogged,
     file: &MapFile,
 ) {
     if file.bridges.is_empty() {
         return;
     }
-    let deck = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.46, 0.43, 0.38),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    let rail = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.36, 0.34, 0.30),
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    let plain = |c: [f32; 3]| StandardMaterial {
-        base_color: Color::srgb(c[0], c[1], c[2]),
-        perceptual_roughness: 0.95,
-        ..default()
+    let plain = |c: [f32; 3], perceptual_roughness| FoggedMaterial {
+        base: StandardMaterial { base_color: Color::srgb(c[0], c[1], c[2]), perceptual_roughness, ..default() },
+        extension: fogged.clone(),
     };
-    let asphalt = materials.add(plain([0.17, 0.165, 0.16]));
-    let paint = materials.add(plain([0.62, 0.58, 0.46]));
+    let deck = materials.add(plain([0.46, 0.43, 0.38], 0.9));
+    let rail = materials.add(plain([0.36, 0.34, 0.30], 0.9));
+    let asphalt = materials.add(plain([0.17, 0.165, 0.16], 0.95));
+    let paint = materials.add(plain([0.62, 0.58, 0.46], 0.95));
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let scaffolding = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.62, 0.48, 0.26),
-        perceptual_roughness: 0.85,
-        ..default()
-    });
+    let scaffolding = materials.add(plain([0.62, 0.48, 0.26], 0.85));
     let per = g2_maps::SAGE_PER_WORLD as f32;
     for (k, b) in file.bridges.iter().enumerate() {
         let width = g2_maps::bridge_deck_width(&b.name) / per;
@@ -1039,7 +1015,7 @@ fn spawn_bridges(
                 // A worn road down the middle with its line, joints across it, posts along the rails.
                 let whole = len + 2.0 * reach;
                 let top = thick / 2.0;
-                let mut bar = |m: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
+                let mut bar = |m: &Handle<FoggedMaterial>, at: Vec3, size: Vec3| {
                     c.spawn((
                         Mesh3d(cube.clone()),
                         MeshMaterial3d(m.clone()),
@@ -1432,7 +1408,7 @@ mod tests {
     }
 
     /// Imported terrain: bases sit on the ground they were designed for, original trees are
-    /// placed but never on a base or in water, and the edge ridge continues smoothly.
+    /// placed but never on a base or in water, and the land goes on past the edge.
     #[test]
     fn imported_terrain_keeps_the_original_layout() {
         let sim = imported("zh:Tournament Desert");
@@ -1448,21 +1424,89 @@ mod tests {
             assert!(layout.water_depth(*p).is_none() && layout.border(*p) < 0.05);
             assert!(layout.clearings.iter().all(|&(c, r)| c.distance(*p) > r));
         }
-        // Past the edge the ridge rises smoothly: no steps between neighbouring vertices.
+        // Past the edge the author's own land goes on, up to where the file ends; from there on
+        // it is smooth: no steps between neighbouring vertices.
+        let file = sim.source.as_ref().unwrap();
         for i in 0..200 {
             let x = i as f32 * layout.width / 200.0;
-            let (a, b) = (layout.height(Vec2::new(x, -30.0)), layout.height(Vec2::new(x + 1.5, -30.0)));
-            assert!((a - b).abs() < 3.0, "apron step {a} -> {b} at x {x}");
+            assert_eq!(layout.height(Vec2::new(x, -30.0)), file.ground_y(x, -30.0));
+            let (a, b) = (layout.height(Vec2::new(x, -59.9)), layout.height(Vec2::new(x + 1.5, -59.9)));
+            assert!((a - b).abs() < 4.0, "step {a} -> {b} at x {x}");
+        }
+    }
+
+    /// Land outside the map that its author left as the editor filled it takes after the map's own.
+    #[test]
+    fn unpainted_surroundings_take_after_the_map() {
+        for (name, filler) in [("zh:Bear Town Beatdown", "AsphaltType1"), ("zh:Winding River", "SandMediumType9blue2")]
+        {
+            let sim = imported(name);
+            let layout = Layout::from_sim(&sim);
+            assert_eq!(layout.unpainted, Some(filler), "{name}");
+            for k in 1..60 {
+                let (x, y) = (layout.width * k as f32 / 60.0 + 0.3, 20.3);
+                assert_eq!(layout.class(Vec2::new(x, -y)), layout.class(Vec2::new(x, y)), "{name} at {x}");
+            }
+        }
+        // What an author did paint stays.
+        let sim = imported("zh:Alpine Assault");
+        assert_eq!(Layout::from_sim(&sim).unpainted, None);
+    }
+
+    /// The map itself is as light as the fog leaves it, and the ground ends in full dark, on our own
+    /// map and on imported ones: nobody sees the end of the world.
+    #[test]
+    fn the_ground_ends_in_the_dark() {
+        for sim in [built_in(), imported("zh:Tournament Desert"), imported("zh:Red Rock")] {
+            let layout = Layout::from_sim(&sim);
+            let (w, h, m) = (layout.width, layout.height, layout.margin());
+            for k in 0..=20 {
+                let t = k as f32 / 20.0;
+                for p in [Vec2::new(w * t, 0.0), Vec2::new(w, h * t), Vec2::new(w, h) * t] {
+                    assert_eq!(layout.dusk(p), 0.0);
+                }
+                for p in [Vec2::new(w * t, -m), Vec2::new(w + m, h * t), Vec2::new(w * t, h + m)] {
+                    assert_eq!(layout.dusk(p), 1.0);
+                }
+            }
+        }
+    }
+
+    /// The fog's sheet lies over the ground and over all of the water, to their last points: on
+    /// unexplored ground, which is black, whatever it leaves out would shine.
+    #[test]
+    fn the_fog_covers_the_ground_and_the_water() {
+        let points = |mesh: &Mesh| -> Vec<Vec3> {
+            let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("no positions")
+            };
+            at.iter().map(|&p| p.into()).collect()
+        };
+        for sim in [built_in(), imported("zh:Winding River"), imported("gen:Golden Oasis")] {
+            let layout = Layout::from_sim(&sim);
+            let key = |p: Vec3| ((p.x * 10.0).round() as i32, (p.z * 10.0).round() as i32);
+            let water = sim.source.as_ref().map_or(&[][..], |f| &f.water);
+            let water: Vec<Mesh> = water.iter().filter_map(|w| water::mesh(&layout, w)).collect();
+            let mut sheet = std::collections::BTreeMap::new();
+            for p in points(&fog::sheet(&layout, &water)) {
+                // The hem hangs from the same places, give or take.
+                let top: &mut f32 = sheet.entry(key(p)).or_insert(p.y);
+                *top = top.max(p.y);
+            }
+            for p in std::iter::once(ground_mesh(&layout)).chain(water).flat_map(|m| points(&m)) {
+                assert!(sheet.get(&key(p)).is_some_and(|&top| top > p.y + 0.1), "{p} shows");
+            }
         }
     }
 
     #[test]
-    fn water_surfaces_stay_inside_the_map() {
+    fn water_surfaces_stay_on_the_ground() {
         let sim = imported("gen:Golden Oasis");
         let layout = Layout::from_sim(&sim);
         let file = sim.source.as_ref().unwrap();
         assert!(!file.water.is_empty());
-        let (w, h) = file.world_size();
+        let ((w, h), m) = (file.world_size(), layout.margin() + 0.01);
         for water in &file.water {
             let Some(mesh) = water::mesh(&layout, water) else { continue };
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -1470,7 +1514,7 @@ mod tests {
                 panic!("no positions")
             };
             for p in pos {
-                assert!((-0.01..=w + 0.01).contains(&p[0]) && (-0.01..=h + 0.01).contains(&p[2]), "{p:?}");
+                assert!((-m..=w + m).contains(&p[0]) && (-m..=h + m).contains(&p[2]), "{p:?}");
             }
         }
     }
@@ -1519,7 +1563,7 @@ mod tests {
         ];
         for kind in kinds {
             for (v, snow) in (0..kind.variants()).flat_map(|v| [(v, false), (v, true)]) {
-                let mesh = Prop { kind, snow }.mesh(&prims, v);
+                let mesh = Prop { snow, ..Prop::new(kind) }.mesh(&prims, v);
                 let n = mesh.indices().unwrap().len() / 3;
                 if v == 0 && !snow {
                     println!("{kind:?}: {n} triangles");
