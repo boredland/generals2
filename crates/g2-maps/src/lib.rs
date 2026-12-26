@@ -348,7 +348,7 @@ impl MapFile {
     pub fn water_y(&self, x: f32, z: f32) -> Option<f32> {
         let (sx, sy) = self.to_sage(x, z);
         let over = self.water.iter().filter(|w| in_polygon(&w.outline, sx, sy)).map(|w| w.z).reduce(f32::max)?;
-        (over > self.height_at(sx, sy)).then(|| (over - self.base_height) / SAGE_PER_WORLD as f32)
+        (over > self.height_at(sx, sy)).then_some((over - self.base_height) / SAGE_PER_WORLD as f32)
     }
 
     /// Height in world units of what units stand on at world `(x, z)`: a bridge deck where one
