@@ -40,6 +40,14 @@ fn guns(d: &Def) -> impl Iterator<Item = Weapon> {
 /// feeding them and wins 19% against the GLA, at 70 there is too little left to buy.)
 const POOR: i64 = 50;
 
+/// How many who find what hides go with the army.
+const FINDERS: usize = 2;
+
+/// Whether finding what hides is all that `d` is for.
+fn finds(d: &Def) -> bool {
+    d.is_unit() && d.detection > Fx::ZERO && !d.unique && (d.weapon().is_none() || d.armed_by.is_some())
+}
+
 /// How many seconds one that is driven at people takes to run each over, the way there and
 /// round again included.
 const RUN_OVER_SECONDS: i64 = 6;
@@ -222,13 +230,15 @@ impl Ai {
         let price: i64 = fighters.iter().map(|d| d.cost.credits / d.batch.max(1) as i64).sum();
         let look = Look { world, mine, home, heads: fighters.len(), price, army: (price / FIGHTER) as usize };
         self.learn(&look, out);
+        let saving = self.hide_base(&look, out);
         self.call_powers(&look, out);
         let (mut credits, busy) = self.build(&look, fleeing, out);
         self.staff(&look, &mut credits, out);
         self.fit_out(&look, &mut credits, out);
         self.sell_up(&look, out);
-        self.train(&look, credits, out);
-        let at_it = self.specialists(&look, out);
+        self.train(&look, credits - saving, out);
+        let mut at_it = self.specialists(&look, out);
+        at_it.extend(self.finders(&look, out));
         self.planes(&look, out);
         // Idle collectors back to work.
         let idle: Vec<EntityId> = mine
@@ -243,6 +253,37 @@ impl Ai {
             out.push(CommandKind::Gather { units: idle, pile });
         }
         at_it
+    }
+
+    /// Research that hides the base itself comes before all but the first few fighters: nobody
+    /// attacks what they can't see. (Mirage, Hard against each side on 16 maps: from 12-79 to 21-57
+    /// with the enemy bringing `finders`, and to 15-20 without, the rest without an end.) Returns
+    /// what it sets aside for it.
+    fn hide_base(&self, look: &Look, out: &mut Vec<CommandKind>) -> i64 {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        if self.level == AiLevel::Easy || look.army < 2 {
+            return 0;
+        }
+        for f in look.mine.iter().filter(|e| e.is_complete()) {
+            let hides = |u: UpgradeId| {
+                look.mine
+                    .iter()
+                    .filter(|e| rules.def(e.def).is_building() && rules.def(e.def).stealth_by == Some(u))
+                    .count()
+                    >= 3
+            };
+            let Some(&upgrade) =
+                rules.def(f.def).researches.iter().find(|&&u| !world.researched_or_queued(me, u) && hides(u))
+            else {
+                continue;
+            };
+            let price = rules.upgrade(upgrade).cost.credits;
+            if world.player(me).credits >= price && f.queue.is_empty() {
+                out.push(CommandKind::Research { producer: f.id, upgrade });
+            }
+            return price;
+        }
+        0
     }
 
     /// Spends a general's point: on what hits the enemy first, then on what makes one of those
@@ -728,6 +769,10 @@ impl Ai {
             // One of each who fights with their hands.
             let special = offers.iter().copied().find(|&u| {
                 let d = rules.def(u);
+                if finds(d) {
+                    let have = look.owned(u) + chosen.iter().filter(|&&c| c == u).count();
+                    return have < FINDERS && self.level != AiLevel::Easy && world.player(me).hit_by_stealth;
+                }
                 let earns = d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Earn { .. }));
                 let hands =
                     d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Act { act, .. } if act != Act::Storm));
@@ -866,6 +911,35 @@ impl Ai {
             }
         }
         sent
+    }
+
+    /// Those who find what hides go along with whoever is furthest out, once somebody unseen has
+    /// shot at this side. Returns them all.
+    fn finders(&self, look: &Look, out: &mut Vec<CommandKind>) -> Vec<EntityId> {
+        let (world, rules) = (look.world, look.world.rules);
+        if self.level == AiLevel::Easy || !world.player(self.player).hit_by_stealth {
+            return Vec::new();
+        }
+        let fights = |e: &&&Entity| {
+            let d = rules.def(e.def);
+            d.is_unit() && !d.flies() && !finds(d) && matches!(e.order, Order::AttackMove { .. }) && e.inside.is_none()
+        };
+        let front = look.mine.iter().filter(fights).max_by_key(|e| (e.pos.distance(look.home), e.id));
+        let ours = look.mine.iter().filter(|e| finds(rules.def(e.def)) && e.hp > 0 && !world.scripted(e.id));
+        let ours: Vec<_> = ours.collect();
+        for e in &ours {
+            match (e.order, front) {
+                (Order::Idle, Some(f)) => {
+                    out.push(CommandKind::Guard { units: vec![e.id], what: Aim::Unit(f.id) });
+                }
+                // Whoever it went with is dead.
+                (Order::Guard { ward: None, .. }, _) => {
+                    out.push(CommandKind::Move { units: vec![e.id], target: look.home });
+                }
+                _ => {}
+            }
+        }
+        ours.iter().map(|e| e.id).collect()
     }
 
     /// Whether it would make anything of `upgrade`: not of another weapon to switch to, nor of what

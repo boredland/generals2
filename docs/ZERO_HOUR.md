@@ -146,8 +146,8 @@ level; won-lost, the rest undecided, and the first side's share of those decided
 
 | | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|
-| Hard | 80-36, 68% | 74-50, 59% | 78-52, 60% |
-| Normal | 67-57, 54% | 70-39, 64% | 66-55, 54% |
+| Hard | 68-51, 57% | 64-50, 56% | 90-43, 67% |
+| Normal | 53-74, 41% | 64-46, 58% | 63-59, 51% |
 
 The APA used to win 18% (Hard) and 10% (Normal) against the GLA, whose Gun Trucks mowed down the soldiers its
 barracks went on training. The trucks are as they were, 10 damage a shot; the AI learnt (below). Staged,
@@ -162,10 +162,12 @@ won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 24-20 | 16-30 | 32-12 | 27-19 | 30-12 | 32-12 | 16-31 | 5-42 | 28-19 |
+| 24-21 | 15-29 | 41-7 | 26-19 | 29-14 | 28-15 | 11-36 | 9-34 | 26-22 |
 
-Their prices are Zero Hour's as well. Mirage has no tank, and lived off enemies who sent soldiers; nor does the
-computer know how to use its stealth. It lost as often with its own upgrades, or its enemies', left out.
+Their prices are Zero Hour's as well. Mirage has no tank, and lived off enemies who sent soldiers. It
+is still the weakest, though it hides its base now: on 16 maps that took it from 12-79 to 21-57. Tried and
+dropped, as it lost more often with them: raids on the enemy's base by hidden soldiers, and more hidden
+turrets. Its men are only hidden while they stand, and seldom get to a building alive.
 `g2-tools generals` measures it again (`--general NAME` for one).
 
 The AI plays differently too, whichever side it has:
@@ -180,6 +182,11 @@ The AI plays differently too, whichever side it has:
 - An army's size counts by price as well, so a few dear tanks attack as soon as many cheap soldiers would.
 - It puts control rods in when short of power, mines and netting when rich, and fits Heavy Tanks with guns
   and loudspeakers in turn. It lays no booby traps, fills no Heavy Tank's bunker and fires no neutron shells.
+- Once it can pay for a few fighters, a side whose research hides its buildings (Mirage's netting) saves for
+  that before anything else it trains.
+- Once somebody unseen has shot at it, it makes two of those who find what hides (Sentry Drone, Listening Post,
+  Radar Van) and sends them along with whoever is furthest out. That shows up the GLA's Rebels as well, which
+  helps the EU against it most. Easy does neither.
 - One armed flying transport is enough; the EU and the APA used to sink their money into them.
 - Normal builds a second war factory, too, once it has the money; a third stays Hard's.
 - An army that has stopped growing attacks instead of waiting for more.
