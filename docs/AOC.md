@@ -200,8 +200,10 @@ Found by holding the approved list against what the other three sides can do.
   own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
 - *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. **Every
   AOC voice, the announcer's too, speaks English with a Ukrainian accent**, each unit in a voice of its own. The accent is how they
-  sound, never the joke: lines are written in good English. Kokoro, which speaks today's lines, has no Ukrainian voice, so being able
-  to do the accent is a condition for the better voice model still to be chosen. A few lines are to be heard and approved before all are made.
+  sound, never the joke: lines are written in good English. Kokoro, which speaks today's lines, has no Ukrainian voice.
+  Chosen by ear from samples: VoxCPM2, continuing from a clip of genuine Ukrainian speech (Piper's `uk_UA-ukrainian_tts-medium`, CC0
+  recordings). Not from VoxCPM2's own Ukrainian, which a speech recogniser takes for Russian. Still to solve: some words come out wrong
+  (several takes a line, checked by the recogniser; reword what stays unclear), and Piper has three speakers for 15 units and an announcer.
 - *Client:* wherever the three sides are listed: names, colour and emblem, portrait, materials and roofs, music, lobby, menu,
   command line. About 20 files; the compiler finds most, not the lists.
 - *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley.
