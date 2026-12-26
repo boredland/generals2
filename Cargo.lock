@@ -2691,6 +2691,7 @@ dependencies = [
  "js-sys",
  "lewton",
  "roxmltree",
+ "send_wrapper",
  "wasm-bindgen",
  "web-sys",
 ]

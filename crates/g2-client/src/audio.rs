@@ -2,7 +2,7 @@
 //! (`alpha.rs`, a development aid): then its effects replace the synthesized cues one for one, units answer in
 //! the alpha's voices, and the menu plays its music in place of ours (`music.rs`). The cues
 //! are made in `synth`, what calls for them is in `cues`, which of them get to play in `mixer`;
-//! this plays them through `bevy_audio`, with the voices (`voice.rs`) and the music.
+//! this plays them through `bevy_audio`, or in a browser `web`, with the voices (`voice.rs`) and the music.
 //!
 //! The sim's events drive the cues. Like the effects in `view.rs`, combat is heard only where
 //! the local player can see one end of it, and the further from the camera's focus the
@@ -11,6 +11,8 @@
 mod cues;
 mod mixer;
 mod synth;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use cues::{Cue, Gun, sim_cues};
 
@@ -18,15 +20,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bevy::audio::{
-    AddAudioSource, AudioPlayer, AudioSink, AudioSinkPlayback, ChannelCount, Decodable, PlaybackSettings, SampleRate,
-    Volume,
-};
+use bevy::audio::{AddAudioSource, AudioPlayer, ChannelCount, Decodable, PlaybackSettings, SampleRate, Volume};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::audio::{AudioSink, AudioSinkPlayback};
 use bevy::prelude::*;
 
 use crate::camera::RtsCamera;
 use crate::music::Track;
 use crate::sim::Sim;
+#[cfg(target_arch = "wasm32")]
+use web::AudioSink;
 
 /// Output sample rate of every sound, synthesized or imported.
 pub const RATE: u32 = 44_100;
@@ -41,13 +44,17 @@ impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         // Without bevy's audio (the tests), sounds are still started, so tests can count them,
         // but never played: each test app opening its own sound device at once crashed
-        // Windows test runs.
-        if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
-            app.add_audio_source::<Sound>()
-                .add_systems(Startup, (compose, crate::voice::fetch))
-                .add_systems(Update, take_music.before(play_music));
+        // Windows test runs. A browser plays them itself (`web.rs`).
+        let bevys = app.is_plugin_added::<bevy::audio::AudioPlugin>();
+        if bevys {
+            app.add_audio_source::<Sound>();
         } else {
             app.init_asset::<Sound>();
+        }
+        #[cfg(target_arch = "wasm32")]
+        web::build(app);
+        if bevys || crate::platform::WEB {
+            app.add_systems(Startup, (compose, crate::voice::fetch)).add_systems(Update, take_music.before(play_music));
         }
         app.init_resource::<Muted>()
             .init_resource::<Music>()
