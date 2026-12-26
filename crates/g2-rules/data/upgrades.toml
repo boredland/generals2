@@ -178,7 +178,7 @@ id = "tow_missile"
 name = "TOW Missile"
 cost = 800
 research_time = 30
-effects = [{ unit = "eu_fox", effect = "second_weapon", leads = true, weapon = { damage = 30, air_damage = 50, kind = "explosion", splash = 5, scatter_infantry = 10, range = 150, air_range = 320, targets = "both", cooldown = 0.2, clip = { shots = 1, reload = 2 }, missile = true } }]
+effects = [{ unit = "eu_fox", effect = "second_weapon", leads = true, weapon = { damage = 30, air_damage = 50, kind = "explosion", splash = 5, scatter_infantry = 10, range = 150, air_range = 320, targets = "both", cooldown = 0.2, clip = { shots = 1, reload = 2 }, speed = { from = 150, to = 225, gain = 675 }, missile = true } }]
 
 [[upgrade]]
 id = "countermeasures"
@@ -229,7 +229,7 @@ id = "scorpion_rocket"
 name = "Scorpion Rocket"
 cost = 1000
 research_time = 30
-effects = [{ unit = "gla_scorpion", effect = "second_weapon", leads = true, weapon = { damage = 100, kind = "explosion", splash = 5, scatter_infantry = 10, outer = { damage = 80, radius = 25 }, range = 150, min_range = 40, cooldown = 0.2, clip = { shots = 1, reload = 15 }, missile = true } }]
+effects = [{ unit = "gla_scorpion", effect = "second_weapon", leads = true, weapon = { damage = 100, kind = "explosion", splash = 5, scatter_infantry = 10, outer = { damage = 80, radius = 25 }, range = 150, min_range = 40, cooldown = 0.2, clip = { shots = 1, reload = 15 }, speed = 150, missile = true } }]
 
 [[upgrade]]
 id = "toxin_shells"
@@ -272,7 +272,7 @@ id = "buggy_ammo"
 name = "Buggy Ammo"
 cost = 1200
 research_time = 30
-effects = [{ unit = "gla_rocket_buggy", effect = "weapon", weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, scatter_infantry = 20, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 12, reload = 6 }, missile = true } }]
+effects = [{ unit = "gla_rocket_buggy", effect = "weapon", weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, scatter_infantry = 20, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 12, reload = 6 }, speed = { from = 150, to = 225, gain = 675 }, missile = true } }]
 
 [[upgrade]]
 id = "worker_shoes"

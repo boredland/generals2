@@ -114,12 +114,13 @@ id = "eu_cannon_turret"
 name = "EU Cannon Turret"
 faction = "eu"
 role = "defense"
-weapon = { damage = 75, kind = "explosion", splash = 10, scatter_infantry = 15, range = 275, min_range = 50, cooldown = 2 }
+weapon = { damage = 75, kind = "explosion", splash = 10, scatter_infantry = 15, range = 275, speed = 300, min_range = 50, cooldown = 2 }
 hp = 1000
 resists = "fire_base"
 cost = 1000
 build_time = 25
 radius = 26
+turret = 60
 regen = 3
 experience = 200
 needs = ["eu_power"]
@@ -134,6 +135,7 @@ resists = "structure"
 cost = 2500
 build_time = 60
 radius = 52
+turret = 60
 regen = 3
 experience = 250
 power = -2
@@ -179,6 +181,7 @@ resists = "structure"
 cost = 1000
 build_time = 30
 radius = 90
+body = [159, 96]
 regen = 3
 experience = 150
 needs = ["eu_supply"]
@@ -192,19 +195,20 @@ name = "EU Rocket Turret"
 faction = "eu"
 role = "defense"
 power = -3
-weapon = { damage = 30, air_damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 225, air_range = 350, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 2 }, missile = true }
+weapon = { damage = 30, air_damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 225, speed = { from = 50, to = 400, gain = 450 }, air_range = 350, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 2 }, missile = true }
 hp = 1000
 resists = "base_defence"
 cost = 1000
 build_time = 25
 radius = 16
+turret = 180
 regen = 3
 sight = 360
 detection = 200
 experience = 200
 needs = ["eu_power"]
 needs_power = true
-assist = { damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 450, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 1 }, missile = true }
+assist = { damage = 25, kind = "explosion", splash = 5, scatter_infantry = 10, range = 450, speed = { from = 50, to = 400, gain = 450 }, targets = "both", cooldown = 0.25, clip = { shots = 4, reload = 1 }, missile = true }
 
 # The three sides' superweapons: what they fire is in powers.toml. They charge while they have power.
 
@@ -318,6 +322,7 @@ resists = "base_defence"
 cost = 1200
 build_time = 25
 radius = 16
+turret = 180
 experience = 200
 needs = ["apa_power"]
 needs_power = true
@@ -353,6 +358,7 @@ resists = "structure"
 cost = 1000
 build_time = 30
 radius = 80
+body = [142, 95]
 experience = 150
 needs = ["apa_supply"]
 researches = ["helix_bomb", "aircraft_armour"]
@@ -536,6 +542,7 @@ resists = "structure"
 cost = 800
 build_time = 15
 radius = 25
+turret = 180
 sight = 200
 detection = 150
 experience = 100
@@ -563,7 +570,7 @@ id = "gla_rocket_site"
 name = "GLA Rocket Site"
 faction = "gla"
 role = "defense"
-weapon = { damage = 20, kind = "explosion", splash = 5, range = 225, air_range = 400, targets = "both", cooldown = 0.2, clip = { shots = 3, reload = 1.6 }, missile = true }
+weapon = { damage = 20, kind = "explosion", splash = 5, range = 225, speed = { from = 200, to = 400, gain = 900 }, air_range = 400, targets = "both", cooldown = 0.2, clip = { shots = 3, reload = 1.6 }, missile = true }
 hp = 1000
 resists = "rocket_site"
 cost = 900
@@ -618,6 +625,7 @@ role = "bunker"
 hp = 650
 resists = "structure"
 radius = 14
+body = [31, 52]
 experience = 50
 garrison = { capacity = 8, fires = true }
 

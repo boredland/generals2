@@ -88,7 +88,7 @@ impl Plugin for CameraPlugin {
         app.init_resource::<PanDrag>()
             .add_systems(
                 Update,
-                (control, fit_view).chain().run_if(crate::menu::playing).before(crate::input::InputSet),
+                (control, shake, fit_view).chain().run_if(crate::menu::playing).before(crate::input::InputSet),
             )
             .add_systems(Update, lock_cursor.run_if(resource_exists::<Settings>))
             .add_systems(Update, rehome.run_if(crate::menu::scene_start).after(crate::menu::MenuSet));
@@ -277,6 +277,51 @@ fn control(
     *tf = cam.transform();
 }
 
+/// How far big blasts shake the view, world units, and how far from its middle they still do.
+///
+/// src: Zero Hour's `ShakeIntensity`s in GameData.ini (1, 2.5 and 5 of its units, falling off to
+/// nothing at 150; at most 3 at a time) and how its `W3DView` dies them down: to three quarters
+/// each frame, to and fro.
+pub const SHAKE: [f32; 3] = [0.25, 0.625, 1.25];
+const SHAKE_REACH: f32 = 37.5;
+const SHAKE_MOST: f32 = 0.75;
+
+/// How hard blasts of strengths and places `jolts` shake a view whose middle is `pivot`.
+fn shaken(pivot: Vec3, jolts: impl Iterator<Item = (Vec3, f32)>) -> f32 {
+    jolts.map(|(at, k)| k * (1.0 - at.distance(pivot) / SHAKE_REACH).max(0.0)).sum()
+}
+
+/// Shakes the view where blasts say so (`fx::Living::jolts`), off where the player holds it.
+fn shake(
+    time: Res<Time>,
+    living: Option<ResMut<crate::fx::Living>>,
+    settings: Res<Settings>,
+    mut state: Local<(f32, f32)>,
+    mut q: Query<(&RtsCamera, &mut Transform)>,
+) {
+    let (Some(mut living), Ok((cam, mut tf))) = (living, q.single_mut()) else { return };
+    let (amp, age) = &mut *state;
+    let more = shaken(cam.pivot, living.jolts.drain(..));
+    if !settings.shake {
+        *amp = 0.0;
+        return;
+    }
+    if more > 0.0 {
+        (*amp, *age) = ((*amp + more).min(SHAKE_MOST), 0.0);
+    }
+    if *amp < 0.01 {
+        return;
+    }
+    let frames = *age * 30.0;
+    let off = *amp * 0.75f32.powf(frames) * (frames * std::f32::consts::PI).cos();
+    let side = tf.rotation * Vec3::new(0.6, 0.8, 0.0);
+    tf.translation += side * off;
+    *age += time.delta_secs();
+    if frames > 16.0 {
+        *amp = 0.0;
+    }
+}
+
 /// Keeps the haze and the sun's shadow range ahead of the camera as it zooms out
 /// (`look::fit_fog`, `look::fit_cascades`). Headless shots run it too, so they match play.
 pub fn fit_view(
@@ -327,6 +372,15 @@ mod tests {
         let after = c.on_pivot_plane(at, size).unwrap();
         assert!(before.distance(after) < 0.01, "{before} moved to {after}");
         assert!(c.pivot.distance(cam().pivot) > 1.0, "the pivot moved toward the cursor");
+    }
+
+    /// A blast shakes the view less the further off it is, and beyond a point not at all.
+    #[test]
+    fn far_blasts_shake_less() {
+        let at = |x: f32| shaken(Vec3::ZERO, [(Vec3::X * x, SHAKE[1])].into_iter());
+        assert_eq!(at(0.0), SHAKE[1]);
+        assert!(at(20.0) > 0.0 && at(20.0) < at(10.0));
+        assert_eq!(at(SHAKE_REACH + 1.0), 0.0);
     }
 
     /// Drives `control` frame by frame on a 1280 × 720 window over Crater Ridge.

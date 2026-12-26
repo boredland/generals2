@@ -12,12 +12,13 @@ use std::ops::Range;
 use std::path::Path;
 
 use g2_sim::defs::{
-    Ability, AbilityKind, Act, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
+    Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
     DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
     HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Outer, Plan, Power, PowerKind, Residue, Resists, Rules, Science,
-    ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Upgrade, UpgradeId, Veterancy, Weapon,
+    ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Upgrade, UpgradeId, Veterancy,
+    Weapon,
 };
-use g2_sim::{Fx, TICKS_PER_SECOND};
+use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -638,6 +639,7 @@ fn weapon(v: &Val, ids: &Ids) -> Res<Weapon> {
 }
 
 fn weapon_table(mut t: Entry) -> Res<Weapon> {
+    let flown = t.get("speed", flown)?;
     let w = Weapon {
         damage: t.need("damage", Val::points)?,
         range: t.need("range", Val::dist)?,
@@ -647,11 +649,15 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
             let shell = Shell {
                 radius: s.need("radius", Val::dist)?,
                 speed: s.need("speed", Val::speed)?,
+                slow: s.get("slow", Val::speed)?,
+                arc: s.get("arc", arc)?,
                 residue: s.get("cloud", residue)?,
             };
             s.done()?;
             Ok(shell)
         })?,
+        speed: flown.map(|f| f.0),
+        thrust: flown.and_then(|f| f.1),
         targets: t.or("targets", Targets::Ground, |v| {
             v.pick(&[("ground", Targets::Ground), ("air", Targets::Air), ("both", Targets::Both)])
         })?,
@@ -683,6 +689,28 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
     };
     t.done()?;
     Ok(w)
+}
+
+/// A shot's speed: one figure, or a rocket's `{ from, to, gain }`.
+#[allow(clippy::type_complexity)]
+fn flown(v: &Val) -> Res<(Fx, Option<(Fx, Fx)>)> {
+    let Ok(mut t) = v.table() else { return Ok((v.speed()?, None)) };
+    let (from, to) = (t.need("from", Val::speed)?, t.need("to", Val::speed)?);
+    let gain = t.need("gain", Val::speed)? / Fx::from_int(TICKS_PER_SECOND as i64);
+    if from >= to || gain <= Fx::ZERO {
+        return Err(t.err("a rocket gets faster"));
+    }
+    t.done()?;
+    Ok((to, Some((from, gain))))
+}
+
+/// The curve a shell flies.
+fn arc(v: &Val) -> Res<Arc> {
+    let mut t = v.table()?;
+    let heights: [i64; 2] = t.need("heights", Val::ints)?;
+    let percent = t.need("percent", Val::ints)?;
+    t.done()?;
+    Ok(Arc { heights: heights.map(|h| Fx::from_ratio(h, PER_UNIT)), percent })
 }
 
 /// How a gun speeds up as it keeps firing.
@@ -1043,6 +1071,26 @@ fn power_kind(t: &mut Entry, ids: &Ids) -> Res<PowerKind> {
     })
 }
 
+/// `degrees` a second, by the tick.
+const fn a_tick(degrees: i64) -> Angle {
+    Angle((degrees * 65_536 / (360 * TICKS_PER_SECOND as i64)) as u16)
+}
+
+/// Degrees a second, up to 500.
+fn turning(v: &Val) -> Res<Angle> {
+    let d: i64 = v.int()?;
+    if (1..=500).contains(&d) { Ok(a_tick(d)) } else { Err(v.err("expected 1-500 degrees a second")) }
+}
+
+/// A turret: degrees a second, or `{ rate, rests }`. Zero Hour's goes back after two seconds.
+fn turret(v: &Val) -> Res<Turret> {
+    let rests = 2 * TICKS_PER_SECOND;
+    let Ok(mut t) = v.table() else { return Ok(Turret { rate: turning(v)?, rests }) };
+    let turret = Turret { rate: t.need("rate", turning)?, rests: t.or("rests", rests, Val::time)? };
+    t.done()?;
+    Ok(turret)
+}
+
 /// `{ credits, every }`.
 fn income(v: &Val) -> Res<(i64, u32)> {
     let mut i = v.table()?;
@@ -1144,6 +1192,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
     };
     let armour = if unit { t.need("armour", Val::armour)? } else { t.or("armour", Armour::Structure, Val::armour)? };
     let vehicle = matches!(class, Class::Unit { flies: false, .. }) && armour != Armour::Infantry;
+    // src: CrusherLevel and CrushableLevel, both 2 for nearly every vehicle and 0 for nearly every man.
     let crusher = t.or("crusher", if vehicle { 2 } else { 0 }, Val::int)?;
     let radius = t.need("radius", Val::dist)?;
     // Without one, the proportions of most.
@@ -1252,10 +1301,17 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         like: None,
         version_of: None,
         drain: t.or("drain", 0, Val::int)?,
+        turret: t.get("turret", turret)?,
+        turns: t.or("turns", if armour == Armour::Infantry { a_tick(500) } else { a_tick(180) }, turning)?,
+        body: t.get("body", |v| {
+            let size = v.array()?;
+            let [wide, long] = size.as_slice() else { return Err(v.err("expected [width, length]")) };
+            Ok([wide.dist()? / Fx::from_int(2), long.dist()? / Fx::from_int(2)])
+        })?,
+        within: t.or("within", Angle::degrees(2), |v| Ok(Angle::degrees(v.int()?)))?,
         crusher,
         crushable: t.or("crushable", if vehicle { 2 } else { 0 }, Val::int)?,
         hull,
-        turret: t.or("turret", false, Val::bool)?,
         wary: t.or("wary", false, Val::bool)?,
         horde: t.get("horde", |v| {
             let mut h = v.table()?;

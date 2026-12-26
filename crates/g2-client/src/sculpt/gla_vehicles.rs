@@ -150,6 +150,7 @@ pub(super) fn gun_truck(c: &mut Clay) -> Finish {
         for y in [1.86, 2.2] {
             gunmetal(c);
             c.cuboid(v(0.22, y, -1.35), v(0.17, 0.2, 1.0));
+            c.muzzle(v(0.22, y, 1.46));
             c.turned(
                 v(0.22, y, -0.9),
                 Vec3::Z,
@@ -219,6 +220,7 @@ pub(super) fn buggy(c: &mut Clay) -> Finish {
     for row in 0..2 {
         for col in 0..3 {
             let at = v((col as f32 - 1.0) * 0.32, 2.2 + row as f32 * 0.32, -2.2);
+            c.tube(at + Vec3::Z * 1.9);
             c.paint(if (row + col) % 2 == 0 { green() } else { sand() * 0.9 });
             c.turned(at, Vec3::Z, &[(0.0, 0.145), (1.9, 0.145), (1.9, 0.115), (1.7, 0.11)], 10);
             c.paint(primer());
@@ -320,6 +322,7 @@ pub(super) fn cycle(c: &mut Clay) -> Finish {
         c.metal(rgb(0.35, 0.28, 0.22));
         c.turned(v(0.2, 0.55, 0.1), v(0.05, 0.12, -1.0), &[(0.0, 0.06), (0.7, 0.06), (0.72, 0.09), (1.5, 0.1)], 8);
         // Saddle boxes and a gun either side of the fork.
+        c.muzzle(v(0.3, 1.02, 2.1));
         c.paint(green());
         c.cuboid(v(0.42, 0.85, -0.95), v(0.3, 0.45, 0.65));
         c.paint(primer());

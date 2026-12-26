@@ -165,6 +165,83 @@ impl Vec2 {
     }
 }
 
+/// A direction on the ground, in 65,536ths of a full turn: 0 is +y, a quarter turn on is +x.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Angle(pub u16);
+
+impl Angle {
+    /// `d` degrees, rounded to the nearest step.
+    pub const fn degrees(d: i64) -> Angle {
+        Angle(((d * 65_536 + 180) / 360) as u16)
+    }
+
+    /// How far on from here `to` is, the shorter way round: negative is back.
+    pub fn off(self, to: Angle) -> i32 {
+        to.0.wrapping_sub(self.0) as i16 as i32
+    }
+
+    pub fn plus(self, on: Angle) -> Angle {
+        Angle(self.0.wrapping_add(on.0))
+    }
+
+    pub fn minus(self, back: Angle) -> Angle {
+        Angle(self.0.wrapping_sub(back.0))
+    }
+
+    /// The unit vector that points this way, in whole numbers alone like `Vec2::bearing`.
+    pub fn ahead(self) -> Vec2 {
+        // From +y or -y, whichever is nearer, turned step by step onto it.
+        let back = (16_384..49_152).contains(&self.0);
+        let mut left = (self.0.wrapping_sub(if back { 32_768 } else { 0 }) as i16 as i64) << 8;
+        // What the turns stretch it by, taken off beforehand: 0.60725 with 32 bits of fraction.
+        let (mut along, mut across) = (2_608_131_496_i64, 0_i64);
+        for (k, a) in HALVINGS.iter().enumerate() {
+            let (dx, dy) = (across >> k, along >> k);
+            if left >= 0 {
+                (along, across, left) = (along - dx, across + dy, left - a);
+            } else {
+                (along, across, left) = (along + dx, across - dy, left + a);
+            }
+        }
+        let v = Vec2::new(Fx((across + 32_768) >> 16), Fx((along + 32_768) >> 16));
+        if back { Vec2::ZERO - v } else { v }
+    }
+
+    /// Turned toward `to` by at most `step`, the shorter way round.
+    pub fn toward(self, to: Angle, step: Angle) -> Angle {
+        let step = step.0 as i32;
+        Angle(self.0.wrapping_add(self.off(to).clamp(-step, step) as u16))
+    }
+}
+
+/// The angles whose tangents are 1, 1/2, 1/4, ..., in 256ths of `Angle`'s steps.
+const HALVINGS: [i64; 16] =
+    [2097152, 1238021, 654136, 332050, 166669, 83416, 41718, 20860, 10430, 5215, 2608, 1304, 652, 326, 163, 81];
+
+impl Vec2 {
+    /// Which way it points, in whole numbers alone, so it is the same on every machine. That of
+    /// nothing is 0.
+    pub fn bearing(self) -> Angle {
+        if self == Vec2::ZERO {
+            return Angle(0);
+        }
+        // Turned step by step until it lies along the axis (CORDIC), from the quarter it is in.
+        let (mut along, mut across) = (self.y.0.abs() << 8, self.x.0.abs() << 8);
+        let mut turned = 0;
+        for (k, a) in HALVINGS.iter().enumerate() {
+            let (dx, dy) = (across >> k, along >> k);
+            if across > 0 {
+                (along, across, turned) = (along + dx, across - dy, turned + a);
+            } else {
+                (along, across, turned) = (along - dx, across + dy, turned - a);
+            }
+        }
+        let quarter = (turned + 128) >> 8;
+        let half = if self.y.0 >= 0 { quarter } else { 32_768 - quarter };
+        Angle(if self.x.0 >= 0 { half } else { -half } as u16)
+    }
+}
+
 impl Add for Vec2 {
     type Output = Vec2;
     fn add(self, rhs: Vec2) -> Vec2 {
@@ -191,6 +268,28 @@ mod tests {
         assert_eq!((a * b) / b, a);
         assert_eq!(Fx::from_int(-3).floor_int(), -3);
         assert_eq!(Fx::from_ratio(-1, 2).floor_int(), -1);
+    }
+
+    #[test]
+    fn bearings_are_near_enough_all_the_way_round() {
+        for d in 0..360 {
+            let a = (d as f64).to_radians();
+            let v = Vec2::new(Fx((a.sin() * 2e6) as i64), Fx((a.cos() * 2e6) as i64));
+            assert!(v.bearing().off(Angle::degrees(d)).abs() <= 3, "{d}: {:?}", v.bearing());
+            let u = Angle::degrees(d).ahead();
+            let off = (u.x.to_f32() as f64 - a.sin()).hypot(u.y.to_f32() as f64 - a.cos());
+            assert!(off < 5e-4, "{d}: {u:?}");
+        }
+        assert_eq!(Vec2::from_int(0, 5).bearing(), Angle(0));
+        assert_eq!(Vec2::from_int(0, 3).bearing().off(Vec2::from_int(3, 0).bearing()), 16_384);
+    }
+
+    #[test]
+    fn angles_turn_the_shorter_way() {
+        let (a, b) = (Angle::degrees(350), Angle::degrees(20));
+        assert_eq!(a.toward(b, Angle::degrees(10)), Angle(a.0.wrapping_add(Angle::degrees(10).0)));
+        assert_eq!(b.toward(a, Angle::degrees(90)), a);
+        assert_eq!(a.minus(a.plus(b)), Angle(0).minus(b));
     }
 
     #[test]

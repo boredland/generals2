@@ -46,14 +46,19 @@ fn stats_agree_with_the_match() {
                 match *e {
                     Event::Delivered { player, credits, .. } => earned[player.0 as usize] += credits,
                     Event::Sold { player, credits, .. } => sold[player.0 as usize] += credits,
-                    Event::Hit { shooter, target, killed: true, by, victim, .. } => {
+                    Event::Hit { shooter, target, killed: true, target_def, by, victim, .. } => {
+                        // One that rolled out into its death was never there between two ticks.
+                        let d = rules().def(target_def);
+                        if seen.insert(target) && d.is_unit() && !d.is_support_jet() {
+                            seen_units[victim.unwrap().0 as usize] += 1;
+                        }
                         // One caught in a blast of its own side's is no one's kill.
                         let own = victim == Some(by);
                         no_kill += own as u32;
                         if let Some(&by) = owner_of.get(&shooter).filter(|_| !own) {
                             kills[by.0 as usize] += 1;
                         }
-                        lost[owner_of[&target].0 as usize] += 1;
+                        lost[victim.unwrap().0 as usize] += 1;
                         for &(_, o) in inside.iter().filter(|&&(c, _)| c == target) {
                             lost[o] += 1;
                             no_kill += 1;

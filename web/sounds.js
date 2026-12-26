@@ -31,7 +31,7 @@ const ROLES = { create: 'VoiceCreate', select: 'VoiceSelect', move: 'VoiceMove',
 // Our effects (audio/cues.rs, `Cue::key`) and the events that do for them.
 const EFFECTS = {
   rifle: ['RangerWeapon', 'RedGuardWeapon'], machine: ['HumveeWeapon'], cannon: ['CrusaderTankWeapon', 'PaladinTankWeapon'],
-  rocket: ['MissileDefenderWeapon'], launch: ['InfernoCannonWeapon'], blast: ['ExplosionGeneric'], strike: ['ExplosionCarpetBomb'],
+  rocket: ['MissileDefenderWeapon'], launch: ['InfernoCannonWeapon'], burst: ['ExplosionRocketBuggyMissile'], ping: ['VehicleImpactLight'], blast: ['ExplosionGeneric'], strike: ['ExplosionCarpetBomb'],
   building: ['BuildingDie'], unit: ['TankDie'], cash: ['MoneyDeposited'], click: ['GUICommandBarClick'], refused: ['NoCanDoSound'],
   promoted: ['UnitPromoted'],
 };

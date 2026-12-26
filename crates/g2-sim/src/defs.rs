@@ -1,4 +1,4 @@
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Faction {
@@ -218,6 +218,12 @@ pub struct Weapon {
     pub range: Fx,
     pub cooldown_ticks: u32,
     pub shell: Option<Shell>,
+    /// How far what it fires flies in a tick, following its target: a tank's shell, a rocket.
+    /// `None` hits at once, as bullets and beams do.
+    pub speed: Option<Fx>,
+    /// For a rocket: the speed it starts at, and how much faster it gets every tick until it has
+    /// `speed`.
+    pub thrust: Option<(Fx, Fx)>,
     pub targets: Targets,
     /// The range against aircraft, where that is another.
     pub air_range: Option<Fx>,
@@ -362,9 +368,72 @@ impl Weapon {
 pub struct Shell {
     /// Units within this distance of the impact point (edge, not centre) are hit.
     pub radius: Fx,
-    /// World units per tick; flight time is the distance over this, at least one tick.
+    /// World units per tick; flight time is the length of its path over this, at least one tick.
     pub speed: Fx,
+    /// Its speed at the weapon's shortest range, where a nearer shot is a slower one (Zero
+    /// Hour's `ScaleWeaponSpeed`).
+    pub slow: Option<Fx>,
+    pub arc: Option<Arc>,
     pub residue: Option<Residue>,
+}
+
+/// The curve a shell flies, a cubic Bezier from the gun to where it lands (Zero Hour's
+/// `DumbProjectileBehavior`): its two inner points stand `heights` above the higher end,
+/// `percent` of the way along.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Arc {
+    pub heights: [Fx; 2],
+    pub percent: [i32; 2],
+}
+
+impl Arc {
+    /// About how long the curve over `run` is: halfway between the straight line and the way
+    /// round by its inner points, as Zero Hour estimates it.
+    pub fn length(&self, run: Fx) -> Fx {
+        use crate::fixed::Vec2;
+        let points = [0, 1].map(|k| Vec2::new(run * Fx::from_ratio(self.percent[k] as i64, 100), self.heights[k]));
+        let round = points[0].length() + points[0].distance(points[1]) + points[1].distance(Vec2::new(run, Fx::ZERO));
+        (run + round) * Fx::from_ratio(1, 2)
+    }
+}
+
+impl Weapon {
+    /// How many ticks a shot that flies at `speed`, straight, takes to a point `run` away.
+    pub fn bolt_ticks(&self, speed: Fx, run: Fx) -> u32 {
+        let ticks = match self.thrust {
+            Some((start, gain)) => {
+                let spent = (speed - start) / gain;
+                let covered = (start + speed) * spent * Fx::from_ratio(1, 2);
+                if run > covered {
+                    spent + (run - covered) / speed
+                } else {
+                    ((start * start + gain * run * Fx::from_int(2)).sqrt() - start) / gain
+                }
+            }
+            None => run / speed,
+        };
+        ticks.floor_int().max(1) as u32
+    }
+
+    /// How many ticks its shell `s` flies to a point `run` away.
+    pub fn shell_ticks(&self, s: Shell, run: Fx) -> u32 {
+        let speed = match s.slow {
+            Some(slow) if self.range > self.min_range => {
+                let share = ((run - self.min_range) / (self.range - self.min_range)).max(Fx::ZERO).min(Fx::from_int(1));
+                slow + (s.speed - slow) * share
+            }
+            _ => s.speed,
+        };
+        (s.arc.map_or(run, |a| a.length(run)) / speed).floor_int().max(1) as u32
+    }
+}
+
+/// A gun on a turret (Zero Hour's `Turret`): how far it turns in a tick, and after how many
+/// ticks without a target it turns back to the front, at half that rate (`RecenterTime`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Turret {
+    pub rate: Angle,
+    pub rests: u32,
 }
 
 /// A unit that must stop and set up to use its main gun (the Thunderfist's howitzer). It moves
@@ -757,6 +826,17 @@ pub struct Def {
     pub sight: Fx,
     pub aura: Option<Aura>,
     pub guard: Option<Guard>,
+    /// What turns its gun onto a target before it fires. A unit without one turns as a whole; a
+    /// building without one (men with launchers) needn't turn. A vehicle with one fires at what
+    /// comes within reach while it drives (`fires_driving`).
+    pub turret: Option<Turret>,
+    /// Units: how far they turn in a tick (Zero Hour's `TurnRate`).
+    pub turns: Angle,
+    /// Half the width and half the length of a vehicle's or aircraft's hull, or of a building that
+    /// isn't about square (`World::part_hulls`).
+    pub body: Option<[Fx; 2]>,
+    /// How far off its target it may point and still fire (`AcceptableAimDelta`).
+    pub within: Angle,
     /// Who is inside when it leaves the factory or is finished, and how many.
     pub payload: Option<(DefId, u32)>,
     /// It has its weapon only once its player has researched this.
@@ -792,11 +872,9 @@ pub struct Def {
     /// and `CrushableLevel`): 0 over nothing, 2 over soldiers, 3 over vehicles too.
     pub crusher: u32,
     pub crushable: u32,
-    /// Half its length and half its width: what a vehicle runs over lies within them, along and
-    /// across its way.
+    /// Half its length and half its width in Zero Hour: what a vehicle runs over lies within them,
+    /// along and across its way. `body` is the hull as it is drawn, which it keeps out of others.
     pub hull: [Fx; 2],
-    /// Its gun turns by itself: it fires at what comes within reach while it drives.
-    pub turret: bool,
     /// The computer doesn't drive it at people to run them over (`DONT_AUTO_CRUSH_INFANTRY`).
     pub wary: bool,
     /// It fires faster in numbers.
@@ -916,6 +994,11 @@ impl Def {
             Class::Unit { weapon, .. } | Class::Building { weapon, .. } => weapon,
             _ => None,
         }
+    }
+
+    /// Whether its gun turns by itself while it drives; one that fires only set up doesn't.
+    pub fn fires_driving(&self) -> bool {
+        self.turret.is_some() && self.weapon().is_some() && self.is_unit() && !self.flies()
     }
 
     pub fn collector(&self) -> Option<CollectorSpec> {

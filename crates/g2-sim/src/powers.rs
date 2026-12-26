@@ -459,7 +459,7 @@ impl World {
                 self.shots.push((id, owner, target, w.damage_on(self.resists_of(t), false), false));
                 continue;
             };
-            let lands = tick + (pos.distance(tpos) / shell.speed).floor_int().max(1) as u32;
+            let lands = tick + w.shell_ticks(shell, pos.distance(tpos));
             let source = ShellSource::Gun { def, deployed: false };
             self.shells.push(ShellInFlight {
                 shooter: id,

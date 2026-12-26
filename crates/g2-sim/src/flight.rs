@@ -20,8 +20,10 @@ const CIRCLE: Fx = Fx::from_ratio(1, 20);
 const TURN_IN: Fx = Fx::from_ratio(3, 10);
 /// How far a plane rolls in a tick to and from the runway: ours, about 13 m/s.
 const TAXI: Fx = Fx::from_ratio(9, 20);
-/// How far ahead the next plane out has to be.
-const TAXI_GAP: Fx = Fx::from_int(6);
+/// How far past its stand a plane taking off has to be before the next rolls out: a plane's length.
+const TAXI_GAP: Fx = Fx::from_int(11);
+/// How near the runway a plane coming in has it to itself, and waits outside while it is taken.
+const FINAL: Fx = Fx::from_int(35);
 /// The legs of a plane's way over the ground (`FlightPhase::Taxi`): out to the runway, along it
 /// to its start, and down it into the air; and back, along the runway to the way in, and in.
 const OUT: u8 = 0;
@@ -106,16 +108,36 @@ impl World {
         self.runway(field)?.into_iter().min_by_key(|e| e.distance(pos))
     }
 
-    /// Whether the way out of `field` is clear of the plane before `jet`.
+    /// Whether `jet` may roll out of its stand at `field`: nothing else is on the runway, but for
+    /// one taking off that is past the stand, and nothing is about to come down on it. The way to
+    /// the start of the runway is the runway itself, so it would meet them head-on.
     fn way_out(&self, field: Option<EntityId>, jet: EntityId) -> bool {
+        let Some([start, end]) = field.and_then(|f| self.runway(f)) else { return true };
         let Some(from) = self.entity(jet).map(|e| e.pos) else { return true };
+        let ahead = unit(end - start, Vec2::ZERO);
         !self.entities().any(|e| {
-            let out = matches!(e.flight, Some(f) if f.field == field && match f.phase {
-                FlightPhase::Taxi { leg: OUT } => true,
-                FlightPhase::Taxi { leg: LINE_UP } => e.pos.distance(from) < TAXI_GAP + TAXI_GAP,
+            let blocks = matches!(e.flight, Some(f) if f.field == field && match f.phase {
+                FlightPhase::Taxi { leg: ROLL } => dot(e.pos - from, ahead) < TAXI_GAP,
+                FlightPhase::Taxi { .. } => true,
+                FlightPhase::Landing => start.distance(e.pos).min(end.distance(e.pos)) < FINAL,
                 _ => false,
             });
-            out && e.id != jet && e.hp > 0
+            blocks && e.id != jet && e.hp > 0
+        })
+    }
+
+    /// Whether `jet`, `left` from the end of `field`'s runway where it comes down, has to wait: for
+    /// a plane on the runway, or for one that is nearer to landing.
+    fn must_wait(&self, field: EntityId, jet: EntityId, left: Fx) -> bool {
+        self.entities().any(|e| {
+            let first = |f: Flight| match f.phase {
+                FlightPhase::Taxi { leg } => leg != IN,
+                FlightPhase::Landing => {
+                    self.touchdown(field, e.pos).is_some_and(|at| (at.distance(e.pos), e.id) < (left, jet))
+                }
+                _ => false,
+            };
+            e.id != jet && e.hp > 0 && e.flight.is_some_and(|f| f.field == Some(field) && first(f))
         })
     }
 
@@ -294,7 +316,12 @@ impl World {
         {
             let to = at - pos;
             let left = to.length();
-            if left <= Fx::from_ratio(3, 2) {
+            let waits = left < FINAL && f.field.is_some_and(|h| self.must_wait(h, id, left));
+            if waits {
+                // Turns off, and comes in again from further out.
+                let p = self.turn_toward(id, pos - at, jet.return_speed, TURN);
+                self.entities.get_mut(id).unwrap().pos = p;
+            } else if left <= Fx::from_ratio(3, 2) {
                 f.phase = FlightPhase::Taxi { leg: OFF };
                 let e = self.entities.get_mut(id).unwrap();
                 (e.pos, e.flight) = (at, Some(f));

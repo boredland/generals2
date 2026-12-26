@@ -276,8 +276,23 @@ pub fn to_sim(p: Vec3) -> g2_sim::Vec2 {
 }
 
 /// Sim positions at the start of the current tick, for interpolating between ticks.
+/// Then the way each faced, and its turret from there.
 #[derive(Resource, Default)]
-pub struct Previous(pub std::collections::BTreeMap<g2_sim::EntityId, g2_sim::Vec2>);
+pub struct Previous(
+    pub std::collections::BTreeMap<g2_sim::EntityId, g2_sim::Vec2>,
+    pub std::collections::BTreeMap<g2_sim::EntityId, [g2_sim::Angle; 2]>,
+);
+
+impl Previous {
+    /// Radians `e` faces, and its turret points from there, `alpha` of the way through the tick.
+    pub fn bearings(&self, e: &g2_sim::Entity, alpha: f32) -> [f32; 2] {
+        let was = self.1.get(&e.id).copied().unwrap_or([e.hull, e.turret]);
+        [0, 1].map(|k| {
+            let now = [e.hull, e.turret][k];
+            (was[k].0 as f32 + was[k].off(now) as f32 * alpha) / 65_536.0 * std::f32::consts::TAU
+        })
+    }
+}
 
 /// The local player's deliveries since the HUD last drained this: `(depot, credits)`. Sim events
 /// only live for one step and a frame can run several, so they are gathered here every step.
@@ -288,11 +303,15 @@ pub struct Deliveries(pub Vec<(g2_sim::EntityId, i64)>);
 #[derive(Resource, Default)]
 pub struct Hits(pub Vec<Shot>);
 
-/// Each entity's last shot: the tick it fired and where at, so the view can aim and kick its
-/// gun (`procanim.rs`), base defences included, which keep no target in their order. Gathered
-/// per step like `Deliveries`, and kept for `FIRE_MEMORY_TICKS`.
+/// Each entity's last shot: the tick it fired, where at and which it was, counted from the first
+/// of the fight, so the view can aim and kick its gun (`procanim.rs`) and fire its barrels in turn
+/// (`fx.rs`), base defences included, which keep no target in their order. Gathered per step like
+/// `Deliveries`, and kept for `FIRE_MEMORY_TICKS`. The guns on top of a tank (`Def::guns`) fire by
+/// themselves and are counted by themselves, second.
 #[derive(Resource, Default)]
-pub struct Fire(pub std::collections::BTreeMap<g2_sim::EntityId, (u32, g2_sim::Vec2)>);
+pub struct Fire(pub Shots, pub Shots);
+
+type Shots = std::collections::BTreeMap<g2_sim::EntityId, (u32, g2_sim::Vec2, u32)>;
 
 /// How long a shot is remembered: a defence keeps facing where it last fired for this long.
 pub const FIRE_MEMORY_TICKS: u32 = 3 * TICKS_PER_SECOND;
@@ -305,13 +324,25 @@ impl Fire {
         let tick = world.tick();
         for e in world.events() {
             match *e {
-                Event::Hit { shooter, at, splash: false, .. } | Event::Fired { shooter, at, .. } => {
-                    self.0.insert(shooter, (tick, at));
+                Event::Hit { shooter, at, splash: false, .. }
+                | Event::Fired { shooter, at, .. }
+                | Event::Loosed { shooter, at, .. } => {
+                    let gun = world.entity(shooter).map(|s| world.rules.def(s.def));
+                    let top = matches!(e, Event::Hit { .. }) && gun.is_some_and(crate::fx::hits_from_top);
+                    let shots = if top { &mut self.1 } else { &mut self.0 };
+                    let nth = shots.get(&shooter).map_or(0, |s| s.2.wrapping_add(1));
+                    shots.insert(shooter, (tick, at, nth));
                 }
                 _ => {}
             }
         }
-        self.0.retain(|_, (t, _)| *t + FIRE_MEMORY_TICKS >= tick);
+        self.0.retain(|_, (t, ..)| *t + FIRE_MEMORY_TICKS >= tick);
+        self.1.retain(|_, (t, ..)| *t + FIRE_MEMORY_TICKS >= tick);
+    }
+
+    /// Which shot of the fight `id`'s last one was.
+    fn nth(&self, id: g2_sim::EntityId) -> Option<u32> {
+        self.0.get(&id).map(|s| s.2)
     }
 }
 
@@ -343,7 +374,7 @@ pub fn save_replay_on_exit(mut exits: MessageReader<AppExit>, sim: Res<Sim>, to:
 pub enum Shot {
     /// A hit on a target at `at`; `tracer` for direct fire (a shell's hits are its blast).
     /// `look` is the shooter's weapon as drawn, `None` when nothing fired it directly; `air`
-    /// marks a shooter or target in the air.
+    /// is how high up the shooter and the target are.
     Hit {
         from: g2_sim::Vec2,
         at: g2_sim::Vec2,
@@ -351,18 +382,96 @@ pub enum Shot {
         tracer: bool,
         target: Option<g2_sim::DefId>,
         look: Option<crate::fx::Look>,
-        air: (bool, bool),
+        air: (f32, f32),
+        /// What fired it, for where its muzzle is, and the entity it hit.
+        gun: Option<g2_sim::DefId>,
+        on: Option<g2_sim::EntityId>,
+        /// Which shot of its fight it was, for which of its barrels fired it, and the way the shooter
+        /// faced, radians.
+        nth: u32,
+        hull: f32,
+        /// It was run over.
+        crushed: bool,
     },
+    /// A tank's shell or a rocket a `gun` fired at `target`, `ticks` in the air in all and `done`
+    /// of it behind it. `flash`: it left the muzzle just now.
+    Loosed {
+        gun: g2_sim::DefId,
+        from: g2_sim::Vec2,
+        at: g2_sim::Vec2,
+        target: Option<g2_sim::EntityId>,
+        ticks: u32,
+        done: f32,
+        flash: bool,
+        air: (f32, f32),
+        /// Which shot of its fight it was, for which of its barrels fired it.
+        nth: u32,
+    },
+    /// What a `gun` had loosed went off at `at`, on `target` or on the ground.
+    Struck { gun: g2_sim::DefId, at: g2_sim::Vec2, target: Option<g2_sim::EntityId> },
     /// A shell from `from` to `at`, in the air for `flight` more ticks, `done` of its whole flight
     /// (0 at the muzzle) already behind it.
-    Shell { from: g2_sim::Vec2, at: g2_sim::Vec2, flight: u32, done: f32, look: crate::fx::Look },
+    Shell {
+        from: g2_sim::Vec2,
+        at: g2_sim::Vec2,
+        flight: u32,
+        done: f32,
+        look: crate::fx::Look,
+        arc: Option<g2_sim::defs::Arc>,
+        /// What fired it, unless a power did.
+        gun: Option<g2_sim::DefId>,
+        /// How high up that was and the way it faced, radians.
+        stand: (f32, f32),
+    },
     /// A shell landed at `at`; its blast has `radius`.
     Blast { at: g2_sim::Vec2, radius: g2_sim::Fx, look: crate::fx::Look },
     /// A unit turned into a bunker at `at` (the Battle Bus digging in).
     DigIn { at: g2_sim::Vec2 },
+    /// A vehicle ran over `man`, or another vehicle, at `at`; the `Hit` comes with it.
+    RunOver { man: g2_sim::EntityId, at: g2_sim::Vec2 },
     /// An area power took effect at `at` over `radius`: against the enemy (`hostile`, a
     /// shockwave) or for the player's own units (a pulse of light).
     Field { at: g2_sim::Vec2, radius: g2_sim::Fx, hostile: bool },
+}
+
+/// How high up `e` is for a shot at it or from it.
+pub fn height_of(world: &g2_sim::World, e: &g2_sim::Entity) -> f32 {
+    if world.aloft(e) { crate::view::cruise(world.rules.def(e.def), e.id) } else { 0.0 }
+}
+
+/// The way `e` faces, radians.
+fn facing(e: &g2_sim::Entity) -> f32 {
+    e.hull.0 as f32 / 65_536.0 * std::f32::consts::TAU
+}
+
+/// How high up `id` is and the way it faces, if it is still there.
+pub fn stand(world: &World, id: g2_sim::EntityId) -> (f32, f32) {
+    world.entity(id).map_or((0.0, 0.0), |e| (height_of(world, e), facing(e)))
+}
+
+impl Shot {
+    /// Something fired straight from `from` to `at` that does no harm there.
+    fn line(from: g2_sim::Vec2, at: g2_sim::Vec2, look: crate::fx::Look, gun: Option<g2_sim::DefId>) -> Shot {
+        let (killed, tracer, target, look, air) = (false, true, None, Some(look), (0.0, 0.0));
+        Shot::Hit { from, at, killed, tracer, target, look, air, gun, on: None, nth: 0, hull: 0.0, crushed: false }
+    }
+
+    /// `b` as it is `now`: how far it has flown and whether its muzzle flash still shows.
+    pub fn bolt(world: &World, b: &g2_sim::world::Bolt, nth: u32) -> Shot {
+        let (now, ticks) = (world.tick(), (b.lands - b.fired).max(1));
+        let up = |id| world.entity(id).map_or(0.0, |e| height_of(world, e));
+        Shot::Loosed {
+            gun: b.def,
+            from: b.from,
+            at: b.at,
+            target: b.target,
+            ticks,
+            done: ((now - b.fired) as f32 / ticks as f32).min(0.95),
+            flash: now - b.fired < 4,
+            air: (up(b.shooter), b.target.map_or(0.0, up)),
+            nth,
+        }
+    }
 }
 
 pub struct SimPlugin;
@@ -407,6 +516,7 @@ fn step_sim(
     // Snapshot once per fixed step, so with fast-forward the render interpolates across all of
     // this step's sim ticks instead of only the last one.
     prev.0 = sim.world.entities().map(|e| (e.id, e.pos)).collect();
+    prev.1 = sim.world.entities().map(|e| (e.id, [e.hull, e.turret])).collect();
     let me = sim.local;
     // Online, a step beyond the first only catches up with the others; there is no
     // fast-forward (`speed` stays 1, and `+` is refused in `input`).
@@ -433,8 +543,8 @@ fn step_sim(
         if rolled_out.is_some() {
             sim.rolled_out = rolled_out;
         }
-        collect_shots(&sim.world, &mut hits);
         fire.observe(&sim.world);
+        collect_shots(&sim.world, &fire, &mut hits);
         alerts.observe(&sim.world, me);
         heard.0.extend(crate::audio::sim_cues(&sim));
         if heard.0.len() > HEARD_MAX {
@@ -454,23 +564,28 @@ fn step_sim(
 
 /// Turns the last step's combat events into `Shot`s for the view. A shell's blast is drawn at
 /// its landing, so its hits get no tracer of their own. A bus that ends as a wreck throws up dust
-/// where it comes to rest.
-pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
+/// where it comes to rest. `fire` has seen the step already.
+pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
     let tick = world.tick();
+    let nth = |id| fire.nth(id).unwrap_or(0);
+    hits.0.extend(world.bolts().iter().filter(|b| b.fired + 1 == tick).map(|b| Shot::bolt(world, b, nth(b.shooter))));
     for e in world.events() {
         match *e {
             g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
+                let top = s.filter(|s| crate::fx::hits_from_top(world.rules.def(s.def)));
+                let nth = top.map_or(nth(shooter), |_| fire.1.get(&shooter).map_or(0, |s| s.2));
                 let look = if s
                     .is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some_and(|w| w.mark.is_some()))
                 {
                     Some(crate::fx::Look::Ray { jam: false })
                 } else {
-                    s.map(|s| crate::fx::Look::of_unit(world, s))
+                    s.map(|s| crate::fx::Look::of_hit(world, s))
                 };
-                let flies = |e: Option<&g2_sim::Entity>| e.is_some_and(|e| world.aloft(e));
-                let target_flies = world.entity(target).map_or(world.rules.def(target_def).flies(), |t| flies(Some(t)));
+                let target_up = world
+                    .entity(target)
+                    .map_or(crate::view::cruise(world.rules.def(target_def), target), |t| height_of(world, t));
                 hits.0.push(Shot::Hit {
                     from,
                     at,
@@ -478,44 +593,40 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
                     tracer: !splash,
                     target: killed.then_some(target_def),
                     look,
-                    air: (flies(s), target_flies),
+                    air: (s.map_or(0.0, |s| height_of(world, s)), target_up),
+                    gun: s.map(|s| s.def),
+                    on: Some(target),
+                    nth,
+                    hull: s.map_or(0.0, facing),
+                    crushed: world
+                        .events()
+                        .iter()
+                        .any(|e| matches!(*e, g2_sim::world::Event::RunOver { man, .. } if man == target)),
                 })
             }
-            g2_sim::world::Event::Fired { from, at, lands, source, .. } => hits.0.push(Shot::Shell {
+            g2_sim::world::Event::Fired { shooter, from, at, lands, source } => hits.0.push(Shot::Shell {
                 from,
                 at,
                 flight: lands.saturating_sub(tick) + 1,
                 done: 0.0,
                 look: crate::fx::Look::of_shell(world, source),
+                arc: crate::fx::arc(world, source),
+                gun: crate::fx::gun_of(source),
+                stand: stand(world, shooter),
             }),
+            g2_sim::world::Event::Struck { def, target, at } => hits.0.push(Shot::Struck { gun: def, at, target }),
             g2_sim::world::Event::Landed { at, radius, source } => {
                 hits.0.push(Shot::Blast { at, radius, look: crate::fx::Look::of_shell(world, source) })
             }
             // A round through a driver's window; the vehicle itself takes no harm.
             g2_sim::world::Event::Done { unit, at, act: g2_sim::defs::Act::Unman, .. } => {
                 if let Some(s) = world.entity(unit) {
-                    hits.0.push(Shot::Hit {
-                        from: s.pos,
-                        at,
-                        killed: false,
-                        tracer: true,
-                        target: None,
-                        look: Some(crate::fx::Look::of_unit(world, s)),
-                        air: (false, false),
-                    });
+                    hits.0.push(Shot::line(s.pos, at, crate::fx::Look::of_unit(world, s), Some(s.def)));
                 }
             }
             g2_sim::world::Event::Washed { unit, at } => {
                 if let Some(u) = world.entity(unit) {
-                    hits.0.push(Shot::Hit {
-                        from: u.pos,
-                        at,
-                        killed: false,
-                        tracer: true,
-                        target: None,
-                        look: Some(crate::fx::Look::Hose),
-                        air: (false, false),
-                    });
+                    hits.0.push(Shot::line(u.pos, at, crate::fx::Look::Hose, Some(u.def)));
                 }
             }
             // Dust where one is dug up, and where a vehicle has been fitted out.
@@ -523,30 +634,17 @@ pub fn collect_shots(world: &g2_sim::World, hits: &mut Hits) {
                 hits.0.push(Shot::DigIn { at })
             }
             // A point defence's laser meets the missile short of what it was meant for.
-            g2_sim::world::Event::Intercepted { from, at, .. } => hits.0.push(Shot::Hit {
-                from,
-                at,
-                killed: false,
-                tracer: true,
-                target: None,
-                look: Some(crate::fx::Look::Beam { rail: false }),
-                air: (false, false),
-            }),
+            g2_sim::world::Event::Intercepted { from, at, .. } => {
+                hits.0.push(Shot::line(from, at, crate::fx::Look::Beam { rail: false }, None))
+            }
+            g2_sim::world::Event::RunOver { man, at, .. } => hits.0.push(Shot::RunOver { man, at }),
             g2_sim::world::Event::Transformed { at, .. } => hits.0.push(Shot::DigIn { at }),
             g2_sim::world::Event::FieldLanded { at, radius, hostile, .. } => {
                 hits.0.push(Shot::Field { at, radius, hostile })
             }
             g2_sim::world::Event::BridgeHit { from, at, damage, .. } => {
                 let look = crate::fx::Look::Cannon { heavy: damage >= 80 * g2_sim::defs::HP_SCALE };
-                hits.0.push(Shot::Hit {
-                    from,
-                    at,
-                    killed: false,
-                    tracer: true,
-                    target: None,
-                    look: Some(look),
-                    air: (false, false),
-                })
+                hits.0.push(Shot::line(from, at, look, None))
             }
             // The deck goes down in a string of blasts along its length.
             g2_sim::world::Event::BridgeDown { bridge, .. } => {
@@ -620,6 +718,24 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(replay.commands.len(), 3);
         assert_eq!(g2_sim::verify_replay(&replay, crater_ridge(), rules()), Ok(sim.world.state_hash()));
+    }
+
+    /// Every shell and rocket in the air was handed to the view once, on the tick it was fired.
+    #[test]
+    fn everything_loosed_is_drawn_once() {
+        let id = rules().find_mission("iron-dragon").unwrap();
+        let mut sim = Sim::mission(id, g2_sim::mission::Difficulty::Normal, Some(g2_sim::AiLevel::Normal), 1).unwrap();
+        let (mut loosed, mut drawn, mut struck) = (0, 0, 0);
+        for _ in 0..700 {
+            sim.world.step();
+            let mut hits = Hits::default();
+            collect_shots(&sim.world, &Fire::default(), &mut hits);
+            loosed += sim.world.events().iter().filter(|e| matches!(e, g2_sim::world::Event::Loosed { .. })).count();
+            drawn += hits.0.iter().filter(|s| matches!(s, Shot::Loosed { flash: true, .. })).count();
+            struck += hits.0.iter().filter(|s| matches!(s, Shot::Struck { .. })).count();
+        }
+        assert!(loosed > 10 && struck > 10, "{loosed} loosed, {struck} struck");
+        assert_eq!(drawn, loosed);
     }
 
     /// Runs the real Bevy schedule (no renderer) for `secs` of virtual time.

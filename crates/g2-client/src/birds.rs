@@ -252,7 +252,7 @@ pub fn fly(
 ) {
     let now = crate::rig::sim_seconds(&sim, &fixed);
     let bang = |s: &Shot| match *s {
-        Shot::Hit { at, .. } | Shot::Blast { at, .. } => Some(crate::sim::to_world(at)),
+        Shot::Hit { at, .. } | Shot::Blast { at, .. } | Shot::Struck { at, .. } => Some(crate::sim::to_world(at)),
         _ => None,
     };
     let past = aftermath.iter().flat_map(|a| a.0.iter());

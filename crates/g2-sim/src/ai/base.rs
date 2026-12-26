@@ -57,7 +57,7 @@ const RUN_OVER_SECONDS: i64 = 6;
 fn hurts_from(a: &Def, b: &Def) -> (i64, i64) {
     let shots = guns(a).filter(|w| w.harms(b)).map(|w| (per_second(a, &w, w.damage_to(b)), w.range.floor_int()));
     let shot = shots.max().unwrap_or((0, 0));
-    let drives = a.turret && !a.wary && b.is_unit() && !b.flies() && a.crusher > b.crushable;
+    let drives = a.fires_driving() && !a.wary && b.is_unit() && !b.flies() && a.crusher > b.crushable;
     let man = b.hp as i64 / b.crowd.max(1) as i64;
     if drives && man / RUN_OVER_SECONDS > shot.0 { (man / RUN_OVER_SECONDS, shot.1) } else { shot }
 }
@@ -599,8 +599,13 @@ impl Ai {
         let collects = |d: DefId| rules.def(d).collector().is_some();
         let hands = look.mine.iter().filter(|e| collects(e.def)).count()
             + look.mine.iter().flat_map(|e| &e.queue).filter(|p| p.unit().is_some_and(collects)).count();
-        let paying = look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && c.is_complete() && supplied(world, c));
-        let paying = paying.count();
+        // No more than its roads hold: the others would only wait beside them.
+        let crew = |center: &Entity, collector: DefId| {
+            let room = world.road_room(center.id).map_or(u32::MAX, |r| r as u32);
+            crew(rules.def(collector)).min(room)
+        };
+        let paying: Vec<&&Entity> =
+            look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && c.is_complete() && supplied(world, c)).collect();
         for center in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
             let d = rules.def(center.def);
             if !is_supply(d) {
@@ -610,7 +615,7 @@ impl Ai {
             let Some(collector) = offers.into_iter().find(|&u| rules.def(u).collector().is_some()) else { continue };
             // Workers build as well as they gather.
             let both = if rules.def(collector).is_constructor() { wanted } else { 0 };
-            if hands >= crew(rules.def(collector)) as usize * paying + both {
+            if hands >= paying.iter().map(|c| crew(c, collector) as usize).sum::<usize>() + both {
                 continue;
             }
             // Not into the guns that just shot the last one.
@@ -620,7 +625,7 @@ impl Ai {
                     && strength(world, e) > 0
                     && world.sees(me, e)
             });
-            if supplied(world, center) && !raided && world.depot_load(center.id) < crew(rules.def(collector)) {
+            if supplied(world, center) && !raided && world.depot_load(center.id) < crew(center, collector) {
                 train(center, collector);
             }
         }

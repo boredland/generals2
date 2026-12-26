@@ -164,14 +164,19 @@ fn a_scorpion_opens_with_its_rocket() {
     let (tank, foe) = (the(&w, P0, "GLA Scorpion Tank"), the(&w, P1, "EU Cannon Turret"));
     let whole = hp(&w, foe);
     attack(&mut w, P0, tank, foe);
-    until(&mut w, 60 * S, "the rocket", |w| hit(w, tank, foe));
-    let first = whole - hp(&w, foe);
-    assert_eq!(w.clouds().len(), 1, "it leaves poison");
-    let before = hp(&w, foe);
-    w.step();
+    let rocket = |w: &World| w.bolts().iter().any(|b| b.weapon.is_missile());
+    until(&mut w, 60 * S, "a shot", |w| !w.bolts().is_empty());
+    assert!(rocket(&w), "the rocket is its first");
+    // The shells after it are faster, and there first.
     until(&mut w, 3 * S, "a shell", |w| hit(w, tank, foe));
-    let next = before - hp(&w, foe);
-    assert!(first >= 2 * next && next > 0, "{first} then {next}");
+    let shell = whole - hp(&w, foe);
+    let mut most = 0;
+    until(&mut w, 3 * S, "the rocket", |w| {
+        most = most.max(whole - hp(w, foe));
+        !rocket(w)
+    });
+    assert!(shell > 0 && most >= 5 * shell, "{shell}, then {most}");
+    assert!(!w.clouds().is_empty(), "they leave poison");
 }
 
 /// About three missiles in ten are drawn off.
@@ -188,7 +193,7 @@ fn flares_draw_missiles_off() {
             w.step();
             for e in w.events() {
                 match *e {
-                    Event::Hit { target, splash: false, .. } if target == copter => hits += 1,
+                    Event::Hit { target, .. } if target == copter => hits += 1,
                     Event::Intercepted { by, .. } if by == copter => off += 1,
                     _ => {}
                 }

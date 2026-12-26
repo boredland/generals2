@@ -47,6 +47,7 @@ impl Weapon {
             range: CAR_REACH,
             cooldown_ticks: TICKS_PER_SECOND,
             shell: None,
+            speed: None,
             targets: Targets::Ground,
             air_range: None,
             suicidal: true,
@@ -67,6 +68,7 @@ impl Weapon {
             air_damage: None,
             clears: None,
             jolt_radius: Fx::ZERO,
+            thrust: None,
             neutron: Fx::ZERO,
         }
     }

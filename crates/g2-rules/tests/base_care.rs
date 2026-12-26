@@ -88,7 +88,8 @@ fn a_constructor_mends_a_damaged_building() {
     let tank = first(&w, P1, GLA_SHRAPNEL_TANK);
     wound(&mut w, tank, post, max / 2);
     assert_eq!(order(&mut w, P0, mend), vec![]);
-    let near = rules().def(APA_BARRACKS).radius + rules().def(APA_CRANE).radius + g2_sim::Fx::ONE;
+    // At a corner of the barracks' box the middles are further apart than at its side.
+    let near = rules().def(APA_BARRACKS).radius + rules().def(APA_CRANE).radius + g2_sim::Fx::from_int(3);
     until(&mut w, 900, "at work", |w| {
         cranes.iter().all(|&d| w.entity(d).unwrap().pos.distance(w.entity(post).unwrap().pos) <= near)
     });

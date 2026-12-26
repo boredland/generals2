@@ -778,13 +778,36 @@ fn blocks_exit(world: &World, def: crate::defs::DefId, pos: Vec2) -> bool {
         })
 }
 
+/// The way the AI leaves between two buildings: as wide as its bulldozers and all but the biggest
+/// tanks, which otherwise get stuck in its own base.
+const LANE: Fx = Fx::from_int(7);
+
+/// A building of `def` at `pos` would leave less than a `LANE` to another. A gun goes where it
+/// covers best: moved out for a lane, two bases' guns held each other off for good.
+fn narrows(world: &World, def: crate::defs::DefId, pos: Vec2) -> bool {
+    if world.rules.def(def).weapon().is_some() {
+        return false;
+    }
+    let half = crate::world::footprint(world.rules.def(def));
+    // Nor may it stand on a road the collectors drive.
+    let clear = half.map(|h| h + Fx::from_int(3));
+    if world.roads.values().any(|r| r.crosses(pos, clear)) {
+        return true;
+    }
+    world.entities().filter(|e| !world.rules.def(e.def).is_unit()).any(|e| {
+        let other = crate::world::footprint(world.rules.def(e.def));
+        let gap = |apart: Fx, k: usize| apart.abs() - half[k] - other[k];
+        gap(e.pos.x - pos.x, 0) < LANE && gap(e.pos.y - pos.y, 1) < LANE
+    })
+}
+
 /// Spiral search outward from `around` for the first valid foundation spot.
 pub(crate) fn find_spot(world: &World, def: crate::defs::DefId, around: Vec2) -> Option<Vec2> {
     let step = world.rules.def(def).radius * Fx::from_int(2) + Fx::from_int(4);
     for ring in 1..12i64 {
         for k in 0..8 * ring {
             let pos = spiral_cell(world, around, step, ring, k);
-            if world.check_placement(def, pos).is_ok() && !blocks_exit(world, def, pos) {
+            if world.check_placement(def, pos).is_ok() && !blocks_exit(world, def, pos) && !narrows(world, def, pos) {
                 return Some(pos);
             }
         }
@@ -802,6 +825,7 @@ pub(crate) fn find_spot_toward(world: &World, def: crate::defs::DefId, around: V
             let pos = spiral_cell(world, around, step, ring, k);
             if world.check_placement(def, pos).is_ok()
                 && !blocks_exit(world, def, pos)
+                && !narrows(world, def, pos)
                 && best.is_none_or(|(d, _)| pos.distance(toward) < d)
             {
                 best = Some((pos.distance(toward), pos));

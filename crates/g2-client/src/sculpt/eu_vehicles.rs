@@ -1211,6 +1211,7 @@ pub(super) fn assault_apc(c: &mut Clay) -> Finish {
         c.paint(orange());
         c.cuboid(v(0.95, 2.62, -0.62), v(0.45, 0.75, 0.12));
         for y in [2.45, 2.8] {
+            c.muzzle(v(0.95, y, 0.6));
             c.paint(dark());
             c.turned(v(0.95, y, 0.5), Vec3::Z, &[(0.0, 0.15), (0.1, 0.15), (0.1, 0.12), (0.02, 0.11), (0.02, 0.0)], 12);
             c.paint(pale() * 1.1);
@@ -1364,6 +1365,7 @@ pub(super) fn sentry(c: &mut Clay) -> Finish {
     c.moving(Motion::Barrel { pivot: ring, trunnion: v(0.0, 1.4, 0.1) });
     gunmetal(c);
     c.both(|c| {
+        c.muzzle(v(0.54, 1.4, 1.45));
         c.cuboid(v(0.54, 1.4, 0.0), v(0.18, 0.26, 0.8));
         c.turned(
             v(0.54, 1.4, 0.35),

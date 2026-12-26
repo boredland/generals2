@@ -31,11 +31,14 @@ In the order they were built.
    armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
    minimum ranges;
    veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%);
-   shells that scatter, more so at infantry; the wait before a shot; and blasts that hurt their own side,
+   shells that scatter, more so at infantry; the wait before a shot; shells and rockets that take their time
+   to arrive and do their damage only then (bullets and beams hit at once), rockets gathering speed on the way;
+   turrets, and the hulls of what has none, that turn at their own rates and must be on the target to fire; and blasts that hurt their own side,
    save those that Zero Hour lets off (`spares`).
 2. **Economy and tech tree (done).** What a building or unit needs before it can be built; power as
    one grid a side: short of it, building and training slow to the share supplied (50 to 80%) and
-   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them;
+   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them,
+   driving a road of their own with a lane out and a lane back;
    a supply center brings its first collector; $10,000, a command center and one constructor to
    start; nine queue slots; Red Guards in pairs; income from drop zones and black markets; selling
    at 50%. Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
@@ -118,8 +121,8 @@ In the order they were built.
    guarding is after Zero Hour's.
 
 9. **Tanks against infantry (done).** What Zero Hour's engine does for a tank and ours didn't:
-   vehicles run over soldiers, all but the heroes (the Sentry Drone and the Combat Cycle don't), and the APA Heavy Tank
-   over other vehicles as well; turrets fire while they drive; ranges count from edge to edge. The computer
+   vehicles run over soldiers, all but the heroes (the Sentry Drone and the Combat Cycle don't), and the APA
+   Heavy Tank over heroes and any vehicle but another of its kind as well (`CrusherLevel` over `CrushableLevel`); turrets fire while they drive; ranges count from edge to edge. The computer
    drives its tanks at people. Hordes: five of the APA's soldiers within 30, or five Warlords within 75, fire
    half as fast again, a quarter more with Nationalism and another with Ten Thousand's Fanaticism.
    The upgrades that better figures: Composite Armour, Drone Armour, Laser Missiles, Nationalism, Chain Guns,
@@ -146,26 +149,29 @@ level; won-lost, the rest undecided, and the first side's share of those decided
 
 | | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|
-| Hard | 68-51, 57% | 64-50, 56% | 90-43, 67% |
-| Normal | 53-74, 41% | 64-46, 58% | 63-59, 51% |
+| Hard | 66-59, 53% | 48-69, 41% | 52-80, 39% |
+| Normal | 57-68, 46% | 44-61, 42% | 33-96, 26% |
 
 The APA used to win 18% (Hard) and 10% (Normal) against the GLA, whose Gun Trucks mowed down the soldiers its
 barracks went on training. The trucks are as they were, 10 damage a shot; the AI learnt (below). Staged,
 $11,200 of Warlords beat as much of Gun Trucks with two thirds of them left, Red Guards don't scratch them.
 One sum of money alone can be off by 10 points either way.
 
-A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
-load makes its income fit.
+Before turrets had to turn, shells to fly and hulls to keep apart, the EU won 67% (Hard) and 51% (Normal) against
+the GLA, and the APA 56 and 58%.
+
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1 s to
+load, after the walk up to the pile, makes its income fit.
 
 The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
 won-lost, the rest undecided; a share may be off by 14 points either way):
 
 | Zenith | Prism | Skyhammer | Iron Tide | Ten Thousand | Critical Mass | Green Wind | Mirage | Short Fuse |
 |---|---|---|---|---|---|---|---|---|
-| 24-21 | 15-29 | 41-7 | 26-19 | 29-14 | 28-15 | 11-36 | 9-34 | 26-22 |
+| 22-23 | 18-30 | 29-16 | 30-18 | 21-19 | 24-19 | 26-17 | 11-26 | 29-15 |
 
-Their prices are Zero Hour's as well. Mirage has no tank, and lived off enemies who sent soldiers. It
-is still the weakest, though it hides its base now: on 16 maps that took it from 12-79 to 21-57. Tried and
+Their prices are Zero Hour's as well. Mirage has no tank, and lived off enemies who sent soldiers. With
+Prism it is the weakest, though it hides its base now: on 16 maps that took it from 12-79 to 21-57 when it learnt to. Tried and
 dropped, as it lost more often with them: raids on the enemy's base by hidden soldiers, and more hidden
 turrets. Its men are only hidden while they stand, and seldom get to a building alive.
 `g2-tools generals` measures it again (`--general NAME` for one).

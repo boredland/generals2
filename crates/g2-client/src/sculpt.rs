@@ -269,6 +269,48 @@ pub fn parts_for(model: u8, r: f32) -> Vec<Part> {
     parts(model as usize, None).iter().map(part).collect()
 }
 
+/// Where one barrel or tube of a model with several ends, its gun pointing to the front.
+#[derive(Clone, Copy, Debug)]
+pub struct Muzzle {
+    pub at: Vec3,
+    pub arm: Arm,
+    pub mount: Mount,
+}
+
+/// What comes out of a muzzle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Arm {
+    Gun,
+    Rocket,
+    /// What is lobbed, where a gun fires beside it.
+    Shell,
+    /// A gun on top that fires by itself (`Def::guns`).
+    Top,
+}
+
+/// How a muzzle comes to point at the target.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mount {
+    /// It turns about the model's middle.
+    Middle,
+    /// It turns about this point: a man who stands there.
+    About(Vec3),
+    /// It doesn't: the model turns that side to the target.
+    Hull,
+}
+
+/// The muzzles of the def called `name` with radius `r` in the order they fire, a side at a time;
+/// none for one whose single gun is the end of its barrel.
+pub fn muzzles(name: &str, r: f32) -> Vec<Muzzle> {
+    let Some(model) = model_of(name) else { return Vec::new() };
+    let mut clay = Clay::new(true);
+    let s = (MODELS[model as usize].shape)(&mut clay).scale * r / radius(model);
+    let (near, off): (Vec<Muzzle>, Vec<Muzzle>) = clay.muzzles.into_iter().partition(|m| m.at.x >= 0.0);
+    let turns = (0..near.len().max(off.len())).flat_map(|k| [near.get(k), off.get(k)]).flatten();
+    let mount = |m: Mount| if let Mount::About(p) = m { Mount::About(p * s) } else { m };
+    turns.map(|m| Muzzle { at: m.at * s, mount: mount(m.mount), ..*m }).collect()
+}
+
 /// The mouths of the chimneys on the sculpted model of the def called `name` with radius `r`,
 /// where it steams.
 pub fn stacks(name: &str, r: f32) -> Vec<Vec3> {
@@ -494,6 +536,7 @@ struct Clay {
     faces: Vec<Face>,
     blocks: Vec<Block>,
     belts: Vec<Belt>,
+    muzzles: Vec<Muzzle>,
 }
 
 impl Clay {
@@ -511,6 +554,7 @@ impl Clay {
             faces: Vec::new(),
             blocks: Vec::new(),
             belts: Vec::new(),
+            muzzles: Vec::new(),
         }
     }
 
@@ -536,6 +580,31 @@ impl Clay {
         self.moving(Motion::Prop { pivot: self.frame.transform_point3(hub), rate: rate * side });
         f(self);
         self.group = was;
+    }
+
+    /// `f`'s shapes turn about the model's length through `hub`, a point of the current frame, as
+    /// they fire, on the gun mount `mount` if they have one (`Motion::Rotary`).
+    fn rotary(&mut self, hub: Vec3, mount: Option<(Vec3, Vec3)>, f: impl FnOnce(&mut Clay)) {
+        let was = self.group;
+        self.moving(Motion::Rotary { hub: self.frame.transform_point3(hub), mount });
+        f(self);
+        self.group = was;
+    }
+
+    /// One of several guns ends at `at`, a point of the current frame.
+    fn muzzle(&mut self, at: Vec3) {
+        self.mouth(at, Arm::Gun, Mount::Middle);
+    }
+
+    /// A rocket leaves its tube or rail at `at`, a point of the current frame.
+    fn tube(&mut self, at: Vec3) {
+        self.mouth(at, Arm::Rocket, Mount::Middle);
+    }
+
+    /// `arm` ends at `at`, a point of the current frame as that of `mount` is.
+    fn mouth(&mut self, at: Vec3, arm: Arm, mount: Mount) {
+        let mount = if let Mount::About(p) = mount { Mount::About(self.frame.transform_point3(p)) } else { mount };
+        self.muzzles.push(Muzzle { at: self.frame.transform_point3(at), arm, mount });
     }
 
     /// Wheels of radius `r` on one axle, rolling together; `f` shapes them, centred on it.
@@ -1425,6 +1494,46 @@ mod tests {
             all > 10_000 && off * 20 < all && side * 1000 < all,
             "{off} of {all} tangents are off, {side} mirrored"
         );
+    }
+
+    /// Every muzzle is the front end of something drawn, those of either side match, and they fire
+    /// in turn from side to side.
+    #[test]
+    fn muzzles_lie_at_the_ends_of_barrels() {
+        let mut found = 0;
+        for (k, m) in MODELS.iter().enumerate() {
+            let all = muzzles(m.name, m.radius);
+            if all.is_empty() {
+                continue;
+            }
+            found += 1;
+            let near = built(k).near;
+            let ends = |at: Vec3| {
+                let beside = |p: &Vec3| (p.x - at.x).hypot(p.y - at.y) < 0.35;
+                near.iter().flat_map(|p| &p.shape.pos).filter(|p| beside(p)).any(|p| (p.z - at.z).abs() < 0.3)
+            };
+            for (n, a) in all.iter().enumerate() {
+                assert!(ends(a.at), "{}: nothing ends at {}", m.name, a.at);
+                if a.mount != Mount::Middle {
+                    continue;
+                }
+                let other = Vec3::new(-a.at.x, a.at.y, a.at.z);
+                assert!(all.iter().any(|b| b.at.distance(other) < 1e-3), "{}: {} alone", m.name, a.at);
+                let next = all[(n + 1) % all.len()].at;
+                assert!(a.at.x == 0.0 || next.x == 0.0 || a.at.x * next.x < 0.0, "{}: one side twice", m.name);
+            }
+        }
+        assert!(found >= 15, "{found}");
+        // Three men on their own feet, and the side the gunship turns to what it circles.
+        let site = muzzles("GLA Rocket Site", 6.43);
+        assert!(site.len() == 3 && site.iter().all(|m| matches!(m.mount, Mount::About(p) if p != Vec3::ZERO)));
+        let ship = muzzles("EU Gunship", 6.0);
+        assert!(ship.len() == 2 && ship.iter().all(|m| m.mount == Mount::Hull && m.at.x < -2.0));
+        for (name, n) in
+            [("APA Gatling Tank", 2), ("APA Heavy Tank", 2), ("APA Colossus Tank", 2), ("GLA Gun Truck", 4)]
+        {
+            assert_eq!(muzzles(name, 3.0).len(), n, "{name}");
+        }
     }
 
     /// The stored shade is what the models cast today; with `G2_BAKE` set, it is written anew.

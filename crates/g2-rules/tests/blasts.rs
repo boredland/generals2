@@ -47,12 +47,13 @@ fn rockets_miss_soldiers_now_and_then() {
         let (mut fired, mut struck, mut off) = (0, 0, 0.0f32);
         until(&mut w, 20 * S, "death", |w| {
             for e in w.events() {
-                if let Event::Hit { at: spot, damage, splash, target, .. } = *e
-                    && target == t
-                {
-                    fired += !splash as u32;
-                    struck += (damage == full) as u32;
-                    off = off.max(spot.distance(at).to_f32() * 4.0);
+                match *e {
+                    Event::Struck { def: by, at: spot, .. } if by == def("GLA Rocket Buggy") => {
+                        fired += 1;
+                        off = off.max(spot.distance(at).to_f32() * 4.0);
+                    }
+                    Event::Hit { damage, target, .. } if target == t => struck += (damage == full) as u32,
+                    _ => {}
                 }
             }
             w.entity(t).is_none()

@@ -72,6 +72,7 @@ pub(super) fn battle_drone(c: &mut Clay) -> Finish {
     // The gun, its belt box behind it, a lens beside it.
     c.paint(dark()).cuboid(v(0.0, 0.52, 0.35), v(0.3, 0.26, 0.75));
     gunmetal(c);
+    c.muzzle(v(0.0, 0.5, 1.5));
     for x in [-0.07, 0.07] {
         c.rod(v(x, 0.5, 0.7), v(x, 0.5, 1.5), 0.04, 7);
     }
@@ -139,6 +140,7 @@ pub(super) fn hellfire_drone(c: &mut Clay) -> Finish {
         c.paint(grey()).cuboid(v(0.72, 1.05, -0.15), v(0.8, 0.13, 0.5));
         gunmetal(c).cuboid(v(0.58, 0.88, 0.0), v(0.07, 0.24, 0.5));
         slung(c, v(0.58, 0.7, -0.75), 1.7, 0.11, orange());
+        c.tube(v(0.58, 0.7, 0.95));
         c.bevel = 0.04;
     });
     fan(c, v(1.42, 1.08, -0.15), 0.62, 0.34, pale(), orange(), 1.0);
@@ -166,11 +168,15 @@ fn roof_gatling(c: &mut Clay, at: Vec3) {
         let gun = at + v(0.68, 0.8, 0.0);
         c.paint(deep()).cuboid(gun, v(0.44, 0.5, 0.95));
         c.metal(rgb(0.24, 0.24, 0.25));
-        for k in 0..6 {
-            let a = k as f32 * TAU / 6.0;
-            let o = v(a.cos(), a.sin(), 0.0) * 0.14;
-            c.rod(gun + o + Vec3::Z * 0.4, gun + o + Vec3::Z * 2.3, 0.045, 6);
-        }
+        let axle = at + v(0.0, 0.8, 0.5);
+        c.rotary(gun, Some((RING, axle)), |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.cos(), a.sin(), 0.0) * 0.14;
+                c.rod(gun + o + Vec3::Z * 0.4, gun + o + Vec3::Z * 2.3, 0.045, 6);
+            }
+        });
+        c.mouth(gun + Vec3::Z * 2.3, Arm::Top, Mount::Middle);
         c.paint(red());
         for z in [1.1, 2.0] {
             c.turned(gun + Vec3::Z * z, Vec3::Z, &[(0.0, 0.22), (0.11, 0.22)], 14);
@@ -240,17 +246,22 @@ pub(super) fn heavy_bunker(c: &mut Clay) -> Finish {
 pub(super) fn transport_gatling(c: &mut Clay) -> Finish {
     use apa::*;
     let fin = apa_transport(c);
+    // These do the shooting, not the gun under the chin.
+    c.muzzles.clear();
     c.bevel = 0.05;
     c.both(|c| {
         let at = v(2.3, 1.55, 2.7);
         c.paint(deep()).cuboid(at + v(-0.45, 0.0, -0.3), v(0.75, 0.42, 0.7));
         c.paint(red()).turned(at - Vec3::Z * 1.1, Vec3::Z, &[(0.0, 0.2), (0.12, 0.4), (1.2, 0.4), (1.35, 0.3)], 16);
         c.metal(rgb(0.24, 0.24, 0.25));
-        for k in 0..6 {
-            let a = k as f32 * TAU / 6.0;
-            let o = v(a.cos(), a.sin(), 0.0) * 0.17;
-            c.rod(at + o + Vec3::Z * 0.2, at + o + Vec3::Z * 2.2, 0.055, 6);
-        }
+        c.rotary(at, None, |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.cos(), a.sin(), 0.0) * 0.17;
+                c.rod(at + o + Vec3::Z * 0.2, at + o + Vec3::Z * 2.2, 0.055, 6);
+            }
+        });
+        c.muzzle(at + Vec3::Z * 2.2);
         c.paint(deep());
         for z in [0.95, 1.95] {
             c.turned(at + Vec3::Z * z, Vec3::Z, &[(0.0, 0.26), (0.12, 0.26)], 14);

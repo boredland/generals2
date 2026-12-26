@@ -140,8 +140,8 @@ fn each_level_beats_the_one_below() {
 
 /// Against a player who builds nothing, Easy and Normal hold their first attack until their
 /// pace allows it, and Easy keeps its army small: measured on Crater Ridge, nothing has come from
-/// Easy after six minutes, the first hit lands at 284-295 s from Normal as from Hard, and at 6:00
-/// Easy has 6-13 armed units, Normal 21-29 and Hard, whose waves are at it, 21-25.
+/// Easy after six minutes, the first hit lands at 276-302 s from Normal as from Hard, and at 6:00
+/// Easy has 6-11 armed units, Normal 21-28 and Hard, whose waves are at it, 22-28.
 #[test]
 fn easy_and_normal_give_a_new_player_time() {
     let r = rules();
@@ -191,7 +191,8 @@ fn hard_hides_and_finds_what_hides() {
     let mirage = g2_sim::defs::GeneralId(r.generals.iter().position(|g| g.name == "Mirage").unwrap() as u16);
     let netting = r.upgrades.iter().position(|u| u.name == "Camouflage Netting").unwrap() as u16;
     let seen = share(&Faction::ALL, |&f| {
-        let mut s = setup(MAPS[0], [(Faction::Gla, AiLevel::Hard), (f, AiLevel::Hard)]);
+        // Far enough apart that it gets that old.
+        let mut s = setup(MAPS[2], [(Faction::Gla, AiLevel::Hard), (f, AiLevel::Hard)]);
         s.players[0].general = Some(mirage);
         let mut w = World::new(&s, r);
         let (mut hid, mut found) = (None, false);
@@ -212,7 +213,7 @@ fn hard_hides_and_finds_what_hides() {
 }
 
 /// The Onslaught's waves are a real threat that can be held: a Hard AI of every side against
-/// every side's waves (measured: 5 of 9 held here, 37 of 54 over six maps).
+/// every side's waves (measured: 6 of 9 held here, 37 of 54 over six maps).
 #[test]
 fn hard_holds_some_onslaughts() {
     let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
