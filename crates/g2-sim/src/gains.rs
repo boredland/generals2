@@ -19,10 +19,53 @@ impl World {
         better.last().unwrap_or(self.rules.def(e.def).resists)
     }
 
+    /// How far `e` goes in a tick, whole and badly damaged.
+    fn speeds_of(&self, e: &Entity) -> (Fx, Fx) {
+        let d = self.rules.def(e.def);
+        self.gains(e).fold((d.speed(), d.damaged_speed), |best, x| match x {
+            Effect::Speed { speed, damaged } if speed > best.0 => (speed, damaged),
+            _ => best,
+        })
+    }
+
     /// How far `e` goes in a tick.
     pub fn speed_of(&self, e: &Entity) -> Fx {
-        let faster = self.gains(e).filter_map(|x| if let Effect::Speed { speed } = x { Some(speed) } else { None });
-        faster.fold(self.rules.def(e.def).speed(), Fx::max)
+        let (whole, damaged) = self.speeds_of(e);
+        if self.battered(e) { damaged } else { whole }
+    }
+
+    /// How far `e` would go in a tick if it were whole: what a group sets its pace by, so that one
+    /// damaged unit falls back instead of holding up the rest.
+    pub(crate) fn full_speed_of(&self, e: &Entity) -> Fx {
+        self.speeds_of(e).0
+    }
+
+    /// Whether `e` is so badly damaged that it is slowed down: 35% of its hit points or less (Zero
+    /// Hour's `UnitReallyDamagedThreshold` and `MovementPenaltyDamageState`).
+    pub fn battered(&self, e: &Entity) -> bool {
+        e.hp as i64 * 100 <= self.max_hp(e) as i64 * 35
+    }
+
+    /// How fast the plane `e` flies to an attack and home.
+    pub(crate) fn jet_speeds(&self, e: &Entity) -> Option<[Fx; 2]> {
+        let jet = self.rules.def(e.def).jet?;
+        Some(if self.battered(e) { jet.damaged } else { [jet.attack_speed, jet.return_speed] })
+    }
+
+    /// Whether `e` lets what comes near pass until it is told to fire: artillery always does, and
+    /// who is hidden, so as not to give itself away. One hidden by a general's power needn't mind.
+    pub(crate) fn waits(&self, e: &Entity) -> bool {
+        use crate::defs::Unasked;
+        let d = self.rules.def(e.def);
+        match d.unasked {
+            Unasked::Never => true,
+            Unasked::Hidden => false,
+            Unasked::InSight => {
+                let own = d.stealth
+                    || d.stealth_by.is_some_and(|u| e.owner.is_some_and(|o| self.player(o).upgrades.contains(&u)));
+                own && self.hidden(e)
+            }
+        }
     }
 
     pub fn aura_of(&self, e: &Entity) -> Option<Aura> {

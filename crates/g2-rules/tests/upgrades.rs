@@ -165,8 +165,8 @@ fn a_scorpion_opens_with_its_rocket() {
     let (tank, foe) = (the(&w, P0, "GLA Scorpion Tank"), the(&w, P1, "EU Cannon Turret"));
     let whole = hp(&w, foe);
     attack(&mut w, P0, tank, foe);
-    let rocket = |w: &World| w.bolts().iter().any(|b| b.weapon.is_missile());
-    until(&mut w, 60 * S, "a shot", |w| !w.bolts().is_empty());
+    let rocket = |w: &World| w.bolts().iter().any(|b| b.shooter == tank && b.weapon.is_missile());
+    until(&mut w, 60 * S, "a shot", |w| w.bolts().iter().any(|b| b.shooter == tank));
     assert!(rocket(&w), "the rocket is its first");
     // The shells after it are faster, and there first.
     until(&mut w, 3 * S, "a shell", |w| hit(w, tank, foe));
@@ -447,7 +447,7 @@ fn a_buggy_carries_twelve_rockets() {
             research(&mut w, P0, "GLA Black Market", "Buggy Ammo");
         }
         let (buggy, foe) = (the(&w, P0, "GLA Rocket Buggy"), the(&w, P1, "EU Barracks"));
-        w.submit(P0, CommandKind::Move { units: vec![buggy], target: Vec2::from_int(250, 200) });
+        w.submit(P0, CommandKind::Move { units: vec![buggy], target: Vec2::from_int(200, 200) });
         until(&mut w, 60 * S, "a rocket", |w| hit(w, buggy, foe));
         let mut n = 1;
         for _ in 0..5 * S {

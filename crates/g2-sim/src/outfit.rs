@@ -447,7 +447,7 @@ impl World {
                 who.0 |= has(t.first);
                 who.1 |= has(t.second) && tick % t.every < t.ticks;
             }
-            let sight = || crate::fog::sight(self.rules, e.def, true, crate::world::ACQUIRE);
+            let sight = || crate::fog::sight(self.rules, e.def, true);
             if self.plan_at(e) == Some(Plan::Search) {
                 let far = sight() * Fx::from_int(2);
                 x.sights.insert(e.id, (far, far));

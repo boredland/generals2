@@ -6,10 +6,8 @@
 //! union of everything ever visible. Enemy units count only where visible; enemy buildings are
 //! remembered as last seen on explored cells (`Memory`).
 //!
-//! Sight ranges are not in any archived Generals 2 source. They follow Zero Hour's data (EA's
-//! GPL release, `vendor/superhackers/GeneralsGamePatch2`): armed units see as far as their
-//! weapon reaches (Battlemaster 150/150, Red Guard 100/100), widened here by the acquisition
-//! margin so a guard can see what it would engage; buildings see further than units.
+//! Sight ranges are Zero Hour's `ShroudClearingRange` (`Def::sight`), from the middle of whoever
+//! looks. They have nothing to do with how far it shoots: a howitzer needs somebody to look for it.
 
 use std::collections::BTreeMap;
 
@@ -19,10 +17,6 @@ use crate::fixed::{Fx, Vec2};
 
 /// Fog cell edge in world units.
 pub const CELL: i64 = 8;
-/// Unarmed units (constructors, collectors).
-pub const UNIT_SIGHT: Fx = Fx::from_int(25);
-/// Finished buildings; foundations see as far as an unarmed unit.
-pub const BUILDING_SIGHT: Fx = Fx::from_int(30);
 
 /// An enemy building as a player last saw it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,18 +132,11 @@ impl Vision {
     }
 }
 
-/// How far `def` sees, for an entity that is (`complete`) or isn't finished yet. A deployable
-/// unit sees as far as its longest weapon reaches, so the howitzer has targets to set up for.
-pub fn sight(rules: &Rules, def: DefId, complete: bool, acquire: Fx) -> Fx {
+/// How far `def` sees, for an entity that is (`complete`) or isn't finished yet: a building site
+/// shows no more than the ground it stands on.
+pub fn sight(rules: &Rules, def: DefId, complete: bool) -> Fx {
     let d = rules.def(def);
-    let weapon = d.deploy.map(|dep| dep.weapon).into_iter().chain(d.weapon()).map(|w| w.range).max();
-    match weapon {
-        _ if d.sight > Fx::ZERO && complete => d.sight + d.radius,
-        Some(range) => range + acquire + d.radius,
-        None if d.is_building() && complete => BUILDING_SIGHT + d.radius,
-        None if d.is_unit() || d.is_building() => UNIT_SIGHT + d.radius,
-        None => Fx::ZERO,
-    }
+    if complete { d.sight } else { d.radius }
 }
 
 /// Whether `e` is stealthed at `tick`: a stealth unit that hasn't fired in the last
@@ -176,15 +163,7 @@ pub struct Extra {
 /// Recomputes every player's visible cells, the enemy stealth units their side's detectors
 /// reveal, and updates explored cells and building memory. `teams[p]` is player `p`'s team: 0
 /// alone, else allied with every player of the same team, whose sight and detectors they share.
-pub fn update(
-    visions: &mut [Vision],
-    teams: &[u8],
-    entities: &Entities,
-    rules: &Rules,
-    acquire: Fx,
-    tick: u32,
-    extra: &Extra,
-) {
+pub fn update(visions: &mut [Vision], teams: &[u8], entities: &Entities, rules: &Rules, tick: u32, extra: &Extra) {
     let allied = |a: usize, b: usize| a == b || (teams[a] != 0 && teams[a] == teams[b]);
     for v in visions.iter_mut() {
         v.visible.fill(false);
@@ -195,7 +174,7 @@ pub fn update(
         if e.hp <= 0 {
             continue;
         }
-        let r = extra.sights.get(&e.id).map_or_else(|| sight(rules, e.def, e.is_complete(), acquire), |s| s.0);
+        let r = extra.sights.get(&e.id).map_or_else(|| sight(rules, e.def, e.is_complete()), |s| s.0);
         let center = rules.def(e.def).role() == Some(BuildingRole::CommandCenter);
         for (p, v) in visions.iter_mut().enumerate() {
             let (centers, all) = extra.taps.get(p).copied().unwrap_or_default();

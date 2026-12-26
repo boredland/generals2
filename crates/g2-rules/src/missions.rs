@@ -307,6 +307,7 @@ pub static MISSIONS: [Mission; 9] = [
             f(0, EU_AEGIS, 170, 306).times(4),
             f(0, EU_RANGER, 141, 305).times(4),
             f(0, EU_ROCKETS, 197, 310).times(2),
+            f(0, EU_ROCKETS, 170, 296).times(2),
             f(1, APA_CC, 168, 99).tagged(2),
             f(1, APA_CRANE, 168, 122),
             f(1, APA_SUPPLY, 212, 48),

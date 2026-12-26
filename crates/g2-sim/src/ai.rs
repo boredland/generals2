@@ -25,6 +25,9 @@ const THINK_INTERVAL: u32 = TICKS_PER_SECOND;
 const WAVE: usize = 5;
 /// Normal's first waves are bigger: a wave of five met defenders it couldn't beat.
 const NORMAL_WAVE: usize = 7;
+/// Each time this long has passed without an attack, an army insists on less of an edge: first on
+/// being as strong as the enemy, then half as strong, then on nothing. Zero Hour's never ask.
+const PATIENCE: u32 = 3 * 60 * TICKS_PER_SECOND;
 /// Enemy units this close to the edge of one of our buildings trigger the whole army's
 /// defence; the zone grows with the buildings themselves.
 const DEFEND_RADIUS: Fx = Fx::from_int(40);
@@ -55,6 +58,8 @@ pub struct Ai {
     known: Vec<(DefId, i64)>,
     /// No new wave before this tick: set by a retreat, so the army regroups first.
     regroup_until: u32,
+    /// When it last sent its army out.
+    last_wave: u32,
 }
 
 /// What a unit adds to a fight: hit points times damage per second, so a fresh tank counts
@@ -83,7 +88,7 @@ impl Ai {
         let level = if mission && level == AiLevel::Normal { AiLevel::Hard } else { level };
         let pace = if mission { AiLevel::Hard.pace() } else { level.pace() };
         let handicapped = !mission && level == AiLevel::Easy;
-        Ai { player, level, pace, handicapped, enemy_seen: 0, known: Vec::new(), regroup_until: 0 }
+        Ai { player, level, pace, handicapped, enemy_seen: 0, known: Vec::new(), regroup_until: 0, last_wave: 0 }
     }
 
     pub fn level(&self) -> AiLevel {
@@ -104,6 +109,7 @@ impl Ai {
                 put((d.0 as u64) << 48 | n as u64);
             }
             put(self.regroup_until as u64);
+            put(self.last_wave as u64);
         }
     }
 
@@ -218,10 +224,34 @@ impl Ai {
             .collect();
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
+        // One that fires only set up (the Sunstorm) has no place in the army: it guards the base.
+        let siege = |e: &&&Entity| {
+            let d = rules.def(e.def);
+            d.weapon().is_none() && d.deploy.is_some() && e.inside.is_none() && !world.scripted(e.id)
+        };
+        let waiting: Vec<_> = army.iter().copied().chain(mine.iter().filter(siege).copied()).collect();
+        self.give_the_word(world, &waiting, out);
         if self.level == AiLevel::Easy {
             self.waves(world, mine, &army, home, out);
         } else {
             self.command_army(world, mine, &army, home, out);
+        }
+    }
+
+    /// Whoever doesn't fire unasked (`World::waits`: artillery, the hidden) and stands about with an
+    /// enemy in reach is told to, on the spot, as a player would. Without this the APA's Sunstorm
+    /// never fired a shot, and it won 5 of 64 against the GLA (Normal).
+    fn give_the_word(&self, world: &World, army: &[&Entity], out: &mut Vec<CommandKind>) {
+        for e in army.iter().filter(|e| e.order == Order::Idle && world.waits(e)) {
+            let d = world.rules.def(e.def);
+            let set_up = d.deploy.map(|dep| world.unit_weapon(e, d.other.filter(|_| e.switched).unwrap_or(dep.weapon)));
+            let Some(mut w) = set_up.or(world.weapon_of(e)).filter(|w| !w.suicidal) else { continue };
+            let radius = d.radius;
+            w.range += radius;
+            w.air_range = w.air_range.map(|r| r + radius);
+            if world.enemy_in_band(self.player, e.pos, w, crate::world::ACQUIRE).is_some() {
+                out.push(CommandKind::AttackMove { units: vec![e.id], target: e.pos });
+            }
         }
     }
 
@@ -619,7 +649,11 @@ impl Ai {
         // An army that isn't growing (its side saves up, or can't pay) gains nothing by waiting.
         let growing =
             mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit()).any(|u| rules.def(u).weapon().is_some());
-        let size = if growing { wave(world) } else { NORMAL_WAVE };
+        // Nor does one that has waited this long: two sides who each want an edge over the other
+        // would sit at home for good once the money has run out.
+        let waited = world.tick() - self.last_wave.max(self.first_attack()).min(world.tick());
+        let restless = waited / PATIENCE;
+        let size = if growing && restless < 2 { wave(world) } else { NORMAL_WAVE };
         // Four heavy tanks are as good as a dozen riflemen.
         let price = idle.iter().map(|e| rules.def(e.def)).map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>();
         let heads = idle.len().max((price / base::FIGHTER) as usize);
@@ -634,10 +668,11 @@ impl Ai {
         let theirs =
             |of: &dyn Fn(DefId) -> bool| self.known.iter().filter(|k| of(k.0)).map(|&(d, n)| n * cost(d)).sum::<i64>();
         let hung = cut && theirs(&|d| rules.def(d).linked) * 4 >= theirs(&|_| true).max(1);
-        let strong = heads >= size && ready * 2 >= self.enemy_seen * if hung { 2 } else { 3 };
+        let strong = heads >= size && ready * 2 >= self.enemy_seen * if hung { 2 } else { 3 - restless.min(3) as i64 };
         if (strong || (broke && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
+            self.last_wave = world.tick();
             out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });
         }
     }

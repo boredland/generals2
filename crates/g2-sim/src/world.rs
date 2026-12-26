@@ -1144,6 +1144,12 @@ impl World {
         self.bettered(e, w, false)
     }
 
+    /// Unit `e`'s first weapon with all its bonuses, its reach from its own edge or, inside
+    /// something, from that one's.
+    pub fn weapon_of(&self, e: &Entity) -> Option<crate::defs::Weapon> {
+        self.first_weapon(e).map(|w| self.unit_weapon(e, w))
+    }
+
     /// `unit_weapon`, or with `on_top` for one of its guns on top (`Def::guns`).
     fn bettered(&self, e: &Entity, mut w: crate::defs::Weapon, on_top: bool) -> crate::defs::Weapon {
         let (mut damage, mut rate, mut range) = (100, 100, 100);
@@ -1152,6 +1158,11 @@ impl World {
         let (crowd, max) = (self.rules.def(e.def).crowd as i64, self.max_hp(e).max(1) as i64);
         if crowd > 0 {
             w.damage = (w.damage as i64 * ((e.hp as i64 * crowd + max - 1) / max) / crowd) as i32;
+        }
+        let within = e.inside.and_then(|c| self.entities.get(c)).and_then(|c| self.rules.def(c.def).garrison);
+        if within.is_some_and(|g| g.fort) {
+            damage += crate::defs::FORT_DAMAGE - 100;
+            range += crate::defs::FORT_RANGE - 100;
         }
         let horde = self.rules.def(e.def).horde.filter(|_| e.massed);
         rate += horde.map_or(0, |h| h.rate - 100);
@@ -1414,7 +1425,7 @@ impl World {
     fn update_vision(&mut self) {
         let teams: Vec<u8> = self.players.iter().map(|p| p.team).collect();
         let extra = self.extra_sight();
-        crate::fog::update(&mut self.visions, &teams, &self.entities, self.rules, ACQUIRE, self.tick, &extra);
+        crate::fog::update(&mut self.visions, &teams, &self.entities, self.rules, self.tick, &extra);
     }
 
     /// What `player` sees and has explored.
@@ -1684,6 +1695,7 @@ impl World {
                 let site = self.spawn_owned(*def, player, pos);
                 let s = self.entities.get_mut(site).unwrap();
                 (s.construction, s.hull) = (Some(0), facing);
+                s.hp = s.hp.min(crate::defs::HP_SCALE);
                 self.give(*builder, Order::Construct { site });
                 Ok(())
             }
@@ -1859,8 +1871,7 @@ impl World {
                 Ok(())
             }
             CommandKind::AttackMove { units, target } => {
-                let units =
-                    self.own_units(player, units, |d| d.weapon().is_some()).map_err(|_| Reject::CannotAttack)?;
+                let units = self.own_units(player, units, |d| d.fights()).map_err(|_| Reject::CannotAttack)?;
                 let pace = self.group_pace(&units);
                 for (u, dest) in self.formation(&units, *target) {
                     self.give(u, Order::AttackMove { dest, pace, engaged: None });
@@ -2048,9 +2059,10 @@ impl World {
         self.set_out(id, None);
     }
 
-    /// The slowest selected unit's speed: a group moves at one pace and arrives together.
+    /// The slowest selected unit's speed, were they all whole: a group moves at one pace and
+    /// arrives together.
     pub(crate) fn group_pace(&self, units: &[EntityId]) -> Fx {
-        units.iter().map(|&u| self.speed_of(self.entities.get(u).unwrap())).min().unwrap_or(Fx::ZERO)
+        units.iter().map(|&u| self.full_speed_of(self.entities.get(u).unwrap())).min().unwrap_or(Fx::ZERO)
     }
 
     /// One destination per unit around `target`: a square block of slots, spaced by the widest
@@ -2460,7 +2472,7 @@ impl World {
     }
 
     /// Self-healing, every second, up to the maximum: what mends itself or is mended by what is
-    /// near it or what it is in, and heroic units. Buildings under construction are left alone.
+    /// near it or what it is in, and units from the second rank on. Buildings under construction are left alone.
     fn update_repairs(&mut self) {
         if !self.tick.is_multiple_of(TICKS_PER_SECOND) {
             return;
@@ -2507,14 +2519,15 @@ impl World {
             let mend = healer
                 .filter(|g| g.heal_ticks > 0)
                 .map_or(0, |g| (max.max(0) as u64 * TICKS_PER_SECOND as u64).div_ceil(g.heal_ticks as u64) as i32);
-            let heroic = self.rules.def(e.def).veterancy.filter(|_| self.rank(e) >= 3);
+            let seasoned = self.rules.def(e.def).veterancy.filter(|_| self.rank(e) >= 2);
+            let seasoned = seasoned.filter(|_| calm(crate::defs::HEAL_CALM_TICKS));
             let d = self.rules.def(e.def);
             let own = if d.regen > 0 && calm(crate::defs::REGEN_CALM_TICKS) {
                 (max as i64 * d.regen as i64 / 1000).max(1) as i32
             } else {
                 0
             };
-            let heal = tended + own + self.mending(e) + heroic.map_or(0, |v| v.gains.heal) + mend;
+            let heal = tended + own + self.mending(e) + seasoned.map_or(0, |v| v.gains.heal) + mend;
             let e = self.entities.get_mut(id).unwrap();
             if heal > 0 && e.hp < max {
                 e.hp = (e.hp + heal).min(max);
@@ -2543,8 +2556,17 @@ impl World {
             }
             let progress = progress + 1;
             let (def, at) = (s.def, s.pos);
-            let done = progress >= self.build_ticks_of(s.def);
-            self.entities.get_mut(site).unwrap().construction = (!done).then_some(progress);
+            let whole = self.build_ticks_of(s.def).max(1);
+            let done = progress >= whole;
+            // From one hit point to all of them, evenly: what is shot off it meanwhile stays off.
+            let most = self.max_hp(s);
+            let built = |t: u32| (most - crate::defs::HP_SCALE).max(0) as i64 * t.min(whole) as i64 / whole as i64;
+            let more = (built(progress) - built(progress - 1)) as i32;
+            let s = self.entities.get_mut(site).unwrap();
+            s.construction = (!done).then_some(progress);
+            if s.hp > 0 {
+                s.hp = (s.hp + more).min(most);
+            }
             if done {
                 self.stats[owner.0 as usize].buildings_built += 1;
                 self.events.push(Event::Completed { player: owner, def, at });
@@ -3148,7 +3170,7 @@ impl World {
         }
         let e = self.entities.get(id).unwrap();
         let attacks = matches!(order, Order::Attack { .. } | Order::AttackMove { engaged: Some(_), .. });
-        let speed = d.jet.filter(|_| attacks).map_or(speed, |j| j.attack_speed);
+        let speed = self.jet_speeds(e).filter(|_| attacks).map_or(speed, |s| s[0]);
         let armed = d.armed_by.is_none_or(|u| self.player(owner).upgrades.contains(&u)) && (d.drain == 0 || e.powered);
         let weapon =
             self.first_weapon(e).filter(|_| armed && !self.spent(e)).map(|w| from_edge(self.unit_weapon(e, w)));
@@ -3178,7 +3200,8 @@ impl World {
             return;
         }
         // A turret follows and fires at what it passes, on the way somewhere or to its target.
-        if let Some(w) = weapon.filter(|_| d.fires_driving()) {
+        let unasked = !self.waits(self.entities.get(id).unwrap());
+        if let Some(w) = weapon.filter(|_| d.fires_driving() && unasked) {
             let passing = match order {
                 Order::Move { .. } => true,
                 Order::Attack { target } => !self.in_reach(owner, target, pos, w, Fx::ZERO),
@@ -3198,14 +3221,14 @@ impl World {
                 // deployable one first sets up if an enemy is within its main gun's reach. A
                 // deployed one can't close in, so only an enemy already in its band counts:
                 // one just beyond it would flip it to attack-move and straight back every tick.
-                if let Some(dep) = deploy.filter(|_| !deployed)
+                if let Some(dep) = deploy.filter(|_| !deployed && unasked)
                     && self.enemy_in_band(owner, pos, dep.weapon, ACQUIRE).is_some()
                 {
                     self.start_deploy(id, dep.ticks);
                     return;
                 }
                 let acquire = if deployed || d.floats { Fx::ZERO } else { weapon.map_or(ACQUIRE, acquires) };
-                let weapon = weapon.filter(|_| !waits);
+                let weapon = weapon.filter(|_| !waits && unasked);
                 match weapon.and_then(|w| self.enemy_in_band(owner, pos, w, acquire)) {
                     Some(t) => (pos, Order::AttackMove { dest: pos, pace: speed, engaged: Some(t) }),
                     None => (pos, Order::Idle),
@@ -4691,7 +4714,8 @@ impl World {
                     let s = &mut self.stats[v.0 as usize];
                     if self.rules.def(def).is_unit() { s.units_lost += 1 } else { s.buildings_lost += 1 }
                 }
-                if hostile {
+                // Nobody learns anything from a building site.
+                if hostile && finished {
                     self.gain_experience(shooter, self.rules.def(def).experience[rank as usize]);
                 }
                 if let Some(v) = victim.filter(|_| finished && hostile) {

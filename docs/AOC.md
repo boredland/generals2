@@ -301,7 +301,8 @@ Each step ends with all tests green and something to play.
    | Hard | 30-28 | 39-24 | 33-29 | 55% |
    | Normal | 27-31 | 36-25 | 31-28 | 52% |
 
-   In the same matches the GLA won 58% (Hard), the EU 46%, the APA 39%.
+   In the same matches the GLA won 58% (Hard), the EU 46%, the APA 39%. Since Zero Hour's sight and waiting artillery
+   came in: 25-35, 36-22, 27-30 (Hard, 50%) and 28-30, 36-22, 27-31 (Normal, 52%).
    *Menus:* the side is in every list, plays co-op's waves when nobody else does, and brings the setting **Skylink outages** to the
    skirmish page and the lobby.
    The two-on-two that never ended now does, and so do all 32 tried; in one-on-ones 15 of 198 of the side's Hard matches are

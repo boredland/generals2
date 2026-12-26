@@ -228,6 +228,7 @@ impl World {
         // One that didn't come from an airfield (a mission's) starts in the air.
         let mut f = e.flight.unwrap_or(Flight { field: None, stand: 0, phase: FlightPhase::Aloft { idle: 0 } });
         let (tick, pos, mut order) = (self.tick(), e.pos, e.order);
+        let homeward = self.jet_speeds(e).map_or(jet.return_speed, |s| s[1]);
         let (spent, short) = (self.spent(e), e.clip_spent > 0);
         let fires =
             |o: Order| matches!(o, Order::Attack { .. } | Order::AttackMove { .. } | Order::AttackBridge { .. });
@@ -323,7 +324,7 @@ impl World {
             let waits = left < FINAL && f.field.is_some_and(|h| self.must_wait(h, id, left));
             if waits {
                 // Turns off, and comes in again from further out.
-                let p = self.turn_toward(id, pos - at, jet.return_speed, TURN);
+                let p = self.turn_toward(id, pos - at, homeward, TURN);
                 self.entities.get_mut(id).unwrap().pos = p;
             } else if left <= Fx::from_ratio(3, 2) {
                 f.phase = FlightPhase::Taxi { leg: OFF };
@@ -331,7 +332,7 @@ impl World {
                 (e.pos, e.flight) = (at, Some(f));
             } else {
                 // Slower and slower, so it comes down on the spot.
-                let pace = jet.return_speed.min(left / Fx::from_int(12) + TAXI);
+                let pace = homeward.min(left / Fx::from_int(12) + TAXI);
                 let turn = if left < Fx::from_int(25) { TURN_IN } else { TURN };
                 let p = self.turn_toward(id, to, pace, turn);
                 self.entities.get_mut(id).unwrap().pos = p;
