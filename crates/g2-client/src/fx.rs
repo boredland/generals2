@@ -2611,6 +2611,16 @@ pub fn live(
         living.later.push((0.3, at + Vec3::Y, r * 0.5));
     }
     let mut budget = AMBIENT_PUFFS.saturating_sub(ambient);
+    // The haze of a train's diesel, from the stack behind its cab.
+    for k in 0..sim.world.trains().len() {
+        let mut rng = Rng(tick.wrapping_mul(0x9e37_79b1) ^ frame ^ 0x7a11 ^ k as u32);
+        if budget > EMIT_MAX && rng.next() < dt * 9.0 {
+            let Some(&(engine, true)) = crate::trains::places(sim, k, 1.0).first() else { continue };
+            let up = engine.transform_point(Vec3::new(0.2, 3.9, 0.0));
+            s.puff(up, engine.rotation * Vec3::X * 6.0 + Vec3::Y * 2.5, 1.3, (0.4, 1.6), Fade::Smoke, -0.8);
+            budget -= 1;
+        }
+    }
     for src in sources(sim, alpha) {
         let (at, rot) = roots(src.id).unwrap_or((src.at, Quat::IDENTITY));
         let trail = living.trails.entry(src.id).or_default();

@@ -385,8 +385,15 @@ impl<'a> Layout<'a> {
         match &sim.source {
             // The original road network, as straight segments between road points.
             Some(file) => {
-                for r in file.roads() {
+                for (r, way) in file.tracks() {
                     if let Some(kind) = roads::Kind::of(&r.name) {
+                        let way = way.iter().map(|p| file.to_world(p.0, p.1).into()).collect();
+                        roads.push(Road::track(kind, way));
+                    }
+                }
+                for r in file.roads() {
+                    let kind = roads::Kind::of(&r.name).filter(|k| k.surface != roads::Surface::Rails);
+                    if let Some(kind) = kind {
                         let (a, b) = (file.to_world(r.a.0, r.a.1), file.to_world(r.b.0, r.b.1));
                         roads.push(Road::new(kind, a.into(), b.into(), 0.0));
                     }
@@ -1594,8 +1601,10 @@ mod tests {
         let paint = roads::Paint::of(&layout);
         println!("painted {} x {} units in {:?}", layout.width, layout.height, start.elapsed());
         // The middle of a stretch of railway is painted over the ground.
-        let rail = layout.roads.iter().find(|r| r.kind.surface == Surface::Rails).unwrap();
-        assert!(paint.at(rail.point(0.5)).w > 0.8);
+        let rails = layout.roads.iter().filter(|r| r.kind.surface == Surface::Rails).map(|r| r.point(0.5));
+        let inside = Rect::new(2.0, 2.0, layout.width - 2.0, layout.height - 2.0);
+        let rails: Vec<Vec2> = rails.filter(|&p| inside.contains(p)).collect();
+        assert!(rails.len() > 60 && rails.iter().all(|&p| paint.at(p).w > 0.8));
         // The built-in map has none of it: its roads are in the ground's own colours.
         let sim = built_in();
         assert_eq!(roads::Paint::of(&Layout::from_sim(&sim)).at(Vec2::splat(100.0)), Vec4::ZERO);

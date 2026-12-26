@@ -807,6 +807,7 @@ pub(crate) fn find_spot(world: &World, def: crate::defs::DefId, around: Vec2) ->
         for k in 0..8 * ring {
             let pos = spiral_cell(world, around, step, ring, k);
             if world.check_placement(def, pos, Angle(0)).is_ok()
+                && !world.on_railway(def, pos)
                 && !blocks_exit(world, def, pos)
                 && !narrows(world, def, pos)
             {
@@ -826,6 +827,7 @@ pub(crate) fn find_spot_toward(world: &World, def: crate::defs::DefId, around: V
         for k in 0..8 * ring {
             let pos = spiral_cell(world, around, step, ring, k);
             if world.check_placement(def, pos, Angle(0)).is_ok()
+                && !world.on_railway(def, pos)
                 && !blocks_exit(world, def, pos)
                 && !narrows(world, def, pos)
                 && best.is_none_or(|(d, _)| pos.distance(toward) < d)

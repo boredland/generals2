@@ -74,6 +74,39 @@ pub struct Landmark<'a> {
     pub angle: f32,
 }
 
+/// The wagons each engine comes with (`CarriageTemplateName`), src: Zero Hour's `CivilianUnit.ini`.
+const WAGONS: &[(&str, &[&str])] = &[
+    ("TrainEngine", &["TrainCar03", "TrainCar03", "TrainCoal", "TrainCab"]),
+    ("TrainEngineNoCars", &["TrainCar04", "TrainCar04", "TrainCar04", "TrainCar04", "TrainCab"]),
+    ("TrainEngine3", &["TrainCar01", "TrainCar03", "TrainTank3", "TrainCar02", "TrainCab"]),
+    (
+        "TrainEngineAlpine",
+        &[
+            "TrainCoal",
+            "TrainCoal",
+            "TrainCoal",
+            "TrainCoal",
+            "TrainCarFlat",
+            "TrainCoal",
+            "TrainCarFlat",
+            "TrainTank",
+            "TrainTank",
+            "TrainTank",
+            "TrainTank",
+            "TrainCab",
+        ],
+    ),
+];
+
+/// A train that runs: its engine, on the way round.
+#[derive(Debug, Clone)]
+pub struct Train {
+    /// The templates of its cars, the engine first, and the size of each.
+    pub cars: Vec<(&'static str, Footprint)>,
+    /// The line, in SAGE units, back to where it began, and whether each stretch is in a tunnel.
+    pub line: Vec<(f32, f32, bool)>,
+}
+
 /// A civilian building of a map: its template, its size and where it stands.
 #[derive(Debug, Clone)]
 pub struct Building<'a> {
@@ -110,7 +143,7 @@ pub struct MapObject {
 }
 
 /// A parsed map. Decoded chunks: `HeightMapData`, `BlendTileData` (base texture per cell),
-/// `ObjectsList`, `PolygonTriggers` (water areas) and `WorldInfo`; the rest are skipped.
+/// `ObjectsList`, `WaypointsList`, `PolygonTriggers` (water areas) and `WorldInfo`; the rest are skipped.
 #[derive(Debug)]
 pub struct MapFile {
     /// Height map grid, including `border` cells on every side.
@@ -134,6 +167,8 @@ pub struct MapFile {
     pub objects: Vec<MapObject>,
     /// Bridges, from `objects` (see `read_bridges`), in SAGE units.
     pub bridges: Vec<Road>,
+    /// Which waypoint leads to which, by `waypointID`.
+    pub links: Vec<(i32, i32)>,
 }
 
 /// A named terrain texture (e.g. `GrassMediumType3`) covering a range of tile indices.
@@ -252,6 +287,7 @@ pub fn load(bytes: &[u8]) -> Result<MapFile, Error> {
         world: Props::new(),
         objects: Vec::new(),
         bridges: Vec::new(),
+        links: Vec::new(),
     };
     while !c.at_end() {
         let (name, version, payload) = read_chunk(&mut c, &toc)?;
@@ -261,6 +297,11 @@ pub fn load(bytes: &[u8]) -> Result<MapFile, Error> {
             // Follows HeightMapData in every map; its arrays are sized by the grid.
             "BlendTileData" if !map.heights.is_empty() => map.read_blend_tiles(&mut p, version)?,
             "ObjectsList" => map.read_objects(&mut p, &toc)?,
+            "WaypointsList" => {
+                for _ in 0..p.i32()? {
+                    map.links.push((p.i32()?, p.i32()?));
+                }
+            }
             "PolygonTriggers" => map.read_water(&mut p, version)?,
             "WorldInfo" => map.world = read_dict(&mut p, &toc)?,
             _ => {}
@@ -400,6 +441,20 @@ impl MapFile {
             civilians: self.buildings().iter().map(|b| b.house).collect(),
             bridges,
             heights: self.sim_heights(width, height),
+            trains: self
+                .trains()
+                .iter()
+                .map(|t| {
+                    let mut line: Vec<g2_sim::train::Point> = Vec::with_capacity(t.line.len());
+                    for &(x, y, under) in &t.line {
+                        let at = at(x, y);
+                        let along = line.last().map_or(Fx::ZERO, |p| p.along + p.at.distance(at));
+                        line.push(g2_sim::train::Point { at, along, under });
+                    }
+                    let half = |f: &Footprint| Fx::from_ratio((f.long * 1024.0).round() as i64, 1024 * SAGE_PER_WORLD);
+                    g2_sim::train::TrainDef { line, cars: t.cars.iter().map(|(_, f)| half(f)).collect() }
+                })
+                .collect(),
         }
     }
 
@@ -429,6 +484,81 @@ impl MapFile {
             .collect()
     }
 
+    /// The trains that run on it. An engine follows the waypoints from the one nearest to it, as
+    /// Zero Hour's does (`RailroadBehavior::loadTrackData`): one whose line leads back to its start
+    /// runs. The others belong to a story we don't tell, and stand (`landmarks`).
+    pub fn trains(&self) -> Vec<Train> {
+        self.objects.iter().filter_map(|o| self.train(o)).collect()
+    }
+
+    fn train(&self, engine: &MapObject) -> Option<Train> {
+        let template = engine.name.rsplit('/').next().unwrap_or(&engine.name);
+        let &(name, wagons) = WAGONS.iter().find(|(name, _)| *name == template)?;
+        let waypoints: BTreeMap<i32, &MapObject> = self
+            .objects
+            .iter()
+            .filter_map(|o| match o.props.get("waypointID") {
+                Some(&Value::Int(id)) => Some((id, o)),
+                _ => None,
+            })
+            .collect();
+        let far = |o: &MapObject| (o.x - engine.x).powi(2) + (o.y - engine.y).powi(2);
+        let (&start, _) = waypoints.iter().min_by(|a, b| far(a.1).total_cmp(&far(b.1)))?;
+        // Of the ways on from a waypoint a train takes the first.
+        let mut next = BTreeMap::new();
+        self.links.iter().for_each(|&(a, b)| {
+            next.entry(a).or_insert(b);
+        });
+        let (mut line, mut at) = (Vec::new(), start);
+        loop {
+            let o = waypoints.get(&at)?;
+            let under = matches!(o.props.get("waypointName"), Some(Value::Str(n)) if n.ends_with("Tunnel"));
+            line.push((o.x, o.y, under));
+            if at == start && line.len() > 1 {
+                break;
+            }
+            if line.len() > waypoints.len() {
+                return None;
+            }
+            at = *next.get(&at)?;
+        }
+        // In steps short enough for a bend.
+        let mut round = vec![line[0]];
+        for w in line.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let steps = (unit((a.0, a.1), (b.0, b.1)).1 / 6.0).ceil().max(1.0);
+            let part = |k: usize| k as f32 / steps;
+            round.last_mut().unwrap().2 = a.2;
+            round.extend((1..=steps as usize).map(|k| (a.0 + (b.0 - a.0) * part(k), a.1 + (b.1 - a.1) * part(k), a.2)));
+        }
+        // The waypoints cut the corners of the track a little otherwise than its bends do.
+        let tracks: Vec<_> = self.tracks().into_iter().map(|t| t.1).collect();
+        let off = |&(x, y, _): &(f32, f32, bool)| match nearest(&tracks, (x, y)) {
+            Some(t) if unit(t, (x, y)).1 < 11.0 => (t.0 - x, t.1 - y),
+            _ => (0.0, 0.0),
+        };
+        let offs: Vec<Point> = round.iter().map(off).collect();
+        // Onto the rails by and by, where they begin or a switch leads elsewhere.
+        const BLEND: usize = 4;
+        let last = round.len() - 1;
+        for (k, p) in round.iter_mut().enumerate().skip(1).take(last - 1) {
+            let near = &offs[k.saturating_sub(BLEND)..(k + BLEND + 1).min(last + 1)];
+            let sum = near.iter().fold((0.0, 0.0), |s, o| (s.0 + o.0, s.1 + o.1));
+            (p.0, p.1) = (p.0 + sum.0 / near.len() as f32, p.1 + sum.1 / near.len() as f32);
+        }
+        // What corners that leaves, no train takes.
+        for _ in 0..8 {
+            let was = round.clone();
+            for (p, w) in round.iter_mut().skip(1).zip(was.windows(3)) {
+                (p.0, p.1) = ((w[0].0 + 2.0 * w[1].0 + w[2].0) / 4.0, (w[0].1 + 2.0 * w[1].1 + w[2].1) / 4.0);
+            }
+        }
+        let line = round;
+        let sizes: BTreeMap<&str, Footprint> = landmarks().collect();
+        let cars = std::iter::once(name).chain(wagons.iter().copied());
+        Some(Train { cars: cars.map(|c| Some((c, *sizes.get(c)?))).collect::<Option<_>>()?, line })
+    }
+
     /// Whether its author made it winter there, when the original draws its buildings under snow.
     pub fn snowy(&self) -> bool {
         self.world.get("weather") == Some(&Value::Int(1))
@@ -443,6 +573,9 @@ impl MapFile {
             .filter_map(|o| {
                 let template = o.name.rsplit('/').next().unwrap_or(&o.name);
                 let size = *sizes.get(template)?;
+                if self.train(o).is_some() {
+                    return None;
+                }
                 let (x, z) = self.to_world(o.x, o.y);
                 ((0.0..=w).contains(&x) && (0.0..=h).contains(&z)).then_some(Landmark {
                     template,
@@ -747,6 +880,41 @@ impl MapFile {
         self.segments(0x2, 0x4)
     }
 
+    /// Railway track, as `roads` gives it, with the points of its way: straights joined by bends, as
+    /// the original rounds off the corners between them. Where lines part, the one that turns least
+    /// goes on, and the other leaves it in a bend of its own.
+    pub fn tracks(&self) -> Vec<(Road, Vec<(f32, f32)>)> {
+        let mut pieces = self.roads();
+        pieces.retain(|r| r.name.to_ascii_lowercase().starts_with("traintrack"));
+        let ends = |k: usize| [(pieces[k].a, pieces[k].b), (pieces[k].b, pieces[k].a)];
+        // The end of another piece in which piece `k` best goes on from its end `n`, unless that
+        // turns too sharply for a railway.
+        let on = |k: usize, n: usize| {
+            let (p, far) = ends(k)[n];
+            let back = unit(p, far).0;
+            let turn = |&(j, m): &(usize, usize)| {
+                let d = unit(ends(j)[m].0, ends(j)[m].1).0;
+                -(d.0 * back.0 + d.1 * back.1)
+            };
+            let there = (0..pieces.len()).flat_map(|j| [(j, 0), (j, 1)]);
+            let there = there.filter(|&(j, m)| j != k && unit(ends(j)[m].0, p).1 < 1.0);
+            there.filter(|e| turn(e) > 0.3).max_by(|a, b| turn(a).total_cmp(&turn(b)))
+        };
+        let way = |k: usize| {
+            let half = |n: usize| {
+                let (p, far) = ends(k)[n];
+                let Some((j, m)) = on(k, n) else { return vec![p] };
+                let next = ends(j)[m];
+                let bend = bend(p, unit(next.0, next.1), unit(p, far));
+                // Two that go on in each other share the bend.
+                if on(j, m) == Some((k, n)) { bend[bend.len() / 2..].to_vec() } else { bend }
+            };
+            half(0).into_iter().chain(half(1).into_iter().rev()).collect()
+        };
+        let ways: Vec<_> = (0..pieces.len()).map(way).collect();
+        pieces.into_iter().zip(ways).collect()
+    }
+
     /// Bridges: consecutive objects flagged as a bridge's first and second point
     /// (`FLAG_BRIDGE_POINT1`/`2`). `name` is the bridge type (`EuropeanBridge`, ...).
     fn read_bridges(&self) -> Vec<Road> {
@@ -809,6 +977,47 @@ impl MapFile {
         }
         Ok(())
     }
+}
+
+type Point = (f32, f32);
+
+fn unit(from: Point, to: Point) -> (Point, f32) {
+    let (x, y) = (to.0 - from.0, to.1 - from.1);
+    // Not `hypot`: the sim's line comes of this, and only plain arithmetic is the same everywhere.
+    let len = (x * x + y * y).sqrt().max(1e-3);
+    ((x / len, y / len), len)
+}
+
+/// The spot on any of `tracks` nearest to `p`.
+fn nearest(tracks: &[Vec<Point>], p: Point) -> Option<Point> {
+    let foot = |w: &[Point]| {
+        let (dir, len) = unit(w[0], w[1]);
+        let along = ((p.0 - w[0].0) * dir.0 + (p.1 - w[0].1) * dir.1).clamp(0.0, len);
+        (w[0].0 + dir.0 * along, w[0].1 + dir.1 * along)
+    };
+    let feet = tracks.iter().flat_map(|t| t.windows(2)).map(foot);
+    feet.min_by(|&a, &b| unit(a, p).1.total_cmp(&unit(b, p).1))
+}
+
+/// How wide railway bends are at most, their radius in SAGE units: three wagons' length, where the
+/// straights on either side leave room for that.
+const BEND: f32 = 110.0;
+
+/// The bend that rounds off the corner at `p` between the ways `from` and `to` from there, each a
+/// direction and a length: from the one straight to the other, its middle at the middle point.
+fn bend(p: Point, from: (Point, f32), to: (Point, f32)) -> Vec<Point> {
+    const PARTS: usize = 12;
+    // Half the turn: its tangent from the angle between the two ways, by plain arithmetic.
+    let cos = -(from.0.0 * to.0.0 + from.0.1 * to.0.1);
+    let tan = ((1.0 - cos).max(0.0) / (1.0 + cos).max(1e-3)).sqrt();
+    let reach = (BEND * tan).min(from.1 * 0.48).min(to.1 * 0.48);
+    let ends = [from.0, to.0].map(|d| (p.0 + d.0 * reach, p.1 + d.1 * reach));
+    let at = |k: usize| {
+        let t = k as f32 / PARTS as f32;
+        let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+        (ends[0].0 * a + p.0 * b + ends[1].0 * c, ends[0].1 * a + p.1 * b + ends[1].1 * c)
+    };
+    (0..=PARTS).map(at).collect()
 }
 
 /// Even-odd point-in-polygon test.
@@ -1330,6 +1539,49 @@ mod tests {
             let (cx, cy) = ((x / g2_sim::nav::CELL as f32) as usize, (z / g2_sim::nav::CELL as f32) as usize);
             assert!(!def.terrain[cy * nw + cx], "nav cell on the deck at {:?} is blocked", (x, z));
         }
+    }
+
+    /// Alpine Assault's train goes round without a kink on the track it is seen on, and its engine
+    /// no longer stands about; the wagons on Winding River stay where they are.
+    #[test]
+    fn trains_run_on_curved_track() {
+        for game in ["Generals", "Zero Hour"] {
+            let map = load_official(game, "Alpine Assault", "Alpine Assault.map");
+            let def = map.to_map_def("alpine");
+            let [train] = &def.trains[..] else { panic!("{game}: {} trains", def.trains.len()) };
+            assert_eq!(train.cars.len(), 13);
+            assert!(map.landmarks().iter().all(|l| !l.template.starts_with("TrainEngine")));
+            let line = &train.line;
+            assert!(line[0].at == line[line.len() - 1].at && !line[0].under, "{game}");
+            let tracks: Vec<_> = map.tracks().into_iter().map(|t| t.1).collect();
+            let turn = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+                let (p, q) = (unit(a, b).0, unit(b, c).0);
+                (p.0 * q.0 + p.1 * q.1).clamp(-1.0, 1.0).acos().to_degrees()
+            };
+            let steepest = |w: &[(f32, f32)]| w.windows(3).map(|w| turn(w[0], w[1], w[2])).fold(0.0, f32::max);
+            assert!(tracks.iter().all(|t| steepest(t) < 15.0), "{game}: a kink in the rails");
+            // Where it is on the map, the train is on the rails.
+            let (w, h) = map.world_size();
+            let (mut on, mut all, mut last) = (0, 0, Vec::new());
+            for p in line {
+                let (x, z) = (p.at.x.to_f32(), p.at.y.to_f32());
+                let spot = map.to_sage(x, z);
+                if p.under || !(0.0..w).contains(&x) || !(0.0..h).contains(&z) {
+                    last.clear();
+                    continue;
+                }
+                let near = nearest(&tracks, spot).is_some_and(|t| unit(t, spot).1 < 1.5);
+                (on, all) = (on + near as usize, all + 1);
+                if let [.., a, b] = last[..] {
+                    let kink = turn(a, b, spot);
+                    assert!(kink < 12.0, "{game}: the line turns by {kink} at {b:?}");
+                }
+                last.push(spot);
+            }
+            assert!(all > 200 && on * 100 > all * 97, "{game}: {on} of {all} on the rails");
+        }
+        let river = load_official("Zero Hour", "Winding River", "Winding River.map");
+        assert!(river.trains().is_empty() && river.landmarks().iter().any(|l| l.template == "TrainCab"));
     }
 
     /// Deck widths come per bridge type: Bear Town Beatdown's `IronSectionalDoublewide2` (the

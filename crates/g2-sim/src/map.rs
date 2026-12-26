@@ -22,6 +22,8 @@ pub struct MapDef {
     pub bridges: Vec<BridgeDef>,
     /// Ground heights (`crate::sight`); empty on flat maps.
     pub heights: Heights,
+    /// The trains that run on it.
+    pub trains: Vec<crate::train::TrainDef>,
 }
 
 /// A building of a map's own that infantry can garrison.

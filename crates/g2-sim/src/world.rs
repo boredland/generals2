@@ -171,6 +171,13 @@ pub enum Event {
         man: EntityId,
         at: Vec2,
     },
+    /// A train destroyed `target`, a `def` of `victim`'s, at `at`. Output only.
+    HitByTrain {
+        target: EntityId,
+        def: DefId,
+        at: Vec2,
+        victim: Option<PlayerId>,
+    },
     /// A shell landed at `at` with blast `radius`; each unit it damaged is a `Hit`. Output only.
     Landed {
         at: Vec2,
@@ -500,6 +507,8 @@ pub struct World {
     pub(crate) mission: Option<crate::mission::Run>,
     /// Hit points and fallen decks of the map's bridges (`crate::bridge`).
     pub(crate) bridges: crate::bridge::Bridges,
+    /// Where the map's trains are, in map order.
+    pub(crate) trains: Vec<crate::train::Train>,
     /// Ground units that steer around each other, as the tick's unit updates began, sorted by
     /// `x` then id (`steer`), and the widest radius plus the farthest any walks in the
     /// horizon. Rebuilt every tick from hashed state, so they need no hash.
@@ -592,6 +601,7 @@ impl World {
             rng: Pcg32::new(setup.seed, 0),
             players: Vec::new(),
             bridges: crate::bridge::Bridges::new(&setup.map.bridges),
+            trains: vec![Default::default(); setup.map.trains.len()],
             entities: Entities::default(),
             pending: Vec::new(),
             events: Vec::new(),
@@ -1297,6 +1307,7 @@ impl World {
         self.hurt_crews();
         self.run_over();
         self.resolve_shots();
+        self.step_trains();
         self.resolve_touches();
         self.resolve_acts();
         self.resolve_bridge_hits();
