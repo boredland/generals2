@@ -142,6 +142,9 @@ impl World {
         if !self.bridge_attackable(i) {
             return (pos, Order::Idle);
         }
+        if self.rules.def(self.entities.get(id).unwrap().def).floats {
+            return self.sail_at_bridge(id, i, w, speed);
+        }
         let [p, q] = def.attack_points();
         let aim = if p.distance(pos) <= q.distance(pos) { p } else { q };
         let gap = aim.distance(pos);
@@ -194,6 +197,39 @@ impl World {
             }
         }
         (pos, order)
+    }
+
+    /// `attack_bridge_step` for a boat, which comes at the deck from below: at the nearest of its line.
+    fn sail_at_bridge(&mut self, id: EntityId, i: u16, w: crate::defs::Weapon, speed: Fx) -> (Vec2, Order) {
+        let e = self.entities.get(id).unwrap();
+        let (pos, owner, ready) = (e.pos, e.owner.unwrap(), e.cooldown == 0);
+        let (order, def) = (Order::AttackBridge { bridge: i }, &self.map.bridges[i as usize]);
+        let aim = def.nearest(pos);
+        // Under it is near enough for anything.
+        let reach = w.range + def.width / Fx::from_int(2);
+        if aim.distance(pos) > reach {
+            return (self.approach(id, aim, reach - Fx::ONE, speed).0, order);
+        }
+        self.entities.get_mut(id).unwrap().route = Route::default();
+        let laid = self.lay(id, aim) || self.face(id, aim) || w.suicidal;
+        if !ready || !laid {
+            return (pos, order);
+        }
+        let tick = self.tick;
+        let e = self.entities.get_mut(id).unwrap();
+        e.cooldown = e.shot(w, tick);
+        if w.suicidal {
+            e.hp = 0;
+            self.stats[owner.0 as usize].units_lost += 1;
+        }
+        self.hit_bridge(i, w.damage.max(1), owner, pos, aim);
+        (pos, order)
+    }
+
+    /// `owner` does bridge `i` this much harm at `at`, from `from`.
+    pub(crate) fn hit_bridge(&mut self, i: u16, damage: i32, owner: PlayerId, from: Vec2, at: Vec2) {
+        self.bridges.hits.push((i, damage, owner));
+        self.events.push(Event::BridgeHit { bridge: i, from, at, damage, by: owner });
     }
 
     /// Shells landing this tick (before `land_shells` takes them) hurt every standing bridge

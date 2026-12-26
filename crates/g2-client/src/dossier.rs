@@ -6,7 +6,7 @@ use g2_sim::{Class, Def, Rules};
 
 /// `name` without its side's tag: the page is about one side.
 fn short(name: &'static str) -> &'static str {
-    ["EU ", "APA ", "GLA "].iter().find_map(|tag| name.strip_prefix(tag)).unwrap_or(name)
+    ["EU ", "APA ", "GLA ", "AOC "].iter().find_map(|tag| name.strip_prefix(tag)).unwrap_or(name)
 }
 
 /// A level's name without its number.
@@ -155,6 +155,8 @@ fn does(effect: g2_sim::defs::Effect) -> String {
         Effect::Evade { percent } => format!("flares draw off {percent}% of missiles"),
         Effect::Mend { hp } => format!("mends itself, {} a second", hp / HP_SCALE),
         Effect::Load { credits } => format!("+${credits} a load"),
+        Effect::Wired => "flown by wire: jamming and lost links don't touch it".into(),
+        Effect::Weapon(w) if w.sends.is_some() => format!("what they send flies {}", w.range.to_f32().round()),
         Effect::Weapon(_) => "a better weapon".into(),
         Effect::Second { .. } => "one more weapon".into(),
         Effect::Leaves(_) => "leaves poison where it hits".into(),
@@ -178,7 +180,10 @@ mod tests {
             let name = r.general(GeneralId(i)).name;
             assert!(all.len() >= 4, "{name}: {all:?}");
             for (kind, what) in &all {
-                assert!(!what.is_empty() && !what.contains("APA ") && !what.contains("GLA "), "{name}: {kind} {what}");
+                assert!(
+                    !what.is_empty() && !what.contains("APA ") && !what.contains("GLA ") && !what.contains("AOC "),
+                    "{name}: {kind} {what}"
+                );
             }
             println!("{name}: {all:#?}");
         }

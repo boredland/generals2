@@ -12,6 +12,9 @@
 # `spares`: whom of its own side a blast leaves alone, units like the one that fired it (`kin`) or
 # everyone (`side`); without it, nobody.
 
+# `sends`: what it fires is a unit of units.toml that flies to the target and does the weapon's harm there
+# unless it is shot down; no more of them are out at once than its clip holds.
+
 # `speed`: what it fires flies this far in a second, follows its target and hits when it gets
 # there; without it (and without a `shell`, which lands where it was aimed) a shot hits at once.
 # A rocket gets faster as it goes: `{ from, to, gain }`, its speed at the start, at most, and how

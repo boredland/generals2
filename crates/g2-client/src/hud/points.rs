@@ -18,7 +18,7 @@ type Chain = Vec<ScienceId>;
 fn chains(world: &World, player: PlayerId) -> Vec<(u8, Vec<Chain>)> {
     let rules = world.rules;
     let p = world.player(player);
-    let open = |s: ScienceId| rules.science_open(s, p.faction, p.general);
+    let open = |s: ScienceId| world.science_open(player, s);
     let ours: Vec<ScienceId> = (0..rules.sciences.len() as u16).map(ScienceId).filter(|&s| open(s)).collect();
     let mut out: Vec<(u8, Vec<Chain>)> = Vec::new();
     for &first in ours.iter().filter(|&&s| rules.science(s).after.is_none()) {
@@ -337,7 +337,8 @@ mod tests {
         let generals = r.generals.iter().zip(0..).map(|(g, i)| (g.faction, Some(g2_sim::defs::GeneralId(i))));
         for (faction, general) in Faction::ALL.map(|f| (f, None)).into_iter().chain(generals) {
             let p = PlayerSetup { faction, starting_credits: 0, ai: None, general, team: 0 };
-            let setup = MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: vec![p.clone(), p] };
+            let setup =
+                MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: vec![p.clone(), p], outages: true };
             let w = World::new(&setup, r);
             let who = general.map_or(faction.name(), |g| r.general(g).name);
             let all = chains(&w, PlayerId(0));
@@ -345,7 +346,7 @@ mod tests {
             let mut listed: Vec<_> = all.iter().flat_map(|c| c.1.iter().flatten().copied()).collect();
             listed.sort();
             let ours: Vec<_> = (0..r.sciences.len() as u16).map(ScienceId).collect();
-            let ours: Vec<_> = ours.into_iter().filter(|&s| r.science_open(s, faction, general)).collect();
+            let ours: Vec<_> = ours.into_iter().filter(|&s| w.science_open(PlayerId(0), s)).collect();
             assert_eq!(listed, ours, "{who}");
             assert!(all.iter().all(|c| c.1.len() <= 7), "{who}: more than a phone has room for");
         }

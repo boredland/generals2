@@ -97,6 +97,19 @@ fn weapon_lines(label: &str, w: Weapon) -> Vec<Line> {
     if w.jolt > 0 {
         out.push(Line::Info(format!("Stops the vehicle it hits for {}", seconds(w.jolt))));
     }
+    if let Some(d) = w.sends {
+        let d = g2_rules::rules().def(d);
+        let name = d.name.split_once(' ').map_or(d.name, |n| n.1);
+        let many = w.clip.map_or(1, |c| c.shots);
+        let count = if many > 1 { format!(", up to {many} at once") } else { String::new() };
+        out.push(Line::Info(format!("Sends: {name}, {} hp, can be shot down{count}", d.hp / HP_SCALE)));
+    }
+    if w.rams {
+        out.push(Line::Info("Runs into its target, and is gone".into()));
+    }
+    if w.mark.is_some() {
+        out.push(Line::Info("Everyone fires faster at what it points out".into()));
+    }
     if let Some(c) = w.residue {
         out.push(Line::Info(format!("Leaves {} a second on the ground for {}", shown(c.damage), seconds(c.ticks))));
     }
@@ -159,6 +172,10 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
                     "a trap of {} on a building, for the first enemy who goes in or takes it",
                     shown(blast.damage)
                 ),
+                Act::Bug { ticks } => {
+                    format!("shows what the building sees for {}, unless a detector finds the bug", seconds(ticks))
+                }
+                Act::Tow => "brings home a vehicle whose crew is dead".to_owned(),
                 Act::Rig { blast } => format!("turns an empty vehicle into a bomb of {}", shown(blast.damage)),
             };
             let takes = if ticks > 0 { format!(", takes {}", seconds(ticks)) } else { String::new() };
@@ -211,6 +228,7 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
             1 => format!("a bomb of {} right below", shown(blast.damage)),
             n => format!("{n} rockets of {} around a spot within {}", shown(blast.damage), r(range)),
         },
+        AbilityKind::Lay { count, blast, .. } => format!("{count} hidden mines of {} below", shown(blast.damage)),
         AbilityKind::TouchOff => "sets off its charges".to_owned(),
     }
 }
@@ -289,6 +307,16 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
                 out.push(Line::Info(format!("Pays ${credits} every {}", seconds(every))));
             }
             out.extend(ability_lines(def, keys).into_iter().map(Line::Info));
+            if def.floats {
+                out.push(Line::Info("Keeps to the water".into()));
+            }
+            if def.shore {
+                out.push(Line::Info("Stands by the water, and only there".into()));
+            }
+            if def.linked {
+                let does = if def.flies() { "hangs still" } else { "sends nothing" };
+                out.push(Line::Info(format!("Needs the Skylink: {does} during an outage")));
+            }
             if let Some(u) = def.stealth_by {
                 out.push(Line::Info(format!("Hidden once {} is researched", rules.upgrade(u).name)));
             }
@@ -469,7 +497,8 @@ mod tests {
     fn a_tooltip_says_what_is_missing() {
         let r = g2_rules::rules();
         let players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Apa], false);
-        let setup = g2_sim::MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: players.to_vec() };
+        let setup =
+            g2_sim::MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: players.to_vec(), outages: true };
         let w = g2_sim::World::new(&setup, r);
         let me = g2_sim::PlayerId(0);
         let missing = |name: &str| crate::hud::locked(&w, me, r.find(name).unwrap()).map(|l| l.1);

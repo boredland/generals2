@@ -56,6 +56,24 @@ power = "We are short of power."
 money = "We are out of money."
 rank = "Your name is spreading, General."
 
+[announcer.aoc]
+voice = "A Ukrainian woman in her thirties, clear calm voice"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "studio"
+launch = "Warning. Enemy superweapon launched."
+base = "Our base is under attack."
+collector = "Our combine is under attack."
+threat = "The enemy now has a superweapon."
+armed = "Our superweapon is ready."
+unit = "Our people are under fire."
+power = "The power is running low."
+money = "We are out of funds."
+rank = "You have been promoted. Well done."
+# New with the outages: 8 s before one, and when it is over.
+outage = "We are about to lose the drone link."
+restored = "The drone link is back."
+
 # ---- EU --------------------------------------------------------------------------------------
 
 [unit."EU Bulldozer"]
@@ -602,3 +620,176 @@ create = ["Big rocket, small parking space."]
 select = ["Our aim is true. Roughly.", "It's a long story, with longer range.", "We think in arcs."]
 move = ["You can't rush a rocket.", "Now, where did we park?", "Taking it over the hill."]
 attack = ["Up, up, and good luck!", "It's all downhill for them!", "Somewhere over there!"]
+
+# ---- AntiOrcCoalition ------------------------------------------------------------------------
+# Good English throughout: the accent is in the voice, never in the spelling.
+
+[unit."AOC Tractor"]
+voice = "A Ukrainian farmer, a man in his fifties, deep gruff voice, slow and amused"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["If you leave it here, I will tow it."]
+select = ["Is anybody still using this?", "Everybody in town knows this tractor.", "Every field has its day."]
+move = ["Ploughing ahead.", "I'm in a field of my own.", "I'll get there. Tomorrow is also a day."]
+attack = ["I don't fight. I repossess."]
+
+[unit."AOC Combine"]
+voice = "A Ukrainian woman in her forties, hearty strong alto voice, cheerful"
+by = "continued"
+said = "добрий день, моя люба! я тільки на хвилинку, принесла вам пиріжків. а хто це до вас учора приїжджав такою великою машиною? я не підглядаю, просто вікно було відчинене."
+sound = "radio"
+create = ["You sow the trouble, I bring in the harvest."]
+select = ["My business is growing.", "I'm all ears. Mostly corn.", "It's a good year for scrap metal."]
+move = ["Going against the grain.", "I'm only cutting a corner.", "Another day in the field."]
+attack = ["Don't make me lower the blades."]
+
+[unit."AOC Volunteer"]
+voice = "A Ukrainian woman in her twenties, bright youthful voice, eager"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "field"
+create = ["I only came for the free T-shirt."]
+select = ["I took a day off work for this.", "My mother thinks I'm at the gym.", "I put my hand up. Now look at me."]
+move = ["Are we there yet?", "I'll walk it off.", "I hope there's coffee over there."]
+attack = ["Let me show them to the door.", "I'd like to give something back.", "I'm leaving them a very bad review."]
+
+[unit."AOC Can Opener"]
+voice = "A Ukrainian man in his thirties, gravelly rough baritone voice, dry"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "field"
+create = ["Nice tank. Let's see what is inside."]
+select = ["Did somebody order canned food?", "I can open anything. It's in the name.", "Can I help you? Yes, I can."]
+move = ["I'm carrying the can, as usual.", "We must keep a lid on it.", "That tin won't open itself."]
+attack = ["Let me open that for you.", "It was best before today.", "Time to lift the lid."]
+
+[unit."AOC Gamer"]
+voice = "A Ukrainian man in his twenties, dry quick voice"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "field"
+create = ["My teacher said this would never be a job."]
+select = ["One more round, then I go to bed. I promise.", "My chair is my trench.", "Who touched my headset?"]
+move = ["I'm going outside. Wish me luck.", "Is there a power socket over there?", "I paused my game for this."]
+attack = ["This one is not a game.", "Nobody gets an extra life today.", "Hello! You're on camera."]
+
+[unit."AOC Nosy Neighbour"]
+voice = "A very old Ukrainian woman in her eighties, thin shaky creaky voice, sweet"
+by = "continued"
+said = "добрий день, моя люба! я тільки на хвилинку, принесла вам пиріжків. а хто це до вас учора приїжджав такою великою машиною? я не підглядаю, просто вікно було відчинене."
+sound = "field"
+create = ["Hello, dear. I only came to borrow some sugar."]
+select = ["I'm not spying. I'm watering the plants.", "Such thin walls you have. I heard everything.", "I don't talk about people. I report them."]
+move = ["I'll take a little walk past their window.", "Nobody looks twice at an old woman.", "I was going that way anyway."]
+attack = ["That one, dear. With the ugly paint.", "I know what you did. Now everybody does.", "Let me tell you about the man over there."]
+
+[unit."AOC Beekeeper"]
+voice = "A old Ukrainian man in his sixties, soft warm breathy voice, very calm"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "field"
+create = ["Stay calm. They can smell a bad plan."]
+select = ["Mind your own beeswax.", "I have a thousand workers, and they all love me.", "To bee, or not to bee. We chose to bee."]
+move = ["We're making a beeline for it.", "Walk softly. The girls are sleeping.", "I'm only moving the hive."]
+attack = ["This will sting a little.", "Now you have made the girls angry.", "They only want to say hello."]
+
+[unit."AOC Hand-Me-Down"]
+voice = "A Ukrainian man in his forties, hoarse tenor voice, weary and good-humoured"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["This tank is older than me, and in better health."]
+select = ["It was my uncle's. And his uncle's.", "Don't touch that lever. We don't know what it does.", "Five careful owners, and then us."]
+move = ["It's moving! I'm as surprised as you are.", "If we lose a wheel, keep driving.", "We can start. We can't always stop."]
+attack = ["Old, but not retired.", "Here's something from the attic.", "Let's see if the gun still works."]
+
+[unit."AOC Doorstop"]
+voice = "A Ukrainian woman in her thirties, low husky voice, deadpan"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "radio"
+create = ["Nobody comes in. Wipe your feet anyway."]
+select = ["Do you have an appointment?", "I'm not in the way. I am the way.", "When one door closes, that's me."]
+move = ["Fine. I'll find another door.", "I'm moving the welcome mat.", "Don't let anyone in while I'm gone."]
+attack = ["Sorry, we're closed.", "I said no salesmen.", "You are not on the guest list."]
+
+[unit."AOC Dry-Dock Torpedo"]
+voice = "A Ukrainian man of nineteen, high thin boyish voice, nervous"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["I was told there would be water."]
+select = ["Don't worry, there's nobody in here.", "I feel like a fish out of water.", "Do you know the way to the beach?"]
+move = ["Which way is the water?", "Is that the sea? No, it's a puddle.", "There is so much land here."]
+attack = ["I'm going to make a splash!", "I have a sinking feeling about this.", "This is where I get off."]
+
+[unit."AOC Bathtub"]
+voice = "A Ukrainian man in his sixties, deep hearty booming voice, an old sea captain"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["Captain in the bathroom. Do knock."]
+select = ["Three men in a tub? We saved on the men.", "All hands on deck. Wet hands only.", "Who pulled the plug?"]
+move = ["Full steam ahead. Mind the tiles.", "I'm making waves.", "Hold on to your towel."]
+attack = ["Time to come clean!", "They're in hot water now.", "Down the drain with them!"]
+
+[unit."AOC Rubber Duck"]
+voice = "A Ukrainian woman of twenty, very high squeaky cartoon voice, cheeky"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "radio"
+create = ["Quack. That is all I'm allowed to say."]
+select = ["Just a toy. Nothing to see here.", "Who are you calling a sitting duck?", "I look harmless. I practised."]
+move = ["Calm on top, busy underneath.", "It's like water off my back.", "I'm off for a paddle."]
+attack = ["They should have ducked!", "Bath time is over!", "This is my swan song!"]
+
+[unit."AOC Special Delivery"]
+voice = "A Ukrainian man in his thirties, smooth bright tenor voice, brisk and friendly"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["Special delivery. No signature needed."]
+select = ["Your parcel is out for delivery.", "It says handle with care. I can't read.", "Six parcels, one address."]
+move = ["You'll get it between eight and never.", "Nobody ever checks a delivery truck.", "I'll leave it next door."]
+attack = ["Sorry we missed you. This time we won't.", "No returns accepted.", "Please open the door. I'll open the roof."]
+
+[unit."AOC Budget Cruise"]
+voice = "A Ukrainian woman in her fifties, sharp nasal voice, businesslike"
+by = "continued"
+said = "добрий день, моя люба! я тільки на хвилинку, принесла вам пиріжків. а хто це до вас учора приїжджав такою великою машиною? я не підглядаю, просто вікно було відчинене."
+sound = "radio"
+create = ["Welcome aboard. Breakfast is not included."]
+select = ["The cheapest trip of your life.", "All inclusive, except the lifeboats.", "We cut costs, and one or two corners."]
+move = ["A nice view costs extra.", "Please keep your seat belts fastened.", "Next stop, somewhere cheaper."]
+attack = ["Here's your one-way ticket.", "I'm sending them on a cruise.", "That one was half price."]
+
+[unit."AOC Loaner"]
+voice = "A Ukrainian man in his sixties, very deep resonant bass voice, formal and careful"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["Not a scratch on it, please. We have to give it back."]
+select = ["It's only borrowed. Please don't touch it.", "The manual has nine hundred pages.", "We had to sign for this. Three times."]
+move = ["Slowly, please. We paid a deposit.", "Mind the paint.", "They will ask how far we drove it."]
+attack = ["We asked for permission. In writing.", "The shells we don't have to give back.", "Please send them the bill."]
+
+[unit."AOC Babushka"]
+voice = "A stout Ukrainian grandmother in her seventies, deep raspy voice, stern but warm"
+by = "continued"
+said = "добрий день, моя люба! я тільки на хвилинку, принесла вам пиріжків. а хто це до вас учора приїжджав такою великою машиною? я не підглядаю, просто вікно було відчинене."
+sound = "radio"
+create = ["You look cold, dear. I brought you something warm."]
+select = ["You should eat something first.", "I was up all night baking.", "Sit up straight when you talk to me."]
+move = ["I'm coming, I'm coming.", "It's late. They'll be asleep by now.", "Don't wait up for me."]
+attack = ["Dinner is served.", "Nobody leaves my table hungry.", "There's plenty for everyone."]
+
+[unit."AOC Swatter"]
+voice = "A Ukrainian girl of twenty, high crisp voice, quick and mischievous"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "radio"
+create = ["There's something in the air. Let me get it."]
+select = ["Small, quick and very annoying.", "Is somebody bothering you up there?", "I'm worse than a fly on the wall."]
+move = ["I'll be there before you can blink.", "I'll just wing it.", "I'm stretching my wings."]
+attack = ["This is our sky!", "Got you, you pest!", "This will only hurt once."]

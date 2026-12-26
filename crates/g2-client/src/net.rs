@@ -336,7 +336,8 @@ pub fn match_sim(setup: &Replay, me: PlayerId) -> Result<crate::sim::Sim, String
     let (map, source) = resolve_map(&setup.map)?;
     setup.check(&map, g2_rules::rules())?;
     check_shape(setup)?;
-    let mut sim = crate::sim::Sim::new(map, source, setup.seed, setup.players.clone());
+    let (seed, players, outages) = (setup.seed, setup.players.clone(), setup.outages);
+    let mut sim = crate::sim::Sim::start(g2_sim::MatchSetup { map, seed, players, outages }, source, None);
     sim.local = me;
     Ok(sim)
 }

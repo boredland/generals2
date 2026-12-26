@@ -117,9 +117,10 @@
   // The soundtrack from YouTube, loaded once the game runs with its music turned up. The game's own
   // plays until the player is ready, and again should it fail or be closed, which lasts until the
   // page is next opened.
-  const tube = { on: true, player: null, ready: false, pool: null, failures: 0, volume: 0 };
+  const tube = { on: true, player: null, ready: false, pool: null, rested: false, failures: 0, volume: 0 };
   // The playlist's pieces by our side, whose part theirs plays, and the menus' (""); without its
-  // half-hour medleys of the same.
+  // half-hour medleys of the same. The AntiOrcCoalition plays nobody's part, and has the game's own
+  // music.
   const SONGS = {
     '': 'JTSQ7_pvdLM xtiOj8NMvN0 Z1Mglt-jH7w',
     eu: 'qcNmjotd0JU 2yoBpxhH1uo DElJ1gqlaSk 1NxBjtbGLZ0 tGU55rKlTeU n0FUh7TLads 5B1UZOKkI1I LQ7YsTCCCT4',
@@ -129,10 +130,25 @@
   const tubeOff = () => {
     tube.on = false;
     tube.player?.destroy();
-    Object.assign(tube, { player: null, ready: false, pool: null, failures: 0, volume: 0 });
+    Object.assign(tube, { player: null, ready: false, pool: null, rested: false, failures: 0, volume: 0 });
     $('tube').hidden = true;
   };
   const tubeFailed = () => { tubeOff(); note('YouTube’s player didn’t work; the game plays its own music.'); };
+  // The player rests while a side has the game's own music, unless somebody presses play in it.
+  const tubeRest = (volume) => {
+    if (!tube.ready) return false;
+    const { PLAYING, PAUSED, CUED } = YT.PlayerState, state = tube.player.getPlayerState();
+    if (volume !== tube.volume) {
+      tube.player.setVolume(volume * 60);
+      if (volume <= 0) tube.player.pauseVideo();
+      tube.volume = volume;
+    }
+    if (tube.pool === null) return state === PLAYING;
+    tube.rested = ![PAUSED, CUED].includes(state);
+    tube.player.pauseVideo();
+    tube.pool = null;
+    return false;
+  };
   const tubeApi = () => tubeApi.loading ??= new Promise((done, failed) => {
     window.onYouTubeIframeAPIReady = done;
     const script = document.createElement('script');
@@ -173,15 +189,16 @@
       else if (tube.volume <= 0 && side === tube.pool) tube.player.playVideo();
     }
     if (volume > 0 && side !== tube.pool) {
-      const songs = (SONGS[side] ?? SONGS['']).split(' ');
+      const songs = SONGS[side].split(' ');
       for (let k = songs.length - 1; k > 0; k--) {
         const other = Math.floor(Math.random() * (k + 1));
         [songs[k], songs[other]] = [songs[other], songs[k]];
       }
-      const held = tube.volume > 0 && [YT.PlayerState.PAUSED, YT.PlayerState.CUED].includes(tube.player.getPlayerState());
+      const held = tube.volume > 0 && !tube.rested && [YT.PlayerState.PAUSED, YT.PlayerState.CUED].includes(tube.player.getPlayerState());
       if (held) tube.player.cuePlaylist(songs); else tube.player.loadPlaylist(songs);
       tube.player.setLoop(true);
       tube.pool = side;
+      tube.rested = false;
     }
     tube.volume = volume;
     return true;
@@ -232,7 +249,7 @@
     };
   };
   // The game asks about once a second, and whenever the volume or the side changes.
-  window.pageMusic = (side, volume) => tube.on && (!!tube.player || volume > 0) && tubeMusic(side, volume);
+  window.pageMusic = (side, volume) => tube.on && (!!tube.player || volume > 0) && (side in SONGS ? tubeMusic(side, volume) : tubeRest(volume));
   // What stopped the game goes on the page: a phone has no console to look in.
   const fail = (why, detail = '') => {
     $('cover').style.display = 'flex'; $('turn').classList.remove('ready');

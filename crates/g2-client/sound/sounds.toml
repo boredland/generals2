@@ -22,6 +22,15 @@
 # The Gold Tapes begin, and some end, with a voice that says what they are: mind the seconds.
 
 [recordings]
+boat-start = "Red_Library_Boats/R05-48-Boat Motor Starting, Idling.wav"
+boat = "Red_Library_Boats/R05-46-Boat with Motor in Water.wav"
+ducks = "Red_Library_Animals_Birds/R30-32-Ducks Quack on Pond.wav"
+model-plane = "SSE_Library_AIRCRAFT/RADIO CONTROLLED/AERORadio_Gas powered model airplane flies until motor_CS_USC.wav"
+fighter-dive = "SSE_Library_AIRCRAFT/PROP/AEROProp_Small fighter prop motor sputters; dive_CS_USC.wav"
+dremel = "SSE_Library_TOOLS/POWER/TOOLPowr_Dentist drill or Dremel tool_CS_USC.wav"
+bees = "SSE_Library_ANIMALS/INSECT/ANMLInsc_Bees swarming_CS_USC.wav"
+shortwave = "SSE_Library_COMMUNICATIONS/STATIC/COMStatic_Shortwave radio with electrical noises &_CS_USC.wav"
+interference = "SSE_Library_COMMUNICATIONS/RADIO/COMRadio_Weird electronic wind or radio interference_CS_USC.wav"
 ak = "firearms:AK-47/C_28P.wav"
 ar = "firearms:AR-15/D_32P.wav"
 sks = "firearms:SKS/U_14P.wav"
@@ -405,6 +414,65 @@ in = 0.4
 out = 2.0
 loud = -11
 
+# Props wound up: the throttle of a model airplane, and a small motor that starts.
+[off-drone]
+secs = 0.9
+snap = false
+takes = [["model-plane", 2.4, 1.25], ["model-plane", 4.4, 1.15], ["dremel", 6.25, 0.85], ["model-plane", 3.4, 1.35]]
+clean = 4
+below = 7000
+in = 0.05
+out = 0.6
+loud = -13
+
+[off-bees]
+secs = 1.0
+snap = false
+takes = [["bees", 17.0], ["bees", 21.5, 1.1]]
+in = 0.15
+out = 0.7
+loud = -14
+
+# It swells to the bang, which cuts it off.
+[off-boat]
+secs = 2.6
+snap = false
+takes = [["boat-start", 4.6, 1.25], ["boat-start", 9.0, 1.2], ["boat-start", 0.6, 1.3]]
+clean = 4
+in = 0.15
+out = 1.3
+loud = -13
+
+# Whoever hears this has a duck too close.
+[off-duck]
+secs = 0.62
+snap = false
+takes = [["ducks", 2.42], ["ducks", 11.28], ["ducks", 0.72], ["ducks", 8.08]]
+clean = 6
+in = 0.02
+out = 0.2
+loud = -14
+
+[dive]
+secs = 0.95
+snap = false
+takes = [["fighter-dive", 12.2, 2.3], ["dremel", 15.5, 0.9], ["fighter-dive", 14.0, 2.6], ["model-plane", 5.2, 1.6]]
+clean = 4
+below = 7500
+in = 0.7
+out = 0.08
+loud = -11
+
+# Tuning whistles over the hash of a dead band.
+[static]
+secs = 1.4
+snap = false
+takes = [["shortwave", 2.6], ["shortwave", 0.05], ["shortwave", 10.2]]
+under = [[["interference", 4.0, -7.0], ["interference", 13.0, -7.0], ["interference", 25.0, -7.0]]]
+above = 200
+out = 0.5
+loud = -13
+
 [run-tracks]
 secs = 7.0
 loop = 1.0
@@ -429,12 +497,36 @@ takes = [["harley", 75.0]]
 even = 0.5
 loud = -14
 
+[run-boat]
+secs = 6.0
+loop = 1.0
+takes = [["boat", 2.0, 1.2]]
+clean = 3
+even = 0.5
+loud = -14
+
 [run-rotor]
 secs = 6.0
 loop = 0.8
 takes = [["heli-hover", 72.0]]
 even = 0.6
 loud = -14
+
+[run-drone]
+secs = 6.0
+loop = 1.0
+takes = [["model-plane", 20.0]]
+clean = 4
+below = 6500
+even = 0.5
+loud = -15
+
+[run-bees]
+secs = 6.0
+loop = 1.0
+takes = [["bees", 15.0]]
+even = 0.5
+loud = -15
 
 [run-jet]
 secs = 6.0

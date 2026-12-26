@@ -385,6 +385,8 @@ fn backdrop(
         Some(Faction::Eu) => (rgb(0.17, 0.23, 0.10), rgb(0.62, 0.72, 0.80), rgb(0.13, 0.28, 0.50)),
         Some(Faction::Apa) => (rgb(0.30, 0.22, 0.13), rgb(0.88, 0.62, 0.40), rgb(0.30, 0.26, 0.42)),
         Some(Faction::Gla) => (rgb(0.46, 0.33, 0.18), rgb(0.90, 0.78, 0.55), rgb(0.28, 0.42, 0.52)),
+        // Black soil and sunflowers under a wide sky.
+        Some(Faction::Aoc) => (rgb(0.30, 0.27, 0.10), rgb(0.86, 0.80, 0.58), rgb(0.16, 0.36, 0.62)),
         None => (rgb(0.24, 0.25, 0.20), rgb(0.70, 0.74, 0.76), rgb(0.24, 0.34, 0.46)),
     };
     let seed = f32::from(key.def.0);

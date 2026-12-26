@@ -1,4 +1,4 @@
-//! The challenge: a general of the player's choice against the eight others, one after the other,
+//! The challenge: a general of the player's choice against the eleven others, one after the other,
 //! each on a map of theirs and with more money than the one before. Our own ladder and words,
 //! after the idea of Zero Hour's.
 
@@ -23,17 +23,20 @@ const fn foe(name: &'static str, map: &'static str, word: &'static str) -> Foe {
     Foe { name, map, word }
 }
 
-/// The nine in the order they are met; a player's ladder starts after their own general.
-static FOES: [Foe; 9] = [
+/// The twelve in the order they are met; a player's ladder starts after their own general.
+static FOES: [Foe; 12] = [
     foe("Zenith", "zh:Bombardment Beach", "I keep the sun on a leash. Do look up."),
     foe("Iron Tide", "zh:Tournament Desert", "I don't flank. I arrive."),
     foe("Green Wind", "zh:ForgottenForestZH", "Mind the breeze. It minds you."),
+    foe("Open Secret", "gen:Heartland Shield", "We've met. You held the door for me."),
     foe("Prism", "zh:Flash Fire", "You will see the light. Briefly."),
     foe("Ten Thousand", "zh:BarrenBadlands", "You counted your bullets. I counted my men."),
+    foe("Hive Mind", "zh:Bitter Winter", "We put it to a vote. All eight propellers were for it."),
     foe("Mirage", "zh:TheFrontline", "I'm right behind you. Turning round would spoil it."),
     foe("Skyhammer", "gen:Alpine Assault", "The ground is where I park."),
     foe("Critical Mass", "zh:Wasteland Warlords", "Let's talk it over. I glow when I listen."),
     foe("Short Fuse", "gen:Scorched Earth", "Time flies. So will you."),
+    foe("Long Shot", "gen:Final Crusade", "Stay where you are. No, really, it helps."),
 ];
 
 /// Battles on a ladder.
@@ -118,7 +121,7 @@ impl Battle {
 mod tests {
     use super::*;
 
-    /// Every general meets the eight others once each, on maps that are there and have room.
+    /// Every general meets the eleven others once each, on maps that are there and have room.
     #[test]
     fn a_ladder_has_everyone_else_on_it() {
         let rules = g2_rules::rules();

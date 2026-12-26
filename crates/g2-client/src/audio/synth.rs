@@ -177,12 +177,36 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 Engine::Wheels => (38.0, 70.0, 600.0),
                 Engine::Bike => (60.0, 150.0, 1_200.0),
                 Engine::Rotor => (11.0, 14.0, 500.0),
+                Engine::Drone => (140.0, 320.0, 3_000.0),
+                Engine::Bees => (190.0, 230.0, 2_000.0),
                 Engine::Jet => (90.0, 240.0, 1_800.0),
+                Engine::Boat => (30.0, 80.0, 700.0),
+                Engine::Duck => (420.0, 300.0, 2_500.0),
             };
             let mut lp = Lowpass::new(cut);
             render(1.4, |t, _| {
                 let beat = 0.5 + 0.5 * sine_sweep(low, high, 0.9, t);
                 lp.apply(noise.next()) * beat * (t / 0.25).min(1.0) * ((1.4 - t) / 0.7).clamp(0.0, 1.0)
+            })
+        }
+        // Small propellers screaming higher until something stops them.
+        Cue::Dive => {
+            let mut lp = Lowpass::new(4_000.0);
+            render(0.9, |t, _| {
+                let scream = (1..5).map(|k| sine_sweep(230.0, 520.0, 0.9, t * k as f32) / k as f32).sum::<f32>();
+                (scream + lp.apply(noise.next()) * 0.4)
+                    * (t / 0.7).min(1.0).powi(2)
+                    * ((0.9 - t) / 0.06).clamp(0.0, 1.0)
+            })
+        }
+        // A whistle that slides away under hash.
+        Cue::Static => {
+            let mut lp = Lowpass::new(3_500.0);
+            render(1.2, |t, _| {
+                let hash = lp.apply(noise.next()) * (0.5 + 0.5 * sine(7.0, t) * sine(31.0, t));
+                (hash + sine_sweep(2_600.0, 500.0, 0.7, t) * 0.35)
+                    * (t / 0.02).min(1.0)
+                    * ((1.2 - t) / 0.5).clamp(0.0, 1.0)
             })
         }
         // A vehicle lost: a crunch, then debris.

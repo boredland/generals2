@@ -192,6 +192,10 @@ impl Side {
             Faction::Eu => (rgb(0.50, 0.20, 0.10), rgb(0.62, 0.64, 0.65), rgb(0.58, 0.45, 0.28), rgb(0.90, 0.62, 0.10)),
             // Black girders, bamboo round them.
             Faction::Apa => (rgb(0.24, 0.25, 0.26), rgb(0.60, 0.50, 0.26), rgb(0.50, 0.40, 0.24), kit::apa::red()),
+            // Farm steel painted long ago, and pallets.
+            Faction::Aoc => {
+                (rgb(0.33, 0.37, 0.24), rgb(0.50, 0.51, 0.49), rgb(0.55, 0.42, 0.26), super::aoc::sunflower())
+            }
             // Whatever wood there is.
             Faction::Gla => {
                 (rgb(0.38, 0.27, 0.16), rgb(0.42, 0.31, 0.19), rgb(0.47, 0.35, 0.21), rgb(0.38, 0.27, 0.16))
@@ -205,6 +209,7 @@ impl Side {
             Faction::Eu => kit::eu::finish(),
             Faction::Apa => kit::apa::finish(),
             Faction::Gla => kit::gla::finish(),
+            Faction::Aoc => super::aoc::finish(),
         }
     }
 
@@ -458,6 +463,9 @@ fn crane(c: &mut Clay, side: &Side, relief: &Relief) {
         c.moving(Motion::Still);
         return;
     }
+    if side.faction == Faction::Aoc {
+        return auger(c, side, relief, foot, yaw);
+    }
     let h = roof + 2.4;
     let steel = side.crane;
     c.stuff(Slot::Concrete, Vec3::splat(0.9), 0.0).cuboid(foot + Vec3::Y * 0.35, v(2.0, 0.7, 2.0));
@@ -518,6 +526,87 @@ fn crane(c: &mut Clay, side: &Side, relief: &Relief) {
     c.moving(Motion::Still);
 }
 
+/// The AntiOrcCoalition's crane is what lifts its grain: an auger on a cart, its tube up over the
+/// roof, with a tractor's engine on it to drive the screw.
+fn auger(c: &mut Clay, side: &Side, relief: &Relief, foot: Vec3, yaw: f32) {
+    let top = relief.top() + 2.2;
+    c.moving(Motion::Slew { pivot: foot, swing: 0.4, rate: 0.25 });
+    c.set(foot, turn(yaw, 0.0, 0.0), |c| {
+        let far = (relief.half * 0.95).clamp(2.5, 7.0);
+        let (low, high) = (v(0.0, side.g + 0.55, -1.5), v(0.0, top, far));
+        let along = (high - low).normalize();
+        let at = |t: f32| low.lerp(high, t);
+        // The tube, banded where its lengths are bolted together, and struts that keep it straight.
+        c.metal(rgb(0.60, 0.61, 0.60)).rod(low, high, 0.24, 14);
+        c.paint(side.crane);
+        for k in 1..5 {
+            c.turned(
+                at(k as f32 / 5.0) - along * 0.09,
+                along,
+                &[(0.0, 0.24), (0.0, 0.31), (0.18, 0.31), (0.18, 0.24)],
+                14,
+            );
+        }
+        let ridge = at(0.55) + Vec3::Y * 1.0;
+        c.metal(rgb(0.25, 0.25, 0.25));
+        c.rod(at(0.55), ridge, 0.06, 6);
+        c.rod(at(0.12), ridge, 0.028, 4);
+        c.rod(ridge, at(0.96), 0.028, 4);
+        // The hopper it digs into and the spout at the other end, with a sack to keep the dust down.
+        c.paint(side.crane);
+        let hopper = v(0.0, side.g, -1.6);
+        c.turned(hopper, Vec3::Y, &[(0.0, 0.5), (0.7, 0.95), (0.74, 0.95), (0.7, 0.88), (0.3, 0.6)], 4);
+        c.matte(rgb(0.62, 0.51, 0.33)).turned(hopper + Vec3::Y * 0.4, Vec3::Y, &[(0.0, 0.7), (0.3, 0.1)], 9);
+        c.paint(side.crane).turned(high + Vec3::Y * 0.2, -Vec3::Y, &[(0.0, 0.34), (0.6, 0.3), (0.9, 0.22)], 12);
+        c.team().turned(high - Vec3::Y * 0.65, -Vec3::Y, &[(0.0, 0.24), (0.5, 0.3), (0.95, 0.2)], 10);
+        // The cart: two legs to an axle, and tyres off something older.
+        let axle = v(0.0, side.g + 0.55, 0.9);
+        c.paint(side.crane * 0.85);
+        for s in [-1.0f32, 1.0] {
+            c.rod(at(0.5) + Vec3::X * 0.2 * s, axle + Vec3::X * 0.95 * s, 0.08, 7);
+            c.rod(at(0.1) + Vec3::X * 0.15 * s, axle + Vec3::X * 0.95 * s, 0.06, 6);
+        }
+        c.rod(axle - Vec3::X * 1.1, axle + Vec3::X * 1.1, 0.08, 8);
+        for s in [-1.0f32, 1.0] {
+            let hub = axle + Vec3::X * 1.05 * s;
+            c.matte(rgb(0.07, 0.07, 0.07));
+            c.turned(
+                hub - Vec3::X * 0.15,
+                Vec3::X,
+                &[(0.0, 0.25), (0.0, 0.48), (0.06, 0.55), (0.24, 0.55), (0.3, 0.48), (0.3, 0.25)],
+                18,
+            );
+            c.paint(side.crane).turned(
+                hub - Vec3::X * 0.12,
+                Vec3::X,
+                &[(0.0, 0.0), (0.0, 0.27), (0.24, 0.27), (0.24, 0.0)],
+                12,
+            );
+        }
+        // The engine sits on the low end.
+        let engine = at(0.17) + Vec3::Y * 0.55;
+        c.paint(side.frame).cuboid(engine, v(0.5, 0.45, 0.7));
+        c.metal(rgb(0.2, 0.2, 0.2)).rod(engine + v(0.15, 0.2, -0.2), engine + v(0.15, 0.85, -0.2), 0.05, 7);
+    });
+    c.moving(Motion::Still);
+}
+
+/// A sign on two posts: whose site it is, and who may not come in.
+fn warning(c: &mut Clay, side: &Side) {
+    c.matte(side.plank * 0.8);
+    for x in [-0.62, 0.62] {
+        c.cuboid(v(x, 0.85, 0.0), v(0.1, 1.7, 0.1));
+    }
+    for k in 0..4u32 {
+        c.matte(side.plank * (0.95 + 0.3 * scatter(k ^ 0x5b)));
+        c.cuboid(v(0.0, 0.75 + k as f32 * 0.3, 0.07), v(1.5 + 0.12 * scatter(k), 0.28, 0.05));
+    }
+    c.set(v(0.0, 1.2, 0.1), turn(0.0, PI / 2.0, 0.0), |c| {
+        c.team();
+        super::aoc::orc(c, 1.05, side.plank * 0.9);
+    });
+}
+
 /// A square mast of tubes, `w` wide, `tint`.
 fn girder(c: &mut Clay, at: Vec3, h: f32, w: f32, tint: Vec3) {
     let corner = |k: usize, y: f32| {
@@ -572,6 +661,19 @@ fn yard(c: &mut Clay, side: &Side, relief: &Relief) {
                         if side.faction == Faction::Gla { rgb(0.56, 0.42, 0.27) } else { rgb(0.62, 0.61, 0.57) };
                     c.matte(brick * (0.85 + 0.25 * scatter(n ^ k)));
                     c.cuboid(v(x * 0.34, 0.25 + y * 0.22, z * 0.5), v(0.32, 0.2, 0.47));
+                }
+            }
+            (2, Faction::Aoc) => warning(c, side),
+            // Tyres for the cart, or to stand on.
+            (4, Faction::Aoc) => {
+                for (x, z, y) in [(-0.35, 0.0, 0.0), (0.7, 0.35, 0.0), (-0.3, 0.05, 0.32), (-0.38, -0.02, 0.64)] {
+                    c.matte(rgb(0.08, 0.08, 0.08) * (1.0 + 0.4 * y));
+                    c.turned(
+                        v(x, y, z),
+                        Vec3::Y,
+                        &[(0.0, 0.28), (0.0, 0.5), (0.06, 0.56), (0.24, 0.56), (0.3, 0.5), (0.3, 0.28), (0.0, 0.28)],
+                        16,
+                    );
                 }
             }
             (2, Faction::Gla) => crate_(c, Vec3::ZERO, 0.0, 1.0, side.plank * 1.1),

@@ -76,7 +76,7 @@ impl World {
         }
         let rank = self.rules.science_rank(science, p.general);
         let early = self.match_rank(player) < rank || s.after.is_some_and(|a| !p.sciences.contains(&a));
-        if early || !self.rules.science_open(science, p.faction, p.general) {
+        if early || !self.science_open(player, science) {
             return Err(Reject::Locked);
         }
         if p.points == 0 { Err(Reject::NoPoint) } else { Ok(()) }
@@ -199,6 +199,7 @@ impl World {
                     });
                 }
             }
+            PowerKind::Volley { .. } => self.call_volley(player, power, at),
             PowerKind::Flyby { def, planes, gap, count, spacing, .. } => {
                 let (entry, exit) = self.flight_line(player, at);
                 let line = exit - entry;
@@ -345,13 +346,8 @@ impl World {
                     self.events.push(Event::Produced { player: d.owner, def, at });
                 }
                 Cargo::Mines { count, spread, trip, blast } => {
-                    for _ in 0..count {
-                        let at = self.scatter(d.at, spread);
-                        if self.map.walkable(at) {
-                            let (owner, slot) = (d.owner, d.slot);
-                            self.mines.push(crate::ability::Mine { owner, slot, at, radius: trip, blast });
-                        }
-                    }
+                    let source = ShellSource::Power { player: d.owner, slot: d.slot };
+                    self.strew(d.owner, source, d.at, count, spread, trip, blast);
                 }
                 Cargo::Bomb(_) | Cargo::Field(_) => unreachable!("have lists of their own"),
             }

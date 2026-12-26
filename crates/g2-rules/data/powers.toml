@@ -729,6 +729,218 @@ spread = 120
 blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 }, cloud = { radius = 140, damage = 30, kind = "poison", duration = 45 } }
 better = [{ upgrade = "anthrax_beta", kind = "shelling", shells = 9, delay = 3, every = 0.5, speed = 300, spread = 120, blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 200, radius = 200 }, cloud = { radius = 140, damage = 37.5, kind = "poison", duration = 45 } } }]
 
+# ---- AOC (AntiOrcCoalition, docs/AOC.md) ---------------------------------------------------
+
+[[science]]
+id = "aoc_basic_training"
+name = "Basic Training"
+text = "Volunteers and Can Openers start as veterans"
+faction = "aoc"
+rank = 1
+trains = ["aoc_volunteer", "aoc_can_opener"]
+
+[[science]]
+id = "aoc_swarm_practice"
+name = "Swarm Practice"
+text = "Gamers start as veterans"
+faction = "aoc"
+rank = 1
+trains = ["aoc_gamer"]
+
+[[science]]
+id = "aoc_watch"
+name = "Neighbourhood Watch"
+text = "A lookout over any spot on the map"
+faction = "aoc"
+rank = 1
+
+[[science]]
+id = "aoc_attack_1"
+name = "Attack 'Ems 1"
+text = "One missile on one spot"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_attack_2"
+name = "Attack 'Ems 2"
+text = "Two missiles on one spot"
+faction = "aoc"
+rank = 3
+after = "aoc_attack_1"
+
+[[science]]
+id = "aoc_attack_3"
+name = "Attack 'Ems 3"
+text = "Three missiles on one spot"
+faction = "aoc"
+rank = 3
+after = "aoc_attack_2"
+
+[[science]]
+id = "aoc_cobweb"
+name = "Cobweb"
+text = "Drones out of nowhere, each at an enemy there"
+faction = "aoc"
+rank = 5
+
+[[science]]
+id = "aoc_loaner"
+name = "The Loaner"
+text = "Lets the Garage build the Loaner"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_run"
+name = "Torpedo Run"
+text = "Three torpedoes up the nearest water, at a bridge or what stands by it"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_loot_1"
+name = "Loot Points 1"
+text = "5% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+bounty = 5
+
+[[science]]
+id = "aoc_loot_2"
+name = "Loot Points 2"
+text = "10% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+after = "aoc_loot_1"
+bounty = 10
+
+[[science]]
+id = "aoc_loot_3"
+name = "Loot Points 3"
+text = "20% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+after = "aoc_loot_2"
+bounty = 20
+
+# The USA's Spy Drone.
+[[support]]
+faction = "aoc"
+name = "Neighbourhood Watch"
+science = "aoc_watch"
+requires = "aoc_cc"
+recharge = 90
+blind = true
+kind = "ambush"
+unit = "aoc_lookout"
+count = 1
+
+# The Missile Strike's six bombs in one missile for each of its jets.
+[[support]]
+faction = "aoc"
+name = "Attack 'Ems"
+science = "aoc_attack_1"
+requires = "aoc_cc"
+recharge = 240
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 1
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+[[support.levels]]
+science = "aoc_attack_2"
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 2
+every = 0.5
+spread = 35
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+[[support.levels]]
+science = "aoc_attack_3"
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 3
+every = 0.5
+spread = 35
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+# Three Rubber Ducks, with what the Dry-Dock Torpedo does around it, as often as a Missile Strike; far
+# enough apart that none sets off the next.
+[[support]]
+faction = "aoc"
+name = "Torpedo Run"
+science = "aoc_run"
+requires = "aoc_cc"
+recharge = 240
+kind = "volley"
+sends = "aoc_duck"
+from = "water"
+count = 3
+every = 2
+blast = { damage = 600, kind = "explosion", radius = 25, outer = { damage = 400, radius = 50 } }
+
+# Ours.
+[[support]]
+faction = "aoc"
+name = "Cobweb"
+science = "aoc_cobweb"
+requires = "aoc_cc"
+recharge = 300
+kind = "volley"
+sends = "aoc_fpv"
+from = "there"
+count = 8
+delay = 1
+every = 0.25
+spread = 100
+blast = { damage = 250, kind = "jet_missile", radius = 5 }
+
+# The Scud Storm without its poison; each missile can be shot down.
+[[support]]
+faction = "aoc"
+name = "The Flamboyance"
+requires = "aoc_pond"
+recharge = 300
+blind = true
+kind = "volley"
+sends = "aoc_flamboyant"
+from = "site"
+count = 8
+delay = 3
+every = 0.5
+spread = 120
+blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 } }
+
+[[support]]
+faction = "aoc"
+name = "Emergency Repair"
+science = "repair_1"
+requires = "aoc_cc"
+recharge = 240
+kind = "field"
+radius = 100
+hp = 100
+vehicles = true
+
+[[support.levels]]
+science = "repair_2"
+kind = "field"
+radius = 100
+hp = 200
+vehicles = true
+
+[[support.levels]]
+science = "repair_3"
+kind = "field"
+radius = 100
+hp = 300
+vehicles = true
+
 # ---- Every side's -----------------------------------------------------------------------
 
 [[science]]
@@ -1091,3 +1303,56 @@ every = 0.5
 speed = 300
 spread = 120
 blast = { damage = 600, kind = "explosion", radius = 75, outer = { damage = 150, radius = 200 } }
+
+# Half as many again, as in their gamers' hands.
+[[support]]
+faction = "aoc"
+generals = ["hive_mind"]
+name = "Cobweb"
+science = "aoc_cobweb"
+requires = "aoc_cc"
+recharge = 300
+kind = "volley"
+sends = "aoc_fpv"
+from = "there"
+count = 12
+delay = 1
+every = 0.25
+spread = 100
+blast = { damage = 250, kind = "jet_missile", radius = 5 }
+
+# Zenith's Orbital Cannon comes back in three quarters of the time.
+[[support]]
+faction = "aoc"
+generals = ["long_shot"]
+name = "The Flamboyance"
+requires = "aoc_pond"
+recharge = 225
+blind = true
+kind = "volley"
+sends = "aoc_flamboyant"
+from = "site"
+count = 8
+delay = 3
+every = 0.5
+spread = 120
+blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 } }
+
+[[science]]
+id = "aoc_nobody"
+name = "Nobody Home"
+text = "Hides the units there for good"
+faction = "aoc"
+generals = ["open_secret"]
+rank = 3
+
+# Mirage's Scrambler.
+[[support]]
+faction = "aoc"
+generals = ["open_secret"]
+name = "Nobody Home"
+science = "aoc_nobody"
+requires = "aoc_cc"
+recharge = 180
+kind = "scramble"
+radius = 100

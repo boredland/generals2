@@ -28,7 +28,8 @@ fn basic(faction: Faction) -> &'static str {
     match faction {
         Faction::Eu => "EG_Basic_01",
         Faction::Apa => "AG_Basic_01",
-        Faction::Gla => "GG_Basic_01",
+        // The alpha has no fourth side.
+        Faction::Gla | Faction::Aoc => "GG_Basic_01",
     }
 }
 

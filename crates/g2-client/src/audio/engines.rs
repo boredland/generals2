@@ -1,8 +1,8 @@
 //! What runs: a machine is heard to set off, and while it goes its kind is one steady sound,
-//! louder the more of them are near the camera's focus: tracks, wheels, bikes, rotors and jets.
+//! louder the more of them are near the camera's focus: tracks, wheels, bikes, rotors, drones, jets and boats.
 //! Under all of it blows a little wind. A player hears only what they see.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::audio::AudioSinkPlayback;
@@ -22,12 +22,15 @@ pub enum Bed {
 }
 
 impl Bed {
-    pub const ALL: [Bed; 6] = [
+    pub const ALL: [Bed; 9] = [
         Bed::Engine(Engine::Tracks),
         Bed::Engine(Engine::Wheels),
         Bed::Engine(Engine::Bike),
         Bed::Engine(Engine::Rotor),
+        Bed::Engine(Engine::Drone),
+        Bed::Engine(Engine::Bees),
         Bed::Engine(Engine::Jet),
+        Bed::Engine(Engine::Boat),
         Bed::Wind,
     ];
 
@@ -38,7 +41,11 @@ impl Bed {
             Bed::Engine(Engine::Wheels) => "run-wheels",
             Bed::Engine(Engine::Bike) => "run-bike",
             Bed::Engine(Engine::Rotor) => "run-rotor",
+            Bed::Engine(Engine::Drone) => "run-drone",
+            Bed::Engine(Engine::Bees) => "run-bees",
             Bed::Engine(Engine::Jet) => "run-jet",
+            Bed::Engine(Engine::Boat) => "run-boat",
+            Bed::Engine(Engine::Duck) => "run-duck",
             Bed::Wind => "wind",
         }
     }
@@ -63,38 +70,56 @@ pub struct Beds(pub BTreeMap<Bed, Handle<Sound>>);
 /// setting off again: one that waits a moment in a queue doesn't start its engine anew.
 const RUNS_ON: u32 = 6;
 const STOOD: u32 = 45;
+/// Ticks before it is there that something sent is heard coming down.
+const DIVES: f32 = 27.0;
 
 /// Where each machine was, the tick it last moved on (or was first seen) and whether it has
-/// moved at all, and the tick this was.
+/// moved at all; what sent has been heard coming down; and the tick this was.
 #[derive(Default)]
 pub struct Seen {
     at: BTreeMap<EntityId, (g2_sim::Vec2, u32, bool)>,
+    dived: BTreeSet<EntityId>,
     tick: Option<u32>,
 }
 
 impl Seen {
-    /// Takes in the world as it is: which machines have just set off. One seen for the first
-    /// time hasn't, and neither has any in the first step of a match.
-    pub fn observe(&mut self, world: &g2_sim::World) -> Vec<(Engine, EntityId, g2_sim::Vec2)> {
+    /// Takes in the world as it is: which machines have just set off, and which drones come down on
+    /// their targets. One seen for the first time hasn't set off unless somebody has just sent it,
+    /// and neither has any in the first step of a match.
+    pub fn observe(&mut self, world: &g2_sim::World) -> Vec<(Cue, EntityId, g2_sim::Vec2)> {
         let tick = world.tick();
         if self.tick == Some(tick) {
             return Vec::new();
         }
         if self.tick.is_none_or(|t| t > tick) {
             self.at.clear();
+            self.dived.clear();
         }
+        let begun = self.tick.is_some_and(|t| t < tick);
         self.tick = Some(tick);
         let (mut off, mut now) = (Vec::new(), BTreeMap::new());
         for e in world.entities().filter(|e| e.inside.is_none()) {
             let Some(engine) = Engine::of(world.rules.def(e.def)) else { continue };
+            let sent = matches!(e.order, g2_sim::Order::Strike { .. });
+            if sent && begun && !self.at.contains_key(&e.id) {
+                off.push((if engine == Engine::Jet { Cue::Launch } else { Cue::Off(engine) }, e.id, e.pos));
+            }
+            if let g2_sim::Order::Strike { at, .. } = e.order
+                && engine == Engine::Drone
+                && e.pos.distance(at).to_f32() < world.rules.def(e.def).speed().to_f32() * DIVES
+                && self.dived.insert(e.id)
+            {
+                off.push((Cue::Dive, e.id, e.pos));
+            }
             let (was, moved, ever) = self.at.get(&e.id).copied().unwrap_or((e.pos, tick, false));
             let moves = was != e.pos;
             if moves && tick - moved > STOOD {
-                off.push((engine, e.id, e.pos));
+                off.push((Cue::Off(engine), e.id, e.pos));
             }
             now.insert(e.id, (e.pos, if moves { tick } else { moved }, ever || moves));
         }
         self.at = now;
+        self.dived.retain(|id| self.at.contains_key(id));
         off
     }
 
@@ -138,7 +163,7 @@ pub fn run(
     let vision = world.vision(sim.local);
     let sees = |p: g2_sim::Vec2| !sim.fog || vision.is_visible(p);
     let off = seen.observe(world);
-    heard.0.extend(off.into_iter().filter(|o| sees(o.2)).map(|(engine, _, at)| (Cue::Off(engine), Some(at))));
+    heard.0.extend(off.into_iter().filter(|o| sees(o.2)).map(|(cue, _, at)| (cue, Some(at))));
 
     let volume = settings.map_or(1.0, |s| f32::from(s.sound) / 100.0);
     let playing = ui.is_none_or(|u| u.screen == crate::menu::Screen::Match && !u.paused);
@@ -149,8 +174,11 @@ pub fn run(
         let mut near: BTreeMap<Engine, Vec<f32>> = BTreeMap::new();
         for e in world.entities().filter(|e| e.inside.is_none()) {
             let Some(engine) = Engine::of(world.rules.def(e.def)) else { continue };
+            if engine == Engine::Duck {
+                continue;
+            }
             // What hovers has its rotor turning.
-            if (engine == Engine::Rotor || seen.moves(e.id)) && sees(e.pos) {
+            if (matches!(engine, Engine::Rotor | Engine::Drone | Engine::Bees) || seen.moves(e.id)) && sees(e.pos) {
                 let gain = attenuation(Vec2::new(e.pos.x.to_f32(), e.pos.y.to_f32()).distance(focus));
                 near.entry(engine).or_default().push(gain);
             }
@@ -225,6 +253,61 @@ mod tests {
         assert_eq!(drive(&mut sim, 0, 90), (0, false, false), "it stands");
         assert_eq!(drive(&mut sim, 12, 600), (1, true, false), "there");
         assert_eq!(drive(&mut sim, 0, 600), (1, true, false), "and back");
+    }
+
+    /// A drone is heard as it leaves and as it comes down, each once.
+    #[test]
+    fn a_drone_is_heard_leaving_and_diving() {
+        use g2_rules::ids::*;
+        use g2_sim::mission::{Difficulty, Force, Goal, Mission, Objective, Side};
+        let side = |faction| Side { faction, credits: 0, ai: None, general: None, builds: None };
+        let forces = vec![
+            Force::new(0, AOC_CC, 30, 370),
+            Force::new(1, EU_CC, 370, 30),
+            Force::new(0, AOC_GAMER, 100, 200),
+            Force::new(0, AOC_VOLUNTEER, 140, 200),
+            Force::new(1, EU_POWER, 165, 200),
+        ];
+        let mission = Mission {
+            key: "test",
+            name: "Test",
+            map: "Crater Ridge",
+            briefing: "",
+            sides: Box::leak(Box::new([side(Faction::Aoc), side(Faction::Eu)])),
+            forces: Box::leak(forces.into_boxed_slice()),
+            objectives: Box::leak(Box::new([Objective { text: "", goal: Goal::Survive { ticks: 9_000 } }])),
+            triggers: &[],
+        };
+        let rules = g2_sim::Rules { missions: Box::leak(Box::new([mission])), ..*g2_rules::rules() };
+        let rules: &'static g2_sim::Rules = Box::leak(Box::new(rules));
+        let setup = rules.missions[0].setup(crater_ridge(), 1, None);
+        let mut world = g2_sim::World::with_mission(&setup, rules, g2_sim::MissionId(0), Difficulty::Normal);
+        let (mut seen, mut heard) = (Seen::default(), Vec::new());
+        let mut out = std::collections::BTreeSet::new();
+        for _ in 0..400 {
+            world.step();
+            heard.extend(seen.observe(&world).into_iter().map(|h| h.0));
+            out.extend(world.entities().filter(|e| e.def == AOC_FPV).map(|e| e.id));
+        }
+        let count = |c: Cue| heard.iter().filter(|&&h| h == c).count();
+        assert!(out.len() >= 2, "two are sent: {heard:?}");
+        assert_eq!((count(Cue::Off(Engine::Drone)), count(Cue::Dive)), (out.len(), out.len()), "{heard:?}");
+    }
+
+    /// What small propellers drive sounds of it, and what has a motor behind it of that.
+    #[test]
+    fn what_flies_sounds_of_what_drives_it() {
+        let of = |name: &str| Engine::of(g2_rules::rules().defs.iter().find(|d| d.name == name).unwrap());
+        for name in ["AOC FPV Drone", "AOC Babushka", "AOC Swatter", "AOC Lookout", "EU Spy Drone"] {
+            assert_eq!(of(name), Some(Engine::Drone), "{name}");
+        }
+        for name in ["AOC Cruise Missile", "AOC Flamboyant", "AOC Attack 'Ems"] {
+            assert_eq!(of(name), Some(Engine::Jet), "{name}");
+        }
+        assert_eq!((of("AOC Bee"), of("AOC Gamer")), (Some(Engine::Bees), None));
+        assert_eq!(of("AOC Special Delivery"), Some(Engine::Wheels));
+        assert_eq!((of("AOC Bathtub"), of("APA Flagship")), (Some(Engine::Boat), Some(Engine::Boat)));
+        assert_eq!(of("AOC Rubber Duck"), Some(Engine::Duck));
     }
 
     /// More machines are louder, nearer ones too, and no army gets over the bed's own level.

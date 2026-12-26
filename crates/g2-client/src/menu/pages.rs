@@ -542,7 +542,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     let play = [
         ("Training", "Learn the game in a first match, step by step", Act::StartTraining),
         ("Missions", "A campaign, each mission opening the next", Act::OpenMissions),
-        ("Challenge", "One general against the eight others in turn", Act::OpenChallenge),
+        ("Challenge", "One general against the eleven others in turn", Act::OpenChallenge),
         ("Skirmish", "Any map, up to eight sides, your rules", Act::OpenSetup),
         ("Onslaught", "Hold your base against ten waves", Act::OpenOnslaught),
         ("Online", "Up to eight, against each other or together", Act::OpenLobby),
@@ -867,6 +867,9 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
 /// The skirmish page: a row a side (who plays it, colour, faction or general, team), the map
 /// beside them, the match's rules and the player's general under them, and what kind of match it
 /// is. With the map list open, that replaces it.
+/// What the setting is about, on the skirmish page.
+const OUTAGES: &str = "The AntiOrcCoalition's drones hang for 12 s now and then.";
+
 fn setup(
     c: &mut ChildSpawnerCommands,
     kit: &Kit,
@@ -896,6 +899,13 @@ fn setup(
     combo(c, kit, ui, &on(ui.config.fog), Combo::Fog, fog, (334.0, 510.0, 564.0, 548.0));
     let seeds = (1..=SEEDS).map(|s| (s.to_string(), Act::SetSeed(s), s == ui.config.seed)).collect();
     combo(c, kit, ui, &ui.config.seed.to_string(), Combo::Seed, seeds, (580.0, 510.0, 812.0, 548.0));
+    // Only who flies over the link feels them.
+    if ui.config.slots.iter().any(|s| s.faction == Faction::Aoc) {
+        strong(c, kit, "Skylink outages", rect(88.0, 566.0, 230.0, 604.0), 16.0, TEXT);
+        label(c, kit, OUTAGES, rect(230.0, 566.0, 564.0, 604.0), 14.0, MUTED, false);
+        let outages = [true, false].map(|o| (on(o), Act::SetOutages(o), o == ui.config.outages)).into();
+        combo(c, kit, ui, &on(ui.config.outages), Combo::Outages, outages, (580.0, 566.0, 812.0, 604.0));
+    }
     for (s, x) in [("Player", 88.0), ("Side", 378.0), ("Team", 666.0)] {
         heading(c, kit, s, rect(x, 108.0, x + 140.0, 134.0));
     }
@@ -1177,7 +1187,17 @@ fn net_game(
     } else {
         "Destroy every enemy base building; defences don't count. Players on one team win together."
     };
-    prose(c, kit, rect(876.0, 528.0, 1192.0, 624.0), &[(about, 15.0, MUTED, false)]);
+    prose(c, kit, rect(876.0, 526.0, 1192.0, 588.0), &[(about, 15.0, MUTED, false)]);
+    if game.rows.iter().any(|r| r.kind != Kind::Open && r.side.faction == Faction::Aoc) {
+        let name = |on: bool| format!("Skylink outages: {}", if on { "on" } else { "off" });
+        if host {
+            let outages = [true, false].map(|o| (name(o), Act::NetOutages(o), o == game.outages)).into();
+            let now = name(game.outages);
+            combo(c, kit, ui, &now, Combo::NetOutages, outages, (876.0, 590.0, 1192.0, 622.0));
+        } else {
+            strong(c, kit, &name(game.outages), rect(876.0, 590.0, 1192.0, 622.0), 15.0, TEXT);
+        }
+    }
 
     for (s, x) in [("Ready", 82.0), ("Player", 136.0), ("Side", 394.0), ("Team", 676.0)] {
         heading(c, kit, s, rect(x, 108.0, x + 140.0, 134.0));
@@ -1418,7 +1438,7 @@ pub(super) fn pictures(
     }
 }
 
-/// The Generals page: the nine down the left under their sides' colours, and beside them the
+/// The Generals page: the twelve down the left under their sides' colours, and beside them the
 /// picked one's picture and what they do otherwise than their side.
 fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     let rules = g2_rules::rules();
@@ -1580,7 +1600,7 @@ fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile,
     }
 }
 
-/// The challenge: the eight others down the left in the order the picked general meets them, and
+/// The challenge: the eleven others down the left in the order the picked general meets them, and
 /// beside them the one picked: who, where, with what.
 fn challenge(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile, preview: Option<Handle<Image>>) {
     use crate::challenge::{Battle, RUNGS};

@@ -9,7 +9,7 @@ The engine needs no game files. EA's GPL release of *Generals/Zero Hour* in `ven
 ## Status
 
 Playable now: a training match, skirmish for up to eight sides against three AI levels, Onslaught's
-waves, a campaign of eight missions, and up to eight people online. The rules are Zero Hour's
+waves, a campaign of nine missions, and up to eight people online. The rules are Zero Hour's
 (1.04), with the figures of our own that [docs/ZERO_HOUR.md](docs/ZERO_HOUR.md) lists; the same page says
 what does another job than in Zero Hour, unit by unit.
 
@@ -17,18 +17,20 @@ what does another job than in Zero Hour, unit by unit.
 
 - **Economy and tech tree**: supply piles and docks emptied by collectors, a power grid a side,
   buildings that need others first, and late income from drop zones, hacked networks and black markets.
-- **Three sides**, each with every unit and building of its Zero Hour counterpart: the EU (after the USA),
-  the APA (after China) and the GLA. Infantry, vehicles, agents, planes that live on an airfield,
+- **Four sides**. Three have every unit and building of their Zero Hour counterpart: the EU (after the USA),
+  the APA (after China) and the GLA. The fourth is ours: the **AntiOrcCoalition** ([docs/AOC.md](docs/AOC.md)),
+  who fight with cheap drones, spies and pink cruise missiles, all of which can be shot down, jammed or cut off when
+  their satellite link goes, and who alone put to sea, in bathtubs. Infantry, vehicles, agents, planes that live on an airfield,
   turrets, garrisons and tunnels, stealth and detectors, demo traps, three superweapons.
-- **Nine generals**, three a side: a player picks a whole side or one of them. Each has their own
+- **Twelve generals**, three a side: a player picks a whole side or one of them. Each has their own
   versions of some units, buildings, powers and research, pays more or less for others, and does without a
   few. The Generals page in the main menu lists what each does otherwise.
 
-  | EU | APA | GLA |
-  |---|---|---|
-  | **Zenith**: superweapons | **Iron Tide**: tanks | **Green Wind**: toxins |
-  | **Prism**: lasers | **Ten Thousand**: infantry | **Mirage**: stealth |
-  | **Skyhammer**: air power | **Critical Mass**: nuclear | **Short Fuse**: demolition |
+  | EU | APA | GLA | AOC |
+  |---|---|---|---|
+  | **Zenith**: superweapons | **Iron Tide**: tanks | **Green Wind**: toxins | **Hive Mind**: drones |
+  | **Prism**: lasers | **Ten Thousand**: infantry | **Mirage**: stealth | **Long Shot**: deep strikes |
+  | **Skyhammer**: air power | **Critical Mass**: nuclear | **Short Fuse**: demolition | **Open Secret**: spies |
 
 - **Damage** by type against armour tables, inner and outer blasts, magazines and reloads, guns that spin
   up, minimum ranges, and veterans with more health, damage and rate of fire.
@@ -39,7 +41,7 @@ what does another job than in Zero Hour, unit by unit.
   army, spends its points, uses its general's units, powers and superweapons, and retreats from a fight it is losing.
 - **Training** walks through a first match step by step. The **campaign** opens a mission with each one
   won; the Normal AI wins every one of them on Easy and Normal in a test. The **Challenge** is one
-  general against the eight others in turn. **Onslaught** is ten waves
+  general against the eleven others in turn. **Onslaught** is ten waves
   against one base, alone or side by side with a friend.
 - **Saves and replays**: a save is the match so far as a replay; loading re-simulates it. The last 30
   matches are kept to watch at up to ×8. Matches save themselves too.
@@ -67,7 +69,7 @@ what does another job than in Zero Hour, unit by unit.
   sculpted by code (`sculpt/`), every texture made at startup or in the build, the interface our own.
   Effects are cut from public-domain recordings (`sound/`).
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
-  In a browser the original soundtrack plays from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces; our own music plays until it is there, when it fails and once that player is closed.
+  In a browser the original soundtrack plays from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces (but the AntiOrcCoalition, which has our own music); our own music plays until it is there, when it fails and once that player is closed.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
 Not yet: recorded music and voices (what is there is synthesized).
@@ -123,7 +125,7 @@ Rust 1.99+.
 cargo test --workspace                               # unit, economy, determinism, golden replay
 cargo run -p g2-client --release                     # main menu: Training, Missions, Skirmish, Onslaught, Online, Load game, Replays, Generals, Options...
 cargo run -p g2-client --release -- --general "Iron Tide" --enemy-general Mirage   # any match flag skips the menu
-cargo run -p g2-client --release -- --mission 2      # a mission of the campaign (1-8 or its key, e.g. dust-line; --difficulty easy|normal|hard); --spectate lets the Normal AI play it
+cargo run -p g2-client --release -- --mission 2      # a mission of the campaign (1-9 or its key, e.g. dust-line; --difficulty easy|normal|hard); --spectate lets the Normal AI play it
 cargo run -p g2-client --release -- --faction gla --enemy apa --seed 4
 cargo run -p g2-client --release -- --spectate       # AI vs AI
 cargo run -p g2-client --release -- --spectate --reveal   # AI vs AI without fog

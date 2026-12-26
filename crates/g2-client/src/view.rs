@@ -391,6 +391,9 @@ impl Assets3d {
     fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
         if !self.alpha.contains_key(def.name) {
             self.sculpts.stock(def.name, meshes);
+            if def.name == "AOC FPV Drone" {
+                self.sculpts.stock(crate::sculpt::WIRED_FPV, meshes);
+            }
         }
     }
 
@@ -522,7 +525,7 @@ pub(crate) fn setup_scene(
     ]
     .into_iter()
     .chain((0..5).map(Slot::Crate));
-    let factions = [None, Some(Faction::Eu), Some(Faction::Apa), Some(Faction::Gla)];
+    let factions = [None].into_iter().chain(Faction::ALL.map(Some));
     // The procedural look's parts get the surface maps of `surface.rs`; with an imported alpha
     // the few parts still drawn (scaffolds, defs it has no model for) keep plain colours, so
     // that look is exactly what it was.
@@ -565,7 +568,7 @@ pub(crate) fn setup_scene(
         }
     };
     for slot in all_slots.filter(|&s| s != Slot::Team) {
-        for f in factions {
+        for f in factions.clone() {
             let color = models::color(f, slot);
             table.insert((f, SlotKey::from(slot)), materials.add(material(color, f, slot, false)));
             if SlotKey::vehicle(slot) != SlotKey::from(slot) {
@@ -791,10 +794,14 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
     let stand = house(sim, e).filter(|_| alpha.is_none());
-    let parts = match stand {
+    // A drone on a fibre has a look of its own.
+    let wired = e.sent.as_ref().is_some_and(|s| s.wired) && def.name == "AOC FPV Drone";
+    let wired = wired.then(|| crate::sculpt::model_of(crate::sculpt::WIRED_FPV)).flatten();
+    let parts = match (stand, wired) {
         _ if alpha.is_some() => Vec::new(),
-        Some(stand) => stand.parts(),
-        None => models::parts_for(def),
+        (Some(stand), _) => stand.parts(),
+        (None, Some(k)) => crate::sculpt::parts_for(k, def.radius.to_f32()),
+        (None, None) => models::parts_for(def),
     };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
@@ -939,6 +946,9 @@ fn sync_entities(
         if let Ok((mut tf, mut vis)) = root_tf.get_mut(root) {
             if !def.is_unit() {
                 tf.translation = sim.to_world(e.pos);
+                if def.shore {
+                    tf.rotation = sim.quay(def, e.pos);
+                }
             }
             vis.set_if_neq(if sim.shows(e) { Visibility::Inherited } else { Visibility::Hidden });
         }
@@ -1055,11 +1065,49 @@ fn interpolate(
         let ground = sim.ground_y(at.x, at.z);
         let heading = now - before;
         let yaw = |d: Vec3| Quat::from_rotation_y(d.x.atan2(d.z));
+        if let Some(height) = way_height(&sim, e, at) {
+            // Something sent looks where it goes: up from its sender, down at its target.
+            let ahead = heading.with_y(0.0).normalize_or_zero() * 0.5;
+            let rise = way_height(&sim, e, at + ahead).unwrap_or(height) - height;
+            let mut nose = -(rise * 2.0).atan();
+            let def = sim.world.rules.def(e.def);
+            // A drone leans into its flight, and one whose link is cut hangs level.
+            if def.linked && ahead != Vec3::ZERO {
+                nose += 0.35;
+            }
+            at.y = ground + height;
+            let first = tf.translation.distance(at) > 8.0;
+            tf.translation = at;
+            let facing = || Quat::from_rotation_y(prev.bearings(e, alpha)[0]);
+            let way = if ahead == Vec3::ZERO { facing() } else { yaw(ahead) };
+            // Interference shakes it.
+            let shaken = (e.subdued as f32 / sim.world.max_hp(e).max(1) as f32).min(1.0) * 0.7;
+            let t = time.elapsed_secs() * 23.0 + e.id.index as f32;
+            let want = way * Quat::from_rotation_x(nose) * Quat::from_rotation_z(shaken * t.sin());
+            let dt = time.delta_secs() * sim.speed as f32;
+            let k = if first || sim.speed == 0 { 1.0 } else { (12.0 * dt).min(1.0) };
+            tf.rotation = tf.rotation.slerp(want, k);
+            continue;
+        }
         let Some(flight) = e.flight else {
             let want = flight_height(&sim, e);
             at.y = ground + want;
             let was = tf.translation.y - ground;
             let def = sim.world.rules.def(e.def);
+            if def.floats {
+                // It rides on the water, lower than a bridge, bobs there and lifts its bow under way.
+                let r = def.radius.to_f32();
+                let t = time.elapsed_secs() + e.id.index as f32 * 1.7;
+                let heave = (0.22 / r.sqrt()).min(0.1);
+                at.y = sim.water_y(at.x, at.z).unwrap_or(ground) + heave * (t * 1.9).sin();
+                let speed = heading.length() * g2_sim::TICKS_PER_SECOND as f32;
+                let pitch = -(speed * 0.35 / r).min(0.14) + heave * 0.4 * (t * 1.3).sin();
+                tf.translation = at;
+                tf.rotation = Quat::from_rotation_y(prev.bearings(e, alpha)[0])
+                    * Quat::from_rotation_x(pitch)
+                    * Quat::from_rotation_z(heave * 0.6 * (t * 1.55).cos());
+                continue;
+            }
             if def.flies() && def.collector().is_some() && (0.0..=LIFT).contains(&was) {
                 // It climbs from where it stood rather than jumping up.
                 let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
@@ -1116,7 +1164,9 @@ pub fn cruise(def: &g2_sim::Def, id: EntityId) -> f32 {
         // Its model hovers this high.
         _ if def.collector().is_some() => 7.2,
         "EU Strike Jet" => FLIGHT_HEIGHT * 1.5 + tier,
-        "EU Spy Drone" => FLIGHT_HEIGHT * 0.9,
+        "EU Spy Drone" | "AOC Lookout" => FLIGHT_HEIGHT * 0.9,
+        "AOC Bee" => FLIGHT_HEIGHT * 0.3,
+        "AOC Cruise Missile" => FLIGHT_HEIGHT * 0.7,
         n if n.ends_with("Drone") => FLIGHT_HEIGHT * 0.5,
         _ if def.is_support_jet() => SUPPORT_HEIGHT + tier,
         _ => FLIGHT_HEIGHT,
@@ -1143,6 +1193,34 @@ fn lift(sim: &Sim, e: &g2_sim::Entity) -> f32 {
 /// How high up an airfield's stands are.
 const STAND_HEIGHT: f32 = 0.34;
 
+/// Where `e`, sent by `by`, was launched, if that is still there: a volley comes from its side's
+/// superweapon, unless it flew in from the edge of the map or appeared in the air.
+fn launcher(sim: &Sim, e: &g2_sim::Entity, by: EntityId) -> Option<g2_sim::Vec2> {
+    use g2_sim::defs::{Origin, PowerKind};
+    if let Some(by) = sim.world.entity(by) {
+        return Some(by.pos);
+    }
+    let powers = sim.world.powers_of(e.owner?);
+    let site = powers.iter().flatten().find_map(|p| match p.kind {
+        PowerKind::Volley { def, origin: Origin::Site, .. } if def == e.def => p.requires,
+        _ => None,
+    })?;
+    let ours = sim.world.entities().filter(|b| b.owner == e.owner && b.def == site);
+    ours.map(|b| b.pos).min_by_key(|p| p.distance(e.pos))
+}
+
+/// How high above the ground something sent (`Order::Strike`) flies at `at`, which is on its way: it
+/// comes up from what sent it and down on what it was sent at. `None` for anything else.
+fn way_height(sim: &Sim, e: &g2_sim::Entity, at: Vec3) -> Option<f32> {
+    let g2_sim::Order::Strike { at: to, by, .. } = e.order else { return None };
+    if sim.world.rules.def(e.def).floats {
+        return None;
+    }
+    let far = |p: g2_sim::Vec2| to_world(p).with_y(0.0).distance(at.with_y(0.0));
+    let from = launcher(sim, e, by).map_or(f32::MAX, |p| 1.5 + far(p) * 0.6);
+    Some(cruise(sim.world.rules.def(e.def), e.id).min(1.0 + far(to) * 0.5).min(from))
+}
+
 /// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
 /// plane in between as it comes in to land. The collector's model hovers of itself; this is how
 /// much higher it goes.
@@ -1152,6 +1230,7 @@ pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     match e.flight {
         _ if !def.flies() => 0.0,
         _ if def.collector().is_some() => lift(sim, e),
+        _ if let Some(height) = way_height(sim, e, to_world(e.pos)) => height,
         _ if def.is_support_jet() => cruise(def, e.id),
         Some(f) if !f.aloft() => STAND_HEIGHT,
         Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {
@@ -1228,6 +1307,10 @@ fn spawn_wreck(
     let d = sim.world.rules.def(def);
     let building = d.is_building();
     let r = d.radius.to_f32().max(1.5);
+    // The water closes over it.
+    if sim.over_water(at) {
+        return;
+    }
     let ground = sim.ground_y(at.x.to_f32(), at.y.to_f32());
     let origin = sim.to_world(at).with_y(ground);
     let life = if building { BUILDING_WRECK_SECS } else { UNIT_WRECK_SECS };

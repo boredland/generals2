@@ -4,43 +4,10 @@
 mod common;
 
 use common::*;
-use g2_rules::crater_ridge;
 use g2_rules::ids::*;
-use g2_sim::map::BridgeDef;
 use g2_sim::mission::{Difficulty, Force, MissionId};
 use g2_sim::world::Event;
-use g2_sim::{CommandKind, EntityId, Faction, Fx, MapDef, Order, Vec2, World};
-
-/// Crater Ridge cut in two by a river at x 190..210, crossed by two bridges: one at y 200 and
-/// one far to the south at y 360.
-fn river() -> MapDef {
-    let mut map = crater_ridge();
-    let (w, h) = g2_sim::nav::Grid::dims(map.width, map.height);
-    let centre = |i: usize| g2_sim::nav::Grid::centre((i % w) as i32, (i / w) as i32);
-    let water: Vec<bool> = (0..w * h).map(|i| (190..210).contains(&centre(i).x.floor_int())).collect();
-    let deck = |y: i64| {
-        move |i: usize| {
-            let c = centre(i);
-            (178..=222).contains(&c.x.floor_int()) && (c.y - Fx::from_int(y)).abs() <= Fx::from_int(6)
-        }
-    };
-    let bridge = |y: i64| {
-        let cells: Vec<u32> = (0..w * h).filter(|&i| deck(y)(i)).map(|i| i as u32).collect();
-        let gap = cells.iter().copied().filter(|&i| water[i as usize]).collect();
-        BridgeDef {
-            a: Vec2::from_int(180, y),
-            b: Vec2::from_int(220, y),
-            width: Fx::from_int(12),
-            hp: Some(2000),
-            cells,
-            gap,
-        }
-    };
-    map.bridges = vec![bridge(200), bridge(360)];
-    map.decks = (0..w * h).map(|i| deck(200)(i) || deck(360)(i)).collect();
-    map.terrain = (0..w * h).map(|i| water[i] && !map.decks[i]).collect();
-    map
-}
+use g2_sim::{CommandKind, EntityId, Faction, Fx, Order, Vec2, World};
 
 /// An EU tank and dozer west of the river.
 fn west(more: &[Force]) -> Stage {

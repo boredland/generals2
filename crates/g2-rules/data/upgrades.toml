@@ -360,3 +360,69 @@ id = "trap_explosives"
 name = "Trap Explosives"
 cost = 500
 research_time = 5
+
+# ---- The AntiOrcCoalition's (docs/AOC.md) ----------------------------------------------------
+
+# Ours: the drones of Gamers and Special Deliveries fly over a fibre. Neither interference nor an outage bothers them, but the
+# spool is only so long. Those already in the air stay as they were.
+[[upgrade]]
+id = "fibre_optics"
+name = "Fibre Optics"
+cost = 1500
+research_time = 40
+effects = [{ unit = "aoc_gamer", effect = "weapon", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 250, cooldown = 0.5, clip = { shots = 2, reload = 8 }, sends = "aoc_fpv" } }, { unit = "aoc_delivery", effect = "weapon", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 250, cooldown = 0.5, clip = { shots = 6, reload = 60 }, sends = "aoc_fpv" } }, { units = ["aoc_gamer", "aoc_delivery"], effect = "wired" }]
+
+# Ours.
+[[upgrade]]
+id = "cope_cages"
+name = "Cope Cages"
+cost = 1000
+research_time = 30
+effects = [{ units = ["aoc_hand_me_down", "aoc_loaner"], effect = "resists", resists = "tank_caged" }, { units = ["aoc_combine", "aoc_delivery", "aoc_budget_cruise"], effect = "resists", resists = "truck_caged" }]
+
+# Junk Repair.
+[[upgrade]]
+id = "duct_tape"
+name = "Duct Tape"
+cost = 2000
+research_time = 60
+effects = [{ units = ["aoc_hand_me_down", "aoc_doorstop", "aoc_torpedo", "aoc_loaner", "aoc_delivery", "aoc_budget_cruise"], effect = "mend", hp = 2 }]
+
+# The Scorpion Rocket.
+[[upgrade]]
+id = "backwards_turret"
+name = "Turret on Backwards"
+cost = 1000
+research_time = 30
+effects = [{ unit = "aoc_hand_me_down", effect = "second_weapon", leads = true, weapon = { damage = 100, kind = "explosion", splash = 5, scatter_infantry = 10, outer = { damage = 80, radius = 25 }, range = 150, min_range = 40, cooldown = 0.2, clip = { shots = 1, reload = 15 }, speed = 150, missile = true } }]
+
+# Camouflage, for the Babushkas: hidden until they drop something (their `stealth_by`).
+[[upgrade]]
+id = "night_shift"
+name = "Night Shift"
+cost = 2000
+research_time = 60
+
+# AP Bullets.
+[[upgrade]]
+id = "memes"
+name = "Armour-piercing Memes"
+cost = 2000
+research_time = 60
+effects = [{ units = ["aoc_volunteer", "aoc_doorstop"], effect = "damage", percent = 125 }]
+
+# AP Rockets.
+[[upgrade]]
+id = "bigger_batteries"
+name = "Bigger Batteries"
+cost = 2000
+research_time = 60
+effects = [{ units = ["aoc_gamer", "aoc_babushka", "aoc_delivery"], effect = "damage", percent = 125 }]
+
+# Hive Mind's in place of Fibre Optics: three drones, and no shorter reach.
+[[upgrade]]
+id = "endless_fibre"
+name = "Endless Fibre"
+cost = 1500
+research_time = 40
+effects = [{ units = ["aoc_gamer", "aoc_delivery"], effect = "wired" }]

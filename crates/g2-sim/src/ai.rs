@@ -16,6 +16,8 @@ use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
 mod base;
+mod navy;
+mod roles;
 
 /// Decisions every second, not every tick: cheaper and closer to a human's pace.
 const THINK_INTERVAL: u32 = TICKS_PER_SECOND;
@@ -49,7 +51,7 @@ pub struct Ai {
     /// 64th every second, so an army out of sight still counts for a while.
     enemy_seen: i64,
     /// By kind, the most of the enemy's armed units seen at once lately, times `SEEN`, fading
-    /// likewise: what it arms against (`Ai::foes`).
+    /// likewise: what it arms against (`Ai::foes`). Things sent count too (`Ai::fought`).
     known: Vec<(DefId, i64)>,
     /// No new wave before this tick: set by a retreat, so the army regroups first.
     regroup_until: u32,
@@ -174,7 +176,7 @@ impl Ai {
         }
         let mut now: Vec<(DefId, i64)> = Vec::new();
         for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
-            if strength(world, e) > 0 {
+            if strength(world, e) > 0 || e.sent.is_some() {
                 match now.iter_mut().find(|k| k.0 == e.def) {
                     Some(k) => k.1 += SEEN,
                     None => now.push((e.def, SEEN)),
@@ -212,7 +214,7 @@ impl Ai {
             .filter(|e| rules.def(e.def).is_unit() && rules.def(e.def).weapon().is_some() && e.inside.is_none())
             .filter(|e| !world.scripted(e.id))
             .filter(|e| rules.def(e.def).jet.is_none() && !busy.contains(&e.id))
-            .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. }))
+            .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. } | Order::Strike { .. }))
             .collect();
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();
@@ -259,7 +261,7 @@ impl Ai {
         for g in army {
             let d = rules.def(g.def);
             let Some(w) = d.weapon_for(d.deploy.is_some()) else { continue };
-            if w.shell.is_none() {
+            if w.shell.is_none() && w.sends.is_none() {
                 continue;
             }
             let gap = |e: &Entity| e.pos.distance(g.pos) - rules.def(e.def).radius;
@@ -378,6 +380,7 @@ impl Ai {
             world.hostile(me, e.owner)
                 && rules.def(e.def).is_unit()
                 && rules.def(e.def).weapon().is_some()
+                && !rules.def(e.def).floats
                 && world.sees(me, e)
                 && near_base(world, mine, e.pos)
         });
@@ -497,7 +500,8 @@ impl Ai {
         let enemies: Vec<&Entity> =
             world.entities().filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.sees(me, e)).collect();
         let sum = |units: &mut dyn Iterator<Item = &&Entity>| units.map(|e| strength(world, e)).sum::<i64>();
-        let seen_now = sum(&mut enemies.iter());
+        // Boats are no army to outweigh: none comes ashore.
+        let seen_now = sum(&mut enemies.iter().filter(|e| !rules.def(e.def).floats));
         // Slow fade (a 64th per second): an army that walked out of sight still exists.
         self.enemy_seen = (self.enemy_seen - self.enemy_seen / 64).max(seen_now);
         let near_base = |p: Vec2| near_base(world, mine, p);
@@ -507,7 +511,8 @@ impl Ai {
 
         // Defence: armed intruders near the base. Guards at home fight them; if the intruders
         // outweigh the guards, every wave comes home too.
-        let intruders: Vec<&&Entity> = enemies.iter().filter(|e| strength(world, e) > 0 && near_base(e.pos)).collect();
+        let near = enemies.iter().filter(|e| strength(world, e) > 0 && near_base(e.pos));
+        let (boats, intruders): (Vec<&&Entity>, Vec<&&Entity>) = near.partition(|e| rules.def(e.def).floats);
         if let Some(first) = intruders.iter().min_by_key(|e| (e.pos.distance(home), e.id)) {
             let threat = sum(&mut intruders.iter().copied());
             let guards: Vec<&&Entity> = army.iter().filter(|e| at_home(e)).collect();
@@ -526,6 +531,25 @@ impl Ai {
                 }
             }
             return;
+        }
+
+        // A boat comes no further than the bank: whoever can hit it from there goes, the rest carry on.
+        if let Some(boat) = boats.iter().min_by_key(|e| (e.pos.distance(home), e.id)) {
+            let bank = world.nav.free_point(boat.pos);
+            let gap = bank.distance(boat.pos);
+            let reaches = |e: &&&Entity| {
+                let w = rules.def(e.def).weapon();
+                w.is_some_and(|w| w.harms(rules.def(boat.def)) && w.range >= gap + Fx::from_int(3))
+            };
+            let units: Vec<EntityId> = army
+                .iter()
+                .filter(|e| e.order == Order::Idle && at_home(e) && e.pos.distance(bank) > Fx::from_int(8))
+                .filter(reaches)
+                .map(|e| e.id)
+                .collect();
+            if !units.is_empty() {
+                out.push(CommandKind::AttackMove { units, target: bank });
+            }
         }
 
         // Units in the field: each one in a fight judges the fight around itself, so two waves
@@ -550,12 +574,22 @@ impl Ai {
             self.regroup_until = world.tick() + 20 * TICKS_PER_SECOND;
         }
 
+        // Nothing comes in and nobody is left outside: whoever sits in a house comes out for a last
+        // attack, or two such sides would sit there for good.
+        let broke = !base::earning(world, me, mine);
+        if broke && army.is_empty() {
+            let houses = mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Civilian));
+            out.extend(houses.map(|e| CommandKind::Evacuate { container: e.id }));
+            return;
+        }
+
         // Garrisons: idle infantry at home take an empty civilian building near the base, one
         // building at a time, so the base's approaches have a strongpoint.
         if let Some(house) = world
             .entities()
             .filter(|e| {
-                e.owner.is_none()
+                !broke
+                    && e.owner.is_none()
                     && rules.def(e.def).role() == Some(BuildingRole::Civilian)
                     && near_base(e.pos)
                     && vision.is_visible(e.pos)
@@ -589,8 +623,19 @@ impl Ai {
         // Four heavy tanks are as good as a dozen riflemen.
         let price = idle.iter().map(|e| rules.def(e.def)).map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>();
         let heads = idle.len().max((price / base::FIGHTER) as usize);
-        let strong = heads >= size && ready * 2 >= self.enemy_seen * 3;
-        if (strong || (!base::earning(world, me, mine) && !idle.is_empty()))
+        // Word of an outage: whose army flies over the link waits for its end, whose enemy's does
+        // makes do with less of an edge.
+        let cut = world.outage().is_some() && true;
+        let cost = |d: DefId| rules.def(d).cost.credits / rules.def(d).batch.max(1) as i64;
+        let link = idle.iter().filter(|e| rules.def(e.def).linked && !world.wired(e)).map(|e| cost(e.def)).sum::<i64>();
+        if cut && link * 4 >= price {
+            return;
+        }
+        let theirs =
+            |of: &dyn Fn(DefId) -> bool| self.known.iter().filter(|k| of(k.0)).map(|&(d, n)| n * cost(d)).sum::<i64>();
+        let hung = cut && theirs(&|d| rules.def(d).linked) * 4 >= theirs(&|_| true).max(1);
+        let strong = heads >= size && ready * 2 >= self.enemy_seen * if hung { 2 } else { 3 };
+        if (strong || (broke && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
             out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });

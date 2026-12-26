@@ -345,7 +345,7 @@ impl Mission {
                 }
             })
             .collect();
-        MatchSetup { map, seed, players }
+        MatchSetup { map, seed, players, outages: true }
     }
 
     /// Whether `setup` seats this mission's sides: one player per side, of its faction.
@@ -403,7 +403,7 @@ impl World {
         let mut out = Vec::with_capacity(f.count as usize);
         for at in f.points(self.rules) {
             let at = self.map.clamp(at);
-            let at = if live && d.is_unit() { self.nav.free_point(at) } else { at };
+            let at = if live && d.is_unit() { self.grid_of(d).0.free_point(at) } else { at };
             let id = self.spawn_owned(f.def, owner, at);
             if live && d.is_unit() {
                 self.events.push(Event::Produced { player: owner, def: f.def, at });
@@ -743,11 +743,12 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
             && clear(p, Fx::ZERO, &blocked)
             && off_houses(p, Fx::from_int(crate::nav::CLEARANCE))
     };
-    let script_ok = |s: Script| match s {
+    let there = |q: (i64, i64), floats: bool| if floats { map.wet(Vec2::from_int(q.0, q.1)) } else { open(q) };
+    let script_ok = |s: Script, floats: bool| match s {
         Script::Hold => true,
-        Script::Patrol(p) => p.len() >= 2 && p.iter().all(|&q| open(q)),
-        Script::Route(p) => !p.is_empty() && p.iter().all(|&q| open(q)),
-        Script::Guard(a) => a.radius > 0 && open(a.at),
+        Script::Patrol(p) => p.len() >= 2 && p.iter().all(|&q| there(q, floats)),
+        Script::Route(p) => !p.is_empty() && p.iter().all(|&q| there(q, floats)),
+        Script::Guard(a) => a.radius > 0 && there(a.at, floats),
     };
     let mut tags = Vec::new();
     let mut squads = Vec::new();
@@ -761,14 +762,15 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         }
         if d.is_unit() {
             for p in f.points(rules) {
-                if !map.contains(p) || !map.walkable(p) || !clear(p, d.radius, &blocked) {
+                let there = if d.floats { map.wet(p) } else { map.walkable(p) };
+                if !map.contains(p) || !there || !clear(p, d.radius, &blocked) {
                     return Err(format!("{}: a {} of {:?} lands off open ground at {p:?}", m.name, d.name, f.at));
                 }
             }
         }
         if f.script != Script::Hold {
             let armed = d.is_unit() && d.weapon().is_some();
-            if !armed || f.owner == PLAYER.0 || !script_ok(f.script) {
+            if !armed || f.owner == PLAYER.0 || !script_ok(f.script, d.floats) {
                 return Err(format!("{}: the script of {} at {:?}: {:?}", m.name, d.name, f.at, f.script));
             }
             squads.extend(f.tag);
@@ -805,7 +807,9 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
             Action::Spawn { forces, route } => {
                 route.iter().all(|&q| open(q)) && (route.is_empty() || forces.iter().all(|f| f.owner != PLAYER.0))
             }
-            Action::Order { tag, script } => squads.contains(&tag) && script_ok(script),
+            Action::Order { tag, script } => {
+                squads.contains(&tag) && (script_ok(script, false) || script_ok(script, true))
+            }
             Action::Wake { player, .. } => {
                 player != PLAYER.0 && m.sides.get(player as usize).is_some_and(|s| s.ai.is_none())
             }

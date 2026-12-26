@@ -232,6 +232,9 @@ fn imported(placer: &mut Placer, file: &MapFile) {
     }
 }
 
+/// How far from dry land reeds stand.
+const REEDS_OUT: f32 = 7.0;
+
 /// Grass over the open ground, thick where the ground is green, and reeds along the shores.
 /// Units walk through it, so unlike the junk it may stand at a base's edge.
 pub(super) fn growth(layout: &Layout, trees: &[(Vec2, f32)]) -> Vec<Item> {
@@ -243,10 +246,17 @@ pub(super) fn growth(layout: &Layout, trees: &[(Vec2, f32)]) -> Vec<Item> {
             let at = Vec2::new(i as f32 + r(0), j as f32 + r(1)) * STEP;
             let item = |kind| Item { kind, at, yaw: r(3) * TAU, seed: (j * 4096 + i) as u32 };
             if let Some(depth) = layout.shore(at).filter(|d| (-1.6..0.7).contains(d)) {
-                // Reeds stand together, in long runs.
+                // Reeds stand together, in long runs, and with a bank near: a shallow bay is for boats.
+                let bank = || {
+                    (0..8).any(|k| {
+                        let by = Vec2::from_angle(k as f32 * TAU / 8.0) * REEDS_OUT;
+                        layout.shore(at + by).is_none_or(|d| d <= 0.0)
+                    })
+                };
                 if (-0.25..0.35).contains(&depth)
                     && fbm(at.x * 0.03, at.y * 0.03, 2, 79) > 0.47
                     && layout.road(at) > 0.0
+                    && bank()
                 {
                     out.push(item(Clutter::Reeds));
                 }
