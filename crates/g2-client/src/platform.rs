@@ -38,17 +38,6 @@ mod imp {
 
     pub fn invite(_code: &str) {}
 
-    pub fn sounds_panel() {}
-
-    /// Only a page keeps a player's own sounds (`web/sounds.js`).
-    pub fn own_sound(_key: &str, _turn: usize) -> Option<Vec<u8>> {
-        None
-    }
-
-    pub fn own_sounds(_key: &str) -> usize {
-        0
-    }
-
     pub fn page_music(_side: &str, _volume: f32) -> bool {
         false
     }
@@ -125,32 +114,9 @@ mod imp {
         page("invite", code);
     }
 
-    /// The page's panel for the player's own sounds: only it can ask for files.
-    pub fn sounds_panel() {
-        page("soundsPanel", "");
-    }
-
-    /// The `turn`th of the player's own WAVs for `key`, if they brought any (`web/sounds.js`).
-    pub fn own_sound(key: &str, turn: usize) -> Option<Vec<u8>> {
-        let w = web_sys::window()?;
-        let f = js_sys::Reflect::get(&w, &"ownSound".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-        let bytes = f.call2(&w, &key.into(), &(turn as f64).into()).ok()?;
-        Some(bytes.dyn_into::<js_sys::Uint8Array>().ok()?.to_vec())
-    }
-
-    /// How many of them there are.
-    pub fn own_sounds(key: &str) -> usize {
-        let count = || {
-            let w = web_sys::window()?;
-            let f = js_sys::Reflect::get(&w, &"ownSounds".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-            f.call1(&w, &key.into()).ok()?.as_f64()
-        };
-        count().map_or(0, |n| n as usize)
-    }
-
     /// Has the page play the soundtrack from YouTube at `volume` (0: silence), the pieces of
-    /// `side` (`voice::side_key`; "" in the menus); false when the player hasn't turned it on or it isn't
-    /// there yet, and ours plays.
+    /// `side` (`voice::side_key`; "" in the menus); false while it isn't there yet, failed or was
+    /// closed, and ours plays.
     pub fn page_music(side: &str, volume: f32) -> bool {
         let play = || {
             let w = web_sys::window()?;
