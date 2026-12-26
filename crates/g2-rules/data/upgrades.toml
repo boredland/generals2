@@ -200,7 +200,7 @@ id = "nuclear_tanks"
 name = "Nuclear Tanks"
 cost = 2000
 research_time = 60
-effects = [{ unit = "apa_warlord", effect = "speed", speed = 35 }, { unit = "apa_heavy_tank", effect = "speed", speed = 30 }]
+effects = [{ unit = "apa_warlord", effect = "speed", speed = 35, damaged = 32 }, { unit = "apa_heavy_tank", effect = "speed", speed = 30 }]
 
 # The Sunstorm's other shell ("neutron_shells" in abilities.toml).
 [[upgrade]]
@@ -279,7 +279,7 @@ id = "worker_shoes"
 name = "Worker Shoes"
 cost = 1000
 research_time = 10
-effects = [{ unit = "gla_worker", effect = "speed", speed = 30 }, { unit = "gla_worker", effect = "load", credits = 8 }]
+effects = [{ unit = "gla_worker", effect = "speed", speed = 30, damaged = 20 }, { unit = "gla_worker", effect = "load", credits = 8 }]
 
 # The Rebels' "booby_trap".
 [[upgrade]]

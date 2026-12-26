@@ -236,18 +236,23 @@ fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
     let r = rules().def(def("GLA Barracks")).radius.floor_int();
     let mut w = scene(&[
         (0, "EU Howitzer", 150, 200),
+        // It shoots further than it sees.
+        (0, "EU Bulldozer", 170, 185),
         (1, "GLA Radar Van", 200, 200),
         (1, "GLA Barracks", 200, 200 + r + 5),
         (1, "GLA Supply Stash", 200, 200 - 9 - 10),
     ]);
     // Against infantry the shell strays, against a vehicle it does not.
     let (gun, van, barracks) = (the(&w, P0, "EU Howitzer"), the(&w, P1, "GLA Radar Van"), the(&w, P1, "GLA Barracks"));
+    w.step();
+    w.submit(P0, CommandKind::Attack { units: vec![gun], target: van });
     let mut got: Vec<_> = hits(&mut w, gun, 6 * S).iter().map(|h| (h.1, h.2)).collect();
     got.sort();
     assert_eq!(got, [(van, 15_000), (barracks, 5_000)]);
 
     let mut w = scene(&[(0, "EU Howitzer", 200, 200), (1, "GLA Barracks", 200 + r + 20, 200)]);
     let gun = the(&w, P0, "EU Howitzer");
+    w.submit(P0, CommandKind::Hold { units: vec![gun] });
     assert!(hits(&mut w, gun, 7 * S).is_empty(), "fired inside its minimum range");
 }
 
@@ -552,6 +557,8 @@ fn run(w: &mut World, seconds: u32) {
 fn a_jammed_vehicle_stops_and_comes_round() {
     let mut w = scene(&[(0, "APA Shadow Tank", 200, 200), (1, "GLA Scorpion Tank", 225, 200)]);
     let (jammer, tank) = (the(&w, P0, "APA Shadow Tank"), the(&w, P1, "GLA Scorpion Tank"));
+    w.step();
+    assert_eq!(order(&mut w, CommandKind::Attack { units: vec![jammer], target: tank }), None);
     run(&mut w, 3);
     assert!(w.entity(tank).unwrap().stunned(), "still going");
     assert_eq!(w.entity(tank).unwrap().hp, 37_000);
@@ -620,6 +627,9 @@ fn a_sentry_hides_while_it_stands_and_needs_its_gun() {
     assert!(!w.hidden(w.entity(drone).unwrap()), "hidden on the move");
     let lab = the(&w, P0, "EU War Factory");
     w.submit(P0, CommandKind::Research { producer: lab, upgrade: g2_sim::defs::UpgradeId(0) });
+    run(&mut w, 34);
+    assert!(w.entity(worker).is_some() && w.hidden(w.entity(drone).unwrap()), "it gave itself away");
+    w.submit(P0, CommandKind::Attack { units: vec![drone], target: worker });
     run(&mut w, 34);
     assert!(w.entity(worker).is_none(), "the worker outlived the gun");
 }
@@ -947,6 +957,8 @@ fn a_mob_thins_out_and_a_terrorist_goes_off() {
         (1, "GLA Combat Cycle", 200, 162),
     ]);
     let mob = the(&w, P0, "GLA Angry Mob");
+    let bikes = w.entities().filter(|e| e.def == def("GLA Combat Cycle")).map(|e| e.id).collect();
+    w.submit(P1, CommandKind::Attack { units: bikes, target: mob });
     let shots = hits(&mut w, mob, 20 * S);
     let hurt = w.entity(mob).map_or(0, |m| m.hp);
     let last = shots.last().unwrap().2;
@@ -1377,7 +1389,7 @@ fn planes_on_the_ground_are_targets() {
 /// is mended there, 10 hit points a second.
 #[test]
 fn an_idle_plane_goes_home_and_is_mended() {
-    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200), (1, "GLA RPG Trooper", 205, 200)]);
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200), (1, "GLA RPG Trooper", 235, 200)]);
     let field = the(&w, P0, "EU Airfield");
     let jet = plane(&mut w, field, "EU Fighter");
     assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(170, 200) }), None);

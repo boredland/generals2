@@ -7,8 +7,8 @@ use g2_sim::{AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, World, verify_
 /// A 2v2 of Hard AIs on Tournament Tundra (the west starts on team 1, the east on team 2),
 /// each faction in each seat once: every match ends within 40 minutes with one side standing
 /// and everyone on it winning, no one ever hits an ally (direct fire, shells or powers), and
-/// the replay plays back to the same state. Measured: the four end at 1039, 1126, 671 and
-/// 732 s, and all 32 with seeds 1 to 8 end.
+/// the replay plays back to the same state. Measured: the four end at 1063, 2100,
+/// 896 and 1236 s, and of 32 with seeds 1 to 8 all but one within 36 minutes.
 #[test]
 fn normal_ais_play_a_two_on_two_to_the_end() {
     let map = g2_maps::resolve("gen:Tournament Tundra").unwrap();

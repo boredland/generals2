@@ -251,7 +251,7 @@ impl World {
     pub(crate) fn bugged(&self) -> impl Iterator<Item = (PlayerId, Vec2, Fx)> + '_ {
         self.bugs.iter().filter_map(|b| {
             let e = self.entities.get(b.on)?;
-            Some((b.owner, e.pos, crate::fog::sight(self.rules, e.def, true, crate::world::ACQUIRE)))
+            Some((b.owner, e.pos, crate::fog::sight(self.rules, e.def, true)))
         })
     }
 

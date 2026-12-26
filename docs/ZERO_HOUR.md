@@ -146,13 +146,18 @@ In the order they were built.
 
 Every price and figure is Zero Hour's; those of our own that once evened out the computer's games are
 gone. So the sides are as far apart as its figures and this AI put them. Each against each other from both
-starts of 17 of the 33 two-player maps, with four different sums of starting money (136 matches a pairing and
-level; won-lost, the rest undecided, and the first side's share of those decided):
+starts of the 33 two-player maps (66 matches a pairing and level; won-lost, the rest undecided, and the first side's share of those decided):
 
 | | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|
-| Hard | 66-59, 53% | 48-69, 41% | 52-80, 39% |
-| Normal | 57-68, 46% | 44-61, 42% | 33-96, 26% |
+| Hard | 32-26, 55% | 19-35, 35% | 34-28, 55% |
+| Normal | 22-36, 38% | 14-34, 29% | 25-36, 41% |
+
+That is with Zero Hour's sight, damaged speeds, garrison bonus, healing and weak building sites, and with
+artillery and the hidden waiting for orders (December 2026). Over its three pairings, the AntiOrcCoalition
+included, the APA wins 42% (Hard) and 35% (Normal), the EU 52 and 51%, the GLA 53 and 60%, the AntiOrcCoalition 50
+and 52%. Before, on half the maps with four sums of money, the three pairings above stood at 53, 41 and 39%
+(Hard), 46, 42 and 26% (Normal).
 
 The APA used to win 18% (Hard) and 10% (Normal) against the GLA, whose Gun Trucks mowed down the soldiers its
 barracks went on training. The trucks are as they were, 10 damage a shot; the AI learnt (below). Staged,
@@ -200,6 +205,10 @@ The AI plays differently too, whichever side it has:
 - One armed flying transport is enough; the EU and the APA used to sink their money into them.
 - Normal builds a second war factory, too, once it has the money; a third stays Hard's.
 - An army that has stopped growing attacks instead of waiting for more.
+- One that has waited three minutes for an edge asks for less of one, after nine for none: two careful sides
+  used to sit at home for good once the money had run out.
+- It gives the word to whoever doesn't fire unasked and has an enemy in reach. Until it did, its Sunstorm never
+  fired, and the APA won 5 of 64 against the GLA.
 - Hard's first wave waits four minutes, as Normal's does. Normal's and Easy's armies are limited by
   price, and that limit grows faster the longer the match lasts, so a bigger economy pays.
 

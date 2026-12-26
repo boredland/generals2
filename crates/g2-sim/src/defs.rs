@@ -470,7 +470,14 @@ pub struct Garrison {
     pub earn: Option<([i64; 4], u32)>,
     /// How many places a vehicle takes; 0 where only infantry may enter.
     pub vehicles: u32,
+    /// Whoever fires from it shoots further and hits harder (`FORT_RANGE`, `FORT_DAMAGE`).
+    pub fort: bool,
 }
+
+/// What a soldier's range and damage are, in percent, while he fires from a building or a Helix
+/// (Zero Hour's `WeaponBonus = GARRISONED`). A vehicle's passengers get nothing.
+pub const FORT_RANGE: i32 = 133;
+pub const FORT_DAMAGE: i32 = 125;
 
 /// The men at a building's weapon (Zero Hour's Stinger Site): `men` of `hp` each, who can be
 /// shot one by one. With each lost it does that much less damage, with the last it falls
@@ -844,8 +851,13 @@ pub struct Def {
     pub second: Option<Weapon>,
     /// A stealth unit that is hidden only while it stands still.
     pub still: bool,
-    /// How far it sees, for one that sees further than its weapon reaches; zero otherwise.
+    /// How far it sees from its middle (Zero Hour's `ShroudClearingRange`); zero for what the map
+    /// places, whose holders see from it for themselves.
     pub sight: Fx,
+    /// How far it goes in a tick once it is badly damaged (`World::battered`, `SpeedDamaged`).
+    pub damaged_speed: Fx,
+    /// Whether it fires at what comes near without being told.
+    pub unasked: Unasked,
     pub aura: Option<Aura>,
     pub guard: Option<Guard>,
     /// What turns its gun onto a target before it fires. A unit without one turns as a whole; a
@@ -946,12 +958,26 @@ pub struct Def {
     pub robot: bool,
 }
 
+/// When a unit without orders, or under way, fires at what comes within its reach (Zero Hour's
+/// `AutoAcquireEnemiesWhenIdle`). On an attack-move, on guard or told to hold it always does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unasked {
+    /// Artillery and planes wait for an order.
+    Never,
+    /// Unless it is hidden, which a shot would end.
+    InSight,
+    /// Even then (`Yes Stealthed`).
+    Hidden,
+}
+
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
 /// on its stand, and may fly to an attack faster, and home slower, than it otherwise does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Jet {
     pub attack_speed: Fx,
     pub return_speed: Fx,
+    /// The same two once it is badly damaged.
+    pub damaged: [Fx; 2],
 }
 
 /// The stands of an airfield, one a plane, in a row along x while it faces 0; they turn with it.
@@ -969,6 +995,9 @@ pub struct Hangar {
 
 /// Zero Hour's `BaseRegenDelay`, 3 s.
 pub const REGEN_CALM_TICKS: u32 = 3 * crate::world::TICKS_PER_SECOND;
+
+/// How long after the last hit an elite unit begins to mend itself (`StartHealingDelay`).
+pub const HEAL_CALM_TICKS: u32 = 5 * crate::world::TICKS_PER_SECOND;
 
 /// How many points of `hp` and damage make one shown to a player: Zero Hour's small shots (5 at
 /// 25%) need the finer grain.
@@ -989,7 +1018,8 @@ pub struct Veterancy {
 }
 
 /// What Zero Hour's ranks (veteran, elite, heroic) bring, in percent of a recruit's figures;
-/// each rank's replaces the one's below it. `heal` is what a heroic unit regains a second.
+/// each rank's replaces the one's below it. `heal` is what a unit regains a
+/// second from the second rank on, once it hasn't been hit for `HEAL_CALM_TICKS`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Gains {
     pub health: [i32; 3],
@@ -1035,6 +1065,11 @@ impl Def {
             Class::Unit { weapon, .. } | Class::Building { weapon, .. } => weapon,
             _ => None,
         }
+    }
+
+    /// Whether it can be sent to fight: it has a weapon, if only once it is set up.
+    pub fn fights(&self) -> bool {
+        self.weapon().is_some() || self.deploy.is_some()
     }
 
     /// Whether its gun turns by itself while it drives; one that fires only set up doesn't.
@@ -1298,8 +1333,8 @@ pub enum Effect {
     Health { add: i32 },
     /// Experience from what it does, in percent of normal.
     Experience { percent: i32 },
-    /// At least this speed.
-    Speed { speed: Fx },
+    /// At least this speed, and this one while badly damaged.
+    Speed { speed: Fx, damaged: Fx },
     /// Other armour.
     Resists(&'static Resists),
     /// This share of the missiles fired at it in the air, in percent, goes after its flares.

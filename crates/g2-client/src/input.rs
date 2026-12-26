@@ -284,7 +284,7 @@ pub(crate) fn guards(sim: &Sim, sel: &[EntityId]) -> Vec<EntityId> {
     let rules = sim.world.rules;
     let can = |id: &EntityId| {
         let def = sim.world.entity(*id).map(|e| rules.def(e.def));
-        def.is_some_and(|d| d.is_unit() && d.weapon().is_some() && d.jet.is_none())
+        def.is_some_and(|d| d.is_unit() && d.fights() && d.jet.is_none())
     };
     sel.iter().copied().filter(can).collect()
 }
@@ -822,7 +822,7 @@ fn give_orders(
     if units.is_empty() {
         return;
     }
-    let armed = |id: &EntityId| sim.world.entity(*id).is_some_and(|e| rules.def(e.def).weapon().is_some());
+    let armed = |id: &EntityId| sim.world.entity(*id).is_some_and(|e| rules.def(e.def).fights());
     let kinds = match target.and_then(|t| sim.world.entity(t)) {
         // Armed units attack; the rest of a mixed selection walks to the spot instead of
         // having the whole order rejected.

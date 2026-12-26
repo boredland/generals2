@@ -15,8 +15,8 @@ repository.
 1. **The map is the worst gap.** A green alpine valley with asphalt and a railway is drawn as a
    brown desert with dirt tracks. The causes are few and known (section 4).
 2. **The figures are not the problem.** Cost, build time, hit points, speed and the main weapon
-   match 1.04 for nearly the whole roster. What differs is **sight**, the **power rule in the
-   opening**, and probably **income**.
+   match 1.04 for nearly the whole roster. What differs is the **power rule in the
+   opening** and probably **income**; sight did, and has been put right.
    The rules behind the figures differ more (section 7).
 3. **Our models are richer close up than they look in play.** At the default zoom they read as pale
    boxes. The original gets more from outline, contrast, smoke and mess.
@@ -62,13 +62,16 @@ writing the same thing and need a check, not a fix:
 - Howitzer and Rocket Artillery: the wait between shots is written as a cooldown, in the original as a reload
 - Terrorist, Bomb Truck: our own blast figures instead of the original's "kill itself" weapon
 - Angry Mob: one body with 500 hit points, against a nexus with separate people
-- **EU Spy Drone: 200 hit points against 100**. This one looks like a real difference
+- **EU Spy Drone: 200 hit points against 100**. This one was a real difference. **Fixed**
 
-### Sight is wrong for most units
+### Sight was wrong for most units
 
-We work sight out from weapon range (range + 60) or use one value for whatever has no weapon (100 for units, 120
-for buildings; `crates/g2-sim/src/fog.rs`, `sight`). The original gives each its own
-`ShroudClearingRange`. Some of the units that have a `sight` of their own got the wrong figure: the
+**Fixed:** every unit and building has 1.04's figure, counted from its middle, and a building site shows only the ground
+it stands on. What follows is how it was.
+
+We worked sight out from weapon range (range + 60) or used one value for whatever has no weapon (100 for units, 120
+for buildings). The original gives each its own
+`ShroudClearingRange`. Some of the units that had a `sight` of their own had the wrong figure: the
 original's `VisionRange`, which is how far a unit looks for targets. In the original's distance units, without our
 added unit radius:
 
@@ -87,7 +90,7 @@ added unit radius:
 | Most tanks and light vehicles | 210 | 300 | | | | |
 | Ordinary buildings | 120 | 200 | | | | |
 
-Nearly everything sees too little; artillery sees too far and finds its own targets, where in the original
+Nearly everything saw too little; artillery saw too far and found its own targets, where in the original
 it needs a spotter. (An earlier version of this table reckoned our own figures at the wrong scale.)
 
 ### Income is probably too fast
@@ -160,7 +163,7 @@ footage. That suits desert maps. The fault is that it is laid over alpine, winte
 
 - **Building in the unknown:** ours lets you place a building on ground you have not explored, and the
   red outline gives away what is hidden there. The original refuses.
-- **New building sites** give sight at once in ours.
+- **New building sites** gave sight at once in ours. **Fixed.**
 - **Minimap:** the original takes orders on it; ours only moves the camera. That is deliberate (`input.rs`).
 - **Range in the tooltip:** the Aegis tank says 38 where the figure is 150, so a player cannot compare
   it with anything.
@@ -178,7 +181,7 @@ the collector.
 Read on 26 December 2026 in `vendor/superhackers/GeneralsGameCode`, which says where its fixes depart from
 retail, with the 1.04 data. `vendor/ports/GeneralsX` is the same code made to run on Linux and macOS and adds
 nothing to the rules. We read how a rule works and write our own; no code is copied. Everything here is **read**
-on both sides unless it says otherwise, and nothing has been changed yet. Distances are the original's.
+on both sides unless it says otherwise; what has been changed since is marked. Distances are the original's.
 
 ### Missing
 
@@ -189,7 +192,7 @@ on both sides unless it says otherwise, and nothing has been changed yet. Distan
 | Retaliation | Hit within 200, a human player's idle units within 120 strike back and return | They stand by |
 | Poison | Goes on for 3 s after each touch, the same damage every 0.1 s, on infantry; healing stops it | Only while in the cloud, once a second |
 | Fire | The Inferno Cannon's shells leave burning ground, three close together a firestorm; what is flamed burns on | None of it |
-| Garrison | +33% range, +25% damage | Only the building's radius on top of the range |
+| Garrison | +33% range, +25% damage | **Done.** Houses, bunkers, the GLA's Tech Lab and the Air Transport; vehicles give nothing there either |
 | EU Harvester | Carries eight, drops men by rope | Supplies only |
 | EU Sniper | Hidden while still, even shooting; detects at 200 | Neither |
 
@@ -199,16 +202,16 @@ on both sides unless it says otherwise, and nothing has been changed yet. Distan
 |---|---|---|
 | Idle and attack-moving units | A human's take only targets already in range and don't follow; the computer's look further | All look 60 beyond their range and follow |
 | Ordinary buildings | A human's units leave them alone unless told | Attacked when no unit is near |
-| Artillery | Never fires on its own when idle | Does |
-| Hidden units | Rebel, Commando, Agent and Sentry Drone hold their fire while hidden | They shoot and give themselves away |
+| Artillery | Never fires on its own when idle | **Done**, with the Shadow Tank, the Combat Cycle and planes in the air |
+| Hidden units | Rebel, Commando, Agent and Sentry Drone hold their fire while hidden | **Done** |
 | Buildings in the line of fire | Block direct shots | Only terrain does |
 | Fog | Closes 5 s after the last look | At once |
-| Badly damaged units (below 35%) | Slower: riflemen 20 to 10, Humvee 60 to 30, Crusader 30 to 25; most of China's tanks aren't | No slower |
+| Badly damaged units (below 35%) | Slower: riflemen 20 to 10, Humvee 60 to 30, Crusader 30 to 25; most of China's tanks aren't | **Done.** A group goes at the pace of its members when whole; who is damaged falls behind |
 | Starting and stopping | Overlord, bulldozers, Nuke Cannon, helicopters take their time, and tracks turn before they drive | Full speed at once |
 | Groups | Each at its own pace, unless in formation | All at the slowest one's |
 | Who is inside when it dies | Nothing for houses, bunker and palace, 10% for four carriers, 50% for the Internet Center, death in the rest | Death everywhere but tunnels and the Battle Bus |
 | Emptying a garrison | A flash bang kills up to ten, flame and toxin shots two each; bunkers are proof; below 35% a house throws its men out | A flash bang kills one, the others none; bunkers can be emptied |
-| Veterans | From elite on 10 hit points a second, after 5 s of peace | Heroic only, 2 a second, always |
+| Veterans | From elite on 10 hit points a second, after 5 s of peace | **Done** |
 | Empty houses | Can be shot down | Can't be harmed |
 
 ### Economy
@@ -218,7 +221,7 @@ on both sides unless it says otherwise, and nothing has been changed yet. Distan
 | A collector's trip, 300 to the yard | Chinook 26-27 s, truck 26-28, worker 24-30 (modelled from the locomotors, within 2 s; fits the 28 s measured) | 15.6, 14.1, 20.5 (measured in the sim) |
 | How many a yard serves | One until it is out of the way again: about 2,500 credits a minute with Chinooks (modelled) | One while it loads: 3,600 with two (measured) |
 | Factory doors | Open before the unit is there, and the next one waits: 3.25 s, China 4, GLA 2 | None |
-| A building site | Starts at one hit point and gains as it is built | Full hit points at once |
+| A building site | Starts at one hit point and gains as it is built | **Done.** Nor does anybody learn from knocking one down |
 | Selling | About 6 s, the money at the end | At once |
 | Idle bulldozers | Repair what is damaged within 150 after 5 s | Wait for an order |
 | Collectors whose yard is empty | Look within 700, then go home | Cross the whole map |
@@ -244,7 +247,7 @@ It explains what was measured: our Easy ends an idle player in one push, theirs 
 
 Each step is its own change, with the AI surveys run again after it.
 
-1. **Plain figures and flags:** sight from 1.04, the Spy Drone's hit points, artillery and hidden units that hold their fire, damaged
+1. **Done. Plain figures and flags:** sight from 1.04, the Spy Drone's hit points, artillery and hidden units that hold their fire, damaged
    speeds, the garrison bonus, veterans' healing, sites that start weak.
 2. **Easy:** small attacks at the original's times, no generals' powers. It matters most to new players.
 3. **How units behave:** targets only in range, no unasked attacks on plain buildings, and retaliation, all three

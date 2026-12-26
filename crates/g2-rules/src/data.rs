@@ -15,8 +15,8 @@ use g2_sim::defs::{
     Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
     DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
     HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Origin, Outer, Plan, Power, PowerKind, Residue, Resists, Rules,
-    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Upgrade, UpgradeId,
-    Veterancy, Weapon,
+    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Unasked, Upgrade,
+    UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -1151,6 +1151,7 @@ fn garrison(v: &Val, ids: &Ids) -> Res<Garrison> {
             Ok(earn)
         })?,
         vehicles: t.or("vehicles", 0, Val::int)?,
+        fort: t.or("fort", false, Val::bool)?,
     };
     t.done()?;
     Ok(g)
@@ -1222,6 +1223,10 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         Class::Unit { speed, .. } => speed,
         _ => Fx::ZERO,
     };
+    let damaged = t.or("damaged_speed", cruise, Val::speed)?;
+    // What the map places sees nothing by itself.
+    let placed =
+        matches!(class, Class::SupplyPile | Class::OilWell | Class::Building { role: BuildingRole::Civilian, .. });
     let armour = if unit { t.need("armour", Val::armour)? } else { t.or("armour", Armour::Structure, Val::armour)? };
     let vehicle = matches!(class, Class::Unit { flies: false, .. }) && armour != Armour::Infantry;
     // src: CrusherLevel and CrushableLevel, both 2 for nearly every vehicle and 0 for nearly every man.
@@ -1234,7 +1239,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         // Halves, as every other extent is.
         Ok([length.dist()?, width.dist()?].map(|d| d / Fx::from_int(2)))
     })?;
-    let d = Def {
+    let mut d = Def {
         name,
         faction,
         class,
@@ -1281,6 +1286,10 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         second: t.get("second_weapon", |v| weapon(v, ids))?,
         still: t.or("still", false, Val::bool)?,
         sight: t.or("sight", Fx::ZERO, Val::dist)?,
+        damaged_speed: damaged,
+        unasked: t.or("unasked", Unasked::InSight, |v| {
+            v.pick(&[("never", Unasked::Never), ("in_sight", Unasked::InSight), ("hidden", Unasked::Hidden)])
+        })?,
         aura: t.get("aura", aura)?,
         guard: t.get("guard", |v| {
             let mut g = v.table()?;
@@ -1302,10 +1311,14 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         wreck: t.get("wreck", |v| v.def(ids))?,
         jet: t.get("jet", |v| {
             let mut j = v.table()?;
-            let jet = Jet {
-                attack_speed: j.or("attack_speed", cruise, Val::speed)?,
-                return_speed: j.or("return_speed", cruise, Val::speed)?,
-            };
+            let attack_speed = j.or("attack_speed", cruise, Val::speed)?;
+            let return_speed = j.or("return_speed", cruise, Val::speed)?;
+            let damaged = j.or("damaged", [damaged.min(attack_speed), damaged.min(return_speed)], |v| {
+                let both = v.array()?;
+                let [attack, home] = both.as_slice() else { return Err(v.err("expected [attack, return]")) };
+                Ok([attack.speed()?, home.speed()?])
+            })?;
+            let jet = Jet { attack_speed, return_speed, damaged };
             j.done()?;
             Ok(jet)
         })?,
@@ -1411,6 +1424,11 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         floats: t.or("floats", false, Val::bool)?,
         shore: t.or("shore", false, Val::bool)?,
     };
+    // Ours all say how far they see. A mod's that doesn't sees as far as it shoots, or 100.
+    if d.sight == Fx::ZERO && !placed {
+        let reach = d.deploy.map(|p| p.weapon).into_iter().chain(d.weapon()).map(|w| w.range).max();
+        d.sight = reach.unwrap_or(Fx::from_ratio(100, PER_UNIT));
+    }
     t.done()?;
     Ok(d)
 }
@@ -1470,7 +1488,10 @@ fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
             3 => Effect::Range { percent: t.need("percent", Val::int)? },
             4 => Effect::Horde { percent: t.need("percent", Val::int)? },
             5 => Effect::Experience { percent: t.need("percent", Val::int)? },
-            6 => Effect::Speed { speed: t.need("speed", Val::speed)? },
+            6 => {
+                let speed = t.need("speed", Val::speed)?;
+                Effect::Speed { speed, damaged: t.or("damaged", speed, Val::speed)? }
+            }
             7 => Effect::Resists(t.need("resists", |v| v.lookup(&ids.resists, "armour table"))?),
             8 => Effect::Evade { percent: t.need("percent", percent)? },
             9 => Effect::Mend { hp: t.need("hp", Val::points)? },

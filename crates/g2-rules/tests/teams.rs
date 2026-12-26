@@ -111,6 +111,8 @@ fn splash_hits_allies() {
         Force::new(1, EU_DOZER, 200, 208),
     ]);
     let (crane, dozer) = (first(&w, P2, APA_CRANE).unwrap(), first(&w, P1, EU_DOZER).unwrap());
+    w.step();
+    w.submit(P0, CommandKind::Attack { units: vec![first(&w, P0, gun).unwrap()], target: crane });
     for _ in 0..30 * 60 {
         // It may not outlive the shell.
         let stood = w.entity(dozer).map(|e| (e.pos, rules().def(e.def).radius));

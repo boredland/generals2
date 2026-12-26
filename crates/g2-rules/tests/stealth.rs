@@ -36,6 +36,9 @@ fn a_stealth_unit_is_unseen_until_it_fires() {
     assert_eq!(w.entity(tank).unwrap().order, Order::Idle, "the tank engaged what it can't see");
     // A soldier walks into the Agent's reach.
     order(&mut w, P1, CommandKind::Move { units: vec![prey], target: Vec2::from_int(215, 210) });
+    run(&mut w, 15 * S);
+    assert!(w.hidden(w.entity(agent).unwrap()), "he waits for the word");
+    assert_eq!(order(&mut w, P0, CommandKind::Attack { units: vec![agent], target: prey }), vec![]);
     until(&mut w, 30 * S, "the Agent fires", |w| hit(w, agent, prey));
     assert!(w.sees(P1, w.entity(agent).unwrap()), "firing didn't give the Agent away");
     until(&mut w, 10 * S, "the tank fires back", |w| hit(w, tank, agent));
@@ -47,7 +50,9 @@ fn a_stealth_unit_is_unseen_until_it_fires() {
 fn a_stealth_unit_hides_again_after_its_reveal() {
     let mut w = agent(&[Force::new(0, GLA_AGENT, 200, 200), Force::new(1, EU_RANGER, 245, 200)]).w;
     let (agent, prey) = (first(&w, P0, GLA_AGENT), first(&w, P1, EU_RANGER));
-    until(&mut w, 20 * S, "the guard fires", |w| w.entity(agent).unwrap().revealed_until.is_some());
+    w.step();
+    w.submit(P0, CommandKind::Attack { units: vec![agent], target: prey });
+    until(&mut w, 20 * S, "he fires", |w| w.entity(agent).unwrap().revealed_until.is_some());
     assert!(w.entity(prey).is_none(), "one shot is enough for a soldier");
     let end = w.entity(agent).unwrap().revealed_until.unwrap();
     assert_eq!(end + 1, w.tick() + STEALTH_REVEAL_TICKS);
