@@ -27,6 +27,7 @@ fn stats_agree_with_the_match() {
                     team: 0,
                 })
                 .collect(),
+            outages: true,
         };
         let name = setup.map.name.clone();
         let mut w = World::new(&setup, rules());

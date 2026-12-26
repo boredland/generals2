@@ -170,7 +170,7 @@ fn read(path: &Path) -> Result<(Replay, bool), String> {
 fn begin(replay: &Replay) -> Result<Sim, String> {
     let (map, source) = crate::net::resolve_map(&replay.map)?;
     replay.check(&map, g2_rules::rules())?;
-    let setup = g2_sim::MatchSetup { map, seed: replay.seed, players: replay.players.clone() };
+    let setup = g2_sim::MatchSetup { map, seed: replay.seed, players: replay.players.clone(), outages: replay.outages };
     let mut sim = Sim::start(setup, source, replay.mission);
     sim.local = PlayerId(replay.players.iter().position(|p| p.ai.is_none()).unwrap_or(0) as u8);
     for c in &replay.commands {

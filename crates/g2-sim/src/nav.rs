@@ -43,6 +43,8 @@ pub struct Grid {
     /// Which connected area of free cells each cell belongs to (0 for blocked cells), so a
     /// destination can be checked for reachability without a search.
     area: Vec<u32>,
+    /// The nearest free cell is found however far off it is.
+    far: bool,
 }
 
 /// How far a box of `half` its width and length that faces `facing` reaches from its middle along
@@ -97,7 +99,7 @@ impl Grid {
             }
         }
         let area = Self::areas(w, h, &blocked);
-        Grid { w, h, blocked, sums, area }
+        Grid { w, h, blocked, sums, area, far: false }
     }
 
     /// Labels the connected areas of free cells, numbered from 1 in scan order. Four-way
@@ -129,6 +131,59 @@ impl Grid {
             }
         }
         area
+    }
+
+    /// This grid, but the nearest free cell is found however far off it is: water lies where it
+    /// lies.
+    pub(crate) fn far_seeing(self) -> Grid {
+        Grid { far: true, ..self }
+    }
+
+    /// The cell nearest `c` that is `fit`, anywhere on the grid.
+    fn nearest(&self, c: (i32, i32), fit: impl Fn(i32, i32) -> bool) -> Option<(i32, i32)> {
+        let mut best: Option<(i32, i32, i32)> = None;
+        for r in 1..=self.w.max(self.h) {
+            // A corner of a ring is further off than the sides of those outside it.
+            if best.is_some_and(|b| r * r > b.0) {
+                break;
+            }
+            for k in -r..=r {
+                for (dx, dy) in [(k, -r), (k, r), (-r, k), (r, k)] {
+                    let (x, y, off) = (c.0 + dx, c.1 + dy, dx * dx + dy * dy);
+                    if best.is_none_or(|b| (off, y, x) < b) && fit(x, y) {
+                        best = Some((off, y, x));
+                    }
+                }
+            }
+        }
+        best.map(|(_, y, x)| (x, y))
+    }
+
+    /// The connected area cell `i` belongs to, 0 for a blocked one.
+    pub(crate) fn area_of(&self, i: usize) -> u32 {
+        self.area[i]
+    }
+
+    fn area_at(&self, p: Vec2) -> u32 {
+        let (x, y) = self.cell(p);
+        self.area[(y * self.w + x) as usize]
+    }
+
+    pub(crate) fn blocked_at(&self, p: Vec2) -> bool {
+        let (x, y) = self.cell(p);
+        self.blocked(x, y)
+    }
+
+    /// Whether `a` and `b` lie in free cells of one area.
+    pub(crate) fn same_area(&self, a: Vec2, b: Vec2) -> bool {
+        self.area_at(a) != 0 && self.area_at(a) == self.area_at(b)
+    }
+
+    /// The centres of the free cells of the area `p` lies in.
+    pub(crate) fn area_cells(&self, p: Vec2) -> impl Iterator<Item = Vec2> + '_ {
+        let want = self.area_at(p);
+        let all = self.area.iter().enumerate().filter(move |&(_, &a)| want != 0 && a == want);
+        all.map(|(i, _)| Self::centre(i as i32 % self.w, i as i32 / self.w))
     }
 
     fn cell_of(v: Fx) -> i32 {
@@ -305,6 +360,9 @@ impl Grid {
         if reachable(c.0, c.1) {
             return p;
         }
+        if self.far {
+            return self.nearest(c, reachable).map_or(p, |(x, y)| Self::centre(x, y));
+        }
         for r in 1..32_i32 {
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -321,6 +379,9 @@ impl Grid {
     fn nearest_free(&self, c: (i32, i32)) -> Option<(i32, i32)> {
         if !self.blocked(c.0, c.1) {
             return Some(c);
+        }
+        if self.far {
+            return self.nearest(c, |x, y| !self.blocked(x, y));
         }
         for r in 1..16_i32 {
             for dy in -r..=r {

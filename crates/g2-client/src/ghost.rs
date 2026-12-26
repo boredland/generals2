@@ -74,8 +74,6 @@ fn hold(
     };
     let pinned = turning.as_ref().and_then(|t| t.pinned).map(|(_, at)| at);
     let at = held.map(|h| h.0).or(pinned).or_else(cursor);
-    let facing = turning.map_or(Angle(0), |t| t.facing);
-    let turned = Quat::from_rotation_y(radians(facing));
     let want = placing.0.filter(|_| crate::menu::playing(ui)).zip(at);
     let Some((def, ground)) = want else {
         for (e, ..) in &ghosts {
@@ -87,6 +85,8 @@ fn hold(
     let d = world.rules.def(def);
     // Where the click would put it: the sim's whole units.
     let spot = to_sim(ground);
+    let facing = d.faces(turning.map_or(Angle(0), |t| t.facing));
+    let turned = if d.shore { sim.quay(d, spot) } else { Quat::from_rotation_y(radians(facing)) };
     let at = sim.to_world(spot);
     let ok = world.check_placement(def, spot, facing).is_ok();
     let color = if ok { GOOD } else { BAD };
@@ -143,7 +143,7 @@ fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, gh
     let Ok((ghost, tf)) = ghosts.single() else { return };
     let (world, at) = (&sim.world, tf.translation);
     let d = world.rules.def(ghost.def);
-    let facing = turning.map_or(Angle(0), |t| t.facing);
+    let facing = d.faces(turning.map_or(Angle(0), |t| t.facing));
     let spot = to_sim(at);
     let color = if ghost.ok { GOOD } else { BAD };
     let mut outline = |at: Vec3, facing: Angle, rim: Vec<Vec2>, color: Color| {
@@ -184,7 +184,7 @@ fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, gh
     // Planes leave an airfield by its runway.
     if d.hangar.is_none() && (!d.produces.is_empty() || d.comes_with.is_some()) {
         let way = world.exit_way(spot, facing);
-        let way = Vec3::new(way.x.to_f32(), 0.0, way.y.to_f32());
+        let way = if d.shore { sim.quay(d, spot) * Vec3::Z } else { Vec3::new(way.x.to_f32(), 0.0, way.y.to_f32()) };
         let edge = d.body.map_or(d.radius.to_f32(), |b| b[1].to_f32());
         let on = |far: f32| {
             let p = at + way * (edge + far);

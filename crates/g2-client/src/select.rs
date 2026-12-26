@@ -192,7 +192,13 @@ fn own(sim: &Sim, keep: impl Fn(&g2_sim::Entity) -> bool) -> Vec<EntityId> {
     let rules = sim.world.rules;
     sim.world
         .entities()
-        .filter(|e| e.owner == Some(sim.local) && e.inside.is_none() && !rules.def(e.def).is_support_jet() && keep(e))
+        .filter(|e| {
+            e.owner == Some(sim.local)
+                && e.inside.is_none()
+                && e.sent.is_none()
+                && !rules.def(e.def).is_support_jet()
+                && keep(e)
+        })
         .map(|e| e.id)
         .collect()
 }

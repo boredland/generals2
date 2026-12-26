@@ -7,7 +7,7 @@ use g2_sim::command::Reject;
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
 use g2_sim::{
-    CommandKind, DefId, EntityId, Faction, MapDef, MatchSetup, Order, PlayerId, PlayerSetup, Replay, Rules, Vec2,
+    CommandKind, DefId, EntityId, Faction, Fx, MapDef, MatchSetup, Order, PlayerId, PlayerSetup, Replay, Rules, Vec2,
     World, verify_replay,
 };
 
@@ -35,7 +35,20 @@ impl Stage {
 
 /// `sides` on `map` with $50,000 each and only `forces`; nobody wins within the hour.
 pub fn stage_on(map: MapDef, sides: &[Faction], teams: &[u8], forces: Vec<Force>) -> Stage {
-    let sides = sides.iter().map(|&faction| Side { faction, credits: 50_000, ai: None, general: None, builds: None });
+    let sides: Vec<_> = sides.iter().map(|&f| (f, None)).collect();
+    let mut stage = seated(map, &sides, forces);
+    if !teams.is_empty() {
+        for (p, &team) in stage.setup.players.iter_mut().zip(teams) {
+            p.team = team;
+        }
+        stage.w = World::with_mission(&stage.setup, stage.rules, MissionId(0), Difficulty::Normal);
+    }
+    stage
+}
+
+/// The same with a computer player where there is a level, every side for itself.
+pub fn seated(map: MapDef, sides: &[(Faction, Option<g2_sim::AiLevel>)], forces: Vec<Force>) -> Stage {
+    let sides = sides.iter().map(|&(faction, ai)| Side { faction, credits: 50_000, ai, general: None, builds: None });
     let mission = Mission {
         key: "test",
         name: "Test",
@@ -47,10 +60,7 @@ pub fn stage_on(map: MapDef, sides: &[Faction], teams: &[u8], forces: Vec<Force>
         triggers: &[],
     };
     let rules: &'static Rules = Box::leak(Box::new(Rules { missions: Box::leak(Box::new([mission])), ..*rules() }));
-    let mut setup = rules.missions[0].setup(map, 1, None);
-    for (p, &team) in setup.players.iter_mut().zip(teams) {
-        p.team = team;
-    }
+    let setup = rules.missions[0].setup(map, 1, None);
     Stage { w: World::with_mission(&setup, rules, MissionId(0), Difficulty::Normal), setup, rules }
 }
 
@@ -62,7 +72,7 @@ pub fn stage(sides: &[Faction], forces: Vec<Force>) -> Stage {
 /// A skirmish's real start on Crater Ridge, nobody a computer's.
 pub fn skirmish(factions: [Faction; 2], credits: i64) -> MatchSetup {
     let player = |faction| PlayerSetup { faction, starting_credits: credits, ai: None, general: None, team: 0 };
-    MatchSetup { map: crater_ridge(), seed: 1, players: factions.map(player).to_vec() }
+    MatchSetup { map: crater_ridge(), seed: 1, players: factions.map(player).to_vec(), outages: true }
 }
 
 pub fn run(w: &mut World, ticks: u32) {
@@ -123,4 +133,36 @@ pub fn train(w: &mut World, producer: EntityId, def: DefId) -> EntityId {
     assert_eq!(order(w, owner, CommandKind::Train { producer, def }), vec![]);
     until(w, 120 * S, "training", |w| new(w).is_some());
     new(w).unwrap()
+}
+
+/// Crater Ridge cut in two by a river at x 190..210, crossed by two bridges: one at y 200 and
+/// one far to the south at y 360.
+pub fn river() -> MapDef {
+    let mut map = g2_rules::crater_ridge();
+    let (w, h) = g2_sim::nav::Grid::dims(map.width, map.height);
+    let centre = |i: usize| g2_sim::nav::Grid::centre((i % w) as i32, (i / w) as i32);
+    let water: Vec<bool> = (0..w * h).map(|i| (190..210).contains(&centre(i).x.floor_int())).collect();
+    let deck = |y: i64| {
+        move |i: usize| {
+            let c = centre(i);
+            (178..=222).contains(&c.x.floor_int()) && (c.y - Fx::from_int(y)).abs() <= Fx::from_int(6)
+        }
+    };
+    let bridge = |y: i64| {
+        let cells: Vec<u32> = (0..w * h).filter(|&i| deck(y)(i)).map(|i| i as u32).collect();
+        let gap = cells.iter().copied().filter(|&i| water[i as usize]).collect();
+        g2_sim::map::BridgeDef {
+            a: Vec2::from_int(180, y),
+            b: Vec2::from_int(220, y),
+            width: Fx::from_int(12),
+            hp: Some(2000),
+            cells,
+            gap,
+        }
+    };
+    map.bridges = vec![bridge(200), bridge(360)];
+    map.decks = (0..w * h).map(|i| deck(200)(i) || deck(360)(i)).collect();
+    map.water = water.clone();
+    map.terrain = (0..w * h).map(|i| water[i] && !map.decks[i]).collect();
+    map
 }

@@ -401,6 +401,8 @@ pub struct Music {
     pub menu: Option<Handle<Sound>>,
     pub calm: Option<Handle<Sound>>,
     pub fight: Option<Handle<Sound>>,
+    /// The AntiOrcCoalition's own two, made when it first plays.
+    pub aoc: [Option<Handle<Sound>>; 2],
 }
 
 impl Music {
@@ -409,6 +411,8 @@ impl Music {
             Track::Menu => &mut self.menu,
             Track::Calm => &mut self.calm,
             Track::Fight => &mut self.fight,
+            Track::AocCalm => &mut self.aoc[0],
+            Track::AocFight => &mut self.aoc[1],
         }
     }
 }
@@ -618,23 +622,48 @@ const FADE: f32 = 2.0;
 const UNDER: f32 = 0.45;
 const DUCK: f32 = 3.0;
 
-/// The tracks' synthesis (`music.rs`), under way on its own thread.
+/// The tracks' synthesis (`music.rs`), under way on threads of its own; `aoc`: the
+/// AntiOrcCoalition's too.
 #[derive(Resource)]
-struct Composing(std::sync::Mutex<std::sync::mpsc::Receiver<(Track, Sound)>>);
-
-fn compose(mut commands: Commands) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    crate::platform::background(move || {
-        for track in [Track::Menu, Track::Calm, Track::Fight] {
-            let _ = tx.send((track, crate::music::render(track)));
-        }
-    });
-    commands.insert_resource(Composing(std::sync::Mutex::new(rx)));
+struct Composing {
+    to: std::sync::mpsc::Sender<(Track, Sound)>,
+    done: std::sync::Mutex<std::sync::mpsc::Receiver<(Track, Sound)>>,
+    aoc: bool,
 }
 
-/// Takes the finished tracks; an imported menu music is kept over ours.
-fn take_music(composing: Res<Composing>, mut music: ResMut<Music>, mut sounds: ResMut<Assets<Sound>>) {
-    while let Ok((track, sound)) = composing.0.lock().unwrap().try_recv() {
+impl Composing {
+    fn start(&self, tracks: &'static [Track]) {
+        let to = self.to.clone();
+        crate::platform::background(move || {
+            for &track in tracks {
+                let _ = to.send((track, crate::music::render(track)));
+            }
+        });
+    }
+}
+
+fn compose(mut commands: Commands) {
+    let (to, done) = std::sync::mpsc::channel();
+    let composing = Composing { to, done: std::sync::Mutex::new(done), aoc: false };
+    composing.start(&[Track::Menu, Track::Calm, Track::Fight]);
+    commands.insert_resource(composing);
+}
+
+/// Takes the finished tracks; an imported menu music is kept over ours. Has the
+/// AntiOrcCoalition's made once somebody here plays it.
+fn take_music(
+    mut composing: ResMut<Composing>,
+    mut music: ResMut<Music>,
+    mut sounds: ResMut<Assets<Sound>>,
+    sim: Option<Res<Sim>>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
+    let heard = settings.is_none_or(|s| s.music > 0);
+    if !composing.aoc && heard && sim.is_some_and(|s| s.world.player(s.local).faction == g2_sim::Faction::Aoc) {
+        composing.aoc = true;
+        composing.start(&[Track::AocCalm, Track::AocFight]);
+    }
+    while let Ok((track, sound)) = composing.done.lock().unwrap().try_recv() {
         let slot = music.of(track);
         if slot.is_none() {
             *slot = Some(sounds.add(sound));
@@ -658,23 +687,24 @@ fn play_music(
     mut duck: Local<Option<f32>>,
     (sim, mut asked): (Option<Res<Sim>>, Local<Asked>),
 ) {
-    let mut track = match ui {
-        Some(u) if u.screen != crate::menu::Screen::Match && !u.paused => Track::Menu,
-        _ if mood.fighting => Track::Fight,
-        _ => Track::Calm,
+    let in_menu = ui.is_some_and(|u| u.screen != crate::menu::Screen::Match && !u.paused);
+    let faction = sim.map(|s| s.world.player(s.local).faction);
+    let pair = match faction {
+        Some(g2_sim::Faction::Aoc) => [Track::AocCalm, Track::AocFight],
+        _ => [Track::Calm, Track::Fight],
     };
     // Whichever of a match's two is ready first plays until the other is.
-    if track != Track::Menu && music.of(track).is_none() {
-        track = if track == Track::Calm { Track::Fight } else { Track::Calm };
-    }
+    let (now, other) = (pair[usize::from(mood.fighting)], pair[usize::from(!mood.fighting)]);
+    let track = match in_menu {
+        true => Track::Menu,
+        false if music.of(now).is_none() => other,
+        false => now,
+    };
     let volume = settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
     // The soundtrack the page plays, where it can: it steps back for a voice as ours does.
     let now = time.elapsed_secs();
     let loud = if muted.0 { 0.0 } else { volume * if now < floor.0 { UNDER } else { 1.0 } };
-    let side = match sim {
-        Some(s) if track != Track::Menu => crate::voice::side_key(s.world.player(s.local).faction),
-        _ => "",
-    };
+    let side = faction.filter(|_| !in_menu).map_or("", crate::voice::side_key);
     if asked.is_none_or(|(was, _, then)| was != (side, loud) || now - then >= ASK_AGAIN) {
         *asked = Some(((side, loud), crate::platform::page_music(side, loud), now));
     }

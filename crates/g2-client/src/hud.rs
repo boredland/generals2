@@ -481,6 +481,7 @@ fn faction_initial(f: Faction) -> &'static str {
         Faction::Eu => "EU",
         Faction::Apa => "APA",
         Faction::Gla => "GLA",
+        Faction::Aoc => "AOC",
     }
 }
 
@@ -1687,7 +1688,7 @@ impl Slot {
             AbilityKind::Earn { .. } => (Icon::Supply, None),
             AbilityKind::Switch if rules.def(d).is_building() => (Icon::Power, None),
             AbilityKind::Switch | AbilityKind::Salvo { .. } => (Icon::Missile, None),
-            AbilityKind::Detonate { .. } | AbilityKind::TouchOff => (Icon::Barrage, None),
+            AbilityKind::Detonate { .. } | AbilityKind::TouchOff | AbilityKind::Lay { .. } => (Icon::Barrage, None),
             AbilityKind::Clear { .. } => (Icon::Dozer, None),
             AbilityKind::Fit { what, .. } => (
                 match what {
@@ -1710,7 +1711,8 @@ impl Slot {
                     Act::Capture => Icon::Building,
                     Act::Disguise => Icon::Cloak,
                     Act::Steal { .. } => Icon::Supply,
-                    Act::Hijack | Act::Unman | Act::Rig { .. } => Icon::Vehicle,
+                    Act::Hijack | Act::Unman | Act::Rig { .. } | Act::Tow => Icon::Vehicle,
+                    Act::Bug { .. } => Icon::Recon,
                     Act::Disable { .. } => Icon::Power,
                     Act::Charge { .. } | Act::Trap { .. } | Act::Sabotage { .. } => Icon::Barrage,
                     Act::Knife { .. } | Act::Storm => Icon::Infantry,
@@ -2051,7 +2053,7 @@ fn update_fields(
                     if let Some((standing, men)) = world.crew(e) {
                         s += &format!("  ·  crew {standing}/{men}");
                     }
-                    s += &crate::fx::status_text(e, world.tick());
+                    s += &crate::fx::status_text(world, e);
                     if let Some(g) = d.garrison {
                         let n = world.occupants(e.id).len();
                         s += &format!("  ·  garrison {n}/{}", g.capacity);
@@ -2237,7 +2239,7 @@ fn overlays(
     labels: Query<Entity, With<WorldLabel>>,
     bars: Query<Entity, With<Overlay>>,
     panels: Panels,
-    scale: Res<HudScale>,
+    (scale, art): (Res<HudScale>, Res<art::HudArt>),
     ui: Option<Res<crate::menu::Ui>>,
 ) {
     // Labels, pips and bars grow with the HUD, so they stay legible on a big screen.
@@ -2296,6 +2298,29 @@ fn overlays(
             ));
         }
         let def = world.rules.def(e.def);
+        // The link is gone, and it can do nothing without: everybody may see that.
+        if world.cut_off(e)
+            && let Some(at) = place(screen, 14.0 * k)
+        {
+            let size = 24.0 * k;
+            commands
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(at.x - size / 2.0 - 2.0 * k),
+                        top: px(at.y - 34.0 * k - size / 2.0),
+                        padding: UiRect::all(px(2.0 * k)),
+                        border_radius: BorderRadius::all(px(4.0 * k)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+                    Overlay,
+                ))
+                .with_child((
+                    Node { width: px(size), height: px(size), ..default() },
+                    ImageNode::new(art.icon(art::Icon::Unlinked)).with_color(BAD),
+                ));
+        }
         // Cargo pips over own collectors: five segments, filled by load.
         if e.owner == Some(sim.local)
             && let Some(spec) = def.collector()

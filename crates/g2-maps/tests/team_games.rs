@@ -7,12 +7,14 @@ use g2_sim::{AiLevel, Faction, MatchSetup, PlayerId, PlayerSetup, World, verify_
 /// A 2v2 of Hard AIs on Tournament Tundra (the west starts on team 1, the east on team 2),
 /// each faction in each seat once: every match ends within 40 minutes with one side standing
 /// and everyone on it winning, no one ever hits an ally (direct fire, shells or powers), and
-/// the replay plays back to the same state. Measured: the three end at 1100, 672 and 792 s.
+/// the replay plays back to the same state. Measured: the four end at 1039, 1126, 671 and
+/// 732 s, and all 32 with seeds 1 to 8 end.
 #[test]
 fn normal_ais_play_a_two_on_two_to_the_end() {
     let map = g2_maps::resolve("gen:Tournament Tundra").unwrap();
     assert_eq!(map.spawns.len(), 4);
-    for rot in 0..Faction::ALL.len() {
+    let map = &map;
+    let play = |rot: usize| {
         let players: Vec<PlayerSetup> = (0..4)
             .map(|i| PlayerSetup {
                 faction: Faction::ALL[(i + rot) % Faction::ALL.len()],
@@ -22,7 +24,7 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
                 team: [1, 1, 2, 2][i],
             })
             .collect();
-        let s = MatchSetup { map: map.clone(), seed: 1, players };
+        let s = MatchSetup { map: map.clone(), seed: 1, players, outages: true };
         // To the end and no further: the winners go on building, and that takes long to play.
         let mut w = World::new(&s, rules());
         while w.winner().is_none() && w.tick() < 30 * 60 * 40 {
@@ -42,5 +44,10 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
         assert!(end.won(winner));
         assert_eq!(ally_hits, 0, "rotation {rot}: allies fire at each other");
         assert_eq!(verify_replay(&replay, map.clone(), rules()), Ok(end.state_hash()), "rotation {rot}");
-    }
+    };
+    std::thread::scope(|s| {
+        for rot in 0..Faction::ALL.len() {
+            s.spawn(move || play(rot));
+        }
+    });
 }

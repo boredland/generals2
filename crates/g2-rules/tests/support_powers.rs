@@ -663,7 +663,7 @@ fn a_replay_with_powers_holds() {
     let players = [Faction::Apa, Faction::Eu]
         .map(|faction| PlayerSetup { faction, starting_credits: 50_000, ai: None, general: None, team: 0 })
         .to_vec();
-    let setup = MatchSetup { map: crater_ridge(), seed: 7, players };
+    let setup = MatchSetup { map: crater_ridge(), seed: 7, players, outages: true };
     let mut w = World::new(&setup, r);
     let at = w.start(P0).unwrap() + Vec2::from_int(30, 0);
     let id = |n: &str| r.find_science(n).unwrap();
@@ -680,4 +680,77 @@ fn a_replay_with_powers_holds() {
     let bytes = w.replay(&setup).encode();
     let back = g2_sim::Replay::decode(&bytes).unwrap();
     assert_eq!(g2_sim::verify_replay(&back, crater_ridge(), r).unwrap(), w.state_hash());
+}
+
+/// Each Attack 'Ems comes in from the edge and does a jet's six bombs' worth; shot down it does
+/// nothing, and it is nobody's loss.
+#[test]
+fn attack_ems_fly_in_and_can_be_shot_down() {
+    for level in 1..=3 {
+        let forces = [(0, "AOC Tractor", 200, 225), (1, "GLA Tech Lab", 200, 200)];
+        let mut w = scene(Faction::Aoc, ALL, &forces);
+        let goal = the(&w, P1, "GLA Tech Lab");
+        let full = hp(&w, goal);
+        let sciences = ["Attack 'Ems 1", "Attack 'Ems 2", "Attack 'Ems 3"];
+        use_new(&mut w, &sciences[..level], "Attack 'Ems");
+        let mut landed = 0;
+        for _ in 0..15 * S {
+            w.step();
+            landed += w.events().iter().filter(|e| matches!(e, Event::Landed { .. })).count();
+        }
+        assert_eq!(landed, level);
+        assert!(hp(&w, goal) < full, "level {level}");
+        assert_eq!((w.stats(P0).units_lost, all(&w, P0, "AOC Attack 'Ems").count()), (0, 0));
+    }
+    let mut forces = vec![(0, "AOC Tractor", 200, 225), (1, "GLA Barracks", 200, 200)];
+    forces.extend((0..6).map(|i| (1, "GLA Rocket Site", 130 + 12 * i, 270 - 12 * i)));
+    let mut w = scene(Faction::Aoc, ALL, &forces);
+    let goal = the(&w, P1, "GLA Barracks");
+    let full = hp(&w, goal);
+    use_new(&mut w, &["Attack 'Ems 1"], "Attack 'Ems");
+    run(&mut w, 15);
+    assert_eq!(hp(&w, goal), full);
+}
+
+/// The Flamboyance leaves its Pond one by one; the rest never does once that is gone.
+#[test]
+fn a_flamboyance_needs_its_pond() {
+    for stands in [true, false] {
+        let forces =
+            [(0, "AOC Flamingo Pond", 60, 340), (0, "AOC Generator", 90, 370), (1, "GLA Command Center", 200, 200)];
+        let mut w = scene(Faction::Aoc, ALL, &forces);
+        let pond = the(&w, P0, "AOC Flamingo Pond");
+        let wait = wait(&w, "The Flamboyance").expect("a pond");
+        assert_eq!(wait, 300 * S);
+        (0..wait).for_each(|_| w.step());
+        assert_eq!(fire(&mut w, "The Flamboyance", SPOT), None);
+        let mut landed = 0;
+        for t in 0..20 * S {
+            if !stands && t == 4 * S {
+                order(&mut w, P0, CommandKind::Sell { building: pond });
+            }
+            w.step();
+            landed += w.events().iter().filter(|e| matches!(e, Event::Landed { .. })).count();
+        }
+        assert!(if stands { landed == 8 } else { (1..8).contains(&landed) }, "{landed}, stands: {stands}");
+    }
+}
+
+/// Eight drones, each at another enemy as far as there are any, far from all that is its own.
+#[test]
+fn a_cobweb_goes_for_what_is_there() {
+    let mut forces = vec![(0, "AOC Eavesdropper", 200, 262)];
+    forces.extend((0..4).map(|i| (1, "GLA Technical", 190 + 6 * i, 200)));
+    let mut w = scene(Faction::Aoc, ALL, &forces);
+    let there = Vec2::from_int(200, 200);
+    let slot = slot(&w, "Cobweb");
+    assert_eq!(buy(&mut w, "Cobweb"), None);
+    assert_eq!(order(&mut w, P0, CommandKind::Power { slot, at: there }), None);
+    let mut most = 0;
+    for _ in 0..10 * S {
+        w.step();
+        most = most.max(all(&w, P0, "AOC FPV Drone").count());
+    }
+    assert!(most >= 3, "{most} at once");
+    assert_eq!(all(&w, P1, "GLA Technical").count(), 0);
 }

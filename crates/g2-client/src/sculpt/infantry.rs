@@ -4,10 +4,12 @@
 //! and there are many soldiers; for the same reason they are all cloth and team colour.
 //! Here is what a figure is put together from; each side's men have a file of their own.
 
+mod aoc_men;
 mod apa_men;
 mod eu_men;
 mod gla_men;
 
+pub(super) use aoc_men::*;
 pub(super) use apa_men::*;
 pub(super) use eu_men::*;
 pub(super) use gla_men::*;

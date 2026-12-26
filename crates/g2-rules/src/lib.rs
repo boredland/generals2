@@ -1,4 +1,4 @@
-//! The rules of the three factions (the data files in `data/`, read by `data`), the campaign
+//! The rules of the four factions (the data files in `data/`, read by `data`), the campaign
 //! and the built-in map.
 use std::sync::OnceLock;
 
@@ -135,6 +135,42 @@ pub mod ids {
         APA_HEAVY_TANK_GATLING = 109,
         APA_HEAVY_TANK_SPEAKER = 110,
         APA_HEAVY_TANK_BUNKER = 111,
+        AOC_CC = 112,
+        AOC_POWER = 113,
+        AOC_SUPPLY = 114,
+        AOC_BARRACKS = 115,
+        AOC_FACTORY = 116,
+        AOC_AIRFIELD = 117,
+        AOC_TECH_LAB = 118,
+        AOC_CROWDFUNDER = 119,
+        AOC_PITCHFORK = 120,
+        AOC_EAVESDROPPER = 121,
+        AOC_POND = 122,
+        AOC_TRACTOR = 123,
+        AOC_COMBINE = 124,
+        AOC_VOLUNTEER = 125,
+        AOC_CAN_OPENER = 126,
+        AOC_GAMER = 127,
+        AOC_FPV = 128,
+        AOC_HAND_ME_DOWN = 129,
+        AOC_DOORSTOP = 130,
+        AOC_TORPEDO = 131,
+        AOC_LOANER = 132,
+        AOC_BABUSHKA = 133,
+        AOC_NEIGHBOUR = 134,
+        AOC_BEEKEEPER = 135,
+        AOC_DELIVERY = 136,
+        AOC_BUDGET_CRUISE = 137,
+        AOC_SWATTER = 138,
+        AOC_FLAMBOYANT = 139,
+        AOC_ATTACK_EMS = 140,
+        AOC_BEE = 141,
+        AOC_CRUISE_MISSILE = 142,
+        AOC_LOOKOUT = 143,
+        AOC_RAMP = 144,
+        AOC_BATHTUB = 145,
+        AOC_DUCK = 146,
+        APA_FLAGSHIP = 147,
     });
 }
 
@@ -160,6 +196,9 @@ pub mod generals {
         GREEN_WIND = 6,
         MIRAGE = 7,
         SHORT_FUSE = 8,
+        HIVE_MIND = 9,
+        LONG_SHOT = 10,
+        OPEN_SECRET = 11,
     });
 }
 
@@ -193,6 +232,7 @@ pub fn crater_ridge() -> MapDef {
         supply_piles: vec![(v(130, 60), near), (v(270, 340), near), (v(200, 140), middle), (v(200, 260), middle)],
         oil_wells: vec![(v(60, 150), 3000), (v(340, 250), 3000), (v(120, 280), 5000), (v(280, 120), 5000)],
         terrain: Vec::new(),
+        water: Vec::new(),
         decks: Vec::new(),
         civilians: Vec::new(),
         bridges: Vec::new(),

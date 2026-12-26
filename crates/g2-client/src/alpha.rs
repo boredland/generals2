@@ -430,6 +430,8 @@ fn effect_for(cue: Cue) -> Option<&'static str> {
         | Cue::Crush
         | Cue::Fall
         | Cue::Off(_)
+        | Cue::Dive
+        | Cue::Static
         | Cue::Rails
         | Cue::Horn
         | Cue::News => {
@@ -620,13 +622,14 @@ pub fn read_wav(bytes: &[u8]) -> Result<Wav, &'static str> {
 mod tests {
     use super::*;
 
-    /// Every ground unit drawn with an alpha model answers with an alpha voice, and most of the
-    /// sides' defs have one; the rest are drawn with our own.
+    /// Every ground unit drawn with an alpha model answers with an alpha voice, and most defs of the
+    /// three sides it knows have one; the rest are drawn with our own.
     #[test]
     fn units_with_an_alpha_model_have_its_voice() {
         let sided = || g2_rules::rules().defs.iter().filter(|d| d.faction.is_some());
         let modelled = sided().filter(|d| model_for(d.name).is_some());
-        assert!(modelled.count() * 2 > sided().count());
+        let known = sided().filter(|d| d.faction != Some(g2_sim::Faction::Aoc));
+        assert!(modelled.count() * 2 > known.count());
         for def in sided().filter(|d| d.is_unit() && !d.flies() && model_for(d.name).is_some()) {
             assert!(voice_for(def.name).is_some(), "{} has no alpha voice", def.name);
         }

@@ -21,6 +21,7 @@ fn scene(sides: [Faction; 2], forces: &[(u8, &str, i64, i64)]) -> World {
         Faction::Eu => "EU Command Center",
         Faction::Apa => "APA Command Center",
         Faction::Gla => "GLA Command Center",
+        Faction::Aoc => "AOC Dugout",
     };
     let mut all = vec![Force::new(0, def(cc(sides[0])), 30, 370), Force::new(1, def(cc(sides[1])), 370, 30)];
     all.extend(forces.iter().map(|&(who, name, x, y)| Force::new(who, def(name), x, y)));

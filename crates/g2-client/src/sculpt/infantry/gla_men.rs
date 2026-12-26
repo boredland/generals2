@@ -121,7 +121,7 @@ fn rolled(cloth: Vec3) -> Sleeve {
 }
 
 /// The curved-magazine rifle half the world has.
-fn old_rifle(c: &mut Clay) {
+pub(super) fn old_rifle(c: &mut Clay) {
     c.matte(wood() * 1.15);
     c.slab(-0.034, 0.034, &[(0.0, -0.17), (0.03, -0.18), (0.34, -0.055), (0.34, 0.02), (0.02, -0.02)]);
     c.slab(-0.042, 0.042, &[(0.76, -0.045), (1.06, -0.03), (1.06, 0.03), (0.76, 0.03)]);

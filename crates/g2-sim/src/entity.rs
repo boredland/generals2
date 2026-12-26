@@ -73,6 +73,14 @@ pub enum Order {
     Escort {
         leader: EntityId,
     },
+    /// What a weapon has sent (`Weapon::sends`) flies at `target`, or, once that is dead or out of
+    /// its side's sight, at the spot it was last seen on, and does its harm there; `by` sent it.
+    /// Never ordered by a player.
+    Strike {
+        target: Option<EntityId>,
+        at: Vec2,
+        by: EntityId,
+    },
     /// Walk to the building `target` and work there: a constructor mends it while it is
     /// damaged; any other unit is mended itself (`World::repairs_at`). Idle once done.
     Repair {
@@ -155,6 +163,17 @@ impl Production {
             Product::Upgrade(_) => None,
         }
     }
+}
+
+/// What a sent thing carries (`Order::Strike`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sent {
+    /// The weapon it was fired by, with every bonus that had then.
+    pub weapon: crate::defs::Weapon,
+    /// What its shooter was; that may be gone by the time it arrives.
+    pub def: DefId,
+    /// It flies on a fibre (`Effect::Wired`).
+    pub wired: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -264,6 +283,8 @@ pub struct Entity {
     pub plan: Option<(crate::defs::Plan, u32)>,
     /// The tick from which its superweapon can be used, for a building that launches one.
     pub launch_at: Option<u32>,
+    /// Set for what a weapon has sent, for good.
+    pub sent: Option<Box<Sent>>,
 }
 
 /// A plane's stand and where it is between it and the air.
@@ -546,6 +567,7 @@ mod tests {
             fitted: false,
             gun_at: 0,
             trap: None,
+            sent: None,
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,
             route: Route::default(),

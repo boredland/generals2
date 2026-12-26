@@ -457,3 +457,95 @@ melee = 0
 mine = 0
 stun = 0
 subdual_building = 75
+
+# ---- What flies without a pilot ----------------------------------------------------------------
+
+# The EU's drones: a tank's, but the interference that stops one doesn't reach them. Ours; there they
+# are proof against it because nothing that interferes fires at the air.
+[tank_drone]
+small_arms = 25
+gatling = 10
+vulcan = 25
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+
+# The AntiOrcCoalition's, flown over a satellite link: a plane's, and interference brings them down.
+# Ours.
+[linked_drone]
+small_arms = 120
+gatling = 120
+infantry_missile = 120
+jet_missile = 25
+poison = 0
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+subdual_vehicle = 100
+
+# The same, with nothing in it to jam. Ours.
+[bee]
+small_arms = 120
+gatling = 120
+infantry_missile = 120
+jet_missile = 25
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+# A large missile on its way. Ours.
+[missile]
+poison = 0
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+# In a cage of welded bars ("Cope Cages"): a third less from what explodes on it. Ours.
+[tank_caged]
+small_arms = 25
+gatling = 10
+vulcan = 25
+infantry_missile = 65
+jet_missile = 65
+stealth_jet_missile = 65
+flame = 25
+poison = 25
+radiation = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100
+
+[truck_caged]
+small_arms = 50
+gatling = 50
+vulcan = 50
+infantry_missile = 33
+jet_missile = 65
+stealth_jet_missile = 65
+poison = 50
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+crush = 50
+subdual_vehicle = 100

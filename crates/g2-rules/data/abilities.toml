@@ -409,3 +409,34 @@ range = 5
 act = { do = "trap", blast = { damage = 200, kind = "explosion", radius = 5, outer = { damage = 50, radius = 15 }, spares = "side" } }
 cooldown = 0
 needs = "booby_trap"
+
+# ---- Ours, of the AntiOrcCoalition (docs/AOC.md) ---------------------------------------------
+
+# She sees what the building sees, until it is gone, it is sold, or a detector finds the bug.
+[bug]
+name = "Bug Building"
+kind = "act"
+range = 5
+takes = 5
+act = { do = "bug", lasts = 120 }
+cooldown = 0
+
+# A vehicle whose crew is dead, for the taking.
+[tow]
+name = "Tow Vehicle"
+kind = "act"
+range = 5
+takes = 5
+act = { do = "tow" }
+cooldown = 0
+
+# The APA's Cluster Mines, a handful of them.
+[lay_mines]
+name = "Lay Mines"
+kind = "lay"
+range = 20
+mines = 8
+spread = 40
+trip = 5
+blast = { damage = 50, kind = "mine", radius = 5, spares = "side" }
+cooldown = 60

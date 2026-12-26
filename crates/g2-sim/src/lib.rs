@@ -21,6 +21,7 @@ pub mod fog;
 mod gains;
 mod hash;
 mod lanes;
+pub mod link;
 pub mod map;
 pub mod minefield;
 pub mod mission;
@@ -31,6 +32,8 @@ pub mod outfit;
 pub mod powers;
 pub mod replay;
 pub mod rng;
+pub mod sea;
+mod sent;
 pub mod sight;
 pub mod train;
 pub mod world;
@@ -46,7 +49,7 @@ pub use world::{Event, Player, Stats, TICKS_PER_SECOND, World};
 
 /// Runs a replay from its setup and reports the first checkpoint whose hash differs.
 pub fn verify_replay(replay: &Replay, map: MapDef, rules: &'static Rules) -> Result<u64, Divergence> {
-    let setup = MatchSetup { map, seed: replay.seed, players: replay.players.clone() };
+    let setup = MatchSetup { map, seed: replay.seed, players: replay.players.clone(), outages: replay.outages };
     let mut world = World::begin(&setup, rules, replay.mission);
     for c in &replay.commands {
         world.schedule(c.clone());

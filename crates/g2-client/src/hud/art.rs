@@ -12,13 +12,14 @@ use crate::theme::{ACCENT, veil};
 
 const ICON: u32 = 64;
 
-/// A local player's own colour: EU teal, APA red and GLA sand, as the team palette (`models.rs`),
+/// A local player's own colour: EU teal, APA red, GLA sand and AOC sunflower, as the team palette (`models.rs`),
 /// lifted to read on a dark surface.
 pub(crate) fn trim(f: Faction) -> Color {
     match f {
         Faction::Eu => super::TEAL,
         Faction::Apa => Color::srgb(0.90, 0.26, 0.18),
         Faction::Gla => Color::srgb(0.90, 0.72, 0.34),
+        Faction::Aoc => Color::srgb(0.98, 0.80, 0.16),
     }
 }
 
@@ -71,6 +72,7 @@ pub(crate) enum Icon {
     Cloak,
     Recon,
     Upgrade,
+    Duck,
     Star,
     // The generals' emblems, in their order (`of_general`).
     Zenith,
@@ -82,6 +84,9 @@ pub(crate) enum Icon {
     GreenWind,
     Mirage,
     ShortFuse,
+    HiveMind,
+    LongShot,
+    OpenSecret,
     // The interface's own signs, plain where the silhouettes above carry an outline.
     Menu,
     Pause,
@@ -92,9 +97,11 @@ pub(crate) enum Icon {
     Right,
     Check,
     Cross,
+    /// A dish struck through: no link.
+    Unlinked,
 }
 
-const ICONS: [Icon; 38] = [
+const ICONS: [Icon; 43] = [
     Icon::Infantry,
     Icon::Vehicle,
     Icon::Aircraft,
@@ -114,6 +121,7 @@ const ICONS: [Icon; 38] = [
     Icon::Cloak,
     Icon::Recon,
     Icon::Upgrade,
+    Icon::Duck,
     Icon::Star,
     Icon::Zenith,
     Icon::Prism,
@@ -124,6 +132,9 @@ const ICONS: [Icon; 38] = [
     Icon::GreenWind,
     Icon::Mirage,
     Icon::ShortFuse,
+    Icon::HiveMind,
+    Icon::LongShot,
+    Icon::OpenSecret,
     Icon::Menu,
     Icon::Pause,
     Icon::Bolt,
@@ -133,6 +144,7 @@ const ICONS: [Icon; 38] = [
     Icon::Right,
     Icon::Check,
     Icon::Cross,
+    Icon::Unlinked,
 ];
 
 impl Icon {
@@ -143,7 +155,7 @@ impl Icon {
 
     /// The emblem of one of the generals (`g2_rules::ids::generals`).
     pub(crate) fn of_general(id: GeneralId) -> Icon {
-        let last = Icon::ShortFuse as usize;
+        let last = Icon::OpenSecret as usize;
         ICONS.get(Icon::Zenith as usize + id.0 as usize).copied().filter(|&i| i as usize <= last).unwrap_or(Icon::Star)
     }
 
@@ -182,7 +194,9 @@ impl Icon {
             PowerKind::Ambush { .. } => Icon::Infantry,
             PowerKind::Flyby { cargo: g2_sim::defs::Cargo::Unit(_), .. } => Icon::Infantry,
             PowerKind::Flyby { .. } | PowerKind::Gunship { .. } => Icon::Aircraft,
-            PowerKind::Shelling { .. } => Icon::Missile,
+            PowerKind::Volley { origin: g2_sim::defs::Origin::There, .. } => Icon::Aircraft,
+            PowerKind::Volley { origin: g2_sim::defs::Origin::Water, .. } => Icon::Duck,
+            PowerKind::Shelling { .. } | PowerKind::Volley { .. } => Icon::Missile,
             PowerKind::Scramble { .. } => Icon::Cloak,
             PowerKind::Raise { .. } => Icon::Building,
             PowerKind::CashHack { .. } => Icon::Supply,
@@ -390,6 +404,67 @@ fn shape(icon: Icon, p: Vec2) -> f32 {
                 spark(0.0).min(spark(1.0)).min(spark(2.0)).min(spark(3.0)).min(spark(4.0)).min(spark(5.0)),
             ])
         }
+        // It floats, and looks past you.
+        Icon::Duck => union(&[
+            minus(circle(p, v(24.0, 18.0), 11.0), circle(p, v(20.0, 15.5), 2.4)),
+            poly(p, &[v(14.5, 16.0), v(14.5, 23.5), v(3.0, 23.0), v(4.0, 19.0)]),
+            poly(
+                p,
+                &[
+                    v(14.0, 31.0),
+                    v(33.0, 24.0),
+                    v(42.0, 32.0),
+                    v(59.0, 24.0),
+                    v(56.0, 40.0),
+                    v(47.0, 49.0),
+                    v(20.0, 49.0),
+                    v(11.0, 41.0),
+                ],
+            ),
+            seg(p, v(6.0, 57.0), v(58.0, 57.0), 2.0),
+        ]),
+        // Four propellers on a comb of the hive.
+        Icon::HiveMind => {
+            let q = v((p.x - 32.0).abs(), (p.y - 32.0).abs());
+            let comb = |r: f32| q.y.max(q.x * 0.866 + q.y * 0.5) - r;
+            union(&[
+                minus(comb(13.0), minus(comb(8.5), comb(4.0))),
+                seg(q, v(8.0, 8.0), v(20.0, 20.0), 2.2),
+                minus(
+                    circle(q, v(20.0, 20.0), 9.5),
+                    minus(circle(q, v(20.0, 20.0), 6.5), circle(q, v(20.0, 20.0), 2.6)),
+                ),
+            ])
+        }
+        // An arc from here to there, and there is a cross.
+        Icon::LongShot => {
+            let ring = minus(circle(p, v(32.0, 50.0), 25.5), circle(p, v(32.0, 50.0), 21.0));
+            let arc = ring.max(p.y - 48.0).max(p.x - 47.0);
+            union(&[
+                arc,
+                poly(p, &[v(39.0, 27.5), v(49.0, 20.5), v(55.5, 40.0)]),
+                seg(p, v(50.0, 47.0), v(61.0, 58.0), 2.2),
+                seg(p, v(61.0, 47.0), v(50.0, 58.0), 2.2),
+                rect(p, v(9.0, 53.5), v(7.0, 3.0), 1.0),
+            ])
+        }
+        // Whoever that is behind the newspaper.
+        Icon::OpenSecret => {
+            let paper = rect(p, v(32.0, 43.0), v(24.0, 16.0), 2.0);
+            let fold = seg(p, v(32.0, 26.0), v(32.0, 60.0), 1.0);
+            let eyes = circle(p, v(23.0, 38.0), 3.8).min(circle(p, v(41.0, 38.0), 3.8));
+            let lines = union(&[
+                seg(p, v(13.0, 49.0), v(27.0, 49.0), 1.2),
+                seg(p, v(37.0, 49.0), v(51.0, 49.0), 1.2),
+                seg(p, v(13.0, 54.0), v(24.0, 54.0), 1.2),
+                seg(p, v(37.0, 54.0), v(48.0, 54.0), 1.2),
+            ]);
+            union(&[
+                minus(paper, fold.min(eyes).min(lines)),
+                poly(p, &[v(21.0, 21.0), v(23.5, 8.0), v(40.5, 8.0), v(43.0, 21.0)]),
+                rect(p, v(32.0, 21.5), v(19.0, 2.6), 2.5),
+            ])
+        }
         Icon::Infantry => union(&[
             circle(p, v(30.0, 13.0), 6.0),
             rect(p, v(30.0, 29.0), v(7.0, 10.0), 3.0),
@@ -574,6 +649,17 @@ fn shape(icon: Icon, p: Vec2) -> f32 {
             seg(v(q.x.abs(), q.y), v(18.0, -9.0), v(0.0, 9.0), 4.0)
         }
         Icon::Check => union(&[seg(p, v(12.0, 33.0), v(26.0, 47.0), 4.0), seg(p, v(26.0, 47.0), v(52.0, 18.0), 4.0)]),
+        Icon::Unlinked => {
+            // A bowl looking up to the right, its feed on an arm, a foot; and a bar across.
+            let bowl = minus(circle(p, v(27.0, 31.0), 19.0), circle(p, v(39.0, 19.0), 20.5));
+            let dish = union(&[
+                bowl,
+                seg(p, v(24.0, 34.0), v(41.0, 17.0), 1.8),
+                circle(p, v(42.0, 16.0), 4.0),
+                poly(p, &[v(20.0, 44.0), v(30.0, 47.0), v(36.0, 58.0), v(12.0, 58.0)]),
+            ]);
+            union(&[minus(dish, seg(p, v(8.0, 8.0), v(56.0, 56.0), 6.0)), seg(p, v(8.0, 8.0), v(56.0, 56.0), 3.2)])
+        }
         Icon::Cross => union(&[seg(p, v(16.0, 16.0), v(48.0, 48.0), 4.0), seg(p, v(48.0, 16.0), v(16.0, 48.0), 4.0)]),
     }
 }

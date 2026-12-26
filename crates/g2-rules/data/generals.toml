@@ -1,5 +1,5 @@
 # The generals a player may pick instead of a whole side: three each, after Zero Hour's nine,
-# under names of our own.
+# under names of our own. The AntiOrcCoalition's three are ours, made of the same kinds of change.
 #
 # `without` are the units and buildings of the side they do without, `without_sciences` what they
 # can't buy, `ranks` the sciences they get at another rank. `change` holds their own version of a
@@ -215,3 +215,54 @@ change.gla_radar_van = { abilities = ["radar_scan", "self_destruct"], blast_by =
 change.gla_artillery = { abilities = ["toxin_warhead", "self_destruct"], blast_by = "demolitions", blast = { damage = 50, kind = "explosion", radius = 60, outer = { damage = 10, radius = 70 }, spares = "side" } }
 change.gla_bomb_truck = { cost = 1000 }
 change.gla_battle_bus = { cost = 1200 }
+
+# ---- AOC -------------------------------------------------------------------------------------
+# What the sides' generals trade in Zero Hour, for a side it never had (docs/AOC.md).
+
+# Skyhammer's bargain: a fifth off what flies, half as many again in the air, and no tanks.
+[[general]]
+id = "hive_mind"
+name = "Hive Mind"
+faction = "aoc"
+text = "Drones: more of them, sooner and for less, on a thread that never runs short, and no tanks"
+without = ["aoc_hand_me_down", "aoc_loaner"]
+without_sciences = ["aoc_loaner"]
+change.aoc_gamer = { name = "AOC Pro Gamer", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 300, cooldown = 0.5, clip = { shots = 3, reload = 8 }, sends = "aoc_fpv" } }
+change.aoc_babushka = { name = "AOC Great-Babushka", body = [35, 35], weapon = { damage = 100, kind = "explosion", splash = 5, outer = { damage = 40, radius = 25 }, range = 20, speed = 60, cooldown = 0.5, clip = { shots = 6, reload = 15 } } }
+change.aoc_swatter = { cost = 160 }
+change.aoc_delivery = { cost = 960 }
+change.aoc_airfield = { cost = 800, hp = 2500 }
+change.aoc_factory = { researches = ["cope_cages", "duct_tape"] }
+change.aoc_tech_lab = { researches = ["endless_fibre", "memes", "bigger_batteries"] }
+change.aoc_can_opener = { cost = 350 }
+
+# Zenith's bargain: the superweapon at half the price and more often, and dearer vehicles.
+[[general]]
+id = "long_shot"
+name = "Long Shot"
+faction = "aoc"
+text = "Deep strikes: missiles two at a time from the first rank on, and a pond at half the price"
+without = ["aoc_babushka", "aoc_torpedo"]
+ranks = { aoc_attack_1 = 1 }
+change.aoc_budget_cruise = { name = "AOC Two-for-One Cruise", cost = 1200, weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, splash = 10, range = 350, min_range = 100, cooldown = 0.75, clip = { shots = 2, reload = 9 }, aim = 0.25, spares = "kin", missile = true, sends = "aoc_cruise_missile" } }
+change.aoc_pond = { name = "AOC Paddling Pool", cost = 2500 }
+change.aoc_airfield = { researches = [] }
+change.aoc_hand_me_down = { cost = 725 }
+change.aoc_doorstop = { cost = 1000 }
+change.aoc_loaner = { cost = 1400 }
+
+# Mirage's bargain: nobody sees them, and there is little behind them.
+[[general]]
+id = "open_secret"
+name = "Open Secret"
+faction = "aoc"
+text = "Spies: everybody's neighbour, a bug in every wall, and nobody there when you look"
+without = ["aoc_loaner", "aoc_torpedo"]
+without_sciences = ["aoc_loaner"]
+change.aoc_volunteer = { name = "AOC Passer-By", cost = 200, stealth = true }
+change.aoc_neighbour = { cost = 600, build_time = 10, drop = ["needs"] }
+change.aoc_eavesdropper = { name = "AOC Garden Gnome", stealth = true }
+# What the Sentry Drone has in Zero Hour.
+change.aoc_doorstop = { stealth = true, still = true }
+change.aoc_babushka = { stealth = true, drop = ["stealth_by"] }
+change.aoc_airfield = { researches = [] }

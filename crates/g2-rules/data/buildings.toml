@@ -669,6 +669,216 @@ body = [31, 52]
 experience = 50
 garrison = { capacity = 8, fires = true }
 
+# ---- AOC (AntiOrcCoalition) -----------------------------------------------------------------
+# docs/AOC.md: a side of our own, each with the figures of the Zero Hour building named beside it.
+
+[[building]]
+id = "aoc_cc"
+name = "AOC Dugout"
+faction = "aoc"
+role = "command_center"
+power = 0
+produces = ["aoc_tractor"]
+hp = 5000
+resists = "structure_tough"
+cost = 2000
+build_time = 45
+radius = 60
+body = [126, 120]
+exit = 25
+experience = 200
+
+# Two fifths of the USA's plant: many small ones, hard to put out all at once.
+[[building]]
+id = "aoc_power"
+name = "AOC Generator"
+faction = "aoc"
+role = "power_plant"
+power = 2
+hp = 320
+resists = "structure"
+cost = 320
+build_time = 4
+radius = 20
+body = [40, 40]
+experience = 40
+
+# China's Supply Center.
+[[building]]
+id = "aoc_supply"
+name = "AOC Post Office"
+faction = "aoc"
+role = "supply_center"
+power = -1
+produces = ["aoc_combine"]
+hp = 2000
+resists = "structure"
+cost = 1500
+build_time = 10
+radius = 48
+body = [96, 104]
+experience = 200
+needs = ["aoc_power"]
+comes_with = "aoc_combine"
+
+# China's Barracks.
+[[building]]
+id = "aoc_barracks"
+name = "AOC Internet Cafe"
+faction = "aoc"
+role = "factory"
+produces = ["aoc_volunteer", "aoc_can_opener", "aoc_gamer", "aoc_neighbour", "aoc_beekeeper"]
+researches = ["capture"]
+hp = 1000
+resists = "structure"
+cost = 500
+build_time = 10
+radius = 44
+body = [88, 88]
+exit = 25
+experience = 100
+
+[[building]]
+id = "aoc_factory"
+name = "AOC Garage"
+faction = "aoc"
+role = "factory"
+power = -1
+produces = ["aoc_hand_me_down", "aoc_doorstop", "aoc_torpedo", "aoc_delivery", "aoc_budget_cruise", "aoc_loaner"]
+researches = ["cope_cages", "duct_tape", "backwards_turret"]
+hp = 2000
+resists = "structure"
+cost = 2000
+build_time = 15
+radius = 54
+body = [120, 108]
+exit = 25
+experience = 200
+needs = ["aoc_supply"]
+
+# The Airfield without stands or a runway: what it makes hovers.
+[[building]]
+id = "aoc_airfield"
+name = "AOC Drone Meadow"
+faction = "aoc"
+role = "factory"
+power = -1
+produces = ["aoc_babushka", "aoc_swatter"]
+researches = ["night_shift"]
+hp = 1500
+resists = "structure"
+cost = 1000
+build_time = 30
+radius = 60
+body = [120, 120]
+experience = 150
+needs = ["aoc_supply"]
+
+# The Airfield's figures again. It launches its boats into water no further than 48 from its edge (ours,
+# `sea::SHORE`), and there is none of it on a dry map.
+[[building]]
+id = "aoc_ramp"
+name = "AOC Boat Ramp"
+faction = "aoc"
+role = "factory"
+shore = true
+power = -1
+produces = ["aoc_bathtub", "aoc_duck"]
+hp = 1500
+resists = "structure"
+cost = 1000
+build_time = 30
+radius = 36
+body = [70, 70]
+experience = 150
+needs = ["aoc_factory"]
+
+# China's Propaganda Center.
+[[building]]
+id = "aoc_tech_lab"
+name = "AOC Think Shed"
+faction = "aoc"
+role = "lab"
+power = -2
+hp = 1000
+resists = "structure"
+cost = 2000
+build_time = 45
+radius = 44
+body = [114, 88]
+experience = 200
+needs = [["aoc_factory", "aoc_airfield"]]
+researches = ["fibre_optics", "memes", "bigger_batteries"]
+
+# The Black Market.
+[[building]]
+id = "aoc_crowdfunder"
+name = "AOC Crowdfunder"
+faction = "aoc"
+role = "lab"
+hp = 1000
+resists = "structure"
+cost = 2500
+build_time = 30
+radius = 35
+body = [71, 70]
+experience = 200
+needs = ["aoc_tech_lab"]
+income = { credits = 20, every = 2 }
+
+# The Patriot as Zero Hour's laser general has it.
+[[building]]
+id = "aoc_pitchfork"
+name = "AOC Pitchfork"
+faction = "aoc"
+role = "defense"
+power = -5
+weapon = { damage = 40, kind = "explosion", splash = 3, scatter_infantry = 10, range = 225, air_range = 350, targets = "both", cooldown = 0.25, clip = { shots = 3, reload = 2 } }
+hp = 1000
+resists = "base_defence"
+cost = 1000
+build_time = 25
+radius = 16
+turret = 180
+sight = 360
+experience = 200
+needs = ["aoc_power"]
+needs_power = true
+
+# The Speaker Tower's price, the Listening Outpost's ear.
+[[building]]
+id = "aoc_eavesdropper"
+name = "AOC Eavesdropper"
+faction = "aoc"
+role = "defense"
+power = -1
+hp = 300
+resists = "structure"
+cost = 500
+build_time = 10
+radius = 10
+sight = 300
+detection = 300
+experience = 50
+needs = ["aoc_power"]
+needs_power = true
+
+# The Scud Storm.
+[[building]]
+id = "aoc_pond"
+name = "AOC Flamingo Pond"
+faction = "aoc"
+role = "superweapon"
+power = -10
+hp = 4000
+resists = "structure_tough"
+cost = 5000
+build_time = 60
+radius = 52
+body = [104, 104]
+experience = 400
+needs = ["aoc_tech_lab"]
+
 # ---- Nobody's: soldiers may hold them ------------------------------------------------------
 # Ours: Zero Hour has some two hundred civilian buildings, most with 10 places. Which one a map's
 # building becomes is by its size (`World::new`).
