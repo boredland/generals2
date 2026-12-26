@@ -1395,7 +1395,10 @@ mod tests {
         };
         assert!(explored_out_of_sight(&sim), "the spot is explored, then left");
         let barracks = sim.world.rules.find("GLA Barracks").unwrap();
-        sim.world.submit(g2_sim::PlayerId(1), g2_sim::CommandKind::Build { builder: theirs, def: barracks, pos: spot });
+        sim.world.submit(
+            g2_sim::PlayerId(1),
+            g2_sim::CommandKind::Build { builder: theirs, def: barracks, pos: spot, facing: g2_sim::Angle(0) },
+        );
         let built = |s: &Sim| s.world.entities().any(|e| e.def == barracks && e.pos == spot);
         for _ in 0..30 * 120 {
             if built(&sim) {

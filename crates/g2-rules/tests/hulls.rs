@@ -7,7 +7,7 @@ use common::*;
 use g2_rules::rules;
 use g2_sim::entity::GatherPhase;
 use g2_sim::mission::Force;
-use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, Order, Vec2, World};
+use g2_sim::{Angle, CommandKind, DefId, EntityId, Faction, Fx, Order, Vec2, World};
 
 fn def(name: &str) -> DefId {
     rules().find(name).unwrap_or_else(|| panic!("no {name}"))
@@ -276,7 +276,7 @@ fn work_is_done_at_the_wall() {
         let mut w = field(&[Force::new(0, dozer, x, y)]);
         let builder = first(&w, P0, dozer);
         let pos = Vec2::from_int(200, 200);
-        assert_eq!(order(&mut w, P0, CommandKind::Build { builder, def: plant, pos }), vec![]);
+        assert_eq!(order(&mut w, P0, CommandKind::Build { builder, def: plant, pos, facing: Angle(0) }), vec![]);
         let site = first(&w, P0, plant);
         let mut worst = f32::MIN;
         for _ in 0..60 * S {

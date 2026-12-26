@@ -404,6 +404,8 @@ pub enum Shot {
         done: f32,
         flash: bool,
         air: (f32, f32),
+        /// The way what fired it faces, radians.
+        hull: f32,
         /// Which shot of its fight it was, for which of its barrels fired it.
         nth: u32,
     },
@@ -440,8 +442,12 @@ pub fn height_of(world: &g2_sim::World, e: &g2_sim::Entity) -> f32 {
 }
 
 /// The way `e` faces, radians.
-fn facing(e: &g2_sim::Entity) -> f32 {
-    e.hull.0 as f32 / 65_536.0 * std::f32::consts::TAU
+pub fn facing(e: &g2_sim::Entity) -> f32 {
+    radians(e.hull)
+}
+
+pub fn radians(a: g2_sim::Angle) -> f32 {
+    a.0 as f32 / 65_536.0 * std::f32::consts::TAU
 }
 
 /// How high up `id` is and the way it faces, if it is still there.
@@ -469,6 +475,7 @@ impl Shot {
             done: ((now - b.fired) as f32 / ticks as f32).min(0.95),
             flash: now - b.fired < 4,
             air: (up(b.shooter), b.target.map_or(0.0, up)),
+            hull: world.entity(b.shooter).map_or(0.0, facing),
             nth,
         }
     }
@@ -693,7 +700,12 @@ mod tests {
             let mut sim = app.world_mut().resource_mut::<Sim>();
             let me = sim.local;
             let worker = sim.world.entities().find(|e| e.owner == Some(me) && e.def == GLA_WORKER).unwrap().id;
-            sim.order(CommandKind::Build { builder: worker, def: GLA_STASH, pos: to_sim(Vec3::new(110.3, 0.0, 79.8)) });
+            sim.order(CommandKind::Build {
+                builder: worker,
+                def: GLA_STASH,
+                pos: to_sim(Vec3::new(110.3, 0.0, 79.8)),
+                facing: g2_sim::Angle(0),
+            });
             sim.speed = 4;
         }
         run(&mut app, 600);

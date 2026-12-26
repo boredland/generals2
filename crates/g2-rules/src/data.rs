@@ -1308,6 +1308,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
             let [wide, long] = size.as_slice() else { return Err(v.err("expected [width, length]")) };
             Ok([wide.dist()? / Fx::from_int(2), long.dist()? / Fx::from_int(2)])
         })?,
+        exit: t.or("exit", Fx::ZERO, Val::dist)?,
         within: t.or("within", Angle::degrees(2), |v| Ok(Angle::degrees(v.int()?)))?,
         crusher,
         crushable: t.or("crushable", if vehicle { 2 } else { 0 }, Val::int)?,

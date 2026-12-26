@@ -1992,7 +1992,9 @@ fn update_fields(
                     }
                     // The tray says CANCEL, and a phone has no room for more.
                     (_, _, _, Some(_)) if touch.as_ref().is_some_and(|t| t.active) => String::new(),
-                    (_, _, _, Some(def)) => format!("Place {}  ·  Esc cancels", rules.def(def).name),
+                    (_, _, _, Some(def)) => {
+                        format!("Place {}  ·  drag to turn it  ·  Esc cancels", rules.def(def).name)
+                    }
                     // Screenshot mode freezes the frame; a "Paused" label there would be a lie.
                     (_, _, 0, _) if !menu_open && frozen.is_none() => "Paused".into(),
                     (_, _, 0 | 1, _) => String::new(),

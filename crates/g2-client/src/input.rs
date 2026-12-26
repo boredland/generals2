@@ -11,7 +11,8 @@
 //! instead, unless it is on one of our own units or buildings, which it selects; a right click
 //! deselects. Each order shows where it went (`feedback.rs`).
 //! Building and training are by clicking the build grid, as in OpenRA: a constructor's cell
-//! starts placing that building (left click places, Esc cancels), a building's cell queues
+//! starts placing that building (left click places, Esc cancels; as in Zero Hour the press picks
+//! the spot, a drag from there turns the building to face the cursor, and letting go orders it), a building's cell queues
 //! that unit or research; Backspace cancels the selected building's last item. The number
 //! keys are control groups, and Z / X select many at once (`select.rs`). Clicking the minimap
 //! moves the camera there. A click on any HUD panel stays with the HUD: it never selects or
@@ -40,6 +41,42 @@ pub struct Selection(pub Vec<EntityId>);
 
 #[derive(Resource, Default)]
 pub struct Placement(pub Option<DefId>);
+
+/// How the building in hand is turned.
+#[derive(Resource, Default)]
+pub struct Turning {
+    /// Which way it faces: 0 until the player turns it (`CommandKind::Build`).
+    pub facing: g2_sim::Angle,
+    /// Where the left button went down, in the window and on the ground: the building stays there
+    /// until it comes up.
+    pub pinned: Option<(Vec2, Vec3)>,
+    /// The building that is turned, so the next one in hand starts out unturned.
+    of: Option<DefId>,
+}
+
+impl Turning {
+    /// Facing `facing`, in a frame rendered without anyone turning it.
+    pub fn held(facing: g2_sim::Angle) -> Turning {
+        Turning { facing, ..default() }
+    }
+
+    /// Has it face `to` as seen from `from`, on the ground.
+    fn face(&mut self, from: Vec3, to: Vec3) {
+        let way = to_sim(to) - to_sim(from);
+        if way != g2_sim::Vec2::ZERO {
+            // Straight down the map is a way to face, too, not "unturned".
+            self.facing = g2_sim::Angle(way.bearing().0.max(1));
+        }
+    }
+
+    /// An eighth of a turn on, counterclockwise as seen from above.
+    pub fn step(&mut self) {
+        self.facing = g2_sim::Angle(self.facing.0.wrapping_add(EIGHTH) / EIGHTH * EIGHTH);
+    }
+}
+
+/// An eighth of a full turn.
+const EIGHTH: u16 = 8_192;
 
 /// A power is armed, by slot, or one of the selected units' aimed abilities (`ABILITY` plus its
 /// slot): the next left click uses the power on the ground there, or the ability on the enemy
@@ -104,6 +141,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Selection>()
             .init_resource::<Placement>()
+            .init_resource::<Turning>()
             .init_resource::<PowerAim>()
             .init_resource::<Drag>()
             .add_plugins((crate::select::SelectPlugin, crate::feedback::FeedbackPlugin))
@@ -122,6 +160,7 @@ impl Plugin for InputPlugin {
 pub(crate) fn without_overlays(app: &mut App) {
     app.init_resource::<Selection>()
         .init_resource::<Placement>()
+        .init_resource::<Turning>()
         .init_resource::<PowerAim>()
         .init_resource::<Drag>()
         .init_resource::<crate::feedback::Marks>()
@@ -176,7 +215,12 @@ fn next_after(list: &[EntityId], current: Option<EntityId>) -> Option<EntityId> 
 
 /// Cursor ray → rendered ground.
 pub(crate) fn cursor_ground(sim: &Sim, window: &Window, cam: (&Camera, &GlobalTransform)) -> Option<Vec3> {
-    let ray = cam.0.viewport_to_world(cam.1, window.cursor_position()?).ok()?;
+    ground_at(sim, window.cursor_position()?, cam)
+}
+
+/// The rendered ground at `point` of the window.
+fn ground_at(sim: &Sim, point: Vec2, cam: (&Camera, &GlobalTransform)) -> Option<Vec3> {
+    let ray = cam.0.viewport_to_world(cam.1, point).ok()?;
     ray_ground(sim, ray.origin, *ray.direction)
 }
 
@@ -540,7 +584,7 @@ fn mouse(
     mut cam: Query<(&Camera, &GlobalTransform, &mut RtsCamera)>,
     mut sim: ResMut<Sim>,
     mut sel: ResMut<Selection>,
-    mut placing: ResMut<Placement>,
+    (mut placing, mut turning): (ResMut<Placement>, ResMut<Turning>),
     mut aim: ResMut<PowerAim>,
     mut drag: ResMut<Drag>,
     hud: HudQueries,
@@ -553,6 +597,14 @@ fn mouse(
     let queue = queueing(&keys, touch.as_deref());
     if drag.line && (!queue || placing.0.is_none()) {
         (drag.line, placing.0) = (false, None);
+    }
+    if turning.of != placing.0 {
+        *turning = Turning { of: placing.0, ..default() };
+    }
+    let (held, released) = (buttons.pressed(MouseButton::Left), buttons.just_released(MouseButton::Left));
+    // Let go where nothing saw it, off the window's edge: it is back in hand.
+    if turning.pinned.is_some() && !held && !released {
+        turning.pinned = None;
     }
     let (Ok(window), Ok((camera, cam_tf, mut rts))) = (window.single(), cam.single_mut()) else { return };
     let Some(cursor) = window.cursor_position() else { return };
@@ -610,14 +662,26 @@ fn mouse(
 
     let me = sim.local;
     if let Some(def) = placing.0 {
-        if buttons.just_pressed(MouseButton::Left)
+        if buttons.just_pressed(MouseButton::Left) {
+            turning.pinned = Some((cursor, ground));
+        }
+        if let Some((from, spot)) = turning.pinned {
+            if from.distance(cursor) >= CLICK_SLOP {
+                turning.face(spot, ground);
+            }
+        } else if let Some(to) = touch.as_ref().and_then(|t| t.toward).and_then(|p| ground_at(&sim, p, cam)) {
+            turning.face(ground, to);
+        }
+        if released
+            && let Some((_, spot)) = turning.pinned.take()
             && let Some(builder) = selected_constructor(&sim, &sel)
         {
+            let pos = to_sim(spot);
             // A finger hides the spot it picks: one that can't be built on is tried again.
-            if touching && sim.world.check_placement(def, here).is_err() {
+            if touching && sim.world.check_placement(def, pos, turning.facing).is_err() {
                 return;
             }
-            sim.order(in_line(CommandKind::Build { builder, def, pos: here }, queue));
+            sim.order(in_line(CommandKind::Build { builder, def, pos, facing: turning.facing }, queue));
             drag.line = queue;
             if !queue {
                 placing.0 = None;
@@ -1027,6 +1091,7 @@ mod tests {
             world.insert_resource(sim);
             world.init_resource::<Selection>();
             world.init_resource::<Placement>();
+            world.init_resource::<Turning>();
             world.init_resource::<PowerAim>();
             world.run_system_once(keyboard).unwrap();
             world.resource::<PowerAim>().0
@@ -1115,6 +1180,7 @@ mod tests {
             world.insert_resource(sim);
             world.insert_resource(Selection(vec![factory]));
             world.init_resource::<Placement>();
+            world.init_resource::<Turning>();
             world.init_resource::<PowerAim>();
             world.init_resource::<Drag>();
             world.init_resource::<crate::settings::Settings>();
@@ -1179,6 +1245,7 @@ mod tests {
                 .insert_resource(sim)
                 .insert_resource(Selection(sel))
                 .init_resource::<Placement>()
+                .init_resource::<Turning>()
                 .init_resource::<PowerAim>()
                 .init_resource::<Drag>()
                 .init_resource::<crate::settings::Settings>()
@@ -1311,7 +1378,7 @@ mod tests {
         for (x, z) in (-5..=5).flat_map(|x| (-3..=3).map(move |z| (x as f32 * 12.0, z as f32 * 12.0))) {
             let p = at + Vec3::new(x, 0.0, z);
             let apart = spots.iter().all(|s| s.distance(p) > 34.0);
-            if apart && sim.world.check_placement(plant, to_sim(p)).is_ok() {
+            if apart && sim.world.check_placement(plant, to_sim(p), g2_sim::Angle(0)).is_ok() {
                 spots.push(p);
             }
         }
@@ -1332,6 +1399,45 @@ mod tests {
         let e = sim.world.entity(dozer).unwrap();
         assert!(matches!(e.order, g2_sim::Order::Construct { .. }), "{:?}", e.order);
         assert!(matches!(e.steps[..], [g2_sim::Order::Construct { .. }]), "{:?}", e.steps);
+    }
+
+    /// As in Zero Hour: the press picks the spot, a drag from there turns the building to the
+    /// cursor, and letting go orders it. The next one in hand starts out unturned.
+    #[test]
+    fn dragging_turns_the_building_in_hand() {
+        let players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Gla], false);
+        let sim = Sim::new(g2_rules::crater_ridge(), None, 1, players);
+        let me = sim.local;
+        let dozer = sim.world.entities().find(|e| e.owner == Some(me) && e.def == g2_rules::ids::EU_DOZER).unwrap();
+        let (dozer, at) = (dozer.id, sim.to_world(dozer.pos));
+        let plant = g2_rules::ids::EU_POWER;
+        let spot = (-5..=5)
+            .flat_map(|x| (-2..=2).map(move |z| at + Vec3::new(x as f32 * 6.0, 0.0, z as f32 * 6.0)))
+            .find(|&p| sim.world.check_placement(plant, to_sim(p), g2_sim::Angle(0)).is_ok())
+            .unwrap();
+        let mut c = Clicks::new(sim, vec![dozer], at);
+        c.app.world_mut().resource_mut::<Placement>().0 = Some(plant);
+        let mut to = |p: Vec3, step: fn(&mut ButtonInput<MouseButton>)| {
+            let on = c.screen(p);
+            let w = c.app.world_mut();
+            w.query::<&mut Window>().single_mut(w).unwrap().set_cursor_position(Some(on));
+            let mut b = w.resource_mut::<ButtonInput<MouseButton>>();
+            b.clear();
+            step(&mut b);
+            c.app.update();
+            let w = c.app.world();
+            (w.resource::<Sim>().unheard_orders, w.resource::<Turning>().facing)
+        };
+        assert_eq!(to(spot, |b| b.press(MouseButton::Left)), (0, g2_sim::Angle(0)), "nothing is ordered yet");
+        let (orders, facing) = to(spot + Vec3::X * 12.0, |_| {});
+        assert!(orders == 0 && facing.off(g2_sim::Angle::degrees(90)).abs() < 300, "{facing:?}");
+        assert_eq!(to(spot + Vec3::X * 12.0, |b| b.release(MouseButton::Left)).0, 1);
+        assert_eq!(to(spot, |_| {}).1, g2_sim::Angle(0), "put away");
+        let mut sim = c.app.world_mut().resource_mut::<Sim>();
+        (0..=g2_sim::world::INPUT_DELAY).for_each(|_| sim.world.step());
+        let site = sim.world.entities().find(|e| e.def == plant).expect("a foundation");
+        assert!(sim.to_world(site.pos).distance(spot) < 1.5, "where the button went down");
+        assert_eq!(site.hull, facing);
     }
 
     /// The context order on a building the enemy has damaged sends the selected constructor to

@@ -32,7 +32,7 @@ flowchart LR
 
 ## Commands and replays
 
-Input reaches the sim only as `Command { tick, player, kind }`. `World::submit` schedules a command `INPUT_DELAY` (2) ticks ahead, which is also what network play stretches to cover the link (`net.rs`). Invalid commands produce a `Reject` event and change nothing.
+Input reaches the sim only as `Command { tick, player, kind }`. `World::submit` schedules a command `INPUT_DELAY` (2) ticks ahead, which is also what network play stretches to cover the link (`net.rs`). Invalid commands produce a `Reject` event and change nothing. `Build` carries the way the building faces (`Entity::hull`, which it shares with units): its box in the pathfinding grid, an airfield's stands and runway and the side units come out of (`World::exit_way`) turn with it. 0 is a building nobody turned, the AI's among them, and lets units out toward the map's centre, so mirrored starts stay even; the room a building takes is its box (`Def::body`, else a circle), turned as it is: `World::check_placement` lets boxes touch but not overlap, and keeps the strip in front of what trains units (`Def::exit`) free, as Zero Hour does, so a turn can make a spot good or bad.
 
 A replay is `{ map name, seed, players, length, human commands, (tick, state_hash) every 30 ticks }` in a small versioned little-endian format (`replay.rs`). AI commands are not stored: the AI is part of the sim and re-runs identically. `verify_replay` re-simulates a replay and returns the first checkpoint whose hash differs. A saved game (`crates/g2-client/src/saves.rs`) is a replay too: loading runs it to its last tick and plays on from there.
 

@@ -6,7 +6,9 @@ use g2_rules::{crater_ridge, rules};
 use g2_sim::command::{Aim, Reject};
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::{Event, INPUT_DELAY};
-use g2_sim::{CommandKind, DefId, EntityId, Faction, Fx, MatchSetup, Order, PlayerId, PlayerSetup, Rules, Vec2, World};
+use g2_sim::{
+    Angle, CommandKind, DefId, EntityId, Faction, Fx, MatchSetup, Order, PlayerId, PlayerSetup, Rules, Vec2, World,
+};
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -330,7 +332,11 @@ fn count(w: &World, name: &str) -> usize {
 /// Has the constructor `builder` build `name` at `(x, y)` and waits until it stands.
 fn build(w: &mut World, builder: &str, name: &str, (x, y): (i64, i64)) {
     let builder = w.entities().find(|e| e.owner == Some(P0) && e.def == def(builder)).unwrap().id;
-    assert_eq!(order(w, CommandKind::Build { builder, def: def(name), pos: Vec2::from_int(x, y) }), None, "{name}");
+    assert_eq!(
+        order(w, CommandKind::Build { builder, def: def(name), pos: Vec2::from_int(x, y), facing: Angle(0) }),
+        None,
+        "{name}"
+    );
     let site = the(w, P0, name);
     for _ in 0..120 * S {
         if w.entity(site).unwrap().is_complete() {
@@ -353,13 +359,14 @@ fn a_base_grows_in_order_and_supplies_come_in() {
         builder: the(w, P0, "EU Bulldozer"),
         def: def("EU Supply Center"),
         pos: Vec2::from_int(x, 60),
+        facing: Angle(0),
     };
     let first = supply(&w, 105);
     assert_eq!(order(&mut w, first), Some(Reject::NeedsBuilding));
     build(&mut w, "EU Bulldozer", "EU Power Plant", (60, 110));
     let touching = supply(&w, 130 - 11 - 4 - 1);
     assert_eq!(order(&mut w, touching), Some(Reject::InvalidPlacement));
-    build(&mut w, "EU Bulldozer", "EU Supply Center", (106, 60));
+    build(&mut w, "EU Bulldozer", "EU Supply Center", (109, 60));
     assert_eq!((count(&w, "EU Harvester"), w.player(P0).credits), (1, 10_000 - 800 - 2_000));
     let delivered = (0..40 * S).find_map(|_| {
         w.step();
@@ -468,7 +475,8 @@ fn red_guards_come_in_pairs_and_one_tech_lab_is_enough() {
     }
     assert_eq!((count(&w, "APA Red Guard"), w.player(P0).credits), (2, 50_000 - 300));
     let builder = the(&w, P0, "EU Bulldozer");
-    let again = CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300) };
+    let again =
+        CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300), facing: Angle(0) };
     assert_eq!(order(&mut w, again), Some(Reject::LimitReached));
 }
 
@@ -642,8 +650,8 @@ fn an_apc_mends_those_around_it() {
 fn riders_come_with_the_carrier_and_outlive_the_bus() {
     let mut w = skirmish(Faction::Apa);
     build(&mut w, "APA Crane", "APA Power Plant", (60, 110));
-    build(&mut w, "APA Crane", "APA Supply Center", (106, 60));
-    build(&mut w, "APA Crane", "APA War Factory", (110, 112));
+    build(&mut w, "APA Crane", "APA Supply Center", (108, 60));
+    build(&mut w, "APA Crane", "APA War Factory", (113, 112));
     let factory = the(&w, P0, "APA War Factory");
     order(&mut w, CommandKind::Train { producer: factory, def: def("APA Troop Carrier") });
     run(&mut w, 17);
@@ -1039,8 +1047,8 @@ fn a_bunker_holds_five_who_fire_out() {
 #[test]
 fn a_tunnel_brings_its_crew_and_shoots() {
     let mut w = skirmish(Faction::Gla);
-    build(&mut w, "GLA Worker", "GLA Barracks", (60, 110));
-    build(&mut w, "GLA Worker", "GLA Tunnel Network", (100, 100));
+    build(&mut w, "GLA Worker", "GLA Barracks", (60, 115));
+    build(&mut w, "GLA Worker", "GLA Tunnel Network", (105, 105));
     let tunnel = the(&w, P0, "GLA Tunnel Network");
     assert_eq!((count(&w, "GLA RPG Trooper"), w.garrison_room(P0, tunnel)), (2, Some(8)));
     assert_eq!(order(&mut w, CommandKind::Evacuate { container: tunnel }), None);
@@ -1106,7 +1114,8 @@ fn an_airfield_leads_to_the_tech_lab() {
     for (first, open) in [("EU Airfield", true), ("EU Barracks", false)] {
         let mut w = scene(&[(0, first, 100, 200), (0, "EU Bulldozer", 150, 250), (0, "EU Power Plant", 60, 260)]);
         let builder = the(&w, P0, "EU Bulldozer");
-        let lab = CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300) };
+        let lab =
+            CommandKind::Build { builder, def: def("EU Tech Lab"), pos: Vec2::from_int(200, 300), facing: Angle(0) };
         assert_eq!(order(&mut w, lab), (!open).then_some(Reject::NeedsBuilding));
     }
 }
@@ -1200,8 +1209,30 @@ fn a_plane_flies_its_load_and_comes_back_for_more() {
 /// down, they roll to their stands. On the ground they are no planes in the air.
 #[test]
 fn planes_take_off_and_land_on_the_runway() {
-    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200)]);
+    let w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200)]);
     let field = the(&w, P0, "EU Airfield");
+    take_off_and_land(w, field);
+}
+
+/// The same from an airfield that was turned as it was placed: runway and stands turn with it.
+#[test]
+fn a_turned_airfield_has_its_runway_turned() {
+    let facing = Angle::degrees(70);
+    let builder = (0, "EU Bulldozer", 80, 240);
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Supply Center", 30, 290), builder]);
+    let (builder, pos) = (the(&w, P0, "EU Bulldozer"), Vec2::from_int(80, 200));
+    let build = CommandKind::Build { builder, def: def("EU Airfield"), pos, facing };
+    assert_eq!(order(&mut w, build), None);
+    let field = the(&w, P0, "EU Airfield");
+    run(&mut w, 60 * S);
+    assert!(w.entity(field).unwrap().is_complete());
+    let [start, end] = w.runway(field).unwrap();
+    // It runs along the building's side, a quarter turn from the front.
+    assert!((end - start).bearing().off(Angle::degrees(160)).abs() < 200, "{start:?} {end:?}");
+    take_off_and_land(w, field);
+}
+
+fn take_off_and_land(mut w: World, field: EntityId) {
     let jets = [plane(&mut w, field, "EU Fighter"), plane(&mut w, field, "EU Fighter")];
     let [start, end] = w.runway(field).unwrap();
     let away = CommandKind::Move { units: jets.to_vec(), target: Vec2::from_int(250, 200) };

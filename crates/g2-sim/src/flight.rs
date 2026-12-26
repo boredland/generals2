@@ -4,7 +4,7 @@
 //! It can't stand still in the air: `bank` gives it a course and a turning circle.
 
 use crate::entity::{Entity, EntityId, Flight, FlightPhase, Order, PlayerId};
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 use crate::world::{TICKS_PER_SECOND, World};
 
 /// How near a plane has to come to where it was sent to be there: about its turning circle.
@@ -93,14 +93,14 @@ impl World {
     fn stand_at(&self, field: EntityId, stand: u8) -> Option<Vec2> {
         let f = self.entity(field)?;
         let h = self.rules.def(f.def).hangar?;
-        Some(f.pos + h.first + Vec2::new(h.step * Fx::from_int(stand as i64), Fx::ZERO))
+        Some(f.pos + (h.first + Vec2::new(h.step * Fx::from_int(stand as i64), Fx::ZERO)).turned(f.hull))
     }
 
     /// The two ends of `field`'s runway: planes start from the first.
     pub fn runway(&self, field: EntityId) -> Option<[Vec2; 2]> {
         let f = self.entity(field)?;
         let [a, b, y] = self.rules.def(f.def).hangar?.runway;
-        Some([f.pos + Vec2::new(a, y), f.pos + Vec2::new(b, y)])
+        Some([a, b].map(|x| f.pos + Vec2::new(x, y).turned(f.hull)))
     }
 
     /// Where a plane at `pos` that lands at `field` comes down: the nearer end of the runway.
@@ -145,7 +145,11 @@ impl World {
     /// airfield `field`: the leg it is on then, `None` when that is done.
     fn taxi(&mut self, id: EntityId, field: EntityId, stand: Vec2, leg: u8) -> Option<u8> {
         let [start, end] = self.runway(field)?;
-        let join = Vec2::new(stand.x, start.y);
+        // Straight out of the stand onto the runway.
+        let f = self.entity(field)?;
+        let [.., y] = self.rules.def(f.def).hangar?.runway;
+        let within = (stand - f.pos).turned(Angle(0).minus(f.hull));
+        let join = f.pos + Vec2::new(within.x, y).turned(f.hull);
         let to = match leg {
             OUT | OFF => join,
             LINE_UP => start,

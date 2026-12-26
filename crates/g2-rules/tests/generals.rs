@@ -12,7 +12,7 @@ use g2_sim::command::{Aim, Reject};
 use g2_sim::defs::GeneralId;
 use g2_sim::mission::{Difficulty, Force, Goal, Mission, MissionId, Objective, Side};
 use g2_sim::world::Event;
-use g2_sim::{CommandKind, DefId, EntityId, Faction, PlayerId, Rules, Vec2, World};
+use g2_sim::{Angle, CommandKind, DefId, EntityId, Faction, PlayerId, Rules, Vec2, World};
 
 /// `general` against `enemy` on Crater Ridge, with points and ranks enough for any science, a
 /// command center each in far corners, and `forces` named by the sides' defs.
@@ -95,11 +95,12 @@ fn a_general_builds_and_trains_their_own() {
     let own = |d| r.own(Some(TEN_THOUSAND), d);
     assert_eq!(r.def(own(APA_BUNKER)).name, "APA Stronghold");
     let build = |w: &mut World, def: DefId, x, y| {
-        assert_eq!(order(w, P0, CommandKind::Build { builder: crane, def, pos: V(x, y) }), vec![]);
+        assert_eq!(order(w, P0, CommandKind::Build { builder: crane, def, pos: V(x, y), facing: Angle(0) }), vec![]);
         until(w, 120 * S, "building", |w| all(w, P0, r.kind(def)).iter().any(|&b| w.entity(b).unwrap().is_complete()));
     };
     build(&mut w, own(APA_BARRACKS), 80, 120);
-    let refused = order(&mut w, P0, CommandKind::Build { builder: crane, def: APA_BUNKER, pos: V(110, 110) });
+    let refused =
+        order(&mut w, P0, CommandKind::Build { builder: crane, def: APA_BUNKER, pos: V(110, 110), facing: Angle(0) });
     assert_eq!(refused, vec![Reject::CannotBuild], "the side's own bunker");
     // It needs the barracks: Ten Thousand's will do.
     build(&mut w, own(APA_BUNKER), 110, 110);

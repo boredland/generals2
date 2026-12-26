@@ -295,7 +295,7 @@ impl World {
         for p in bays {
             let built = || {
                 self.entities.iter().filter(|e| !self.rules.def(e.def).is_unit()).any(|e| {
-                    let [w, l] = footprint(self.rules.def(e.def));
+                    let [w, l] = crate::nav::span(footprint(self.rules.def(e.def)), e.hull);
                     (e.pos.x - p.x).abs() < w + room && (e.pos.y - p.y).abs() < l + room
                 })
             };
