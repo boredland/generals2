@@ -1149,6 +1149,18 @@ pub struct General {
     pub ranks: &'static [(ScienceId, u8)],
 }
 
+/// What the Easy opponent of a side, or of some of its generals, has in the field in a skirmish.
+#[derive(Clone, Copy, Debug)]
+pub struct Teams {
+    pub faction: Faction,
+    /// Empty: all of the side's who have none of their own.
+    pub generals: &'static [GeneralId],
+    /// Its teams go out this many ticks apart.
+    pub every: u32,
+    /// From which tick on, what (the side's def), how many more of it.
+    pub units: &'static [(u32, DefId, u32)],
+}
+
 /// A power a player uses from the points sheet or a superweapon. Aimed at a point the player has
 /// explored, unless it is `blind`, then unavailable for `cooldown_ticks`. One that `requires` a
 /// building is possible `first_ticks` after the player's first one of them is finished; while none
@@ -1372,6 +1384,8 @@ pub struct Rules {
     /// A player's ranks within a match: the skill (what their victims were worth) that reaches
     /// each, and the points it brings.
     pub ranks: &'static [(u32, u32)],
+    /// Easy's teams.
+    pub easy: &'static [Teams],
     /// The missions, by `MissionId` (`crate::mission`).
     pub missions: &'static [crate::mission::Mission],
 }
@@ -1443,6 +1457,13 @@ impl Rules {
     pub fn own(&self, general: Option<GeneralId>, def: DefId) -> DefId {
         let changes = general.map_or(&[][..], |g| self.general(g).changes);
         changes.iter().find(|c| c.0 == def).map_or(def, |c| c.1)
+    }
+
+    /// The teams of an Easy opponent of `faction` under `general`.
+    pub fn easy_teams(&self, faction: Faction, general: Option<GeneralId>) -> Option<&'static Teams> {
+        let theirs = |t: &&Teams| general.is_some_and(|g| t.generals.contains(&g));
+        let own = self.easy.iter().find(theirs);
+        own.or_else(|| self.easy.iter().find(|t| t.faction == faction && t.generals.is_empty()))
     }
 
     /// Whether what holds for `named` holds for `def`: it is that, a general's own version of it, or

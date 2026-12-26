@@ -186,18 +186,15 @@ pub struct PlayerSetup {
     pub team: u8,
 }
 
-/// How strong the built-in AI plays. `Easy` is the original wave AI. `Normal` and `Hard`
+/// How strong the built-in AI plays. In a skirmish `Easy` keeps a few small teams and sends them out
+/// at Zero Hour's times (`Rules::easy`); in a mission it sends whoever is idle, five at a time. `Normal` and `Hard`
 /// judge the battle (army strength seen, threats at home, their own fights) before attacking,
 /// retreat from losing fights, guard their constructors and expand when their base's supply
 /// runs low. `Onslaught` runs no economy: its waves appear on a schedule (`crate::onslaught`)
 /// and attack.
 ///
-/// In a skirmish the levels also differ in pace (`AiLevel::pace`), and Easy plays with the
-/// handicaps Zero Hour gives its campaign's Easy (there only in single-player, here borrowed
-/// for the skirmish): its weapons fire at 80% of their rate (`SOLO_AI_EASY RATE_OF_FIRE 80%`)
-/// and a human's units and buildings take two thirds of the damage it deals (their health at
-/// 150%, `HumanSoloPlayerHealthBonus_Easy`). In a mission, whose own difficulty sets the pace,
-/// Normal plays as Hard and Easy without handicaps.
+/// In a skirmish the levels also differ in pace (`AiLevel::pace`). In a mission, whose own difficulty
+/// sets the pace, Normal plays as Hard.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum AiLevel {
     #[default]
@@ -232,13 +229,12 @@ impl AiLevel {
         }
     }
 
-    /// Its skirmish pace. Hard plays at full speed. Normal's first attack waits four minutes
-    /// and Easy's six, time for a new player to stand up a base and a first army, and their
-    /// armies are limited by the time played.
+    /// Its skirmish pace. Hard plays at full speed. Normal's first attack waits four minutes and its
+    /// army is limited by the time played; Easy's first teams leave at seven, and it has no others.
     pub fn pace(self) -> Pace {
         let second = crate::world::TICKS_PER_SECOND;
         match self {
-            AiLevel::Easy => Pace { first_attack: 360 * second, limited: true, extra_factories: false },
+            AiLevel::Easy => Pace { first_attack: 420 * second, limited: false, extra_factories: false },
             AiLevel::Normal => Pace { first_attack: 240 * second, limited: true, extra_factories: false },
             AiLevel::Hard | AiLevel::Onslaught => Pace { first_attack: 0, limited: false, extra_factories: true },
         }

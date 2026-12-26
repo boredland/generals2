@@ -15,7 +15,7 @@ use g2_sim::defs::{
     Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
     DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
     HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Origin, Outer, Plan, Power, PowerKind, Residue, Resists, Rules,
-    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Unasked, Upgrade,
+    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Teams, Turret, Unasked, Upgrade,
     UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
@@ -23,7 +23,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 /// Every rules file with its embedded text, in the order they are read.
-pub const FILES: [(&str, &str); 8] = [
+pub const FILES: [(&str, &str); 9] = [
     ("armour.toml", include_str!("../data/armour.toml")),
     ("weapons.toml", include_str!("../data/weapons.toml")),
     ("abilities.toml", include_str!("../data/abilities.toml")),
@@ -32,6 +32,7 @@ pub const FILES: [(&str, &str); 8] = [
     ("powers.toml", include_str!("../data/powers.toml")),
     ("upgrades.toml", include_str!("../data/upgrades.toml")),
     ("generals.toml", include_str!("../data/generals.toml")),
+    ("opponent.toml", include_str!("../data/opponent.toml")),
 ];
 
 /// What is wrong with a rules file, and where: `units.toml:212: eu_ranger.hp: expected a
@@ -63,7 +64,7 @@ pub fn load(dir: Option<&Path>) -> Res<Rules> {
     parse(from_dir(FILES, dir)?)
 }
 
-type Files = [(&'static str, &'static str); 8];
+type Files = [(&'static str, &'static str); 9];
 
 /// `files`, each one `dir` holds replaced by its copy there.
 fn from_dir(mut files: Files, dir: Option<&Path>) -> Res<Files> {
@@ -98,9 +99,11 @@ pub fn parse(files: Files) -> Res<Rules> {
     for f in files {
         docs.push(f.parse()?);
     }
-    let [armour, weapons, abilities, buildings, units, powers, upgrades, generals] = files;
-    let [d_armour, d_weapons, d_abilities, d_buildings, d_units, d_powers, d_upgrades, d_generals] = &docs[..] else {
-        unreachable!("eight files")
+    let [armour, weapons, abilities, buildings, units, powers, upgrades, generals, opponent] = files;
+    let [d_armour, d_weapons, d_abilities, d_buildings, d_units, d_powers, d_upgrades, d_generals, d_opponent] =
+        &docs[..]
+    else {
+        unreachable!("nine files")
     };
 
     // Ids first, so an entry may name one defined after it, in any file.
@@ -175,6 +178,11 @@ pub fn parse(files: Files) -> Res<Rules> {
         .map(|mut e| Ok((e.need("faction", Val::faction)?, power(e, &ids)?)))
         .collect::<Res<Vec<_>>>()?;
 
+    let easy = list(opponent, d_opponent, "easy", &[])?
+        .into_iter()
+        .map(|e| easy_teams(e, &ids, &defs, &generals))
+        .collect::<Res<Vec<_>>>()?;
+
     Ok(Rules {
         defs: leak(defs),
         generals: leak(generals),
@@ -182,6 +190,7 @@ pub fn parse(files: Files) -> Res<Rules> {
         support: leak(support),
         sciences: leak(sciences),
         ranks: leak(match_ranks),
+        easy: leak(easy),
         missions: &crate::missions::MISSIONS,
     })
 }
@@ -1576,4 +1585,43 @@ fn general<'a>(mut t: Entry<'a>, ids: &Ids, bases: &[(&str, bool, Fields<'a>)], 
     };
     t.done()?;
     Ok(g)
+}
+
+fn easy_teams(mut t: Entry, ids: &Ids, defs: &[Def], generals: &[General]) -> Res<Teams> {
+    let faction = t.need("faction", Val::faction)?;
+    let whose = t.or("generals", &[][..], |v| {
+        let list = v.generals(ids)?;
+        let ours = list.iter().all(|g| generals[g.0 as usize].faction == faction);
+        ours.then_some(list).ok_or_else(|| v.err("a general of another side"))
+    })?;
+    let every = t.need("every", |v| match v.time()? {
+        0 => Err(v.err("must be more than 0")),
+        n => Ok(n),
+    })?;
+    let units = t.need("teams", |v| {
+        let mut units = Vec::new();
+        for team in v.array()? {
+            let mut team = team.table()?;
+            let from = team.need("from", Val::time)?;
+            team.need("units", |v| {
+                let table = v.table()?;
+                let (file, path) = (table.file, table.path.clone());
+                for (key, n) in table.fields {
+                    let n = Val { file, path: join(&path, key), v: n };
+                    let Some(&def) = ids.defs.get(key).filter(|d| defs[d.0 as usize].is_unit()) else {
+                        return Err(n.err(format!("no unit {key:?}")));
+                    };
+                    if defs[def.0 as usize].faction != Some(faction) {
+                        return Err(n.err("isn't of this side"));
+                    }
+                    units.push((from, def, n.int()?));
+                }
+                Ok(())
+            })?;
+            team.done()?;
+        }
+        Ok(leak(units))
+    })?;
+    t.done()?;
+    Ok(Teams { faction, generals: whose, every, units })
 }

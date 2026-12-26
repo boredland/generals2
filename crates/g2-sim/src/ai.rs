@@ -2,7 +2,8 @@
 //! replay of an AI match reproduces exactly without recording AI decisions separately.
 //!
 //! How it runs its base, its economy, its training and its powers is in `base`; how its army
-//! fights is here. `Easy` sends its army in waves of five and defends with the units at home. The
+//! fights is here. `Easy` keeps the few small teams of Zero Hour's (`Rules::easy`), sends them out by
+//! the clock and defends with the units at home; in a mission it sends its army in waves of five. The
 //! others judge the battle first: they keep an estimate of the enemy army they have seen, attack
 //! only with an army that outweighs it, pull units out of a fight they are losing, call the
 //! field army home when the base is attacked by more than its guards can hold, keep their
@@ -48,8 +49,10 @@ pub struct Ai {
     player: PlayerId,
     level: AiLevel,
     pace: Pace,
-    /// A skirmish Easy: slower fire, and less damage to humans (see `AiLevel`).
-    handicapped: bool,
+    /// A skirmish Easy, which goes by `Rules::easy`.
+    teams: bool,
+    /// Those of its teams' units that are on their way to the enemy: they fight on until they fall.
+    sent: Vec<EntityId>,
     /// Combat strength of the largest enemy army seen lately (see `strength`), fading by a
     /// 64th every second, so an army out of sight still counts for a while.
     enemy_seen: i64,
@@ -82,26 +85,30 @@ pub fn strength(world: &World, e: &Entity) -> i64 {
 
 impl Ai {
     /// An AI for `player`. In a mission, whose difficulty sets its own pace, every level plays
-    /// at full pace without handicaps, and `Normal` plays as `Hard`: the missions were measured
+    /// at full pace, `Easy` without its teams, and `Normal` plays as `Hard`: the missions were measured
     /// that way.
     pub fn new(player: PlayerId, level: AiLevel, mission: bool) -> Ai {
         let level = if mission && level == AiLevel::Normal { AiLevel::Hard } else { level };
         let pace = if mission { AiLevel::Hard.pace() } else { level.pace() };
-        let handicapped = !mission && level == AiLevel::Easy;
-        Ai { player, level, pace, handicapped, enemy_seen: 0, known: Vec::new(), regroup_until: 0, last_wave: 0 }
+        let teams = !mission && level == AiLevel::Easy;
+        Ai {
+            player,
+            level,
+            pace,
+            teams,
+            sent: Vec::new(),
+            enemy_seen: 0,
+            known: Vec::new(),
+            regroup_until: 0,
+            last_wave: 0,
+        }
     }
 
     pub fn level(&self) -> AiLevel {
         self.level
     }
 
-    /// Whether it plays with Zero Hour's Easy handicaps (see `AiLevel`).
-    pub fn handicapped(&self) -> bool {
-        self.handicapped
-    }
-
-    /// Hash input: the state a `Normal` or `Hard` AI decides on. `Easy` and `Onslaught` keep
-    /// none, so they add nothing.
+    /// Hash input: the state it decides on. `Onslaught` keeps none, nor does `Easy` in a mission.
     pub(crate) fn hash_into(&self, mut put: impl FnMut(u64)) {
         if self.level.judges() {
             put(self.enemy_seen as u64);
@@ -110,6 +117,9 @@ impl Ai {
             }
             put(self.regroup_until as u64);
             put(self.last_wave as u64);
+        }
+        for e in &self.sent {
+            put((e.index as u64) << 32 | e.generation as u64);
         }
     }
 
@@ -231,7 +241,9 @@ impl Ai {
         };
         let waiting: Vec<_> = army.iter().copied().chain(mine.iter().filter(siege).copied()).collect();
         self.give_the_word(world, &waiting, out);
-        if self.level == AiLevel::Easy {
+        if self.teams {
+            self.send_teams(world, mine, &army, home, out);
+        } else if self.level == AiLevel::Easy {
             self.waves(world, mine, &army, home, out);
         } else {
             self.command_army(world, mine, &army, home, out);
@@ -329,11 +341,13 @@ impl Ai {
         sent
     }
 
-    /// Normal's and Hard's repairs: a constructor with nothing else to do mends the nearest of
+    /// Repairs, but for a mission's Easy: a constructor with nothing else to do mends the nearest of
     /// our finished buildings below three quarters of its hit points that hasn't been hit for
-    /// 10 s, and stays on it until it is whole. Easy leaves its buildings as they are.
+    /// 10 s, and stays on it until it is whole.
     fn mend(&self, world: &World, mine: &[&Entity], idle: Option<EntityId>, out: &mut Vec<CommandKind>) {
-        let Some(c) = idle.filter(|_| self.level.judges()).and_then(|id| world.entity(id)) else { return };
+        let Some(c) = idle.filter(|_| self.teams || self.level.judges()).and_then(|id| world.entity(id)) else {
+            return;
+        };
         if c.order != Order::Idle || c.inside.is_some() {
             return;
         }
@@ -401,10 +415,51 @@ impl Ai {
         sent
     }
 
-    /// `Easy`: defend with the units at home, attack in waves of five. Only visible, armed
-    /// intruders call the defence: a passing harvester or dozer is no threat, and idle guards
-    /// shoot it anyway if it comes within range.
-    fn waves(&self, world: &World, mine: &[&Entity], army: &[&Entity], home: Option<Vec2>, out: &mut Vec<CommandKind>) {
+    /// `Easy` in a skirmish: whoever is at home goes out at the signal (`Teams::every`) and never turns
+    /// back. Until then they defend the base and return to it.
+    fn send_teams(
+        &mut self,
+        world: &World,
+        mine: &[&Entity],
+        army: &[&Entity],
+        home: Option<Vec2>,
+        out: &mut Vec<CommandKind>,
+    ) {
+        self.sent.retain(|&e| world.entity(e).is_some_and(|e| e.owner == Some(self.player)));
+        let Some(home) = home else { return };
+        let broke = world.tick() >= self.pace.first_attack && !base::earning(world, self.player, mine);
+        let signal = self.signal(world) || broke;
+        let idle = |e: &&&Entity| e.order == Order::Idle;
+        let (gone, guards): (Vec<&Entity>, Vec<&Entity>) =
+            army.iter().copied().partition(|e| signal || self.sent.contains(&e.id));
+        let target = self.enemy_base(world, home);
+        // Those in a fight finish it first; their next idle second sends them on.
+        let on: Vec<EntityId> = gone.iter().filter(idle).map(|e| e.id).collect();
+        self.sent.extend(gone.iter().map(|e| e.id).filter(|e| !self.sent.contains(e)).collect::<Vec<_>>());
+        if let Some(target) = target.filter(|_| !on.is_empty()) {
+            out.push(CommandKind::AttackMove { units: on, target });
+        }
+        if self.defend(world, mine, &guards, out) {
+            return;
+        }
+        let strayed = |e: &&&Entity| idle(e) && !near_base(world, mine, e.pos);
+        let strayed: Vec<EntityId> = guards.iter().filter(strayed).map(|e| e.id).collect();
+        if !strayed.is_empty() {
+            out.push(CommandKind::AttackMove { units: strayed, target: home });
+        }
+    }
+
+    /// Whether its teams leave this second.
+    fn signal(&self, world: &World) -> bool {
+        let p = world.player(self.player);
+        world.tick() >= self.pace.first_attack
+            && world.rules.easy_teams(p.faction, p.general).is_some_and(|t| world.tick() % t.every < THINK_INTERVAL)
+    }
+
+    /// `Easy`: sends those of `army` who are at home at an armed intruder it sees; whether there was
+    /// one for them. A passing harvester or dozer is no threat, and idle guards shoot it anyway if it
+    /// comes within range.
+    fn defend(&self, world: &World, mine: &[&Entity], army: &[&Entity], out: &mut Vec<CommandKind>) -> bool {
         let (me, rules) = (self.player, world.rules);
         let intruder = world.entities().find(|e| {
             world.hostile(me, e.owner)
@@ -427,9 +482,18 @@ impl Ai {
                 .collect();
             if !home.is_empty() {
                 out.push(CommandKind::Attack { units: home, target: intruder.id });
-                // Those units are busy this second; the wave check waits for the next.
-                return;
+                return true;
             }
+        }
+        false
+    }
+
+    /// `Easy` in a mission: defend with the units at home, attack in waves of five.
+    fn waves(&self, world: &World, mine: &[&Entity], army: &[&Entity], home: Option<Vec2>, out: &mut Vec<CommandKind>) {
+        let me = self.player;
+        if self.defend(world, mine, army, out) {
+            // Those units are busy this second; the wave check waits for the next.
+            return;
         }
         let idle: Vec<EntityId> = army.iter().filter(|e| e.order == Order::Idle).map(|e| e.id).collect();
         if world.tick() >= self.pace.first_attack
