@@ -375,9 +375,9 @@ fn tray(
     }
     let scale = scale.map_or_else(Default::default, |s| *s);
     let k = scale.over();
-    // Beside the powers up the right edge. Four to a column on a phone, the first ones at the
-    // edge, so they end above the build tray.
-    let column = if scale.compact { 4 } else { 9 };
+    // Beside the powers up the right edge. Three to a column on a phone, the first ones at the
+    // edge, so they end above a build tray of four rows.
+    let column = if scale.compact { 3 } else { 9 };
     let tray = Node {
         position_type: PositionType::Absolute,
         right: px((6.0 + crate::hud::powers_width(&sim, scale.compact)) * k),
