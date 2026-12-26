@@ -251,6 +251,8 @@ pub struct Entity {
     /// Ground units that steer around each other: how far the unit walked on its own last
     /// tick (separation's pushes aside), so others can tell where it is going. Zero otherwise.
     pub vel: Vec2,
+    /// A vehicle's: where it last got ahead, and since when it has been no further while it drives.
+    pub stuck: (Vec2, u32),
     /// Timed changes from powers and abilities (`Status`), at most one raising and one
     /// lowering entry per kind, in `(kind, raising)` order. Every entry is active: an entry
     /// is dropped as the tick it ends on begins (`World::step`).
@@ -362,6 +364,8 @@ pub struct Route {
     pub partial: bool,
     /// Remaining waypoints, stored goal-first so the next one is `last()`.
     pub waypoints: Vec<Vec2>,
+    /// A vehicle's: what stood about parked when the plan was made (`World::parked`).
+    pub round: u64,
 }
 
 impl Entity {
@@ -571,6 +575,7 @@ mod tests {
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,
             route: Route::default(),
+            stuck: (Vec2::ZERO, 0),
             vel: Vec2::ZERO,
             statuses: Vec::new(),
             subdued: 0,

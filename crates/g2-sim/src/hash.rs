@@ -282,8 +282,12 @@ impl World {
                 crate::entity::DeployState::Deployed => 2 << 32,
                 crate::entity::DeployState::Packing(t) => 3 << 32 | t as u64,
             });
+            h.i64(e.stuck.0.x.0);
+            h.i64(e.stuck.0.y.0);
+            h.u64(e.stuck.1 as u64);
             let r = &e.route;
             h.u64(r.key);
+            h.u64(r.round);
             match r.target {
                 Some(t) => {
                     h.i64(t.x.0);
