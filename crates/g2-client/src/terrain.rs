@@ -383,19 +383,14 @@ impl<'a> Layout<'a> {
         // FNV-1a of the name.
         let seed = map.name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
         match &sim.source {
-            // The original road network, as straight segments between road points.
+            // The original road network, its corners rounded off as they were.
             Some(file) => {
-                for (r, way) in file.tracks() {
-                    if let Some(kind) = roads::Kind::of(&r.name) {
-                        let way = way.iter().map(|p| file.to_world(p.0, p.1).into()).collect();
-                        roads.push(Road::track(kind, way));
-                    }
-                }
-                for r in file.roads() {
-                    let kind = roads::Kind::of(&r.name).filter(|k| k.surface != roads::Surface::Rails);
-                    if let Some(kind) = kind {
-                        let (a, b) = (file.to_world(r.a.0, r.a.1), file.to_world(r.b.0, r.b.1));
-                        roads.push(Road::new(kind, a.into(), b.into(), 0.0));
+                let bends =
+                    |name: &str| roads::Kind::of(name).map_or(0.0, |k| k.bend()) * g2_maps::SAGE_PER_WORLD as f32;
+                for way in file.tracks().into_iter().chain(file.streets(bends)) {
+                    if let Some(kind) = roads::Kind::of(&way.road.name) {
+                        let points = way.points.iter().map(|p| file.to_world(p.0, p.1).into()).collect();
+                        roads.push(Road::along(kind, points, way.joined));
                     }
                 }
             }
