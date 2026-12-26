@@ -579,11 +579,12 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         button(c, kit, name, act, Look::Quiet, rect(x, y, x + 144.0, y + 44.0), 18.0);
     }
     if ui.lobby.kept.is_some() {
-        card(c, kit, rect(796.0, 60.0, 1216.0, 236.0));
-        strong(c, kit, "Your match is still on", rect(824.0, 76.0, 1188.0, 112.0), 22.0, TEXT);
+        // Beside the menu at the bottom: the page's soundtrack player opens at the top right.
+        card(c, kit, rect(528.0, 516.0, 948.0, 692.0));
+        strong(c, kit, "Your match is still on", rect(556.0, 532.0, 920.0, 568.0), 22.0, TEXT);
         let what = "The page closed in the middle of an online match. Its seat is kept for five minutes.";
-        label(c, kit, what, rect(824.0, 114.0, 1188.0, 164.0), 15.0, MUTED, false);
-        button(c, kit, "Rejoin", Act::Rejoin, Look::Primary, rect(824.0, 172.0, 1188.0, 220.0), 18.0);
+        label(c, kit, what, rect(556.0, 570.0, 920.0, 620.0), 15.0, MUTED, false);
+        button(c, kit, "Rejoin", Act::Rejoin, Look::Primary, rect(556.0, 628.0, 920.0, 676.0), 18.0);
     }
     label(c, kit, "Free and open source", rect(82.0, 650.0, 504.0, 676.0), 14.0, FAINT, false);
 }
