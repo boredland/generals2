@@ -255,7 +255,7 @@ pub(in crate::sculpt) fn rpg(c: &mut Clay) -> Finish {
     done(gla::finish())
 }
 
-/// The worker: rolled sleeves, a basket of tools and a shovel.
+/// The worker: rolled sleeves, a basket of tools and a shovel, or a box in both arms.
 pub(in crate::sculpt) fn worker(c: &mut Clay) -> Finish {
     let (cream, rust) = (rgb(0.68, 0.61, 0.47), gla::rust());
     let facing = turn(0.1, 0.0, 0.0);
@@ -337,6 +337,20 @@ pub(in crate::sculpt) fn worker(c: &mut Clay) -> Finish {
             v(x, 0.05 * z * z + 0.02 * t, z * half)
         });
     });
+    // The same arms round a box, when he has one instead of the shovel.
+    c.moving(on(Limb::Hold(SHOULDER)));
+    let (middle, half) = (v(0.0, 1.6, 0.62), 0.4);
+    let side = |s: f32| middle + v(s * (half + 0.03), -0.12, -0.06);
+    reach(c, facing, rolled(cream), side(-1.0), side(1.0));
+    c.moving(on(Limb::Parcel(SHOULDER)));
+    let pine = rgb(0.52, 0.39, 0.23);
+    c.bevel = 0.02;
+    c.matte(pine).cuboid(middle, v(half * 2.0 - 0.06, 0.5, 0.56));
+    c.matte(pine * 0.6);
+    for x in [-half + 0.06, half - 0.06] {
+        c.cuboid(middle + Vec3::X * x, v(0.1, 0.54, 0.6));
+    }
+    c.matte(rgb(0.33, 0.35, 0.21)).cuboid(middle, v(0.2, 0.515, 0.575));
     done(gla::finish())
 }
 

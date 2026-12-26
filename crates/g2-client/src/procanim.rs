@@ -19,7 +19,8 @@ use g2_sim::entity::DeployState;
 use g2_sim::{EntityId, Order};
 
 use crate::alpha::Action;
-use crate::models::{Limb, Motion, SOLDIER_HIP};
+use crate::haul::Haul;
+use crate::models::{Gear, Limb, Motion, Rig, SOLDIER_HIP};
 use crate::sim::{Sim, to_world};
 use crate::surface::{TREAD_PHASES, TREAD_PITCH};
 use crate::view::SimRef;
@@ -57,6 +58,8 @@ pub struct Drive {
     sides: [f32; 2],
     /// How fast its rotary guns turn, radians a second.
     spin: f32,
+    /// How far its model is from where it stands, in its own frame (`haul::berth`).
+    berth: Vec3,
     pub pose: Pose,
 }
 
@@ -145,6 +148,7 @@ impl Drive {
             pace: 0.0,
             sides: [-1e3; 2],
             spin: 0.0,
+            berth: Vec3::ZERO,
             pose,
         }
     }
@@ -188,6 +192,8 @@ pub struct Pose {
     pub fallen: u8,
     /// On his belly.
     pub prone: bool,
+    /// What it carries, or what is left of a pile.
+    pub haul: Haul,
 }
 
 /// How many people the model of a crowd shows, however many it stands for (`Def::crowd`).
@@ -215,6 +221,8 @@ const STRIDE: f32 = 1.6;
 const LEG_SWING: f32 = 0.5;
 /// Radians a sculpted soldier's gun points down while he isn't firing.
 const LOWERED: f32 = 0.7;
+/// Radians a worker bends down for a box.
+const STOOP: f32 = 1.0;
 /// Radians a man on his belly is tipped forward.
 const LYING: f32 = 1.45;
 /// Metres a gun kicks back when it fires, and seconds it takes to run out again.
@@ -366,7 +374,9 @@ pub fn drive(
         };
         let working = e.owner.is_some() && e.is_complete() && e.powered;
         let wind = tf.rotation.inverse() * crate::fx::WIND;
+        d.berth = tf.rotation.inverse() * crate::haul::berth(&sim, e, alpha);
         d.pose = Pose {
+            haul: crate::haul::of(&sim, e, tf, alpha),
             t: now + d.phase,
             pace,
             aiming,
@@ -478,8 +488,69 @@ pub fn place(motion: Motion, rest: &Transform, p: &Pose) -> Transform {
             Transform { rotation: Quat::from_rotation_x((p.travel / radius).rem_euclid(TAU)) * rest.rotation, ..*rest }
         }
         Motion::Soldier { k, feet, hip, limb } => soldier(rest, k, feet, hip, limb, p),
+        Motion::Haul(gear) => haul(rest, gear, p),
     }
 }
+
+/// Part `gear` of a load and its lifting gear (`haul.rs`).
+fn haul(rest: &Transform, gear: Gear, p: &Pose) -> Transform {
+    let h = &p.haul;
+    let gone = Transform { scale: Vec3::ZERO, ..*rest };
+    let swing = Quat::from_rotation_y(h.swing);
+    // Where the line runs down from, and how far off that the hook is: it swings a little.
+    let top = |r: Rig| match r.foot {
+        Some(foot) => foot + swing * (r.top - foot - Vec3::Z * h.reach),
+        None => r.top,
+    };
+    let sway = 0.035 * h.drop;
+    let down = Vec3::new(sway * (p.t * 2.1).sin(), -h.drop, sway * (p.t * 1.7).cos());
+    let hanging = |r: Rig| Transform {
+        translation: top(r) + swing * (rest.translation - r.top) + down,
+        rotation: swing * rest.rotation,
+        scale: rest.scale,
+    };
+    // Shares are whole numbers of things but for rounding.
+    let there = |k: u8, of: u8| h.full * of as f32 > k as f32 + 0.01;
+    match gear {
+        Gear::Load { k, of } if there(k, of) => *rest,
+        Gear::Slung { k, of, .. } if there(k, of) => {
+            Transform { translation: rest.translation + if h.whole { down } else { Vec3::ZERO }, ..*rest }
+        }
+        Gear::Slung { k, of, rig } if h.hung && (k == 0 || there(k - 1, of)) => {
+            // It comes up under the middle, no further than its place, and slides over to that.
+            let low = Vec3::new(rest.translation.x, rig.top.y - SLING, rig.top.z) + down;
+            let low = low.with_y(low.y.min(rest.translation.y));
+            Transform { translation: low.lerp(rest.translation, h.stow), ..*rest }
+        }
+        Gear::Load { .. } | Gear::Slung { .. } => gone,
+        Gear::Line(r) => {
+            let (from, long) = (top(r), rest.scale.y);
+            let to = from + down - Vec3::Y * long;
+            let run = to - from;
+            Transform {
+                translation: from + run / 2.0,
+                rotation: Quat::from_rotation_arc(Vec3::NEG_Y, run.normalize_or(Vec3::NEG_Y)),
+                scale: rest.scale.with_y(run.length()),
+            }
+        }
+        Gear::Hook(r) => hanging(r),
+        Gear::Held(r) if h.hung => hanging(r),
+        Gear::Held(_) => gone,
+        Gear::Boom(r) => turn(rest, r.foot.unwrap_or(r.top), swing),
+        Gear::Slide(r) => {
+            let long = rest.scale.z;
+            let out = Transform {
+                translation: rest.translation - Vec3::Z * h.reach / 2.0,
+                scale: rest.scale.with_z(long + h.reach),
+                ..*rest
+            };
+            turn(&out, r.foot.unwrap_or(r.top), swing)
+        }
+    }
+}
+
+/// How far below the top of its line, reeled in, the middle of what hangs on the lifter's hook is.
+pub const SLING: f32 = 0.7;
 
 /// `tf` turned by `q` about `pivot`. No turn leaves it exactly as it is, so a part at rest
 /// keeps its rest transform to the bit and `pose_parts` doesn't touch it.
@@ -525,7 +596,7 @@ fn run_back(p: &Pose, x: f32) -> f32 {
     }
 }
 
-/// Leans every hull as its springs have it.
+/// Leans every hull as its springs have it, and holds a lifter over its dock.
 pub fn rock_hulls(
     fixed: Res<Time<Fixed>>,
     roots: Query<(&Drive, &Children)>,
@@ -537,6 +608,9 @@ pub fn rock_hulls(
                 let lean = d.rock.lean(fixed.overstep_fraction());
                 if tf.rotation != lean {
                     tf.rotation = lean;
+                }
+                if tf.translation != d.berth {
+                    tf.translation = d.berth;
                 }
             }
         }
@@ -558,8 +632,24 @@ fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) 
     if k > 0 && k >= CROWD - p.fallen {
         return Transform { scale: Vec3::ZERO, ..*rest };
     }
+    let shown = match limb {
+        Limb::Arms(_) => !p.haul.hands,
+        Limb::Hold(_) => p.haul.hands,
+        Limb::Parcel(_) => p.haul.boxed,
+        _ => true,
+    };
+    if !shown {
+        return Transform { scale: Vec3::ZERO, ..*rest };
+    }
     let leg = matches!(limb, Limb::LeftLeg | Limb::RightLeg);
     let mut tf = *rest;
+    if let Limb::Hold(shoulder) | Limb::Parcel(shoulder) = limb {
+        // Down to the ground in front of him as he bends, the rest is his back's.
+        tf = turn(&tf, feet + Vec3::Y * shoulder, Quat::from_rotation_x(p.haul.stoop * 0.35));
+    }
+    if !leg && p.haul.stoop > 0.0 {
+        tf = turn(&tf, feet + Vec3::Y * hip, Quat::from_rotation_x(p.haul.stoop * STOOP));
+    }
     // Longer legs take longer steps.
     let stride = TAU * t * p.pace / (STRIDE * hip / SOLDIER_HIP);
     if let Limb::Arms(shoulder) = limb {
@@ -648,7 +738,7 @@ pub fn leave_bodies(
     for (e, m, local, global, visible) in &parts {
         let Motion::Soldier { k, feet, .. } = m.motion else { continue };
         let Ok((r, d)) = roots.get(m.owner) else { continue };
-        if sim.world.entity(r.0).is_some() || sim.remembers(r.0) || !visible.get() {
+        if sim.world.entity(r.0).is_some() || sim.remembers(r.0) || !visible.get() || local.scale == Vec3::ZERO {
             continue;
         }
         let crushed = hits.0.iter().any(|s| matches!(s, crate::sim::Shot::RunOver { man, .. } if *man == r.0));
@@ -741,6 +831,15 @@ mod tests {
                     let aimed = place(p.motion, &rest, &Pose { aiming: true, ..still });
                     let off = (aimed.translation - rest.translation).length();
                     assert!(off < 0.09 && aimed.rotation.angle_between(rest.rotation) < 0.06, "{p:?}: {aimed:?}");
+                }
+                // It has nothing with it, but would show it in its place.
+                Motion::Soldier { limb: Limb::Hold(_) | Limb::Parcel(_), .. }
+                | Motion::Haul(Gear::Load { .. } | Gear::Slung { .. } | Gear::Held(_)) => {
+                    assert_eq!(at.scale, Vec3::ZERO, "{p:?} shows")
+                }
+                Motion::Haul(_) => {
+                    let off = at.translation.distance(rest.translation);
+                    assert!(off < 1e-3 && at.rotation.angle_between(rest.rotation) < 1e-3, "{p:?} moves: {at:?}");
                 }
                 _ => assert_eq!(at, rest, "{p:?} moves standing"),
             }

@@ -853,7 +853,11 @@ fn pick(sim: &Sim, at: g2_sim::Vec2, filter: impl Fn(&g2_sim::Entity) -> bool) -
     sim.world
         .entities()
         .filter(|e| sim.shows(e) && !sim.fooled_by(e) && e.inside.is_none() && filter(e))
-        .filter(|e| e.pos.distance(at) <= sim.world.rules.def(e.def).radius + g2_sim::Fx::ONE)
+        .filter(|e| {
+            // Where it is drawn, for a lifter over its dock.
+            let off = crate::sim::to_world(at) - crate::sim::to_world(e.pos) - crate::haul::berth(sim, e, 1.0);
+            off.length() <= sim.world.rules.def(e.def).radius.to_f32() + 1.0
+        })
         .min_by_key(|e| sim.world.rules.def(e.def).radius)
         .map(|e| e.id)
 }
@@ -890,7 +894,8 @@ fn draw_overlays(mut gizmos: Gizmos, sim: Res<Sim>, sel: Res<Selection>) {
     for &id in &sel.0 {
         let Some(e) = sim.world.entity(id) else { continue };
         let def = sim.world.rules.def(e.def);
-        gizmos.circle(flat(sim.to_world(e.pos)), def.radius.to_f32() + 1.0, Color::srgb(0.3, 1.0, 0.4));
+        let at = sim.to_world(e.pos) + crate::haul::berth(&sim, e, 1.0);
+        gizmos.circle(flat(at), def.radius.to_f32() + 1.0, Color::srgb(0.3, 1.0, 0.4));
         // What is still in line for it: a line through each place, in its order's colour.
         if e.owner == Some(sim.local) && (!e.steps.is_empty() || matches!(e.order, g2_sim::Order::Guard { .. })) {
             let mut from = sim.to_world(e.pos) + Vec3::Y * 0.5;

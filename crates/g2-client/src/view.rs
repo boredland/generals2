@@ -453,7 +453,7 @@ impl Plugin for ViewPlugin {
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 (crate::procanim::leave_bodies, leave_hulks).chain(),
                 stock,
-                sync_entities,
+                (sync_entities, leave_planks).chain(),
                 crate::site::build,
                 interpolate,
                 choose_detail,
@@ -721,7 +721,9 @@ pub(crate) fn still_model(
     team: usize,
 ) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
-    models::parts_for(def).iter().map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
+    let parts = models::parts_for(def);
+    let seen = parts.iter().filter(|p| !p.motion.out_of_sight());
+    seen.map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
 }
 
 fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_sim::Entity) -> Entity {
@@ -881,12 +883,13 @@ fn sync_entities(
             continue;
         }
         let Ok(children) = roots.get(root) else { continue };
-        // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); supply piles shrink as they deplete.
+        // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); an
+        // imported supply pile sinks as it is used up (ours: `haul.rs`).
         let rise = match (def.class, e.construction) {
             (_, Some(done)) if !assets.sculpted_look() => {
                 (done as f32 / world.build_ticks_of(e.def) as f32).clamp(0.04, 1.0)
             }
-            (Class::SupplyPile, _) => (e.resource as f32 / 25_000.0).clamp(0.3, 1.2),
+            (Class::SupplyPile, _) if !assets.sculpted_look() => (e.resource as f32 / 25_000.0).clamp(0.3, 1.2),
             _ => 1.0,
         };
         // Outriggers: 0 packed, 1 deployed, in between while setting up or packing up.
@@ -913,6 +916,55 @@ fn sync_entities(
                 v.set_if_neq(if hidden { Visibility::Inherited } else { Visibility::Hidden });
             }
         }
+    }
+}
+
+/// The planks a supply pile stood on, once it is used up: the place in the map's list it had.
+#[derive(Component)]
+struct BarePlanks(usize);
+
+/// Leaves the planks of every used-up pile, as Zero Hour's empty warehouses stay. The sim is done
+/// with them, so they go by what the map began with, and are there in a loaded match too. A building
+/// put up on the spot hides them, and so does ground nobody has explored.
+fn leave_planks(
+    mut commands: Commands,
+    assets: Res<Assets3d>,
+    sim: Res<Sim>,
+    mut planks: Query<(&BarePlanks, &mut Visibility)>,
+) {
+    if !assets.sculpted_look() {
+        return;
+    }
+    let world = &sim.world;
+    let pile = |e: &g2_sim::Entity| matches!(world.rules.def(e.def).class, Class::SupplyPile);
+    let clear = |at: g2_sim::Vec2| {
+        let (x, z) = (at.x.to_f32(), at.y.to_f32());
+        sim.explored_at(x, z)
+            && !world.entities().any(|e| {
+                let d = world.rules.def(e.def);
+                d.is_building() && e.pos.distance(at) < d.radius && sim.shows(e)
+            })
+    };
+    let seen = |at| if clear(at) { Visibility::Inherited } else { Visibility::Hidden };
+    let mut there = BTreeSet::new();
+    for (p, mut vis) in &mut planks {
+        there.insert(p.0);
+        vis.set_if_neq(seen(world.map.supply_piles[p.0].0));
+    }
+    if there.len() == world.map.supply_piles.len() {
+        return;
+    }
+    let left: Vec<g2_sim::Vec2> = world.entities().filter(|e| pile(e)).map(|e| e.pos).collect();
+    for (k, &(at, _)) in world.map.supply_piles.iter().enumerate() {
+        if there.contains(&k) || left.contains(&at) {
+            continue;
+        }
+        let mut parts = models::parts_for(world.rules.def(world.rules.supply_pile()));
+        parts.retain(|p| p.motion == models::Motion::Still);
+        let spot = Transform::from_translation(sim.to_world(at));
+        commands
+            .spawn((crate::menu::MatchEntity, BarePlanks(k), spot, seen(at)))
+            .with_children(|c| spawn_parts(c, &assets, None, None, 0, false, &parts));
     }
 }
 
@@ -945,7 +997,7 @@ fn interpolate(
             let was = tf.translation.y - ground;
             let def = sim.world.rules.def(e.def);
             if def.flies() && def.collector().is_some() && (0.0..=LIFT).contains(&was) {
-                // It climbs away from the dock rather than jumping up.
+                // It climbs from where it stood rather than jumping up.
                 let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
                 at.y = ground + was + (want - was).clamp(-14.0 * dt, 14.0 * dt);
             }
@@ -1007,16 +1059,14 @@ pub fn cruise(def: &g2_sim::Def, id: EntityId) -> f32 {
     }
 }
 
-/// How far a flying collector rises over the roofs between pile and depot, where it comes down to
-/// load, as Zero Hour's Chinook does.
+/// How far a flying collector rises over the roofs between pile and depot, and over either, to have
+/// room for its line below it (`haul.rs`).
 const LIFT: f32 = 5.0;
 
 fn lift(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     use g2_sim::Order;
-    use g2_sim::entity::GatherPhase;
     let to = match e.order {
-        Order::Gather { pile, phase: GatherPhase::ToPile } => sim.world.entity(pile).map(|p| (p.pos, p.def)),
-        Order::Gather { phase: GatherPhase::ToDepot { depot }, .. } => sim.world.entity(depot).map(|d| (d.pos, d.def)),
+        Order::Gather { .. } => return LIFT,
         Order::Move { target, .. } => Some((target, e.def)),
         _ => None,
     };
@@ -1282,7 +1332,7 @@ pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
         }
         _ => 4.0,
     };
-    sim.to_world(e.pos) + Vec3::Y * (height + flight_height(sim, e))
+    sim.to_world(e.pos) + crate::haul::berth(sim, e, 1.0) + Vec3::Y * (height + flight_height(sim, e))
 }
 
 /// How many collectors bring their loads to `e`, for the label over the local player's supply
@@ -1487,5 +1537,36 @@ mod tests {
         let tick = 1.0 / g2_sim::TICKS_PER_SECOND as f32;
         assert!(age0 == 0.0 && (life0 - 20.0 * tick).abs() < 1e-4);
         assert!((life1 - age1 - 20.0 * tick).abs() < 1e-4, "lands after the 20 ticks still left");
+    }
+
+    /// A used-up pile leaves its planks, once, and only it does.
+    #[test]
+    fn a_used_up_pile_leaves_its_planks() {
+        let map = g2_rules::crater_ridge();
+        let mut sim = Sim::new(map, None, 1, Sim::players([Faction::Eu, Faction::Gla], false));
+        // As a match is loaded in which the first is gone already.
+        let mut fewer = sim.world.map.clone();
+        fewer.supply_piles.remove(0);
+        let all =
+            std::mem::replace(&mut sim, Sim::new(fewer, None, 1, Sim::players([Faction::Eu, Faction::Gla], false)));
+        sim.world.map.supply_piles = all.world.map.supply_piles.clone();
+        sim.fog = false;
+        let want = sim.to_world(sim.world.map.supply_piles[0].0);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(sim)
+            .init_resource::<Previous>()
+            .init_resource::<crate::sim::Hits>()
+            .add_plugins(ViewPlugin);
+        for _ in 0..4 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<(&BarePlanks, &Transform, &Children)>();
+        let found: Vec<_> = q.iter(app.world()).map(|(p, tf, c)| (p.0, tf.translation, c.len())).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].0 == 0 && found[0].1 == want && found[0].2 >= 1, "{found:?}");
     }
 }
