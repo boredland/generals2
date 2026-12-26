@@ -215,13 +215,13 @@ fn a_plane_works_through_its_targets() {
     let mut w = field(&[
         Force::new(0, EU_AIRFIELD, 110, 140),
         Force::new(0, EU_FIGHTER, 110, 140),
-        Force::new(0, EU_RANGER, 210, 185),
-        Force::new(1, GLA_TECHNICAL, 200, 230),
+        Force::new(0, EU_APC, 210, 185),
+        Force::new(1, GLA_RADAR_VAN, 200, 230),
         Force::new(1, GLA_STASH, 230, 200),
     ])
     .w;
     let plane = first(&w, P0, EU_FIGHTER);
-    let targets = [first(&w, P1, GLA_TECHNICAL), first(&w, P1, GLA_STASH)];
+    let targets = [first(&w, P1, GLA_RADAR_VAN), first(&w, P1, GLA_STASH)];
     run(&mut w, S);
     let attack = |target| CommandKind::Attack { units: vec![plane], target };
     assert_eq!(order(&mut w, P0, attack(targets[0])), vec![]);

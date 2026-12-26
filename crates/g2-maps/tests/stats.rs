@@ -95,7 +95,7 @@ fn stats_agree_with_the_match() {
             );
             assert_eq!(
                 w.player(id).credits,
-                10_000 + s.earned + sold[p] - s.spent,
+                10_000 + s.earned + sold[p] - s.spent - s.stolen,
                 "{name} p{p}: credits don't balance"
             );
             assert_eq!(s.units_built, seen_units[p], "{name} p{p}: units built");

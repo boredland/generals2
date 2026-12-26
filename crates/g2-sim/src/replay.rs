@@ -11,7 +11,7 @@ use crate::map::{AiLevel, PlayerSetup};
 const MAGIC: &[u8; 4] = b"G2RP";
 /// Only this version decodes: a replay plays by the rules it was recorded with, and those of
 /// the versions before 23 are gone.
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 /// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
 /// Encodes "no mission" .

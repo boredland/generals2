@@ -184,6 +184,9 @@ impl World {
                     kind: w.kind,
                     outer: w.outer,
                     spares: w.spares,
+                    residue: s.residue,
+                    neutron: w.neutron,
+                    missile: w.is_missile(),
                     source,
                 });
                 self.events.push(Event::Fired { shooter: id, from: pos, at: aim, lands, source });

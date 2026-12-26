@@ -22,6 +22,18 @@ impl World {
         self.entities.get(vehicle).is_some_and(|v| v.owner.is_none() && v.hp > 0 && self.rules.def(v.def).is_unit())
     }
 
+    /// Whether one of `player`'s can do `act`, for which the target need not be an enemy's
+    /// (`Act::any_side`), to `target`.
+    pub(crate) fn open_to(&self, act: Act, player: PlayerId, target: EntityId) -> bool {
+        match act {
+            Act::Disguise => true,
+            Act::Trap { .. } => {
+                self.entities.get(target).is_some_and(|t| !self.hostile(player, t.owner) && t.trap.is_none())
+            }
+            _ => self.crewless(target),
+        }
+    }
+
     /// Another tick of unit `id` being at something that takes `ticks`: whether it is done. A
     /// stealthy unit is seen at it.
     pub(crate) fn busy(&mut self, id: EntityId, ticks: u32) -> bool {
@@ -85,7 +97,8 @@ impl World {
                 continue;
             };
             let victim = owner(self, target);
-            let free = act == Act::Hijack && self.crewless(target) || act.any_side();
+            let free =
+                act == Act::Hijack && self.crewless(target) || act.any_side() && self.open_to(act, player, target);
             if !free && !self.hostile(player, victim) || !self.can_do(act, target) {
                 continue;
             }
@@ -100,6 +113,8 @@ impl World {
             (t.pos, t.def)
         };
         match act {
+            Act::Trap { blast } => self.entities.get_mut(target).unwrap().trap = Some((player, blast)),
+            Act::Capture if self.spring_trap(target, Some(unit)) => return,
             Act::Capture => {
                 self.hand_over(target, Some(player));
                 self.gain_experience(unit, EXPERIENCE);
@@ -181,6 +196,7 @@ impl World {
         *from -= taken;
         self.players[player.0 as usize].credits += taken;
         self.stats[player.0 as usize].earned += taken;
+        self.stats[v.0 as usize].stolen += taken;
     }
 
     /// `unit` is used up in what it did: gone, but not lost to anyone, and without the blast it
@@ -191,7 +207,7 @@ impl World {
     }
 
     /// `id` changes sides: whoever is in it gets out, what it was making or doing is dropped.
-    fn hand_over(&mut self, id: EntityId, to: Option<PlayerId>) {
+    pub(crate) fn hand_over(&mut self, id: EntityId, to: Option<PlayerId>) {
         self.evacuate(id);
         let e = self.entities.get_mut(id).unwrap();
         e.owner = to;

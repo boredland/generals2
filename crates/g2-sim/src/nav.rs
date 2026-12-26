@@ -17,7 +17,8 @@ use crate::fixed::{Fx, Vec2};
 
 /// Cell edge in world units.
 pub const CELL: i64 = 2;
-/// Extra margin around statics, the radius of every unit.
+/// Extra margin around statics: the radius of a small unit. A wider one squeezes through what is
+/// free only for that (`World::separate_units`).
 pub const CLEARANCE: i64 = 2;
 
 /// Blocked cells of the map. `w`×`h` cells, row-major.

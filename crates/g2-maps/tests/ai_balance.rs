@@ -184,12 +184,12 @@ fn easy_and_normal_give_a_new_player_time() {
 }
 
 /// The Onslaught's waves are a real threat that can be held: a Hard AI of every side against
-/// every side's waves (measured: 7 of 9 held here, 27 of 54 over six maps).
+/// every side's waves (measured: 5 of 9 held here, 37 of 54 over six maps).
 #[test]
 fn hard_holds_some_onslaughts() {
     let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
     let held = share(&pairs, |&(f, g)| {
-        let mut w = game("gen:Heartland Shield", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
+        let mut w = game("zh:Winter Wolf", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
         while w.winner().is_none() && w.tick() < 30 * 60 * S {
             w.step();
         }
@@ -205,7 +205,7 @@ fn hard_holds_some_onslaughts() {
 #[test]
 fn hard_plays_the_whole_game() {
     // A long way apart: the matches last until a superweapon is charged.
-    let maps = ["zh:Killing Fields", "gen:Heartland Shield", "gen:Dark Mountain"];
+    let maps = ["zh:Killing Fields", "gen:Heartland Shield", "zh:Winding River"];
     let jobs: Vec<_> = Faction::ALL.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
     let seen = share(&jobs, |&(f, map)| {
         let s = setup(map, [(f, AiLevel::Hard); 2]);

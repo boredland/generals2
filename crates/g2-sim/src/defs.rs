@@ -255,6 +255,9 @@ pub struct Weapon {
     pub clears: Option<Fx>,
     /// How far around what it hits its `jolt` is felt.
     pub jolt_radius: Fx,
+    /// Where it hits, soldiers this near die, and so do the crews of vehicles and whoever is in
+    /// what stands there, whosever they are (Zero Hour's `NeutronBlastBehavior`); zero without.
+    pub neutron: Fx,
 }
 
 /// Whom of its own side a blast leaves alone; the enemy it always harms, neutrals never. The
@@ -292,6 +295,19 @@ pub struct Aura {
     pub kind: DamageKind,
 }
 
+/// Strength in numbers, Zero Hour's `HordeUpdate`: with at least `count` of them together, each
+/// within `radius` of the one that counts (edge to edge, itself included), it fires at `rate`
+/// percent of its rate; so does any other within `rub_off` of such a one. `same`: only the same
+/// unit counts, else anyone with a horde that isn't so.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Horde {
+    pub count: u32,
+    pub radius: Fx,
+    pub rub_off: Fx,
+    pub same: bool,
+    pub rate: i32,
+}
+
 /// What a shell leaves where it lands: `damage` of `kind` a second for `ticks`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Residue {
@@ -317,10 +333,10 @@ impl Weapon {
         resisted(self.damage, self.kind, def.resists)
     }
 
-    /// `damage_to` one that is in the air or isn't.
-    pub fn damage_at(&self, def: &Def, aloft: bool) -> i32 {
+    /// Its damage to one with these `resists` that is in the air or isn't.
+    pub fn damage_on(&self, resists: &Resists, aloft: bool) -> i32 {
         let damage = self.air_damage.filter(|_| aloft).unwrap_or(self.damage);
-        resisted(damage, self.kind, def.resists)
+        resisted(damage, self.kind, resists)
     }
 
     /// Whether it can hurt a `def` at all: it reaches its domain (ground or air), and the def
@@ -409,12 +425,11 @@ pub enum Plan {
     Search,
 }
 
-/// Ours, half of Zero Hour's effects (`BattlePlanUpdate`, `GameData`: 120% damage, 90% taken, 120%
-/// range and sight), with which the EU's AI won three matches of four. src for the rest: seven seconds to set up a plan and as long to pack up the one before, and the army
+/// src: `BattlePlanUpdate`, `GameData`: 120% damage, 90% taken, 120% range and sight; seven seconds to set up a plan and as long to pack up the one before, and the army
 /// stands still for five as one is changed.
-pub const PLAN_DAMAGE: i32 = 110;
-pub const PLAN_TAKEN: i64 = 95;
-pub const PLAN_RANGE: i32 = 110;
+pub const PLAN_DAMAGE: i32 = 120;
+pub const PLAN_TAKEN: i64 = 90;
+pub const PLAN_RANGE: i32 = 120;
 pub const PLAN_TICKS: u32 = 7 * crate::world::TICKS_PER_SECOND;
 pub const PLAN_CHANGE_TICKS: u32 = 5 * crate::world::TICKS_PER_SECOND;
 
@@ -483,9 +498,22 @@ pub enum AbilityKind {
     Clear { radius: Fx, ticks: u32 },
     /// The lab's plan from now on; the one it has, put away.
     Plan(Plan),
+    /// A building is given `what` for `credits`, there after `ticks` and for good.
+    Fit { what: Fitting, credits: i64, ticks: u32 },
     /// `count` rockets, one every `every_ticks`, at spots within `spread` of a point no further
     /// than `range` away.
     Salvo { range: Fx, count: u32, every_ticks: u32, spread: Fx, speed: Fx, blast: Blast },
+}
+
+/// What a building can be given, each its own (`AbilityKind::Fit`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fitting {
+    /// A plant's rods: that much more power.
+    Rods { power: i32 },
+    /// It is hidden, as by `Def::stealth_by`.
+    Netting,
+    /// Mines all around it (`World::minefields`), which `better` makes neutron mines.
+    Mines { better: UpgradeId },
 }
 
 /// What a unit does to one enemy with its hands (`AbilityKind::Act`).
@@ -518,6 +546,9 @@ pub enum Act {
     Storm,
     /// The unit gets into a vehicle with no crew, which is a bomb of its player's from then on.
     Rig { blast: Blast },
+    /// Hidden in a building of its own side's or nobody's, it goes off as an enemy gets in or takes
+    /// it, or as it is destroyed.
+    Trap { blast: Blast },
 }
 
 impl Act {
@@ -534,6 +565,7 @@ impl Act {
             Act::Steal { .. } => matches!(role, Some(BuildingRole::SupplyCenter)),
             Act::Sabotage { .. } => def.is_building() && !fixed,
             Act::Charge { .. } => def.is_building() || vehicle,
+            Act::Trap { .. } => def.is_building(),
             Act::Knife { .. } => def.is_unit() && def.armour == Armour::Infantry && def.crowd == 0,
             Act::Disguise | Act::Rig { .. } => vehicle && !def.is_constructor(),
             Act::Storm => def.is_building() || def.is_unit() && !def.flies(),
@@ -542,7 +574,7 @@ impl Act {
 
     /// Whether what it is done to need not be an enemy's.
     pub fn any_side(&self) -> bool {
-        matches!(self, Act::Disguise | Act::Rig { .. })
+        matches!(self, Act::Disguise | Act::Rig { .. } | Act::Trap { .. })
     }
 }
 
@@ -567,6 +599,7 @@ impl AbilityKind {
             | AbilityKind::Refit { .. }
             | AbilityKind::Drone { .. }
             | AbilityKind::Spy { .. }
+            | AbilityKind::Fit { .. }
             | AbilityKind::Plan(_) => AbilityAim::Here,
             AbilityKind::Scan { .. } | AbilityKind::Clear { .. } => AbilityAim::At(None),
             AbilityKind::Salvo { range, .. } => AbilityAim::At(Some(range)),
@@ -577,7 +610,9 @@ impl AbilityKind {
     /// What using it costs.
     pub fn price(&self) -> i64 {
         match *self {
-            AbilityKind::Refit { credits, .. } | AbilityKind::Drone { credits, .. } => credits,
+            AbilityKind::Refit { credits, .. }
+            | AbilityKind::Drone { credits, .. }
+            | AbilityKind::Fit { credits, .. } => credits,
             _ => 0,
         }
     }
@@ -613,12 +648,8 @@ pub struct Burst {
 }
 
 impl Burst {
-    /// Its damage to a `def` whose edge is `gap` from the burst; `None` out of its reach or
-    /// for a def proof against it.
-    pub fn damage_at(&self, def: &Def, gap: Fx) -> Option<i32> {
-        self.damage_to(def.resists, gap)
-    }
-
+    /// Its damage to one with these `resists` whose edge is `gap` from the burst; `None` out of its
+    /// reach or for one proof against it.
     pub fn damage_to(&self, resists: &Resists, gap: Fx) -> Option<i32> {
         let damage = if gap <= self.radius {
             self.damage
@@ -752,8 +783,24 @@ pub struct Def {
     /// (`General::changes`). Wherever a rule names the side's, this one counts as well
     /// (`Rules::kind`).
     pub like: Option<DefId>,
+    /// The def a general's own version is of, which may itself be `like` another: a tank as it is
+    /// fitted out.
+    pub version_of: Option<DefId>,
     /// Power a unit draws from its player's grid. It holds its fire while the grid is short.
     pub drain: i32,
+    /// It runs over enemies on the ground whose `crushable` is lower (Zero Hour's `CrusherLevel`
+    /// and `CrushableLevel`): 0 over nothing, 2 over soldiers, 3 over vehicles too.
+    pub crusher: u32,
+    pub crushable: u32,
+    /// Half its length and half its width: what a vehicle runs over lies within them, along and
+    /// across its way.
+    pub hull: [Fx; 2],
+    /// Its gun turns by itself: it fires at what comes within reach while it drives.
+    pub turret: bool,
+    /// The computer doesn't drive it at people to run them over (`DONT_AUTO_CRUSH_INFANTRY`).
+    pub wary: bool,
+    /// It fires faster in numbers.
+    pub horde: Option<Horde>,
     /// It leaves its factory as a veteran.
     pub veteran: bool,
     /// It is hidden for good (as by `PowerKind::Scramble`) once its player has researched this.
@@ -779,6 +826,11 @@ pub struct Def {
     /// A drone that follows a vehicle: hit points it gives the vehicle back a second while that has
     /// less than `World::DRONE_MENDS` percent of its own.
     pub mends: i32,
+    /// Guns on top of a vehicle that fire by themselves at whoever comes within reach, whatever
+    /// it does: one for the ground, one for the air (an Overlord's Gattling Cannon).
+    pub guns: [Option<Weapon>; 2],
+    /// A building that has its `AbilityKind::Fit` from the start.
+    pub fitted: bool,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
@@ -1090,14 +1142,43 @@ pub struct Upgrade {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effect {
     /// Weapon damage, in percent of normal.
-    Damage { percent: i32 },
+    /// Of `top`, the guns on top of it (`Def::guns`), else all the others.
+    Damage { percent: i32, top: bool },
     /// Rate of fire, in percent of normal (Zero Hour's `RATE_OF_FIRE`): the time between shots
     /// and a clip's reload are divided by it.
     Rate { percent: i32 },
+    /// Rate of fire in a horde (`Def::horde`), in percent of normal.
+    Horde { percent: i32 },
     /// Weapon range, in percent of normal.
     Range { percent: i32 },
     /// More maximum hit points; existing entities gain the same amount of current ones.
     Health { add: i32 },
+    /// Experience from what it does, in percent of normal.
+    Experience { percent: i32 },
+    /// At least this speed.
+    Speed { speed: Fx },
+    /// Other armour.
+    Resists(&'static Resists),
+    /// This share of the missiles fired at it in the air, in percent, goes after its flares.
+    Evade { percent: i32 },
+    /// Hit points regained a second.
+    Mend { hp: i32 },
+    /// Credits on top of what a collector brings home at a time.
+    Load { credits: i64 },
+    /// Another weapon in place of the first.
+    Weapon(&'static Weapon),
+    /// A second weapon, the main one against vehicles and buildings if it `leads`
+    /// (`Def::second_leads`).
+    Second { weapon: &'static Weapon, leads: bool },
+    /// What its shots leave where they hit.
+    Leaves(Residue),
+    /// Its aura mends this percent of what it does, and speeds its side's fire up by so many more.
+    Aura { share: i32, rate: i32 },
+    /// It no longer goes up when destroyed (`Def::blast`).
+    Safe,
+    /// Its hits get at whoever is in a building: they are driven out, taking this much of the
+    /// weapon's kind.
+    Busts { damage: i32 },
 }
 
 pub struct Rules {
@@ -1182,6 +1263,12 @@ impl Rules {
     pub fn own(&self, general: Option<GeneralId>, def: DefId) -> DefId {
         let changes = general.map_or(&[][..], |g| self.general(g).changes);
         changes.iter().find(|c| c.0 == def).map_or(def, |c| c.1)
+    }
+
+    /// Whether what holds for `named` holds for `def`: it is that, a general's own version of it, or
+    /// that as it is fitted out.
+    pub fn counts_as(&self, def: DefId, named: DefId) -> bool {
+        def == named || self.kind(def) == named || self.def(def).version_of == Some(named)
     }
 
     /// Whether `group`, a list of the sides' defs, names `def` or what it stands in for.

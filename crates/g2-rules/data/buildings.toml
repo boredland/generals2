@@ -58,6 +58,7 @@ build_time = 10
 radius = 26
 regen = 3
 experience = 100
+abilities = ["control_rods"]
 
 [[building]]
 id = "eu_supply"
@@ -98,7 +99,7 @@ faction = "eu"
 role = "factory"
 power = -1
 produces = ["eu_fox", "eu_apc", "eu_aegis", "eu_howitzer", "eu_sentry", "eu_assault_apc", "eu_railgun", "eu_laser"]
-researches = ["sentry_gun"]
+researches = ["sentry_gun", "tow_missile"]
 hp = 2000
 resists = "structure"
 cost = 2000
@@ -138,7 +139,7 @@ experience = 250
 power = -2
 needs = [["eu_factory", "eu_airfield"]]
 unique = true
-researches = ["moab"]
+researches = ["moab", "composite_armour", "drone_armour", "advanced_training", "chemical_suits", "supply_lines"]
 # Three plans for the whole army, one at a time; the gun is part of the first.
 abilities = ["plan_bombardment", "plan_hold", "plan_search", "intelligence"]
 other_weapon = { damage = 200, kind = "explosion", range = 400, cooldown = 7, scatter = 15, scatter_infantry = 15, shell = { radius = 25, speed = 150 } }
@@ -181,7 +182,7 @@ radius = 90
 regen = 3
 experience = 150
 needs = ["eu_supply"]
-researches = ["longbow_pods"]
+researches = ["longbow_pods", "laser_missiles", "countermeasures", "bunker_busters"]
 
 # Four missiles, then two seconds to load. When another within 200 of it fires at something too far away
 # for it, it helps out.
@@ -238,6 +239,7 @@ cost = 2000
 build_time = 45
 radius = 60
 experience = 200
+abilities = ["mines"]
 
 [[building]]
 id = "apa_power"
@@ -252,7 +254,7 @@ build_time = 10
 radius = 30
 experience = 100
 overcharge = { percent = 150, wear = 3 }
-abilities = ["overcharge"]
+abilities = ["overcharge", "mines"]
 
 [[building]]
 id = "apa_supply"
@@ -269,6 +271,7 @@ radius = 48
 experience = 200
 needs = ["apa_power"]
 comes_with = "apa_harvester"
+abilities = ["mines"]
 
 [[building]]
 id = "apa_barracks"
@@ -283,6 +286,7 @@ cost = 500
 build_time = 10
 radius = 40
 experience = 100
+abilities = ["mines"]
 
 [[building]]
 id = "apa_factory"
@@ -299,6 +303,7 @@ radius = 58
 experience = 200
 needs = ["apa_supply"]
 researches = ["black_napalm"]
+abilities = ["mines"]
 
 [[building]]
 id = "apa_gatling_turret"
@@ -316,6 +321,7 @@ radius = 16
 experience = 200
 needs = ["apa_power"]
 needs_power = true
+abilities = ["mines"]
 
 [[building]]
 id = "apa_tech_lab"
@@ -330,6 +336,8 @@ radius = 44
 experience = 200
 power = -2
 needs = ["apa_factory"]
+researches = ["nationalism", "subliminal", "chain_guns", "neutron_mines"]
+abilities = ["mines"]
 
 # A runway and four stands; what flies from it comes with the aircraft.
 [[building]]
@@ -347,7 +355,8 @@ build_time = 30
 radius = 80
 experience = 150
 needs = ["apa_supply"]
-researches = ["helix_bomb"]
+researches = ["helix_bomb", "aircraft_armour"]
+abilities = ["mines"]
 
 # Loudspeakers: those who hear them mend and fire a quarter faster.
 
@@ -366,6 +375,7 @@ radius = 8
 experience = 50
 needs = ["apa_tech_lab"]
 needs_power = true
+abilities = ["mines"]
 
 # Hackers work faster in here, out of harm's way, and listen in on the enemy's satellites:
 # first what their command centers see, then for 20 s every four minutes all they see.
@@ -385,6 +395,7 @@ needs = ["apa_factory"]
 unique = true
 researches = ["satellite_hack_1", "satellite_hack_2"]
 taps = { first = "satellite_hack_1", second = "satellite_hack_2", lasts = 20, every = 240 }
+abilities = ["mines"]
 
 [[building]]
 id = "apa_bunker"
@@ -400,6 +411,7 @@ radius = 20
 sight = 300
 experience = 20
 needs = ["apa_barracks"]
+abilities = ["mines"]
 
 # Not something to have near one's own army when it goes.
 [[building]]
@@ -417,6 +429,8 @@ radius = 52
 experience = 400
 needs = ["apa_tech_lab"]
 needs_power = true
+researches = ["uranium_shells", "nuclear_tanks", "neutron_shells"]
+abilities = ["mines"]
 
 # ---- GLA --------------------------------------------------------------------------------
 
@@ -454,7 +468,7 @@ name = "GLA Barracks"
 faction = "gla"
 role = "factory"
 produces = ["gla_rebel", "gla_rpg", "gla_terrorist", "gla_mob", "gla_hijacker", "gla_saboteur", "gla_agent"]
-researches = ["capture"]
+researches = ["capture", "booby_trap"]
 hp = 1000
 resists = "structure"
 cost = 500
@@ -488,7 +502,7 @@ build_time = 45
 radius = 50
 experience = 300
 needs = ["gla_factory"]
-researches = ["anthrax_beta"]
+researches = ["anthrax_beta", "toxin_shells", "scorpion_rocket", "arm_the_mob", "camouflage", "fortified_structures"]
 # Those inside fire out, and nothing gets them out but bringing it down.
 garrison = { capacity = 5, fires = true }
 
@@ -505,7 +519,7 @@ radius = 35
 experience = 200
 needs = ["gla_tech_lab"]
 income = { credits = 20, every = 2 }
-researches = ["radar_scan"]
+researches = ["radar_scan", "ap_bullets", "ap_rockets", "junk_repair", "buggy_ammo", "worker_shoes"]
 
 # For men and vehicles, one place each.
 
@@ -526,6 +540,7 @@ sight = 200
 detection = 150
 experience = 100
 needs = ["gla_barracks"]
+abilities = ["netting"]
 
 # What a sneak attack brings up (powers.toml): another way out of the network, without a gun.
 [[building]]
@@ -559,6 +574,7 @@ detection = 200
 experience = 200
 needs = ["gla_barracks"]
 crew = { men = 3, hp = 100, back = 30, resists = "infantry" }
+abilities = ["netting"]
 
 # Hidden until it goes off: when an enemy comes near, when it is destroyed, or on command.
 

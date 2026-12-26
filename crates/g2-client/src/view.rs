@@ -81,7 +81,7 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
     for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
-        for p in models::outriggers(def.radius.to_f32()) {
+        for p in models::outriggers(def) {
             let key = crate::surface::key(&p);
             out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
         }
@@ -610,7 +610,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                 .with_children(|s| spawn_parts(s, assets, None, faction, team, false, &scaffold));
         }
         if def.deploy.is_some() && alpha.is_none() {
-            let legs = models::outriggers(def.radius.to_f32());
+            let legs = models::outriggers(def);
             c.spawn((Outriggers, Transform::default(), Visibility::Hidden))
                 .with_children(|s| spawn_parts(s, assets, Some(owner), faction, team, vehicle, &legs));
         }
@@ -991,8 +991,11 @@ struct MineMark(g2_sim::Vec2);
 /// canister where each was set, so its owner knows the cover is there. Nobody else sees one.
 fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &MineMark)>) {
     let Some(assets) = assets else { return };
-    let mine: Vec<_> = sim.world.mines().iter().filter(|t| t.owner == sim.local).collect();
-    if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.iter().any(|t| t.at == m.0)) {
+    let mut mine: Vec<g2_sim::Vec2> = sim.world.mines().iter().filter(|t| t.owner == sim.local).map(|t| t.at).collect();
+    for f in sim.world.minefields().iter().filter(|f| f.owner == sim.local) {
+        mine.extend(f.spots());
+    }
+    if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.contains(&m.0)) {
         return;
     }
     for (e, _) in &drawn {
@@ -1005,13 +1008,13 @@ fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d
     ) else {
         return;
     };
-    for t in mine {
-        let base = sim.to_world(t.at);
+    for at in mine {
+        let base = sim.to_world(at);
         let parts = [(dark, Vec3::new(1.4, 0.5, 1.4), 0.25), (hazard, Vec3::new(1.0, 0.25, 1.0), 0.6)];
         for (material, size, y) in parts {
             commands.spawn((
                 crate::menu::MatchEntity,
-                MineMark(t.at),
+                MineMark(at),
                 Mesh3d(assets.cylinder.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(base + Vec3::Y * y).with_scale(size),
