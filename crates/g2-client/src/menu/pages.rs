@@ -1454,7 +1454,11 @@ fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
             border_radius: kit.round(ROUND_SMALL),
             ..rect(x, 140.0, x + 110.0, 140.0 + 110.0 / crate::thumbs::ASPECT)
         };
-        c.spawn((node, BackgroundColor(veil(0.09)), Picture(Key { def, faction: Some(general.faction), team })));
+        c.spawn((
+            node,
+            BackgroundColor(veil(0.09)),
+            Picture(Key { def, faction: Some(general.faction), team, model: None }),
+        ));
         let name = rules.def(def).name.split_once(' ').map_or("", |n| n.1);
         label(c, kit, name, rect(x - 4.0, 212.0, x + 114.0, 233.0), 12.0, MUTED, true);
     }

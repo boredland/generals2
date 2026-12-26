@@ -68,9 +68,9 @@ impl Plugin for TerrainPlugin {
 
 /// A scatter prop with its ground footprint, so buildings placed later can hide it.
 #[derive(Component)]
-struct Scenery {
-    at: Vec2,
-    radius: f32,
+pub(crate) struct Scenery {
+    pub at: Vec2,
+    pub radius: f32,
 }
 
 /// What hides scenery: every shown building's footprint (an enemy building in the fog must
@@ -375,6 +375,10 @@ impl<'a> Layout<'a> {
         for h in &map.civilians {
             pads.push((p(h.at), h.reach().to_f32() + 3.0));
             sites.push((p(h.at), h.reach().to_f32() + 1.0));
+        }
+        for l in &sim.town.landmarks {
+            pads.push((l.at, l.half().length() + 1.0));
+            sites.push((l.at, l.half().length() + 0.5));
         }
         // FNV-1a of the name.
         let seed = map.name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));

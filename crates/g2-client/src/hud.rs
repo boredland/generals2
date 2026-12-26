@@ -1584,7 +1584,7 @@ fn portrait(
     };
     {
         vis.set_if_neq(Visibility::Inherited);
-        let picture = thumbs.as_deref_mut().and_then(|t| t.get(crate::thumbs::Key::of(&sim, e.def, e.owner)));
+        let picture = thumbs.as_deref_mut().and_then(|t| t.get(crate::thumbs::Key::of_entity(&sim, e)));
         let (want, tint, side) = match picture {
             Some(p) => (p, Color::WHITE, (percent(100), Some(crate::thumbs::ASPECT))),
             None => (

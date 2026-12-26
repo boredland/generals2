@@ -34,7 +34,7 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
         eprintln!("can't replace {path}: {e}");
         return AppExit::error();
     }
-    if let Some(m) = sheet.models.iter().find(|m| crate::sculpt::def(m).is_none()) {
+    if let Some(m) = sheet.models.iter().find(|m| crate::sculpt::model_of(m).is_none()) {
         eprintln!("--models: there is no {m:?}");
         return AppExit::error();
     }
@@ -96,13 +96,21 @@ pub fn run(sheet: Sheet, path: String) -> AppExit {
     AppExit::error()
 }
 
+fn own_box(name: &str) -> Option<[f32; 3]> {
+    crate::sculpt::body(crate::sculpt::model_of(name)?)
+}
+
 /// Half the width of the row, and where along it each copy of each model stands: front and
 /// back, or its stages.
 fn row(sheet: &Sheet) -> (f32, Vec<(usize, usize, f32)>) {
     let (mut x, mut out) = (0.0, Vec::new());
     for (k, name) in sheet.models.iter().enumerate() {
-        let def = crate::sculpt::def(name).expect("checked by run");
-        let r = def.radius.to_f32() * if def.is_building() { 1.45 } else { 1.75 } * sheet.zoom;
+        let r = sheet.zoom
+            * match (crate::sculpt::def(name), own_box(name)) {
+                (_, Some([x, z, _])) => x.hypot(z) * 0.9,
+                (Some(d), _) => d.radius.to_f32() * if d.is_building() { 1.45 } else { 1.75 },
+                _ => unreachable!("checked by run"),
+            };
         for copy in 0..if sheet.built.is_empty() { 2 } else { sheet.built.len() } {
             out.push((k, copy, x + r));
             x += 2.0 * r;
@@ -132,7 +140,25 @@ fn stand(
     ));
     let (_, places) = row(&sheet);
     for (k, copy, x) in places {
-        let def = crate::sculpt::def(&sheet.models[k]).expect("checked by run");
+        let Some(def) = crate::sculpt::def(&sheet.models[k]) else {
+            // Nobody's: a house or a landmark.
+            let Some((model, own)) = crate::sculpt::model_of(&sheet.models[k]).zip(own_box(&sheet.models[k])) else {
+                continue;
+            };
+            let parts = crate::sculpt::parts_in(model, own);
+            let turned = Quat::from_rotation_y(if copy == 1 { std::f32::consts::PI + 0.45 } else { 0.4 });
+            commands
+                .spawn((Transform::from_xyz(x, 0.0, 0.0).with_rotation(turned), Visibility::Visible))
+                .with_children(|s| {
+                    for (mut mesh, material, tf) in crate::view::still_parts(&assets, &parts, None, 0, false) {
+                        if sheet.far {
+                            mesh = assets.far_mesh(&mesh);
+                        }
+                        s.spawn((mesh, material, tf));
+                    }
+                });
+            continue;
+        };
         let faction = def.faction;
         let team = faction.map_or(0, |f| f as usize);
         let done = sheet.built.get(copy).copied();

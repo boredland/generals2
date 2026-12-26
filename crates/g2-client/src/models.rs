@@ -196,6 +196,15 @@ pub struct Rig {
 
 impl Motion {
     /// The motion of a part whose model is scaled by `s` about its origin.
+    /// That of a model set down `by` from the middle.
+    pub fn moved(self, by: Vec3) -> Motion {
+        match self {
+            Motion::Spin { pivot, rate } => Motion::Spin { pivot: pivot + by, rate },
+            Motion::Prop { pivot, rate } => Motion::Prop { pivot: pivot + by, rate },
+            m => m,
+        }
+    }
+
     pub fn scaled(self, s: f32) -> Motion {
         match self {
             Motion::Spin { pivot, rate } => Motion::Spin { pivot: pivot * s, rate },
