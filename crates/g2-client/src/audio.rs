@@ -962,7 +962,10 @@ mod tests {
     /// in a fight between two hidden units is heard; with the fog off, every one is.
     #[test]
     fn fights_in_the_fog_are_silent() {
-        let mut sim = Sim::new(crater_ridge(), None, 3, Sim::players([Faction::Eu, Faction::Gla], true));
+        // Few pairings fire a shot out of sight of both ends within ten minutes: two Easy ones never do.
+        let players = Sim::players([Faction::Apa, Faction::Eu], true)
+            .map(|p| g2_sim::PlayerSetup { ai: Some(g2_sim::AiLevel::Normal), ..p });
+        let mut sim = Sim::new(crater_ridge(), None, 3, players);
         let (mut hidden, mut heard_hidden, mut heard_with_fog_off) = (0, 0, 0);
         for _ in 0..30 * 600 {
             sim.world.step();

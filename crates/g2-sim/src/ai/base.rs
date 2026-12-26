@@ -464,7 +464,19 @@ impl Ai {
         let mut goals: Vec<(Option<DefId>, usize, usize)> = vec![(find(&is_supply), 1, 0)];
         goals.extend(ground.iter().map(|&f| (Some(f), 1, 0)));
         goals.push((find(&role(BuildingRole::CommandCenter)), 1, 0));
-        if easy {
+        if self.teams {
+            // By the clock, as Zero Hour's Easy builds; what brings money and the superweapon out of
+            // what is left over.
+            let after = |s: u32, b: Option<DefId>| b.filter(|_| self.clock(look) >= s * TICKS_PER_SECOND);
+            let lab = labs(false);
+            goals.push((after(200, gun(true)), 1, 0));
+            goals.push((after(800, lab), 1, 0));
+            if lab.is_some_and(|l| have(l) > 0) {
+                goals.push((labs(true).filter(|_| credits >= 3_000), 1, 0));
+                let last = find(&role(BuildingRole::Superweapon));
+                goals.push((after(3_600, last).filter(|_| credits >= 6_000), 1, 0));
+            }
+        } else if easy {
             goals.push((gun(true), 1, 6));
             goals.push((labs(false), 1, 9));
         } else {
@@ -493,7 +505,8 @@ impl Ai {
         // A new pile, once home's runs low or its time has come.
         let center = find(&is_supply);
         let paying = look.mine.iter().filter(|c| is_supply(rules.def(c.def)) && supplied(world, c)).count();
-        let pile = (look.count(is_supply) > 0 && paying < 4).then(|| self.new_pile(look)).flatten();
+        let pile =
+            (look.count(is_supply) > 0 && paying < 4).then(|| self.new_pile(look)).flatten().filter(|_| !self.teams);
         if let Some(pile) = pile
             && look.count(is_supply) > 0
             && ground.iter().all(|&f| have(f) > 0)
@@ -751,8 +764,8 @@ impl Ai {
         foes
     }
 
-    /// What a skirmish `Normal` or `Easy` may have in its army, in credits: five average fighters
-    /// at four minutes for `Normal`, eleven at six, thirty at ten, a third of that for `Easy`. It
+    /// What a skirmish `Normal` may have in its army, in credits: five average fighters
+    /// at four minutes, eleven at six, thirty at ten. It
     /// grows with the square of time, so the first attacks are ones a new player can meet, and
     /// later on it is the economy that decides: held to the clock alone, a side that lives by a
     /// big one got nothing for it, and the GLA won 84% of `Normal`'s games.
@@ -761,13 +774,61 @@ impl Ai {
             return i64::MAX;
         }
         let seconds = (world.tick() / TICKS_PER_SECOND) as i64;
-        let tenths = if self.level == AiLevel::Easy { 1 } else { 3 };
-        seconds * seconds * FIGHTER * tenths / 36_000
+        seconds * seconds * FIGHTER / 12_000
+    }
+
+    /// The time Easy's teams and buildings go by: the match's, 200 seconds on while an enemy has a
+    /// building that others wait for.
+    fn clock(&self, look: &Look) -> u32 {
+        let (world, rules) = (look.world, look.world.rules);
+        let tech = |e: &Entity| {
+            rules.def(e.def).role() == Some(BuildingRole::Lab)
+                && e.is_complete()
+                && world.hostile(self.player, e.owner)
+                && rules.defs.iter().any(|d| d.needs.iter().any(|g| rules.names(g, e.def)))
+        };
+        world.tick() + if world.entities().any(tech) { 200 * TICKS_PER_SECOND } else { 0 }
+    }
+
+    /// Trains what is missing of Easy's teams, the latest first.
+    fn train_teams(&self, look: &Look, credits: i64, out: &mut Vec<CommandKind>) {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        let p = world.player(me);
+        let Some(teams) = rules.easy_teams(p.faction, p.general) else { return };
+        let now = self.clock(look);
+        let mut credits = credits;
+        // What to train, how many are missing, and since when they are wanted.
+        let mut missing: Vec<(DefId, i64, u32)> = Vec::new();
+        for &(from, def, n) in teams.units.iter().filter(|t| t.0 <= now) {
+            match missing.iter_mut().find(|m| rules.kind(m.0) == rules.kind(def)) {
+                Some(m) => (m.1, m.2) = (m.1 + n as i64, m.2.max(from)),
+                None => missing.push((rules.own(p.general, def), n as i64, from)),
+            }
+        }
+        for m in &mut missing {
+            let stand = look.mine.iter().filter(|e| rules.kind(e.def) == rules.kind(m.0)).count();
+            m.1 -= (stand + look.queued(m.0) * rules.def(m.0).batch.max(1) as usize) as i64;
+        }
+        for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
+            let offers = world.offers_of(me, f.def);
+            let can = |u: DefId| offers.contains(&u) && world.unlocked(me, u) && world.has_needs(me, u);
+            let next = missing.iter_mut().filter(|m| m.1 > 0 && can(m.0)).max_by_key(|m| (m.2, std::cmp::Reverse(m.0)));
+            let Some(m) = next else { continue };
+            let price = world.cost_of(m.0).credits;
+            if credits >= price {
+                credits -= price;
+                m.1 -= rules.def(m.0).batch.max(1) as i64;
+                out.push(CommandKind::Train { producer: f.id, def: m.0 });
+            }
+        }
     }
 
     /// Keeps every factory at work: each trains, of the units it can, the one it has fewest of
     /// for what it is worth (`worth`). Upgrades and specialists come out of a surplus.
     fn train(&self, look: &Look, credits: i64, out: &mut Vec<CommandKind>) {
+        if self.teams {
+            return self.train_teams(look, credits, out);
+        }
         let (world, me, rules) = (look.world, self.player, look.world.rules);
         let foes = self.foes(look);
         let mut credits = credits;
@@ -1169,7 +1230,8 @@ impl Ai {
         }
     }
 
-    /// Uses one ready power, if there is something worth it.
+    /// Uses one ready power, if there is something worth it. A skirmish `Easy` has none but its
+    /// superweapon.
     fn call_powers(&self, look: &Look, out: &mut Vec<CommandKind>) {
         let (world, me) = (look.world, self.player);
         if world.tick() < self.pace.first_attack {
@@ -1177,7 +1239,11 @@ impl Ai {
         }
         for (slot, power) in world.powers_of(me).into_iter().enumerate() {
             let slot = slot as u8;
-            if let Some(p) = power.filter(|_| world.power_wait(me, slot) == Some(0))
+            let own = |p: &Power| {
+                let launcher = p.requires.is_some_and(|r| world.rules.def(r).role() == Some(BuildingRole::Superweapon));
+                launcher || !self.teams
+            };
+            if let Some(p) = power.filter(|p| own(p) && world.power_wait(me, slot) == Some(0))
                 && let Some(at) = self.aim(look, &p)
             {
                 out.push(CommandKind::Power { slot, at });

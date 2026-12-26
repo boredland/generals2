@@ -138,7 +138,6 @@ impl World {
         for v in &self.visions {
             v.hash_into(|x| h.u64(x));
         }
-        // Only Normal AIs carry state; Easy matches (the golden replay) hash as before.
         for ai in self.ai.iter().flatten() {
             ai.hash_into(|x| h.u64(x));
         }

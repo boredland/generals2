@@ -165,28 +165,32 @@ fn mirror_matches_build_mirrored_bases() {
 
 /// Every faction pairing, played AI against AI, ends with exactly one winner within 40 minutes,
 /// and the recorded match reproduces exactly: combat (targeting, hits, deaths, the AI's
-/// waves and rebuilding) is deterministic end to end. Easy against Easy at its slower pace
-/// ends between 11:29 and 22:03 (measured; the EU against itself the longest).
+/// waves and rebuilding) is deterministic end to end. `Normal`, as two Easy ones, who only ever
+/// send a few units, may hold each other off for good.
 #[test]
 fn ai_matches_end_with_a_winner_and_replay_exactly() {
-    for f0 in Faction::ALL {
-        for f1 in Faction::ALL {
-            // Little to start with: a side with much of it can sit behind its big guns for good.
-            let mut s = setup(1, [true, true], [f0, f1]);
-            s.players.iter_mut().for_each(|p| p.starting_credits = 5_000);
-            let mut w = World::new(&s, rules());
-            while w.winner().is_none() && w.tick() < 30 * 60 * 40 {
-                w.step();
-            }
-            let winner = w.winner().unwrap_or_else(|| panic!("{f0:?} vs {f1:?}: no winner in 40 minutes"));
-            let loser = PlayerId(1 - winner.0);
-            assert!(w.player(loser).defeated);
-            assert!(w.entities().all(|e| e.owner != Some(loser)), "{f0:?} vs {f1:?}: loser's assets remain");
-            let (end, replay) = record(World::new(&s, rules()), &s, w.tick(), |_| {});
-            assert_eq!(end.state_hash(), w.state_hash());
-            assert_eq!(verify_replay(&replay, crater_ridge(), rules()), Ok(w.state_hash()));
+    let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
+    let one = |&(f0, f1): &(Faction, Faction)| {
+        // Little to start with: a side with much of it can sit behind its big guns for good.
+        let mut s = setup(1, [true, true], [f0, f1]);
+        s.players.iter_mut().for_each(|p| (p.starting_credits, p.ai) = (5_000, Some(g2_sim::AiLevel::Normal)));
+        let mut w = World::new(&s, rules());
+        while w.winner().is_none() && w.tick() < 30 * 60 * 40 {
+            w.step();
         }
-    }
+        let winner = w.winner().unwrap_or_else(|| panic!("{f0:?} vs {f1:?}: no winner in 40 minutes"));
+        let loser = PlayerId(1 - winner.0);
+        assert!(w.player(loser).defeated);
+        assert!(w.entities().all(|e| e.owner != Some(loser)), "{f0:?} vs {f1:?}: loser's assets remain");
+        let (end, replay) = record(World::new(&s, rules()), &s, w.tick(), |_| {});
+        assert_eq!(end.state_hash(), w.state_hash());
+        assert_eq!(verify_replay(&replay, crater_ridge(), rules()), Ok(w.state_hash()));
+    };
+    std::thread::scope(|s| {
+        for some in pairs.chunks(4) {
+            s.spawn(|| some.iter().for_each(one));
+        }
+    });
 }
 
 /// The opponent is passive: this measures one AI's economy, not who wins.

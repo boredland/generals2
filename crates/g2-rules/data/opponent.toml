@@ -1,0 +1,128 @@
+# What the Easy computer opponent has in the field in a skirmish: small teams, each trained from
+# `from` seconds on and again once it has losses. They wait at the base for the signal, which comes
+# every `every` seconds, the first time at seven or eight minutes, and never turn back.
+#
+# One entry a side, and one for each of its generals who has others (`generals`); those get their
+# own versions of the units named. An enemy with a technology building brings `from` forward by 200.
+#
+# src: the teams and their conditions in Zero Hour's SkirmishScripts.scb. It trains a team again only
+# once all of it is dead. Its Air Force general's lists Raptors, but he builds no airfield on Easy.
+
+[[easy]]
+faction = "eu"
+every = 210
+teams = [
+    { from = 100, units = { eu_ranger = 3 } },
+    { from = 800, units = { eu_ranger = 2, eu_aegis = 1, eu_fox = 2 } },
+    { from = 2000, units = { eu_fox = 2, eu_rockets = 2, eu_aegis = 2 } },
+]
+
+# Its generals' second and third teams come earlier than the side's own, as every other's do.
+[[easy]]
+faction = "eu"
+generals = ["zenith", "skyhammer"]
+every = 210
+teams = [
+    { from = 100, units = { eu_ranger = 3 } },
+    { from = 400, units = { eu_ranger = 2, eu_aegis = 1, eu_fox = 2 } },
+    { from = 1800, units = { eu_fox = 2, eu_rockets = 2, eu_aegis = 2 } },
+]
+
+[[easy]]
+faction = "eu"
+generals = ["prism"]
+every = 240
+teams = [
+    { from = 100, units = { eu_ranger = 3 } },
+    { from = 400, units = { eu_ranger = 2, eu_aegis = 1, eu_fox = 2 } },
+    { from = 1800, units = { eu_fox = 2, eu_rockets = 2, eu_aegis = 2 } },
+]
+
+[[easy]]
+faction = "apa"
+every = 210
+teams = [
+    { from = 100, units = { apa_red_guard = 4 } },
+    { from = 400, units = { apa_red_guard = 2, apa_warlord = 2, apa_gatling = 1 } },
+    { from = 1800, units = { apa_warlord = 3, apa_tank_hunter = 2 } },
+]
+
+[[easy]]
+faction = "apa"
+generals = ["critical_mass"]
+every = 240
+teams = [
+    { from = 100, units = { apa_red_guard = 4 } },
+    { from = 400, units = { apa_red_guard = 2, apa_warlord = 2, apa_gatling = 1 } },
+    { from = 1800, units = { apa_warlord = 3, apa_tank_hunter = 2 } },
+]
+
+[[easy]]
+faction = "apa"
+generals = ["iron_tide"]
+every = 210
+teams = [
+    { from = 100, units = { apa_red_guard = 4 } },
+    { from = 400, units = { apa_red_guard = 2, apa_warlord = 2, apa_gatling = 1 } },
+    { from = 1800, units = { apa_warlord = 5, apa_tank_hunter = 2 } },
+]
+
+[[easy]]
+faction = "apa"
+generals = ["ten_thousand"]
+every = 210
+teams = [
+    { from = 100, units = { apa_red_guard = 4 } },
+    { from = 400, units = { apa_red_guard = 4, apa_troop_carrier = 1, apa_dragon = 1 } },
+    { from = 1800, units = { apa_red_guard = 4, apa_tank_hunter = 2, apa_troop_carrier = 1 } },
+]
+
+[[easy]]
+faction = "gla"
+every = 210
+teams = [
+    { from = 100, units = { gla_rebel = 4 } },
+    { from = 400, units = { gla_rebel = 2, gla_scorpion = 2 } },
+    { from = 1800, units = { gla_scorpion = 5, gla_rpg = 2 } },
+]
+
+[[easy]]
+faction = "gla"
+generals = ["green_wind", "short_fuse"]
+every = 210
+teams = [
+    { from = 100, units = { gla_rebel = 4 } },
+    { from = 400, units = { gla_rebel = 2, gla_scorpion = 2, gla_gun_truck = 1 } },
+    { from = 1800, units = { gla_scorpion = 4, gla_rpg = 2 } },
+]
+
+[[easy]]
+faction = "gla"
+generals = ["mirage"]
+every = 210
+teams = [
+    { from = 100, units = { gla_rebel = 4 } },
+    { from = 400, units = { gla_rebel = 2, gla_technical = 3, gla_gun_truck = 1 } },
+    { from = 1800, units = { gla_technical = 1, gla_rpg = 2 } },
+]
+
+# Ours, after the GLA's, whose Rebel, Scorpion and RPG Trooper its units are made from.
+[[easy]]
+faction = "aoc"
+every = 210
+teams = [
+    { from = 100, units = { aoc_volunteer = 4 } },
+    { from = 400, units = { aoc_volunteer = 2, aoc_hand_me_down = 2 } },
+    { from = 1800, units = { aoc_hand_me_down = 5, aoc_can_opener = 2 } },
+]
+
+# He has no Hand-Me-Downs: Doorstops, as the stealth general has Technicals.
+[[easy]]
+faction = "aoc"
+generals = ["hive_mind"]
+every = 210
+teams = [
+    { from = 100, units = { aoc_volunteer = 4 } },
+    { from = 400, units = { aoc_volunteer = 2, aoc_doorstop = 2 } },
+    { from = 1800, units = { aoc_doorstop = 1, aoc_can_opener = 2 } },
+]
