@@ -1121,8 +1121,7 @@ fn constructors_can_build_everything() {
     for f in Faction::ALL {
         let offers = r.def(r.starting_constructor(f)).builds;
         for (k, d) in r.defs.iter().enumerate().filter(|(_, d)| d.is_building() && d.faction == Some(f)) {
-            // The Flamingo Pond waits for the boats that come out of it (docs/AOC.md, step 5).
-            if d.like.is_some() || d.name == "AOC Flamingo Pond" {
+            if d.like.is_some() {
                 continue;
             }
             assert_eq!(offers.contains(&DefId(k as u16)), d.build_ticks > 0, "{}", d.name);

@@ -159,6 +159,10 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
                     "a trap of {} on a building, for the first enemy who goes in or takes it",
                     shown(blast.damage)
                 ),
+                Act::Bug { ticks } => {
+                    format!("shows what the building sees for {}, unless a detector finds the bug", seconds(ticks))
+                }
+                Act::Tow => "brings home a vehicle whose crew is dead".to_owned(),
                 Act::Rig { blast } => format!("turns an empty vehicle into a bomb of {}", shown(blast.damage)),
             };
             let takes = if ticks > 0 { format!(", takes {}", seconds(ticks)) } else { String::new() };
@@ -211,6 +215,7 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
             1 => format!("a bomb of {} right below", shown(blast.damage)),
             n => format!("{n} rockets of {} around a spot within {}", shown(blast.damage), r(range)),
         },
+        AbilityKind::Lay { count, blast, .. } => format!("{count} hidden mines of {} below", shown(blast.damage)),
         AbilityKind::TouchOff => "sets off its charges".to_owned(),
     }
 }

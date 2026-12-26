@@ -309,7 +309,7 @@ impl Ai {
                 .filter_map(|p| {
                     if p.science == Some(s) {
                         return Some(match p.kind {
-                            PowerKind::Shelling { .. } | PowerKind::Gunship { .. } => 9,
+                            PowerKind::Shelling { .. } | PowerKind::Gunship { .. } | PowerKind::Volley { .. } => 9,
                             PowerKind::Flyby { cargo: Cargo::Bomb(_), .. } => 9,
                             PowerKind::Flyby { cargo: Cargo::Unit(_), .. } | PowerKind::Ambush { count: 2.., .. } => 7,
                             PowerKind::Flyby { cargo: Cargo::Field(_), .. } => 6,
@@ -889,6 +889,8 @@ impl Ai {
                     AbilityKind::Act { act: Act::Disguise, .. } if u.disguise.is_some() => None,
                     // Its traps are for people to lay.
                     AbilityKind::Act { act: Act::Trap { .. }, .. } => None,
+                    // What it could tow is nobody's.
+                    AbilityKind::Act { act: Act::Tow, .. } => None,
                     AbilityKind::Act { act, .. } => {
                         // How far it goes for it: those with a gun take what they pass.
                         let far = if d.weapon().is_some() { Fx::from_int(40) } else { Fx::from_int(1_000) };
@@ -1165,6 +1167,10 @@ impl Ai {
         let weapon = power.requires.is_some_and(|r| rules.def(r).role() == Some(BuildingRole::Superweapon));
         match power.kind {
             PowerKind::Shelling { spread, blast, .. } => {
+                let reach = spread.max(blast.radius).max(blast.outer.map_or(Fx::ZERO, |o| o.radius));
+                best(if weapon { &buildings } else { &all }, reach, if weapon { 1 } else { least }, true)
+            }
+            PowerKind::Volley { spread, blast, .. } => {
                 let reach = spread.max(blast.radius).max(blast.outer.map_or(Fx::ZERO, |o| o.radius));
                 best(if weapon { &buildings } else { &all }, reach, if weapon { 1 } else { least }, true)
             }

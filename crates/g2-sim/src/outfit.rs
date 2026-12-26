@@ -41,7 +41,7 @@ pub type Plans = [bool; 3];
 
 impl Weapon {
     /// What a car with `blast` in it is armed with.
-    fn car_bomb(blast: Blast) -> Weapon {
+    pub(crate) fn car_bomb(blast: Blast) -> Weapon {
         Weapon {
             damage: blast.damage,
             range: CAR_REACH,
@@ -71,6 +71,7 @@ impl Weapon {
             thrust: None,
             neutron: Fx::ZERO,
             sends: None,
+            rams: false,
         }
     }
 }
@@ -179,6 +180,10 @@ impl World {
             }
             (AbilityKind::Spy { ticks }, _) => self.players[player.0 as usize].spy_until = tick + ticks,
             (AbilityKind::Plan(plan), _) => self.set_plan(id, player, plan),
+            (AbilityKind::Lay { count, spread, trip, blast, .. }, Aim::Point(at)) => {
+                let source = ShellSource::Blast { def: e.def };
+                self.strew(player, source, at, count, spread, trip, blast);
+            }
             (AbilityKind::Salvo { count, every_ticks, spread, speed, blast, .. }, Aim::Point(at)) => {
                 let (from, def) = (e.pos, e.def);
                 for k in 0..count {
@@ -324,7 +329,14 @@ impl World {
                 );
                 self.shots.push((unit, player, target, damage, false));
             }
-            Act::Disguise => self.entities.get_mut(unit).unwrap().disguise = Some(def),
+            Act::Disguise => {
+                let e = self.entities.get_mut(unit).unwrap();
+                e.disguise = Some(def);
+                // It lets go of whatever it was firing at from where it stands.
+                if matches!(e.order, Order::AttackMove { dest, .. } if dest == e.pos) {
+                    e.order = Order::Idle;
+                }
+            }
             Act::Rig { blast } => self.entities.get_mut(target).unwrap().rigged = Some(blast),
             _ => {}
         }
@@ -381,6 +393,7 @@ impl World {
     pub(crate) fn update_outfits(&mut self) {
         let tick = self.tick;
         self.pings.retain(|p| p.until > tick);
+        self.sweep_bugs();
         let second = tick.is_multiple_of(TICKS_PER_SECOND);
         for id in self.entities.ids() {
             let e = self.entities.get(id).unwrap();
@@ -418,7 +431,7 @@ impl World {
     pub(crate) fn extra_sight(&self) -> crate::fog::Extra {
         let tick = self.tick;
         let mut x = crate::fog::Extra {
-            spots: self.pings.iter().map(|p| (p.owner, p.at, p.radius)).collect(),
+            spots: self.pings.iter().map(|p| (p.owner, p.at, p.radius)).chain(self.bugged()).collect(),
             taps: self.players.iter().map(|p| (false, p.spy_until > tick)).collect(),
             ..Default::default()
         };

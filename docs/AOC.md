@@ -70,7 +70,7 @@ An agreed exception to Zero Hour's figures. All of it is ours.
 
 The Nosy Neighbour, 5 s at a building: her player sees what it sees for 120 s (ours). Selling or destroying it
 ends that. `fog::Extra::spots` does the seeing; new is who has bugged a building and until when. Its owner is shown nothing;
-a detector near it that belongs to its owner finds the bug and ends it.
+a detector near it that belongs to its owner finds the bug and ends it. Her player sees a ring round the building.
 
 ### 1.5 Towing (`Act::Tow`)
 
@@ -83,7 +83,7 @@ the GLA Agent's *Kill Vehicle Crew* (225, every 30 s): bees in the hatch, the cr
 ### 1.6 Volleys (`PowerKind::Volley`)
 
 `count` things sent (1.1), `every` so often, at spots within `spread`, from the building that launches them or
-the map's edge. The powers that exist can't do it: shells can't be shot down, and planes drop their load and fly on.
+the map's edge, or (Cobweb) from the air over the spot, each at an enemy there. The powers that exist can't do it: shells can't be shot down, and planes drop their load and fly on.
 
 ### 1.7 Small ones
 
@@ -110,22 +110,22 @@ the map's edge. The powers that exist can't do it: shells can't be shot down, an
 | Special Delivery | Bomb Truck | 1200 | 220 | see below | 1.1 |
 | Budget Cruise | Tomahawk, Inferno Cannon's price | 900 | 180 | 150 at 350; its missile can be shot down | 1.1 |
 | The Loaner | Nuke Cannon, without the fallout | 1600 | 240 | sets up; 400 at 350, not under 150; shells nobody stops | data |
-| Babushka | Comanche | 1500 | 220 | four bombs, 15 s to refill; mines | 1.7 |
+| Babushka | Comanche | 1500 | 220 | four bombs, 15 s to refill; eight mines within 40, every 60 s (ours) | 1.7 |
 | Swatter | Terrorist's price, Raptor's missile | 200 | 40 (ours) | rams one aircraft or drone: 100 | 1.7 |
 
 **Gamer.** Hidden while standing still. Two drones of 100 (the Stealth Fighter's load), then 8 s; range 300 (Rocket Buggy). A drone
 has 40 HP (ours), so **one rocket brings it down**. He *sees* only 150: beyond that somebody else
 has to look. That gives the Neighbour, the Doorstop and a bugged building their point, and keeps him from sniping alone.
 
-**Nosy Neighbour.** Her "weapon" is the Assault APC's designator: whoever is marked draws faster fire from all.
+**Nosy Neighbour.** Her "weapon" is the Assault APC's designator: whoever is marked draws faster fire from all. Pointing doesn't give her away (ours).
 
-**Special Delivery.** Passes for an enemy's vehicle (the Bomb Truck's *Disguise*), then lets six drones go in 3 s and shows itself;
+**Special Delivery.** Passes for an enemy's vehicle (the Bomb Truck's *Disguise*), then lets six drones go in 3 s and shows itself; in disguise it holds its fire until told whom to attack;
 a minute to restock (ours). It also **carries five soldiers**, for the side has no transport otherwise (section 5). Seen by its own
 side the roof is open; the disguise makes a closed model needless.
 
 **Doorstop.** "Strongest when it holds" is the existing `deploy`: 3 s to set up, then range 200 in place of 150 (ours).
 
-**Beekeeper.** Four bees of 30 (ours) at 200, proof against outages: he talks to them himself.
+**Beekeeper.** Four bees of 30 (ours) at 200, proof against outages, jamming and point defences: he talks to them himself.
 
 ## 3. Buildings
 
@@ -172,7 +172,11 @@ The Tractor's menu has 11 buildings of 12 places.
 | 5 | Cobweb | eight drones appear over a spot, even deep in enemy land, and go for what is there (`ambush`) |
 
 **The Flamboyance** (Pond, 5:00): eight missiles of 500, one every half second, within 120 of the spot. No poison, and each can be shot
-down (150 HP, ours), so it needs measuring: against no defence it should do about as much as a Scud Storm.
+down (60 HP, ours; with 150 nothing ever was). Measured on a base of six buildings and six tanks: 95% of a Scud Storm's harm with no
+defence; three Rocket Turrets stop two of the eight, more turrets no more than that. Point defences leave it and the Attack 'Ems alone:
+they are too big. The Budget Cruise's missile (40 HP, ours) they do stop.
+
+**Cobweb:** eight drones of 250 within 100 of the spot, every 300 s (ours), each at what the fewest are after.
 
 That is five powers of the nine a side may have, which leaves room for the generals'.
 
@@ -195,7 +199,7 @@ Found by holding the approved list against what the other three sides can do.
 | Jets | EU, APA | none on purpose, like the GLA; Swatter and Pitchfork instead |
 
 **Still to make**
-- *Models (4):* the Budget Cruise's missile in flight, a bee, an FPV drone with its spool of fibre, and a building site in the side's
+- *Models (2):* an FPV drone with its spool of fibre, and a building site in the side's
   own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
 - *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. **Every
   AOC voice, the announcer's too, speaks English with a Ukrainian accent**, each unit in a voice of its own. The accent is how they
@@ -245,9 +249,11 @@ Each step ends with all tests green and something to play.
 2. **Built. Prototype:** things sent, Gamer, jamming, Fibre Optics, outages. Tests: a drone shot down does nothing; a jammed one falls, a fibre one doesn't;
    an outage repeats exactly from a replay. Then AI matches against all three sides. **Stop here and decide whether it is fun.**
    First matches, 36 Hard against Hard on three maps (`ai_balance.rs`, `drones`): 8 won, 27 lost, 1 open. Four drones in
-   five arrive and do about a third of the side's harm; at most 16 are up at once. Seven units, the superweapon, the last rank's powers and
-   an AI that knows the side are still missing.
-3. The rest of sections 1 to 4.
-4. AI for both ends, balance over six pairings, then into the menus.
+   five arrive and do about a third of the side's harm; at most 16 are up at once.
+3. **Built. The rest of sections 1 to 4**, with tests of each rule (`aoc.rs`, `support_powers.rs`). The Hard AI builds nearly all of it as it
+   is and fires the volleys; it has no use yet for the Swatter, the Neighbour, towing, mines and the disguise. The same 36 matches now: 17 won, 18 lost,
+   1 open (EU 5-6-1, APA 8-4, GLA 4-8); things sent do about half of the harm.
+4. AI for both ends, balance over six pairings, then into the menus. Also: on a mined-out map small waves keep dying to one dug-in gun
+   (1 of 16 two-on-two matches never ends).
 5. Effects, music, texts.
 6. Boats, Torpedo Run, the harbour mission; after that the three generals.

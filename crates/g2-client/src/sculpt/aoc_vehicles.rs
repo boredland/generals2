@@ -506,6 +506,20 @@ fn crate_side(c: &mut Clay) {
     aerial(c, v(0.8, 2.2, 1.5), 1.4);
 }
 
+/// The Budget Cruise's missile on its way: as on its lorry, the price tag trailing.
+pub(super) fn cruise_missile(c: &mut Clay) -> Finish {
+    c.speck = 0.2;
+    let y = 0.9;
+    cruiser(c, v(0.0, y, -1.9), 3.9, 0.3, sage(), sunflower(), 1.25);
+    c.team().turned(v(0.0, y, -0.9), Vec3::Z, &[(0.0, 0.3), (0.0, 0.315), (0.4, 0.315), (0.4, 0.3)], 16);
+    c.matte(chalk() * 0.6).wire(&[v(0.0, y - 0.3, -0.9), v(0.05, y - 0.42, -1.6), v(0.0, y - 0.4, -2.1)], 0.02, 5);
+    c.set(v(0.0, y - 0.42, -2.35), turn(0.0, 0.2, 0.35), |c| {
+        c.matte(chalk()).cuboid(Vec3::ZERO, v(0.34, 0.03, 0.55));
+        c.matte(rgb(0.62, 0.10, 0.07)).cuboid(v(0.0, 0.02, 0.05), v(0.2, 0.012, 0.3));
+    });
+    Finish { dusty: 0.05, grain: 0.8, ..finish() }
+}
+
 /// One of the Flamboyance: a very pink missile with a beak and an eye for its work.
 pub(super) fn flamboyant(c: &mut Clay) -> Finish {
     c.speck = 0.3;

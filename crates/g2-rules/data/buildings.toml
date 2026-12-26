@@ -631,7 +631,6 @@ garrison = { capacity = 8, fires = true }
 
 # ---- AOC (AntiOrcCoalition) -----------------------------------------------------------------
 # docs/AOC.md: a side of our own, each with the figures of the Zero Hour building named beside it.
-# The Flamingo Pond and those who wait for more rules are here for their models; nobody builds them yet.
 
 [[building]]
 id = "aoc_cc"
@@ -684,7 +683,7 @@ id = "aoc_barracks"
 name = "AOC Internet Cafe"
 faction = "aoc"
 role = "factory"
-produces = ["aoc_volunteer", "aoc_can_opener", "aoc_gamer"]
+produces = ["aoc_volunteer", "aoc_can_opener", "aoc_gamer", "aoc_neighbour", "aoc_beekeeper"]
 researches = ["capture"]
 hp = 1000
 resists = "structure"
@@ -699,7 +698,7 @@ name = "AOC Garage"
 faction = "aoc"
 role = "factory"
 power = -1
-produces = ["aoc_hand_me_down", "aoc_doorstop", "aoc_torpedo", "aoc_loaner"]
+produces = ["aoc_hand_me_down", "aoc_doorstop", "aoc_torpedo", "aoc_delivery", "aoc_budget_cruise", "aoc_loaner"]
 researches = ["cope_cages", "duct_tape", "backwards_turret"]
 hp = 2000
 resists = "structure"
@@ -716,7 +715,7 @@ name = "AOC Drone Meadow"
 faction = "aoc"
 role = "factory"
 power = -1
-produces = ["aoc_babushka"]
+produces = ["aoc_babushka", "aoc_swatter"]
 researches = ["night_shift"]
 hp = 1500
 resists = "structure"

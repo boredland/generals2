@@ -82,7 +82,7 @@ impl World {
     /// in one tick both fail, so that it doesn't matter who was asked first.
     pub(crate) fn resolve_acts(&mut self) {
         let acts = core::mem::take(&mut self.acts);
-        let taking = |a: &Act| matches!(a, Act::Capture | Act::Hijack | Act::Unman | Act::Rig { .. });
+        let taking = |a: &Act| matches!(a, Act::Capture | Act::Hijack | Act::Unman | Act::Rig { .. } | Act::Tow);
         let owner = |w: &World, id: EntityId| w.entities.get(id).and_then(|e| e.owner);
         let owners: Vec<Option<PlayerId>> = acts.iter().map(|a| owner(self, a.0)).collect();
         let contested = |k: usize| {
@@ -124,6 +124,8 @@ impl World {
                 self.spend(unit);
             }
             Act::Unman => self.hand_over(target, None),
+            Act::Tow => self.hand_over(target, Some(player)),
+            Act::Bug { ticks } => self.bug(player, target, ticks),
             Act::Rig { .. } if !self.crewless(target) => return,
             Act::Rig { .. } => {
                 self.outfit_done(unit, player, target, act);

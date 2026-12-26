@@ -1000,7 +1000,9 @@ pub fn cruise(def: &g2_sim::Def, id: EntityId) -> f32 {
         // Its model hovers this high.
         _ if def.collector().is_some() => 7.2,
         "EU Strike Jet" => FLIGHT_HEIGHT * 1.5 + tier,
-        "EU Spy Drone" => FLIGHT_HEIGHT * 0.9,
+        "EU Spy Drone" | "AOC Lookout" => FLIGHT_HEIGHT * 0.9,
+        "AOC Bee" => FLIGHT_HEIGHT * 0.3,
+        "AOC Cruise Missile" => FLIGHT_HEIGHT * 0.7,
         n if n.ends_with("Drone") => FLIGHT_HEIGHT * 0.5,
         _ if def.is_support_jet() => SUPPORT_HEIGHT + tier,
         _ => FLIGHT_HEIGHT,
@@ -1029,6 +1031,22 @@ fn lift(sim: &Sim, e: &g2_sim::Entity) -> f32 {
 /// How high up an airfield's stands are.
 const STAND_HEIGHT: f32 = 0.34;
 
+/// Where `e`, sent by `by`, was launched, if that is still there: a volley comes from its side's
+/// superweapon, unless it flew in from the edge of the map or appeared in the air.
+fn launcher(sim: &Sim, e: &g2_sim::Entity, by: EntityId) -> Option<g2_sim::Vec2> {
+    use g2_sim::defs::{Origin, PowerKind};
+    if let Some(by) = sim.world.entity(by) {
+        return Some(by.pos);
+    }
+    let powers = sim.world.powers_of(e.owner?);
+    let site = powers.iter().flatten().find_map(|p| match p.kind {
+        PowerKind::Volley { def, origin: Origin::Site, .. } if def == e.def => p.requires,
+        _ => None,
+    })?;
+    let ours = sim.world.entities().filter(|b| b.owner == e.owner && b.def == site);
+    ours.map(|b| b.pos).min_by_key(|p| p.distance(e.pos))
+}
+
 /// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
 /// plane in between as it comes in to land. The collector's model hovers of itself; this is how
 /// much higher it goes.
@@ -1038,9 +1056,10 @@ pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     match e.flight {
         _ if !def.flies() => 0.0,
         _ if def.collector().is_some() => lift(sim, e),
-        // Something sent comes down on what it was sent at.
-        _ if let g2_sim::Order::Strike { at, .. } = e.order => {
-            cruise(def, e.id).min(1.0 + e.pos.distance(at).to_f32() * 0.5)
+        // Something sent comes up from what sent it and down on what it was sent at.
+        _ if let g2_sim::Order::Strike { at, by, .. } = e.order => {
+            let from = launcher(sim, e, by).map_or(f32::MAX, |p| 1.5 + e.pos.distance(p).to_f32() * 0.6);
+            cruise(def, e.id).min(1.0 + e.pos.distance(at).to_f32() * 0.5).min(from)
         }
         _ if def.is_support_jet() => cruise(def, e.id),
         Some(f) if !f.aloft() => STAND_HEIGHT,

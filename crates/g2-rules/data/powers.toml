@@ -748,6 +748,43 @@ rank = 1
 trains = ["aoc_gamer"]
 
 [[science]]
+id = "aoc_watch"
+name = "Neighbourhood Watch"
+text = "A lookout over any spot on the map"
+faction = "aoc"
+rank = 1
+
+[[science]]
+id = "aoc_attack_1"
+name = "Attack 'Ems 1"
+text = "One missile on one spot"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_attack_2"
+name = "Attack 'Ems 2"
+text = "Two missiles on one spot"
+faction = "aoc"
+rank = 3
+after = "aoc_attack_1"
+
+[[science]]
+id = "aoc_attack_3"
+name = "Attack 'Ems 3"
+text = "Three missiles on one spot"
+faction = "aoc"
+rank = 3
+after = "aoc_attack_2"
+
+[[science]]
+id = "aoc_cobweb"
+name = "Cobweb"
+text = "Eight drones out of nowhere, each at an enemy there"
+faction = "aoc"
+rank = 5
+
+[[science]]
 id = "aoc_loaner"
 name = "The Loaner"
 text = "Lets the Garage build the Loaner"
@@ -779,6 +816,83 @@ faction = "aoc"
 rank = 3
 after = "aoc_loot_2"
 bounty = 20
+
+# The USA's Spy Drone.
+[[support]]
+faction = "aoc"
+name = "Neighbourhood Watch"
+science = "aoc_watch"
+requires = "aoc_cc"
+recharge = 90
+blind = true
+kind = "ambush"
+unit = "aoc_lookout"
+count = 1
+
+# The Missile Strike's six bombs in one missile for each of its jets.
+[[support]]
+faction = "aoc"
+name = "Attack 'Ems"
+science = "aoc_attack_1"
+requires = "aoc_cc"
+recharge = 240
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 1
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+[[support.levels]]
+science = "aoc_attack_2"
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 2
+every = 0.5
+spread = 35
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+[[support.levels]]
+science = "aoc_attack_3"
+kind = "volley"
+sends = "aoc_attack_ems"
+from = "edge"
+count = 3
+every = 0.5
+spread = 35
+blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+# Ours.
+[[support]]
+faction = "aoc"
+name = "Cobweb"
+science = "aoc_cobweb"
+requires = "aoc_cc"
+recharge = 300
+kind = "volley"
+sends = "aoc_fpv"
+from = "there"
+count = 8
+delay = 1
+every = 0.25
+spread = 100
+blast = { damage = 250, kind = "jet_missile", radius = 5 }
+
+# The Scud Storm without its poison; each missile can be shot down.
+[[support]]
+faction = "aoc"
+name = "The Flamboyance"
+requires = "aoc_pond"
+recharge = 300
+blind = true
+kind = "volley"
+sends = "aoc_flamboyant"
+from = "site"
+count = 8
+delay = 3
+every = 0.5
+spread = 120
+blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 } }
 
 [[support]]
 faction = "aoc"

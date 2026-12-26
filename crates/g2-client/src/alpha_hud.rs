@@ -259,9 +259,9 @@ pub fn upgrade_icon(upgrade: &str) -> Option<&'static str> {
 /// `ui/images/PlayerAbility/`. Ours without an alpha power take the nearest one's.
 pub fn power_icon(power: &str) -> Option<&'static str> {
     Some(match power {
-        "Spy Drone" => "PlayerAbility/EU/UAVSpyDrone",
+        "Spy Drone" | "Neighbourhood Watch" => "PlayerAbility/EU/UAVSpyDrone",
         "Paradrop" | "Tank Drop" | "Infantry Drop" => "PlayerAbility/EU/DeployStrikeTeam",
-        "Missile Strike" => "PlayerAbility/EU/AirRaid",
+        "Missile Strike" | "Attack 'Ems" => "PlayerAbility/EU/AirRaid",
         "Emergency Repair" => "PlayerAbility/EU/Bulwark",
         "Fuel Air Bomb" => "PlayerAbility/EU/FuelAirBomb",
         "Leaflet Drop" => "PlayerAbility/APA/Misdirection",
@@ -274,11 +274,11 @@ pub fn power_icon(power: &str) -> Option<&'static str> {
         "Frenzy" => "PlayerAbility/APA/ThunderClap",
         "Pulse Bomb" => "PlayerAbility/EU/PlasmaBomb",
         "Nuclear Missile" => "PlayerAbility/APA/NeutronBomb",
-        "Rebel Ambush" => "PlayerAbility/GLA/MassRPGStrike",
+        "Rebel Ambush" | "Cobweb" => "PlayerAbility/GLA/MassRPGStrike",
         "Toxin Bomb" => "PlayerAbility/GLA/ToxinBomb",
         "Sneak Attack" => "PlayerAbility/GLA/UnearthTunnel",
         "GPS Scrambler" => "PlayerAbility/GLA/GPSScrambler",
-        "Scud Storm" => "SuperWeapon/GLA/SW_GS_ScudStrm",
+        "Scud Storm" | "The Flamboyance" => "SuperWeapon/GLA/SW_GS_ScudStrm",
         _ => return None,
     })
 }

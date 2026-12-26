@@ -183,6 +183,91 @@ pub(super) fn fpv(c: &mut Clay) -> Finish {
     Finish { dusty: 0.1, grain: 0.6, reach: 0.8, ..finish() }
 }
 
+/// One of the Beekeeper's: as big as a cat, or nobody would see it from up here.
+pub(super) fn bee(c: &mut Clay) -> Finish {
+    c.speck = 0.12;
+    let y = 0.8;
+    let dark = rgb(0.05, 0.045, 0.04);
+    // Banded behind, furred in the middle, all eyes in front.
+    let belly = [(0.0, 0.0), (0.08, 0.12), (0.26, 0.25), (0.5, 0.33), (0.74, 0.31), (0.9, 0.18)];
+    c.paint(sunflower()).turned(v(0.0, y - 0.06, -0.95), Vec3::Z, &belly, 14);
+    c.paint(dark);
+    for (z, r) in [(-0.76, 0.225), (-0.52, 0.325), (-0.27, 0.33)] {
+        c.turned(
+            v(0.0, y - 0.06, z),
+            Vec3::Z,
+            &[(0.0, r - 0.02), (0.02, r + 0.015), (0.1, r + 0.015), (0.12, r - 0.02)],
+            14,
+        );
+    }
+    gunmetal(c).turned(v(0.0, y - 0.06, -0.93), -Vec3::Z, &[(0.0, 0.04), (0.24, 0.0)], 8);
+    c.matte(sunflower() * 0.6).lump(v(0.0, y + 0.02, 0.18), FLAT, v(0.600, 0.580, 0.620), 12);
+    c.paint(dark).lump(v(0.0, y - 0.02, 0.56), FLAT, v(0.400, 0.380, 0.340), 12);
+    c.both(|c| {
+        glass(c).lump(v(0.14, y + 0.03, 0.6), FLAT, v(0.200, 0.280, 0.240), 12);
+        c.matte(dark).wire(&[v(0.06, y + 0.12, 0.66), v(0.12, y + 0.3, 0.8), v(0.16, y + 0.26, 0.96)], 0.02, 5);
+        for z in [0.0, 0.16, 0.32] {
+            c.wire(&[v(0.18, y - 0.18, z), v(0.34, y - 0.3, z - 0.02), v(0.32, y - 0.5, z - 0.14)], 0.025, 5);
+        }
+        c.matte(chalk());
+        c.set(v(0.2, y + 0.26, 0.2), turn(0.45, 0.0, 0.3), |c| {
+            c.lump(v(0.38, 0.0, 0.0), FLAT, v(0.840, 0.030, 0.320), 12)
+        });
+        c.set(v(0.16, y + 0.24, 0.06), turn(0.95, 0.0, 0.25), |c| {
+            c.lump(v(0.27, 0.0, 0.0), FLAT, v(0.600, 0.030, 0.240), 12)
+        });
+    });
+    // Whose it is, tied round its neck.
+    c.team().turned(v(0.0, y, 0.36), Vec3::Z, &[(0.0, 0.2), (0.0, 0.25), (0.08, 0.25), (0.08, 0.2)], 12);
+    Finish { dusty: 0.05, grain: 0.5, reach: 0.6, ..finish() }
+}
+
+/// The Neighbourhood Watch's: the Gamer's drone with a pair of field glasses in place of the
+/// rocket's head, under a curtain to look out from behind.
+pub(super) fn lookout(c: &mut Clay) -> Finish {
+    c.speck = 0.2;
+    c.bevel = 0.02;
+    let y = 1.05;
+    let carbon = rgb(0.09, 0.09, 0.10);
+    for (a, dir) in [(0.86, 1.0), (-0.86, -1.0), (PI - 0.86, -1.0), (PI + 0.86, 1.0f32)] {
+        c.set(v(0.0, y, 0.0), turn(a, 0.0, 0.0), |c| {
+            c.paint(carbon).cuboid(v(0.0, 0.0, 0.62), v(0.17, 0.07, 1.2));
+            screw(c, v(0.0, 0.24, 1.18), 0.74, 0.12, chalk(), dir);
+        });
+    }
+    c.plan_both(y - 0.05, y + 0.3, 0.0, &[(0.2, 0.6), (0.34, 0.3), (0.34, -0.4), (0.2, -0.62)]);
+    c.team().cuboid(v(0.0, y + 0.42, -0.08), v(0.42, 0.24, 0.92));
+    c.set(v(0.0, y + 0.548, -0.07), FLAT, |c| {
+        c.matte(chalk());
+        orc(c, 0.36, loam() * 0.6);
+    });
+    // The glasses, on a bracket, looking down and ahead.
+    c.set(v(0.0, y - 0.28, 0.32), turn(0.0, 0.45, 0.0), |c| {
+        c.paint(loam() * 0.6);
+        c.both(|c| {
+            c.turned(
+                v(0.17, 0.0, -0.4),
+                Vec3::Z,
+                &[(0.0, 0.1), (0.12, 0.09), (0.3, 0.1), (0.42, 0.155), (0.8, 0.165)],
+                14,
+            );
+        });
+        c.cuboid(v(0.0, 0.03, -0.05), v(0.3, 0.09, 0.22));
+        c.both(|c| {
+            glass(c).turned(v(0.17, 0.0, 0.39), Vec3::Z, &[(0.0, 0.15), (0.03, 0.12), (0.035, 0.0)], 14);
+        });
+    });
+    // The curtain on its rail, parted.
+    c.metal(sunflower()).cuboid(v(0.0, y + 0.02, 0.82), v(1.05, 0.04, 0.04));
+    c.both(|c| {
+        for (k, x) in [0.24f32, 0.33, 0.42, 0.5].into_iter().enumerate() {
+            let tint = if k % 2 == 0 { chalk() } else { rgb(0.62, 0.10, 0.07) };
+            c.matte(tint).cuboid(v(x, y - 0.2, 0.82 + 0.02 * (k % 2) as f32), v(0.085, 0.42, 0.035));
+        }
+    });
+    Finish { dusty: 0.1, grain: 0.6, reach: 0.8, ..finish() }
+}
+
 /// The Babushka: six arms round a body in a flowered headscarf, knotted under the chin, with
 /// four bottles of trouble in her apron.
 pub(super) fn babushka(c: &mut Clay) -> Finish {

@@ -363,14 +363,14 @@ research_time = 5
 
 # ---- The AntiOrcCoalition's (docs/AOC.md) ----------------------------------------------------
 
-# Ours: the Gamers' drones fly over a fibre. Neither interference nor an outage bothers them, but the
+# Ours: the drones of Gamers and Special Deliveries fly over a fibre. Neither interference nor an outage bothers them, but the
 # spool is only so long. Those already in the air stay as they were.
 [[upgrade]]
 id = "fibre_optics"
 name = "Fibre Optics"
 cost = 1500
 research_time = 40
-effects = [{ unit = "aoc_gamer", effect = "weapon", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 250, cooldown = 0.5, clip = { shots = 2, reload = 8 }, sends = "aoc_fpv" } }, { units = ["aoc_gamer", "aoc_delivery"], effect = "wired" }]
+effects = [{ unit = "aoc_gamer", effect = "weapon", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 250, cooldown = 0.5, clip = { shots = 2, reload = 8 }, sends = "aoc_fpv" } }, { unit = "aoc_delivery", effect = "weapon", weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 250, cooldown = 0.5, clip = { shots = 6, reload = 60 }, sends = "aoc_fpv" } }, { units = ["aoc_gamer", "aoc_delivery"], effect = "wired" }]
 
 # Ours.
 [[upgrade]]

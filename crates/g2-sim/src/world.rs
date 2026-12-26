@@ -24,6 +24,8 @@ const INFANTRY_MEND_PERCENT: i32 = 50;
 pub(crate) const SLACK: Fx = Fx::from_int(1);
 /// Armed units notice enemies this far beyond their weapon range (idle guard, attack-move).
 pub(crate) const ACQUIRE: Fx = Fx::from_int(15);
+/// The same for what has to fly into its target (`Weapon::rams`). Ours.
+const RAM_ACQUIRE: Fx = Fx::from_int(60);
 /// Who guards something goes for enemies this much further from it than their weapon reaches, and
 /// follows them for `GUARD_CHASE` more. Ours, as the next two.
 const GUARD: Fx = Fx::from_int(40);
@@ -490,6 +492,9 @@ pub struct World {
     pub(crate) drops: Vec<crate::powers::PendingDrop>,
     pub(crate) beams: Vec<crate::powers::Beam>,
     pub(crate) pings: Vec<crate::outfit::Ping>,
+    /// Bugged buildings, in order of bugging, and what volleys have still to send (`crate::sent`).
+    pub(crate) bugs: Vec<crate::sent::Bug>,
+    pub(crate) launches: Vec<crate::sent::Launch>,
     /// Harm to the men at a building's weapon this tick (`Def::crew`), applied with the shots.
     pub(crate) crew_hits: Vec<(EntityId, i32)>,
     /// Each player's battle plans in force. A pure function of hashed state, so not hashed.
@@ -514,6 +519,11 @@ pub struct World {
 
 /// The largest vehicle a helicopter lifts.
 const LOADABLE: Fx = Fx::from_int(4);
+
+/// How far beyond its reach whoever has `w` takes notice of an enemy.
+fn acquires(w: crate::defs::Weapon) -> Fx {
+    if w.rams { RAM_ACQUIRE } else { ACQUIRE }
+}
 
 /// The reach of a packed gun: less than any distance.
 const NO_REACH: Fx = Fx::from_int(-1_000);
@@ -618,6 +628,8 @@ impl World {
             drops: Vec::new(),
             beams: Vec::new(),
             pings: Vec::new(),
+            bugs: Vec::new(),
+            launches: Vec::new(),
             crew_hits: Vec::new(),
             plans: Vec::new(),
             visions: setup.players.iter().map(|_| crate::fog::Vision::new(setup.map.width, setup.map.height)).collect(),
@@ -1252,6 +1264,7 @@ impl World {
         self.land_bolts();
         self.trip_mines();
         self.land_drops();
+        self.launch_volleys();
         self.update_beams();
         self.land_blasts();
         self.land_fields();
@@ -2881,6 +2894,9 @@ impl World {
                 self.fire_in_passing(id, t, w);
             }
         }
+        // A car full of explosives waits for the word, and so does who is in disguise.
+        let charged = d.armour != crate::defs::Armour::Infantry && weapon.is_some_and(|w| w.suicidal && !w.rams);
+        let waits = charged || self.entities.get(id).unwrap().disguise.is_some();
         let (new_pos, new_order) = match order {
             Order::Idle => {
                 // Guard: an idle armed unit engages what comes close and then walks back. A
@@ -2893,10 +2909,8 @@ impl World {
                     self.start_deploy(id, dep.ticks);
                     return;
                 }
-                let acquire = if deployed { Fx::ZERO } else { ACQUIRE };
-                // A car full of explosives waits for the word.
-                let waits = d.armour != crate::defs::Armour::Infantry;
-                let weapon = weapon.filter(|w| !(w.suicidal && waits));
+                let acquire = if deployed { Fx::ZERO } else { weapon.map_or(ACQUIRE, acquires) };
+                let weapon = weapon.filter(|_| !waits);
                 match weapon.and_then(|w| self.enemy_in_band(owner, pos, w, acquire)) {
                     Some(t) => (pos, Order::AttackMove { dest: pos, pace: speed, engaged: Some(t) }),
                     None => (pos, Order::Idle),
@@ -2909,8 +2923,7 @@ impl World {
                     self.start_deploy(id, dep.ticks);
                     return;
                 }
-                let waits = d.armour != crate::defs::Armour::Infantry;
-                let weapon = weapon.filter(|w| !(w.suicidal && waits));
+                let weapon = weapon.filter(|_| !waits);
                 let target = weapon.and_then(|w| {
                     engaged
                         .filter(|&t| self.in_reach(owner, t, pos, w, Fx::ZERO))
@@ -2927,8 +2940,7 @@ impl World {
                     .is_some_and(|w| self.entities.get(w).is_none_or(|e| e.hp <= 0 || self.hostile(owner, e.owner)));
                 let (ward, at) = if lost { (None, pos) } else { (ward, at) };
                 let (post, near) = self.post(ward, at, within, radius);
-                let waits = d.armour != crate::defs::Armour::Infantry;
-                let weapon = weapon.filter(|w| !(w.suicidal && waits));
+                let weapon = weapon.filter(|_| !waits);
                 let target = weapon.and_then(|w| {
                     let any = crate::defs::Weapon { min_range: Fx::ZERO, ..w };
                     engaged
@@ -3025,10 +3037,10 @@ impl World {
                                 let d = self.rules.def(e.def);
                                 self.sees(owner, e)
                                     && w.range_vs(self.aloft(e))
-                                        .is_some_and(|r| e.pos.distance(pos) - d.radius <= r + ACQUIRE)
+                                        .is_some_and(|r| e.pos.distance(pos) - d.radius <= r + acquires(w))
                             })
                         })
-                        .or_else(|| self.enemy_in_band(owner, pos, w, ACQUIRE));
+                        .or_else(|| self.enemy_in_band(owner, pos, w, acquires(w)));
                     match target {
                         // A deployed unit can't chase: it fires at what is in its band, else
                         // waits for the guard check (Idle) to pick another target.
@@ -3394,6 +3406,10 @@ impl World {
             if w.kind.subdues() && e.sent.as_ref().is_some_and(|s| s.wired) {
                 continue;
             }
+            // One for each is enough.
+            if w.rams && self.rammed(e.id, w) {
+                continue;
+            }
             // What already doesn't work can wait.
             let idle = w.kind.subdues() && e.stunned();
             let key = (idle || !d.is_unit(), gap, e.id);
@@ -3487,14 +3503,18 @@ impl World {
         let lit = self.entities.get(target).unwrap().status_percent(StatusKind::Marked) as u32;
         let e = self.entities.get_mut(id).unwrap();
         e.cooldown = (e.cooldown * 100 / lit.max(1)).max(1);
-        // Firing gives a stealth unit away for a while.
-        if stealthy {
+        // Firing gives a stealth unit away for a while; pointing something out doesn't.
+        if stealthy && w.mark.is_none() {
             e.revealed_until = Some(tick + STEALTH_REVEAL_TICKS);
         }
         if w.suicidal {
             // The charge goes off with the unit: its blast, set off as it is swept away.
             self.entities.get_mut(id).unwrap().hp = 0;
             self.stats[owner.0 as usize].units_lost += 1;
+            if w.rams {
+                let damage = w.damage_on(self.resists_of(self.entities.get(target).unwrap()), flying);
+                self.shots.push((id, owner, target, damage, false));
+            }
             return pos;
         }
         if clears.is_some()
@@ -3505,6 +3525,8 @@ impl World {
             return pos;
         }
         if let Some(def) = w.sends {
+            // Whoever it passed for, now they know.
+            self.entities.get_mut(id).unwrap().disguise = None;
             self.send(id, owner, def, target, w);
             return pos;
         }
@@ -4174,6 +4196,7 @@ impl World {
                 }
             }
             PowerKind::Shelling { .. }
+            | PowerKind::Volley { .. }
             | PowerKind::Flyby { .. }
             | PowerKind::Beam { .. }
             | PowerKind::Gunship { .. }
@@ -4980,10 +5003,12 @@ impl World {
             let owner = PlayerId(i as u8);
             let (faction, general) = (self.players[i].faction, self.players[i].general);
             // Ground units only: the waves walk in, so the schedule's tuning holds. One with no
-            // weapon would never attack, and outlast the match hidden somewhere; heroes are for
+            // weapon (one that only points things out has none) would never attack, and outlast
+            // the match hidden somewhere; heroes are for
             // a side to have one of, and what a science unlocks for who has bought it.
             let fights = |d: &crate::defs::Def| {
-                !d.flies() && d.weapon().is_some() && d.armed_by.is_none() && !d.unique && d.science.is_none()
+                let armed = d.weapon().is_some_and(|w| w.mark.is_none()) && d.armed_by.is_none();
+                !d.flies() && armed && !d.unique && d.science.is_none()
             };
             let roster: Vec<DefId> = self
                 .rules

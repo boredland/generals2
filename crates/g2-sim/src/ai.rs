@@ -550,12 +550,22 @@ impl Ai {
             self.regroup_until = world.tick() + 20 * TICKS_PER_SECOND;
         }
 
+        // Nothing comes in and nobody is left outside: whoever sits in a house comes out for a last
+        // attack, or two such sides would sit there for good.
+        let broke = !base::earning(world, me, mine);
+        if broke && army.is_empty() {
+            let houses = mine.iter().filter(|e| rules.def(e.def).role() == Some(BuildingRole::Civilian));
+            out.extend(houses.map(|e| CommandKind::Evacuate { container: e.id }));
+            return;
+        }
+
         // Garrisons: idle infantry at home take an empty civilian building near the base, one
         // building at a time, so the base's approaches have a strongpoint.
         if let Some(house) = world
             .entities()
             .filter(|e| {
-                e.owner.is_none()
+                !broke
+                    && e.owner.is_none()
                     && rules.def(e.def).role() == Some(BuildingRole::Civilian)
                     && near_base(e.pos)
                     && vision.is_visible(e.pos)
@@ -590,7 +600,7 @@ impl Ai {
         let price = idle.iter().map(|e| rules.def(e.def)).map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>();
         let heads = idle.len().max((price / base::FIGHTER) as usize);
         let strong = heads >= size && ready * 2 >= self.enemy_seen * 3;
-        if (strong || (!base::earning(world, me, mine) && !idle.is_empty()))
+        if (strong || (broke && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {
             out.push(CommandKind::AttackMove { units: idle.iter().map(|e| e.id).collect(), target });

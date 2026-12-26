@@ -342,9 +342,7 @@ mod tests {
             let w = World::new(&setup, r);
             let who = general.map_or(faction.name(), |g| r.general(g).name);
             let all = chains(&w, PlayerId(0));
-            // The fourth side has nothing for a general's last rank yet (docs/AOC.md, step 3).
-            let ranks: &[_] = if faction == Faction::Aoc { &[1, 3] } else { &[1, 3, 5] };
-            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), ranks, "{who}");
+            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 3, 5], "{who}");
             let mut listed: Vec<_> = all.iter().flat_map(|c| c.1.iter().flatten().copied()).collect();
             listed.sort();
             let ours: Vec<_> = (0..r.sciences.len() as u16).map(ScienceId).collect();

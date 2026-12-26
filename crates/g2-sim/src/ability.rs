@@ -12,14 +12,14 @@ use crate::entity::{EntityId, Order, PlayerId, Product};
 use crate::fixed::{Fx, Vec2};
 use crate::world::{Event, POWER_SOURCE, PendingBlast, SLACK, ShellSource, World};
 
-/// A mine a support plane has strewn (`Cargo::Mines`): hidden from every other player, it lies at
+/// A mine a support plane (`Cargo::Mines`) or a unit (`AbilityKind::Lay`) has strewn: hidden from every other player, it lies at
 /// `at` until an enemy of `owner` on the ground comes within `radius`, then lets off its `blast`.
 /// Part of the state hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mine {
     pub owner: PlayerId,
-    /// The power that strewed it, for drawing it.
-    pub slot: u8,
+    /// What strewed it, for drawing it.
+    pub source: ShellSource,
     pub at: Vec2,
     pub radius: Fx,
     pub blast: Blast,
@@ -233,6 +233,27 @@ impl World {
         self.events.push(Event::AbilityUsed { player: owner, unit: id, def, slot, at });
     }
 
+    /// `count` mines of `player`'s come to lie at random spots within `spread` of `at`, those on
+    /// open ground.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn strew(
+        &mut self,
+        owner: PlayerId,
+        source: ShellSource,
+        at: Vec2,
+        count: u32,
+        spread: Fx,
+        radius: Fx,
+        blast: Blast,
+    ) {
+        for _ in 0..count {
+            let at = self.scatter(at, spread);
+            if self.map.walkable(at) {
+                self.mines.push(Mine { owner, source, at, radius, blast });
+            }
+        }
+    }
+
     /// Mines whose owner is out are dropped; the rest go off once an enemy on the ground is within
     /// reach.
     pub(crate) fn spring_mines(&mut self) {
@@ -257,7 +278,7 @@ impl World {
             self.blasts.push(PendingBlast {
                 shooter: POWER_SOURCE,
                 owner: m.owner,
-                source: ShellSource::Power { player: m.owner, slot: m.slot },
+                source: m.source,
                 at: m.at,
                 lands: self.tick + 1,
                 blast: m.blast,

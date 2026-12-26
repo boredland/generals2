@@ -164,6 +164,9 @@ pub mod ids {
         AOC_SWATTER = 138,
         AOC_FLAMBOYANT = 139,
         AOC_ATTACK_EMS = 140,
+        AOC_BEE = 141,
+        AOC_CRUISE_MISSILE = 142,
+        AOC_LOOKOUT = 143,
     });
 }
 

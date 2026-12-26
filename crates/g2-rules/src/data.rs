@@ -14,9 +14,9 @@ use std::path::Path;
 use g2_sim::defs::{
     Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
     DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
-    HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Outer, Plan, Power, PowerKind, Residue, Resists, Rules, Science,
-    ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Upgrade, UpgradeId, Veterancy,
-    Weapon,
+    HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Origin, Outer, Plan, Power, PowerKind, Residue, Resists, Rules,
+    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, Taps, Targets, Turret, Upgrade, UpgradeId,
+    Veterancy, Weapon,
 };
 use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -688,6 +688,7 @@ fn weapon_table(mut t: Entry, ids: &Ids) -> Res<Weapon> {
         jolt_radius: t.or("jolt_radius", Fx::ZERO, Val::dist)?,
         neutron: t.or("neutron", Fx::ZERO, Val::dist)?,
         sends: t.get("sends", |v| v.def(ids))?,
+        rams: t.or("rams", false, Val::bool)?,
     };
     t.done()?;
     Ok(w)
@@ -840,6 +841,7 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
             ("salvo", 10),
             ("spy", 11),
             ("fit", 12),
+            ("lay", 13),
         ])
     })?;
     let kind = match kind {
@@ -874,6 +876,13 @@ fn ability(mut t: Entry, ids: &Ids) -> Res<Ability> {
         9 => AbilityKind::Plan(t.need("plan", |v| {
             v.pick(&[("bombardment", Plan::Bombardment), ("hold", Plan::Hold), ("search", Plan::Search)])
         })?),
+        13 => AbilityKind::Lay {
+            range: t.need("range", Val::dist)?,
+            count: t.need("mines", Val::int)?,
+            spread: t.need("spread", Val::dist)?,
+            trip: t.need("trip", Val::dist)?,
+            blast: t.need("blast", blast)?,
+        },
         11 => AbilityKind::Spy { ticks: t.need("lasts", Val::time)? },
         12 => AbilityKind::Fit {
             what: match t.need("fitting", |v| v.pick(&[("rods", 0), ("netting", 1), ("mines", 2)]))? {
@@ -916,6 +925,8 @@ fn act(v: &Val) -> Res<Act> {
             ("storm", 10),
             ("rig", 11),
             ("trap", 12),
+            ("bug", 13),
+            ("tow", 14),
         ])
     })?;
     let a = match what {
@@ -933,6 +944,8 @@ fn act(v: &Val) -> Res<Act> {
         9 => Act::Disguise,
         10 => Act::Storm,
         11 => Act::Rig { blast: t.need("blast", blast)? },
+        13 => Act::Bug { ticks: t.need("lasts", Val::time)? },
+        14 => Act::Tow,
         12 => Act::Trap { blast: t.need("blast", blast)? },
         _ => Act::Charge { fuse: t.get("fuse", Val::time)?, blast: t.need("blast", blast)? },
     };
@@ -1026,6 +1039,7 @@ fn power_kind(t: &mut Entry, ids: &Ids) -> Res<PowerKind> {
             ("cash_hack", 6),
             ("raise", 7),
             ("scramble", 8),
+            ("volley", 9),
         ])
     })?;
     Ok(match kind {
@@ -1037,6 +1051,17 @@ fn power_kind(t: &mut Entry, ids: &Ids) -> Res<PowerKind> {
             every_ticks: t.or("every", 0, Val::time)?,
             speed: t.or("speed", Fx::ZERO, Val::speed)?,
             spread: t.or("spread", Fx::ZERO, Val::dist)?,
+            blast: t.need("blast", blast)?,
+        },
+        9 => PowerKind::Volley {
+            def: t.need("sends", |v| v.def(ids))?,
+            count: t.need("count", Val::int)?,
+            every_ticks: t.or("every", 0, Val::time)?,
+            delay_ticks: t.or("delay", 0, Val::time)?,
+            spread: t.or("spread", Fx::ZERO, Val::dist)?,
+            origin: t.need("from", |v| {
+                v.pick(&[("site", Origin::Site), ("edge", Origin::Edge), ("there", Origin::There)])
+            })?,
             blast: t.need("blast", blast)?,
         },
         3 => PowerKind::Flyby {
@@ -1376,6 +1401,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         guns: [t.get("top_gun", |v| weapon(v, ids))?, t.get("top_gun_air", |v| weapon(v, ids))?],
         fitted: t.or("fitted", false, Val::bool)?,
         linked: t.or("linked", false, Val::bool)?,
+        robot: t.or("robot", false, Val::bool)?,
     };
     t.done()?;
     Ok(d)

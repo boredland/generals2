@@ -1688,7 +1688,7 @@ impl Slot {
             AbilityKind::Earn { .. } => (Icon::Supply, None),
             AbilityKind::Switch if rules.def(d).is_building() => (Icon::Power, None),
             AbilityKind::Switch | AbilityKind::Salvo { .. } => (Icon::Missile, None),
-            AbilityKind::Detonate { .. } | AbilityKind::TouchOff => (Icon::Barrage, None),
+            AbilityKind::Detonate { .. } | AbilityKind::TouchOff | AbilityKind::Lay { .. } => (Icon::Barrage, None),
             AbilityKind::Clear { .. } => (Icon::Dozer, None),
             AbilityKind::Fit { what, .. } => (
                 match what {
@@ -1711,7 +1711,8 @@ impl Slot {
                     Act::Capture => Icon::Building,
                     Act::Disguise => Icon::Cloak,
                     Act::Steal { .. } => Icon::Supply,
-                    Act::Hijack | Act::Unman | Act::Rig { .. } => Icon::Vehicle,
+                    Act::Hijack | Act::Unman | Act::Rig { .. } | Act::Tow => Icon::Vehicle,
+                    Act::Bug { .. } => Icon::Recon,
                     Act::Disable { .. } => Icon::Power,
                     Act::Charge { .. } | Act::Trap { .. } | Act::Sabotage { .. } => Icon::Barrage,
                     Act::Knife { .. } | Act::Storm => Icon::Infantry,

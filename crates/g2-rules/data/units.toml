@@ -1324,8 +1324,8 @@ body = [16, 37]
 speed = 30
 constructor = true
 experience = 0
-builds = ["aoc_power", "aoc_supply", "aoc_barracks", "aoc_factory", "aoc_airfield", "aoc_tech_lab", "aoc_crowdfunder", "aoc_pitchfork", "aoc_eavesdropper", "aoc_cc"]
-abilities = ["clear_mines"]
+builds = ["aoc_power", "aoc_supply", "aoc_barracks", "aoc_factory", "aoc_airfield", "aoc_tech_lab", "aoc_crowdfunder", "aoc_pitchfork", "aoc_eavesdropper", "aoc_pond", "aoc_cc"]
+abilities = ["clear_mines", "tow"]
 
 # China's Supply Truck.
 [[unit]]
@@ -1436,6 +1436,7 @@ weapon = { damage = 20, kind = "armour_piercing", splash = 5, scatter_infantry =
 # The Sentry Drone, in plain sight. Ours: set up it reaches 200.
 [[unit]]
 id = "aoc_doorstop"
+robot = true
 name = "AOC Doorstop"
 faction = "aoc"
 hp = 300
@@ -1458,6 +1459,7 @@ sight = 350
 # The Demo Trap's charge on wheels, with the Bomb Truck's hit points and speed.
 [[unit]]
 id = "aoc_torpedo"
+robot = true
 name = "AOC Dry-Dock Torpedo"
 faction = "aoc"
 hp = 220
@@ -1518,11 +1520,9 @@ experience = [50, 50, 100, 200]
 ranks = { at = [100, 200, 400] }
 weapon = { damage = 100, kind = "explosion", splash = 5, outer = { damage = 40, radius = 25 }, range = 20, speed = 60, cooldown = 0.5, clip = { shots = 4, reload = 15 } }
 stealth_by = "night_shift"
+abilities = ["lay_mines"]
 
-# Those below wait for rules of their own (docs/AOC.md, step 3): nobody makes them yet, and their
-# weapons are still to come.
-
-# The Saboteur.
+# The Saboteur, with the Assault APC's designator: at what she points out everyone fires faster.
 [[unit]]
 id = "aoc_neighbour"
 name = "AOC Nosy Neighbour"
@@ -1537,11 +1537,12 @@ speed = 30
 sight = 150
 experience = [15, 15, 30, 40]
 ranks = { at = [40, 60, 120] }
-abilities = ["sabotage"]
+weapon = { damage = 0, kind = "laser", range = 200, cooldown = 0.2, mark = { status = "marked", percent = 150, duration = 0.25 } }
+abilities = ["bug", "sabotage"]
 stealth = true
 needs = ["aoc_factory"]
 
-# Colonel Burton.
+# Colonel Burton, with the Agent's trick for the Tractor to tow what is left. Ours: four bees at a time.
 [[unit]]
 id = "aoc_beekeeper"
 name = "AOC Beekeeper"
@@ -1556,12 +1557,13 @@ crushable = 2
 speed = 30
 experience = [50, 100, 100, 150]
 ranks = { at = [200, 300, 600] }
+weapon = { damage = 30, kind = "explosion", range = 200, cooldown = 0.25, clip = { shots = 4, reload = 3 }, targets = "both", sends = "aoc_bee" }
 abilities = ["timed_charge", "kill_crew"]
 stealth = true
 unique = true
 needs = ["aoc_tech_lab"]
 
-# The Bomb Truck.
+# The Bomb Truck with a load of drones: six in three seconds, and a minute to restock (ours).
 [[unit]]
 id = "aoc_delivery"
 name = "AOC Special Delivery"
@@ -1579,6 +1581,8 @@ turns = 90
 experience = 50
 sight = 150
 garrison = { capacity = 5 }
+weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 300, cooldown = 0.5, clip = { shots = 6, reload = 60 }, sends = "aoc_fpv" }
+abilities = ["bomb_disguise"]
 linked = true
 needs = ["aoc_tech_lab"]
 
@@ -1598,9 +1602,11 @@ wary = true
 body = [14, 37]
 speed = 30
 experience = [50, 50, 100, 150]
+ranks = { at = [200, 400, 800] }
+weapon = { damage = 150, kind = "explosion", outer = { damage = 50, radius = 25 }, splash = 10, range = 350, min_range = 100, cooldown = 7, aim = 0.25, spares = "kin", missile = true, sends = "aoc_cruise_missile" }
 needs = ["aoc_tech_lab"]
 
-# The Terrorist's price; its hit points are ours.
+# The Terrorist's price, the Raptor's missile for a charge; its hit points are ours.
 [[unit]]
 id = "aoc_swatter"
 name = "AOC Swatter"
@@ -1615,14 +1621,16 @@ body = [14, 19]
 speed = 175
 flies = true
 linked = true
+sight = 300
 experience = 20
+weapon = { damage = 100, kind = "explosion", range = 10, cooldown = 1, targets = "air", suicidal = true, rams = true }
 
-# What the superweapon and the Attack 'Ems power will send. Ours.
+# What the superweapon and the Attack 'Ems power send. Ours.
 [[unit]]
 id = "aoc_flamboyant"
 name = "AOC Flamboyant"
 faction = "aoc"
-hp = 150
+hp = 60
 armour = "light"
 resists = "missile"
 radius = 10
@@ -1635,11 +1643,56 @@ experience = 0
 id = "aoc_attack_ems"
 name = "AOC Attack 'Ems"
 faction = "aoc"
-hp = 150
+hp = 60
 armour = "light"
 resists = "missile"
 radius = 10
 body = [9, 31]
 speed = 300
 flies = true
+experience = 0
+
+# What the Beekeeper sends. They know their way without a link. Ours.
+[[unit]]
+id = "aoc_bee"
+name = "AOC Bee"
+faction = "aoc"
+hp = 10
+armour = "light"
+resists = "bee"
+radius = 3
+body = [10, 12]
+speed = 100
+flies = true
+experience = 0
+
+# What the Budget Cruise sends: no shell, but a thing that can be shot down. Ours.
+[[unit]]
+id = "aoc_cruise_missile"
+name = "AOC Cruise Missile"
+faction = "aoc"
+hp = 40
+armour = "light"
+resists = "missile"
+radius = 5
+body = [14, 26]
+speed = 200
+flies = true
+experience = 0
+
+# The USA's Spy Drone, for the Neighbourhood Watch.
+[[unit]]
+id = "aoc_lookout"
+name = "AOC Lookout"
+faction = "aoc"
+hp = 200
+armour = "light"
+resists = "plane"
+radius = 5
+body = [17, 11]
+speed = 0
+flies = true
+stealth = true
+detection = 250
+sight = 250
 experience = 0

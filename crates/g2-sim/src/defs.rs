@@ -273,6 +273,9 @@ pub struct Weapon {
     /// weapon's harm where it arrives, unless it is shot down first. Of these its shooter has no
     /// more out at once than a clip holds.
     pub sends: Option<DefId>,
+    /// A `suicidal` one that does its harm to the very thing it runs into, aircraft too, which no
+    /// blast reaches. Its unit goes for what comes near by itself.
+    pub rams: bool,
 }
 
 /// Whom of its own side a blast leaves alone; the enemy it always harms, neutrals never. The
@@ -580,6 +583,9 @@ pub enum AbilityKind {
     Plan(Plan),
     /// A building is given `what` for `credits`, there after `ticks` and for good.
     Fit { what: Fitting, credits: i64, ticks: u32 },
+    /// The unit strews `count` hidden mines within `spread` of a point no further than `range`
+    /// away; each goes off as `blast` when an enemy on the ground comes within `trip` of it.
+    Lay { range: Fx, count: u32, spread: Fx, trip: Fx, blast: Blast },
     /// `count` rockets, one every `every_ticks`, at spots within `spread` of a point no further
     /// than `range` away.
     Salvo { range: Fx, count: u32, every_ticks: u32, spread: Fx, speed: Fx, blast: Blast },
@@ -629,6 +635,11 @@ pub enum Act {
     /// Hidden in a building of its own side's or nobody's, it goes off as an enemy gets in or takes
     /// it, or as it is destroyed.
     Trap { blast: Blast },
+    /// The unit's player sees what the building sees for `ticks`, until a detector of its owner's
+    /// finds the bug (`World::bugs`).
+    Bug { ticks: u32 },
+    /// A vehicle with no crew is its player's from now on, and the unit stays what it is.
+    Tow,
 }
 
 impl Act {
@@ -640,21 +651,24 @@ impl Act {
         match self {
             // Hackers at work lock their own doors.
             Act::Capture => def.is_building() && !fixed && def.garrison.is_none_or(|g| g.only.is_empty()),
-            Act::Disable { vehicle: true, .. } | Act::Hijack | Act::Unman => vehicle,
+            Act::Disable { vehicle: true, .. } | Act::Tow => vehicle,
+            Act::Hijack | Act::Unman => vehicle && !def.robot,
             Act::Disable { .. } => def.is_building(),
             Act::Steal { .. } => matches!(role, Some(BuildingRole::SupplyCenter)),
-            Act::Sabotage { .. } => def.is_building() && !fixed,
+            Act::Sabotage { .. } | Act::Bug { .. } => def.is_building() && !fixed,
             Act::Charge { .. } => def.is_building() || vehicle,
             Act::Trap { .. } => def.is_building(),
             Act::Knife { .. } => def.is_unit() && def.armour == Armour::Infantry && def.crowd == 0,
-            Act::Disguise | Act::Rig { .. } => vehicle && !def.is_constructor(),
+            Act::Disguise | Act::Rig { .. } => {
+                vehicle && !def.is_constructor() && !(def.robot && *self != Act::Disguise)
+            }
             Act::Storm => def.is_building() || def.is_unit() && !def.flies(),
         }
     }
 
     /// Whether what it is done to need not be an enemy's.
     pub fn any_side(&self) -> bool {
-        matches!(self, Act::Disguise | Act::Rig { .. } | Act::Trap { .. })
+        matches!(self, Act::Disguise | Act::Rig { .. } | Act::Trap { .. } | Act::Tow)
     }
 }
 
@@ -682,7 +696,7 @@ impl AbilityKind {
             | AbilityKind::Fit { .. }
             | AbilityKind::Plan(_) => AbilityAim::Here,
             AbilityKind::Scan { .. } | AbilityKind::Clear { .. } => AbilityAim::At(None),
-            AbilityKind::Salvo { range, .. } => AbilityAim::At(Some(range)),
+            AbilityKind::Salvo { range, .. } | AbilityKind::Lay { range, .. } => AbilityAim::At(Some(range)),
             AbilityKind::Act { range, act, .. } => AbilityAim::Do(range, act),
         }
     }
@@ -923,6 +937,8 @@ pub struct Def {
     /// It works over the satellite link: an outage (`crate::link`) keeps it from sending anything,
     /// and what flies hangs still.
     pub linked: bool,
+    /// Nobody sits in it: there is no crew to kill and no seat to take.
+    pub robot: bool,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
@@ -1154,6 +1170,18 @@ pub enum Cargo {
     },
 }
 
+/// Where what a volley sends (`PowerKind::Volley`) sets out from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The building the power requires: gone, nothing more leaves it.
+    Site,
+    /// The map edge behind the player's start.
+    Edge,
+    /// The air over the spot itself, which its player sees meanwhile: each goes for an enemy on
+    /// the ground within the volley's `spread`.
+    There,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerKind {
     /// `shells` shells of `blast` come down on spots drawn at random within `spread` of the
@@ -1194,6 +1222,10 @@ pub enum PowerKind {
     Raise { def: DefId, delay_ticks: u32 },
     /// The player's own ground units within `radius` of the point are stealth units from now on.
     Scramble { radius: Fx },
+    /// `count` things of `def` (`Order::Strike`), one every `every_ticks` after `delay_ticks`, fly
+    /// from `origin` to spots drawn at random within `spread` of the point, and each goes off
+    /// there as `blast` unless it is shot down.
+    Volley { def: DefId, count: u32, every_ticks: u32, delay_ticks: u32, spread: Fx, origin: Origin, blast: Blast },
     /// Everything within `radius` of the point is touched by the `Field` after its delay.
     Field(Field),
     /// `count` units of `def` appear at and around the point, which must be open ground. Aircraft hover over the point instead.

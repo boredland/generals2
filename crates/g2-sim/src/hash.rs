@@ -386,7 +386,11 @@ impl World {
         }
         // Only while a mine lies, so matches without them hash as before.
         for m in &self.mines {
-            h.u64(0x6d69_6e65_0000 | (m.owner.0 as u64) << 8 | m.slot as u64);
+            let source = match m.source {
+                ShellSource::Power { slot, .. } => slot as u64,
+                ShellSource::Blast { def } | ShellSource::Gun { def, .. } => 1 << 48 | (def.0 as u64) << 32,
+            };
+            h.u64(0x6d69_6e65_0000 | (m.owner.0 as u64) << 8 | source);
             h.i64(m.at.x.0);
             h.i64(m.at.y.0);
             h.i64(m.radius.0);
@@ -412,6 +416,21 @@ impl World {
             h.i64(p.at.y.0);
             h.i64(p.radius.0);
             h.u64(p.until as u64);
+        }
+        // Only while there is a bug, or a volley has more to send.
+        for b in &self.bugs {
+            h.u64(0x6275_6700 | b.owner.0 as u64);
+            id(&mut h, b.on);
+            h.u64(b.until as u64);
+        }
+        for l in &self.launches {
+            h.u64(0x766f_6c6c_0000 | (l.owner.0 as u64) << 32 | l.def.0 as u64);
+            h.u64(l.at_tick as u64);
+            h.u64(l.site.map_or(0, |s| 1 + s.index as u64));
+            h.u64(l.homes.is_some() as u64);
+            for v in [l.from.x.0, l.from.y.0, l.to.x.0, l.to.y.0, l.blast.damage as i64] {
+                h.i64(v);
+            }
         }
         // Only while something comes down, so matches without such powers hash as before.
         for d in &self.drops {

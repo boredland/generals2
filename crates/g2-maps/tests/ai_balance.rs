@@ -468,6 +468,7 @@ fn balance() {
 #[test]
 #[ignore = "prints, doesn't check"]
 fn drones() {
+    use g2_rules::ids::{AOC_CRUISE_MISSILE, AOC_FPV};
     let mut jobs = Vec::new();
     for f in Faction::OFFERED {
         for map in MAPS {
@@ -493,12 +494,18 @@ fn drones() {
             flown.extend(up);
             for e in w.events() {
                 match *e {
-                    Event::Struck { def, .. } if def == g2_rules::ids::AOC_GAMER => arrived += 1,
-                    Event::Hit { target_def, killed: true, .. } if target_def == g2_rules::ids::AOC_FPV => down += 1,
+                    Event::Struck { def, .. } if rules().def(def).weapon().is_some_and(|w| w.sends.is_some()) => {
+                        arrived += 1
+                    }
+                    Event::Hit { target_def, killed: true, .. }
+                        if [AOC_FPV, AOC_CRUISE_MISSILE].contains(&target_def) =>
+                    {
+                        down += 1
+                    }
                     Event::Hit { shooter, damage, by, victim, .. } if by == me && victim != Some(me) => {
                         all += i64::from(damage);
-                        let gamer = w.entity(shooter).is_some_and(|e| e.def == g2_rules::ids::AOC_GAMER);
-                        harm += if gamer { i64::from(damage) } else { 0 };
+                        let shooter = w.entity(shooter).and_then(|e| rules().def(e.def).weapon());
+                        harm += if shooter.is_some_and(|w| w.sends.is_some()) { i64::from(damage) } else { 0 };
                     }
                     _ => {}
                 }
