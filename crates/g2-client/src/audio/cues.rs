@@ -198,7 +198,7 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                 }
                 if !splash {
                     // It sounds as it looks (`fx::Look`).
-                    let gun = shooter.map_or(Gun::Rifle, |s| Gun::of(Look::of_unit(world, s)));
+                    let gun = shooter.map_or(Gun::Rifle, |s| Gun::of(Look::of_hit(world, s)));
                     out.push((Cue::Shot(gun), Some(from)));
                     // One bullet in four rings off a vehicle.
                     let hard = matches!(world.rules.def(target_def).armour, Armour::Light | Armour::Heavy);

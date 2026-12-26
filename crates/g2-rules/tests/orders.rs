@@ -191,8 +191,8 @@ fn mutual_kills_resolve_together() {
     let forces = vec![
         Force::new(0, APA_CC, 40, 40),
         Force::new(1, APA_CC, 360, 360),
-        Force::new(0, APA_WARLORD, 140, 200),
-        Force::new(1, APA_WARLORD, 260, 200),
+        Force::new(0, APA_WARLORD, 185, 200),
+        Force::new(1, APA_WARLORD, 215, 200),
     ];
     let mut w = stage(&[Faction::Apa; 2], forces).w;
     let tanks = [first(&w, P0, APA_WARLORD), first(&w, P1, APA_WARLORD)];

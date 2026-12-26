@@ -79,7 +79,7 @@ impl World {
                 (AbilityAim::Here, Aim::Here) => true,
                 (AbilityAim::Do(_, act), Aim::Unit(t)) if act.any_side() => {
                     let seen = w.entity(t).is_some_and(|t| t.id != u && w.sees(player, t));
-                    seen && w.can_do(act, t) && (act == crate::defs::Act::Disguise || w.crewless(t))
+                    seen && w.can_do(act, t) && w.open_to(act, player, t)
                 }
                 (AbilityAim::Do(_, act), Aim::Unit(t)) => w.attackable(player, t) && w.can_do(act, t),
                 (AbilityAim::At(_), Aim::Point(p)) => w.map.contains(p),
@@ -133,7 +133,9 @@ impl World {
         let (at, reach, edge) = match (a.kind.aim(), aim) {
             (AbilityAim::At(Some(range)), Aim::Point(p)) => (p, range, Fx::ZERO),
             (AbilityAim::Do(range, act), Aim::Unit(t)) if act.any_side() => {
-                let Some(t) = self.entity(t).filter(|t| self.crewless(t.id)) else { return (pos, Order::Idle) };
+                let Some(t) = self.entity(t).filter(|t| t.hp > 0 && self.open_to(act, owner, t.id)) else {
+                    return (pos, Order::Idle);
+                };
                 (t.pos, range, self.rules.def(t.def).radius + self.rules.def(e.def).radius)
             }
             (AbilityAim::Do(range, act), Aim::Unit(t)) => {

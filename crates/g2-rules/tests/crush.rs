@@ -54,7 +54,7 @@ fn a_vehicle_runs_over_the_enemys_men_alone() {
 /// goes over nobody.
 #[test]
 fn how_heavy_it_is_counts() {
-    let heavy = |name: &str| rules().def(def(name)).crushes;
+    let heavy = |name: &str| rules().def(def(name)).crusher;
     let takes = |name: &str| rules().def(def(name)).crushable;
     for hero in ["EU Commando", "APA Commando", "GLA Agent"] {
         assert!(heavy("EU Aegis Tank") <= takes(hero) && takes(hero) < heavy("APA Heavy Tank"), "{hero}");
@@ -103,7 +103,8 @@ fn meet(by: &str, other: &str, side: u8) -> (bool, usize) {
             Force::new(0, def("APA Command Center"), 30, 370),
             Force::new(1, def("APA Command Center"), 370, 30),
             Force::new(0, def(by), 150, 200),
-            Force::new(side, def(other), 185, 200),
+            // Near enough that the tank, which fires as it drives, is over it before it has shot it.
+            Force::new(side, def(other), 163, 200),
         ],
     )
     .w;
@@ -113,7 +114,7 @@ fn meet(by: &str, other: &str, side: u8) -> (bool, usize) {
     for tick in 0..12 * S {
         // Told again and again, so that it doesn't stop to fight.
         if tick % 10 == 0 {
-            order(&mut w, P0, CommandKind::Move { units: vec![tank], target: Vec2::from_int(230, 200) });
+            w.submit(P0, CommandKind::Move { units: vec![tank], target: Vec2::from_int(230, 200) });
         }
         w.step();
         let ran = |e: &&Event| matches!(e, Event::RunOver { by, man, .. } if *by == tank && *man == there);
@@ -133,11 +134,11 @@ fn the_heaviest_tank_runs_over_vehicles() {
     }
     assert_eq!(meet("APA Heavy Tank", "APA Heavy Tank", 1).1, 0);
     let takes = |name: &str| rules().def(def(name)).crushable;
-    let crushes = |name: &str| rules().def(def(name)).crushes;
+    let crushes = |name: &str| rules().def(def(name)).crusher;
     for tank in ["APA Warlord Tank", "EU Aegis Tank", "GLA Shrapnel Tank", "GLA Combat Cycle", "EU Sentry Drone"] {
         assert!(takes(tank) < crushes("APA Heavy Tank") && crushes(tank) <= takes(tank), "{tank}");
     }
-    for d in rules().defs.iter().filter(|d| d.crushes > 2) {
+    for d in rules().defs.iter().filter(|d| d.crusher > 2) {
         assert_eq!(d.crushable, 3, "{}", d.name);
     }
 }

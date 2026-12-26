@@ -132,6 +132,9 @@ pub mod ids {
         EU_BATTLE_DRONE = 106,
         EU_SCOUT_DRONE = 107,
         EU_HELLFIRE_DRONE = 108,
+        APA_HEAVY_TANK_GATLING = 109,
+        APA_HEAVY_TANK_SPEAKER = 110,
+        APA_HEAVY_TANK_BUNKER = 111,
     });
 }
 

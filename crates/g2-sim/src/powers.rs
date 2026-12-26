@@ -393,7 +393,7 @@ impl World {
             let d = self.rules.def(e.def);
             let near = e.owner.is_some() && e.hp > 0 && e.inside.is_none() && !self.aloft(e);
             if near && e.pos.distance(b.foot) - d.radius <= b.radius {
-                let damage = crate::defs::resisted(damage, kind, d.resists);
+                let damage = crate::defs::resisted(damage, kind, self.resists_of(e));
                 if damage > 0 {
                     self.shots.push((POWER_SOURCE, b.owner, e.id, damage, true));
                 }
@@ -454,9 +454,9 @@ impl World {
                 })
                 .min_by_key(|t| (t.pos.distance(aim), t.id));
             let Some(t) = target else { continue };
-            let (target, tpos, tdef) = (t.id, t.pos, self.rules.def(t.def));
+            let (target, tpos) = (t.id, t.pos);
             let Some(shell) = w.shell else {
-                self.shots.push((id, owner, target, w.damage_to(tdef), false));
+                self.shots.push((id, owner, target, w.damage_on(self.resists_of(t), false), false));
                 continue;
             };
             let lands = tick + w.shell_ticks(shell, pos.distance(tpos));
@@ -473,6 +473,9 @@ impl World {
                 kind: w.kind,
                 outer: w.outer,
                 spares: w.spares,
+                residue: shell.residue,
+                neutron: w.neutron,
+                missile: w.is_missile(),
                 source,
             });
             self.events.push(Event::Fired { shooter: id, from: pos, at: tpos, lands, source });

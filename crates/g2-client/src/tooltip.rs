@@ -155,6 +155,10 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
                 Act::Knife { .. } => "kills a soldier without a sound".to_owned(),
                 Act::Disguise => return "looks like that vehicle to the enemy until it strikes".to_owned(),
                 Act::Storm => "everyone gets out and attacks it, and back in when hurt or done".to_owned(),
+                Act::Trap { blast } => format!(
+                    "a trap of {} on a building, for the first enemy who goes in or takes it",
+                    shown(blast.damage)
+                ),
                 Act::Rig { blast } => format!("turns an empty vehicle into a bomb of {}", shown(blast.damage)),
             };
             let takes = if ticks > 0 { format!(", takes {}", seconds(ticks)) } else { String::new() };
@@ -164,6 +168,15 @@ fn ability_effect(kind: g2_sim::defs::AbilityKind) -> String {
             format!("${} every {} while it stays put, ${} once heroic", credits[0], seconds(every), credits[3])
         }
         AbilityKind::Switch => "switches over, and back".to_owned(),
+        AbilityKind::Fit { what, ticks, .. } => {
+            use g2_sim::defs::Fitting;
+            let does = match what {
+                Fitting::Rods { power } => format!("{power} more power for good"),
+                Fitting::Netting => "hides it until it shoots or somebody comes close".to_owned(),
+                Fitting::Mines { .. } => "a ring of mines around it, which grows back".to_owned(),
+            };
+            format!("{does}, takes {}", seconds(ticks))
+        }
         AbilityKind::Refit { into, ticks, .. } => {
             let d = g2_rules::rules().def(into);
             format!("becomes a {} in {}", d.name.split_once(' ').map_or(d.name, |n| n.1), seconds(ticks))
@@ -266,6 +279,9 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
             if let Some(w) = def.second {
                 out.extend(weapon_lines("Also", w));
             }
+            for w in def.guns.into_iter().flatten() {
+                out.extend(weapon_lines("On top", w));
+            }
             if let Some(dep) = def.deploy {
                 out.extend(weapon_lines("Deployed", dep.weapon));
             }
@@ -275,6 +291,15 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
             out.extend(ability_lines(def, keys).into_iter().map(Line::Info));
             if let Some(u) = def.stealth_by {
                 out.push(Line::Info(format!("Hidden once {} is researched", rules.upgrade(u).name)));
+            }
+            if let Some(h) = def.horde {
+                let who = if h.same { "of them" } else { "such soldiers" };
+                out.push(Line::Info(format!("{} {who} together fire {}% faster", h.count, h.rate - 100)));
+            }
+            if def.crusher > 2 {
+                out.push(Line::Info("Runs over soldiers and vehicles".into()));
+            } else if def.crusher > 0 {
+                out.push(Line::Info("Runs over soldiers".into()));
             }
             if def.veteran {
                 out.push(Line::Info("Starts as a veteran".into()));
@@ -426,6 +451,13 @@ mod tests {
             Line::Info("Heavy armour, 400 hp".into()),
             Line::Info("Weapon 60, range 38, every 2 s, ground only".into()),
             Line::Info("Strong against vehicles, weak against infantry".into()),
+            Line::Info(
+                "Blows up for 25 within 6 when destroyed, once Nuclear Tanks is researched, leaving 6.6 a second for \
+                 2.5 s"
+                    .into(),
+            ),
+            Line::Info("5 of them together fire 50% faster".into()),
+            Line::Info("Runs over soldiers".into()),
             Line::Warn("Not enough money: $300 short".into()),
         ];
         assert_eq!(text, want);

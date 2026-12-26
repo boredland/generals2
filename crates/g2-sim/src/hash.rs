@@ -163,6 +163,9 @@ impl World {
                 h.u64(0x7370_696e_0000_0000 | e.streak as u64);
                 h.u64(e.streak_until as u64);
             }
+            if e.massed {
+                h.u64(0x686f_7264_6500_0000);
+            }
             // Only once a stealth unit has fired, so matches without stealth hash as before.
             if let Some(t) = e.revealed_until {
                 h.u64(0x7276_0000_0000 | t as u64);
@@ -226,6 +229,9 @@ impl World {
                 (6, (e.crew_lost != 0).then_some((e.crew_lost as u64) << 32 | e.crew_back as u64)),
                 (7, e.plan.map(|p| (p.0 as u64) << 32 | p.1 as u64)),
                 (8, e.launch_at.map(u64::from)),
+                (9, e.fitted.then_some(1)),
+                (10, (e.gun_at != 0).then_some(e.gun_at as u64)),
+                (11, e.trap.map(|t| (t.0.0 as u64) << 32 | t.1.damage as u64)),
             ] {
                 if let Some(what) = what {
                     h.u64(0x6f75_7400 | tag);
@@ -291,6 +297,13 @@ impl World {
             if let Some(o) = s.outer {
                 h.i64(o.damage as i64);
                 h.i64(o.radius.0 << o.fades as u32);
+            }
+            if s.neutron != crate::fixed::Fx::ZERO {
+                h.i64(s.neutron.0);
+            }
+            if let Some(r) = s.residue {
+                h.i64(r.radius.0);
+                h.u64((r.damage as u64) << 32 | r.ticks as u64);
             }
         }
         // Only while one is in the air, so matches without them hash as before.
@@ -370,6 +383,18 @@ impl World {
             h.i64(m.radius.0);
             h.i64(m.blast.damage as i64);
             h.i64(m.blast.radius.0);
+        }
+        for f in &self.minefields {
+            h.u64(0x6669_656c_6400 | f.owner.0 as u64);
+            id(&mut h, f.home);
+            h.i64(f.at.x.0);
+            h.i64(f.at.y.0);
+            h.u64((f.left as u64) << 32 | f.hit as u64);
+            for &(who, at) in &f.steps {
+                id(&mut h, who);
+                h.i64(at.x.0);
+                h.i64(at.y.0);
+            }
         }
         // Only while something is looked at from above.
         for p in &self.pings {

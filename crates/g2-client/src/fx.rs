@@ -58,6 +58,11 @@ impl Look {
         Look::of_def(world.rules.def(e.def), deployed)
     }
 
+    /// The look of what `e` has just hit something with at once: its weapon, or the guns on top.
+    pub fn of_hit(world: &g2_sim::World, e: &g2_sim::Entity) -> Look {
+        if hits_from_top(world.rules.def(e.def)) { Look::Bullets { heavy: false } } else { Look::of_unit(world, e) }
+    }
+
     pub fn of_def(d: &g2_sim::Def, deployed: bool) -> Look {
         let Some(w) = d.weapon_for(deployed) else { return Look::Bullets { heavy: false } };
         if d.crowd > 0 {
@@ -197,6 +202,12 @@ fn mouth(m: Muzzle, a: Vec3, b: Vec3, hull: f32) -> Vec3 {
     }
 }
 
+/// Whether what `d` hits at once it hits with the guns on top of it (`Def::guns`): its main gun's
+/// shells take their time.
+pub fn hits_from_top(d: &g2_sim::Def) -> bool {
+    d.guns != [None; 2] && d.weapon().is_some_and(|w| w.speed.is_some())
+}
+
 /// Whether a model has a gun on either side, which fire in turn.
 pub fn twin(def: g2_sim::DefId) -> bool {
     let has = |side: f32| muzzles(def).iter().any(|m| m.arm == Arm::Gun && m.at.x * side > 0.0);
@@ -262,6 +273,13 @@ pub const WIND: Vec3 = Vec3::new(0.9, 0.0, -0.35);
 /// time goes in, so every flag and sand gust on the field rises and falls together.
 pub fn gust(t: f32) -> f32 {
     (0.5 + 0.32 * (t * 0.23).sin() + 0.22 * (t * 0.61 + 1.3).sin()).clamp(0.0, 1.0)
+}
+
+/// How much wind has blown by `t` seconds into the match: `gust` summed over time (its clamp
+/// left out, which trims the peaks by 0.04 at most). What moves at the wind's speed takes its
+/// place from this; `t * gust(t)` would race ever faster as the match wears on.
+pub fn blown(t: f32) -> f32 {
+    0.5 * t - 0.32 / 0.23 * (t * 0.23).cos() - 0.22 / 0.61 * (t * 0.61 + 1.3).cos()
 }
 
 /// Downward pull of the drawn arcs of shells whose weapon names no `arc`, world units per second
@@ -1415,6 +1433,7 @@ pub fn spawn_shots(
                         let (reach, up) = muzzle_of(gun);
                         in_the_middle(up, reach)
                     }
+                    (Some(gun), _) if tracer && hits_from_top(sim.world.rules.def(gun)) => muzzle(gun, nth, Arm::Top),
                     (Some(gun), _) => muzzle(gun, nth, Arm::Gun),
                 };
                 let (a, b) = line(muzzle, from, at, air, hull);
@@ -2998,6 +3017,23 @@ mod tests {
     fn def(name: &str) -> &'static g2_sim::Def {
         let rules = g2_rules::rules();
         rules.def(rules.find(name).unwrap_or_else(|| panic!("no {name}")))
+    }
+
+    /// The guns on top of a tank fire bullets out of their own barrels, its cannon shells out of its.
+    #[test]
+    fn guns_on_top_have_muzzles_of_their_own() {
+        let rules = g2_rules::rules();
+        let mut found = 0;
+        for d in rules.defs.iter().filter(|d| d.guns != [None; 2]) {
+            assert!(hits_from_top(d), "{}", d.name);
+            let id = rules.find(d.name).unwrap();
+            let [top, gun] = [Arm::Top, Arm::Gun].map(|arm| [0, 1].map(|n| muzzle(id, n, arm).at));
+            assert!(top[0].x * top[1].x < 0.0 && gun[0].x * gun[1].x < 0.0, "{}: {top:?}, {gun:?}", d.name);
+            assert!(top[0].y > gun[0].y + 0.5, "{}: {top:?}, {gun:?}", d.name);
+            found += 1;
+        }
+        assert!(found >= 2);
+        assert!(!hits_from_top(def("APA Heavy Tank")) && !hits_from_top(def("APA Gatling Tank")));
     }
 
     /// Two-thirds and one-third of maximum hit points pick the damaged and burning sets, exact

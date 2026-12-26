@@ -216,16 +216,41 @@ pub fn icon_for(def: &str) -> Option<(&'static str, &'static str)> {
 /// Ours without one take the nearest's.
 pub fn upgrade_icon(upgrade: &str) -> Option<&'static str> {
     Some(match upgrade {
-        "Sentry Drone Gun" | "Rocket Pods" | "Heavy Fuel Air Bomb" => "AbilitiesUpgrades/AdvancedOrdinance",
-        "Capture Building" | "Flash Bangs" => "AbilitiesUpgrades/AdvancedWarfighter",
-        "Longbow Stealth" | "Satellite Hack 1" | "Satellite Hack 2" | "Radar Scan" => {
-            "AbilitiesUpgrades/AdvancedAlloys"
-        }
-        "Autoloader" => "AbilitiesUpgrades/AdvancedBallistics",
-        "Tactical Nukes" | "Black Napalm" | "Air Transport Bomb" => "AbilitiesUpgrades/FirestormShells",
-        "Stronger Toxins" | "Anthrax Beta" => "AbilitiesUpgrades/HollowPoint",
-        "Camouflage Netting" => "AbilitiesUpgrades/ScrapRepair",
-        "Demolitions" | "Trap Explosives" => "AbilitiesUpgrades/shortenedFuses",
+        "Sentry Drone Gun"
+        | "Rocket Pods"
+        | "Heavy Fuel Air Bomb"
+        | "Laser Missiles"
+        | "AP Rockets"
+        | "TOW Missile"
+        | "Bunker Busters"
+        | "Scorpion Rocket"
+        | "Buggy Ammo" => "AbilitiesUpgrades/AdvancedOrdinance",
+        "Capture Building"
+        | "Flash Bangs"
+        | "Nationalism"
+        | "Fanaticism"
+        | "Advanced Training"
+        | "Subliminal Messaging"
+        | "Arm the Mob"
+        | "Supply Lines"
+        | "Worker Shoes" => "AbilitiesUpgrades/AdvancedWarfighter",
+        "Longbow Stealth"
+        | "Satellite Hack 1"
+        | "Satellite Hack 2"
+        | "Radar Scan"
+        | "Composite Armour"
+        | "Drone Armour"
+        | "Aircraft Armour"
+        | "Chemical Suits"
+        | "Countermeasures"
+        | "Fortified Structures"
+        | "Isotope Stability" => "AbilitiesUpgrades/AdvancedAlloys",
+        "Autoloader" | "Uranium Shells" | "Chain Guns" => "AbilitiesUpgrades/AdvancedBallistics",
+        "Tactical Nukes" | "Black Napalm" | "Air Transport Bomb" | "Nuclear Tanks" | "Neutron Shells"
+        | "Neutron Mines" => "AbilitiesUpgrades/FirestormShells",
+        "Stronger Toxins" | "Anthrax Beta" | "AP Bullets" | "Toxin Shells" => "AbilitiesUpgrades/HollowPoint",
+        "Camouflage Netting" | "Camouflage" | "Junk Repair" => "AbilitiesUpgrades/ScrapRepair",
+        "Demolitions" | "Booby Trap" | "Trap Explosives" => "AbilitiesUpgrades/shortenedFuses",
         _ => return None,
     })
 }

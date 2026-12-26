@@ -77,15 +77,15 @@ fn a_constructor_mends_a_damaged_building() {
     let forces = vec![
         Force::new(0, APA_BARRACKS, 80, 80),
         Force::new(0, APA_CRANE, 80, 110).times(2),
-        Force::new(1, APA_CC, 320, 320),
-        Force::new(1, APA_HEAVY_TANK, 280, 280),
+        Force::new(1, GLA_CC, 320, 320),
+        Force::new(1, GLA_SHRAPNEL_TANK, 280, 280),
     ];
-    let mut w = stage(&[Faction::Apa; 2], forces).w;
+    let mut w = stage(&[Faction::Apa, Faction::Gla], forces).w;
     let (post, cranes) = (first(&w, P0, APA_BARRACKS), all(&w, P0, APA_CRANE));
     let mend = CommandKind::Repair { units: cranes.clone(), target: post };
     assert_eq!(order(&mut w, P0, mend.clone()), vec![Reject::CannotRepair]);
     let max = w.max_hp(w.entity(post).unwrap());
-    let tank = first(&w, P1, APA_HEAVY_TANK);
+    let tank = first(&w, P1, GLA_SHRAPNEL_TANK);
     wound(&mut w, tank, post, max / 2);
     assert_eq!(order(&mut w, P0, mend), vec![]);
     // At a corner of the barracks' box the middles are further apart than at its side.
@@ -109,11 +109,11 @@ fn a_tank_mends_at_the_war_factory() {
         Force::new(0, APA_BARRACKS, 60, 80),
         Force::new(0, APA_FACTORY, 110, 120),
         Force::new(0, APA_WARLORD, 160, 160),
-        Force::new(1, APA_CC, 320, 320),
-        Force::new(1, APA_HEAVY_TANK, 280, 280),
+        Force::new(1, GLA_CC, 320, 320),
+        Force::new(1, GLA_SHRAPNEL_TANK, 280, 280),
     ];
-    let mut w = stage(&[Faction::Apa; 2], forces).w;
-    let (tank, enemy) = (first(&w, P0, APA_WARLORD), first(&w, P1, APA_HEAVY_TANK));
+    let mut w = stage(&[Faction::Apa, Faction::Gla], forces).w;
+    let (tank, enemy) = (first(&w, P0, APA_WARLORD), first(&w, P1, GLA_SHRAPNEL_TANK));
     let max = w.max_hp(w.entity(tank).unwrap());
     wound(&mut w, enemy, tank, max * 3 / 4);
     let at = |target| CommandKind::Repair { units: vec![tank], target };

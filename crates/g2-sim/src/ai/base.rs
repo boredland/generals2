@@ -4,8 +4,8 @@
 use super::{Ai, find_spot, find_spot_toward, near_base, other_starts, stand_off, strength};
 use crate::command::{Aim, CommandKind};
 use crate::defs::{
-    AbilityKind, Act, Blast, BuildingRole, Cargo, Class, Def, DefId, Power, PowerKind, Rules, ScienceId, UpgradeId,
-    Weapon,
+    AbilityKind, Act, Blast, BuildingRole, Cargo, Class, Def, DefId, Fitting, Power, PowerKind, Rules, ScienceId,
+    UpgradeId, Weapon,
 };
 use crate::entity::{Entity, EntityId, FlightPhase, Order};
 use crate::fixed::{Fx, Vec2};
@@ -35,28 +35,61 @@ fn guns(d: &Def) -> impl Iterator<Item = Weapon> {
     main.into_iter().chain(d.second).filter(|w| !w.suicidal && w.mark.is_none() && !w.kind.subdues())
 }
 
-/// The damage a second `a` does to `b` with its better gun.
+/// A unit worth less than this share of the best it could make, in percent, does poorly: soldiers
+/// against Gun Trucks. It comes out of what better ones leave. (Measured: at 40 the APA goes on
+/// feeding them and wins 19% against the GLA, at 70 there is too little left to buy.)
+const POOR: i64 = 50;
+
+/// How many who find what hides go with the army.
+const FINDERS: usize = 2;
+
+/// Whether finding what hides is all that `d` is for.
+fn finds(d: &Def) -> bool {
+    d.is_unit() && d.detection > Fx::ZERO && !d.unique && (d.weapon().is_none() || d.armed_by.is_some())
+}
+
+/// How many seconds one that is driven at people takes to run each over, the way there and
+/// round again included.
+const RUN_OVER_SECONDS: i64 = 6;
+
+/// The damage a second `a` does to `b` with the gun that suits best, or by driving over it, and
+/// how far that reaches.
+fn hurts_from(a: &Def, b: &Def) -> (i64, i64) {
+    let shots = guns(a).filter(|w| w.harms(b)).map(|w| (per_second(a, &w, w.damage_to(b)), w.range.floor_int()));
+    let shot = shots.max().unwrap_or((0, 0));
+    let drives = a.fires_driving() && !a.wary && b.is_unit() && !b.flies() && a.crusher > b.crushable;
+    let man = b.hp as i64 / b.crowd.max(1) as i64;
+    if drives && man / RUN_OVER_SECONDS > shot.0 { (man / RUN_OVER_SECONDS, shot.1) } else { shot }
+}
+
 fn hurts(a: &Def, b: &Def) -> i64 {
-    guns(a).filter(|w| w.harms(b)).map(|w| per_second(a, &w, w.damage_to(b))).max().unwrap_or(0)
+    hurts_from(a, b).0
 }
 
 /// What a unit is worth against `foes` (each with how many), for its price: how fast it kills
 /// them times how long it lasts, the two over what so many credits buy (Lanchester's square
-/// law), a longer reach counting for more. Its root, so the best doesn't crowd out all others.
+/// law), a longer reach counting for more, but only that of the gun it uses on each. Its root, so
+/// the best doesn't crowd out all others. How fast it is doesn't count: that made every side
+/// play worse. Staged, $7,000 of one kind against $7,000 of another
+/// for sixteen kinds, it puts 94% of the pairs in the order they came out in.
 fn worth(rules: &Rules, unit: DefId, foes: &[(DefId, i64)]) -> i64 {
     let u = rules.def(unit);
     let all: i64 = foes.iter().map(|f| f.1).sum::<i64>().max(1);
-    let kills: i64 =
-        foes.iter().map(|&(f, n)| n * hurts(u, rules.def(f)) * 100_000 / rules.def(f).hp.max(1) as i64).sum::<i64>()
-            / all;
+    let kills: i64 = foes
+        .iter()
+        .map(|&(f, n)| {
+            let (hurt, reach) = hurts_from(u, rules.def(f));
+            let reach = reach.min(90) + 12;
+            n * (hurt * 100_000 / rules.def(f).hp.max(1) as i64) * (reach * reach / 50) / 50
+        })
+        .sum::<i64>()
+        / all;
     let taken = foes.iter().map(|&(f, n)| n * hurts(rules.def(f), u)).sum::<i64>() / all;
     let hp = u.hp as i64;
     // Nobody lasts forever.
     let lasts = hp * 100 / taken.max(hp / 60).max(1);
-    let reach = guns(u).map(|w| w.range.floor_int()).max().unwrap_or(0).min(90) + 12;
-    let reach = reach * reach / 50;
     let price = (u.cost.credits / u.batch.max(1) as i64).max(50);
-    (kills * lasts / price * reach / price).max(0).isqrt()
+    (kills * lasts * 50 / (price * price)).max(0).isqrt()
 }
 
 /// What it must have to spare before a building goes ahead of the army it is meant to follow:
@@ -69,7 +102,7 @@ const GUARDS: usize = 2;
 
 /// What one fighter costs on average: the army's size is its price in these, or a crowd of
 /// cheap riflemen would pass for an army that can spare the money for a superweapon.
-const FIGHTER: i64 = 700;
+pub(super) const FIGHTER: i64 = 700;
 
 /// No collector is trained at a supply center with an armed enemy this close.
 const RAIDED: Fx = Fx::from_int(40);
@@ -120,9 +153,16 @@ impl Look<'_> {
     fn spare_power(&self) -> i32 {
         self.mine
             .iter()
-            .map(|e| match self.def(e.def).class {
-                Class::Building { power, .. } => power,
-                _ => 0,
+            .map(|e| {
+                let d = self.def(e.def);
+                let rods = d.abilities.iter().find_map(|a| match a.kind {
+                    AbilityKind::Fit { what: Fitting::Rods { power }, .. } if e.fitted => Some(power),
+                    _ => None,
+                });
+                match d.class {
+                    Class::Building { power, .. } => power + rods.unwrap_or(0),
+                    _ => 0,
+                }
             })
             .sum()
     }
@@ -190,13 +230,15 @@ impl Ai {
         let price: i64 = fighters.iter().map(|d| d.cost.credits / d.batch.max(1) as i64).sum();
         let look = Look { world, mine, home, heads: fighters.len(), price, army: (price / FIGHTER) as usize };
         self.learn(&look, out);
+        let saving = self.hide_base(&look, out);
         self.call_powers(&look, out);
         let (mut credits, busy) = self.build(&look, fleeing, out);
         self.staff(&look, &mut credits, out);
         self.fit_out(&look, &mut credits, out);
         self.sell_up(&look, out);
-        self.train(&look, credits, out);
-        let at_it = self.specialists(&look, out);
+        self.train(&look, credits - saving, out);
+        let mut at_it = self.specialists(&look, out);
+        at_it.extend(self.finders(&look, out));
         self.planes(&look, out);
         // Idle collectors back to work.
         let idle: Vec<EntityId> = mine
@@ -211,6 +253,37 @@ impl Ai {
             out.push(CommandKind::Gather { units: idle, pile });
         }
         at_it
+    }
+
+    /// Research that hides the base itself comes before all but the first few fighters: nobody
+    /// attacks what they can't see. (Mirage, Hard against each side on 16 maps: from 12-79 to 21-57
+    /// with the enemy bringing `finders`, and to 15-20 without, the rest without an end.) Returns
+    /// what it sets aside for it.
+    fn hide_base(&self, look: &Look, out: &mut Vec<CommandKind>) -> i64 {
+        let (world, me, rules) = (look.world, self.player, look.world.rules);
+        if self.level == AiLevel::Easy || look.army < 2 {
+            return 0;
+        }
+        for f in look.mine.iter().filter(|e| e.is_complete()) {
+            let hides = |u: UpgradeId| {
+                look.mine
+                    .iter()
+                    .filter(|e| rules.def(e.def).is_building() && rules.def(e.def).stealth_by == Some(u))
+                    .count()
+                    >= 3
+            };
+            let Some(&upgrade) =
+                rules.def(f.def).researches.iter().find(|&&u| !world.researched_or_queued(me, u) && hides(u))
+            else {
+                continue;
+            };
+            let price = rules.upgrade(upgrade).cost.credits;
+            if world.player(me).credits >= price && f.queue.is_empty() {
+                out.push(CommandKind::Research { producer: f.id, upgrade });
+            }
+            return price;
+        }
+        0
     }
 
     /// Spends a general's point: on what hits the enemy first, then on what makes one of those
@@ -596,7 +669,7 @@ impl Ai {
     }
 
     /// The enemies it arms against: what each of them can train from the start, and, for all
-    /// but `Easy`, what it sees of them now, counting for more.
+    /// but `Easy`, what it has seen of them lately, counting for more.
     fn foes(&self, look: &Look) -> Vec<(DefId, i64)> {
         let (world, rules) = (look.world, look.world.rules);
         let mut foes: Vec<(DefId, i64)> = Vec::new();
@@ -625,11 +698,13 @@ impl Ai {
                 }
             }
         }
-        if self.level != AiLevel::Easy {
-            for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
-                if strength(world, e) > 0 {
-                    add(e.def, 3);
-                }
+        for f in &mut foes {
+            f.1 *= super::SEEN;
+        }
+        for &(d, n) in &self.known {
+            match foes.iter_mut().find(|f| f.0 == d) {
+                Some(f) => f.1 += n * 3,
+                None => foes.push((d, n * 3)),
             }
         }
         foes
@@ -659,10 +734,23 @@ impl Ai {
         let mut army_price = look.price;
         let limit = self.army_limit(world);
         let mut planes = look.count(|d| d.flies() && d.weapon().is_some());
+        // The best any of its factories could make, busy or not, and its price.
+        let best = look
+            .mine
+            .iter()
+            .filter(|e| e.is_complete() && rules.def(e.def).hangar.is_none())
+            .flat_map(|e| world.offers_of(me, e.def))
+            .filter(|&u| {
+                rules.def(u).is_unit() && world.unlocked(me, u) && world.has_needs(me, u) && !rules.def(u).unique
+            })
+            .filter(|&u| guns(rules.def(u)).next().is_some())
+            .map(|u| (worth(rules, u, &foes), world.cost_of(u).credits))
+            .max()
+            .unwrap_or((0, 0));
         let mut chosen: Vec<DefId> = Vec::new();
         for f in look.mine.iter().filter(|e| e.is_complete() && e.queue.is_empty()) {
             let fd = rules.def(f.def);
-            if !matches!(fd.role(), Some(BuildingRole::Factory | BuildingRole::Lab)) {
+            if fd.researches.is_empty() && !matches!(fd.role(), Some(BuildingRole::Factory | BuildingRole::Lab)) {
                 continue;
             }
             if self.level != AiLevel::Easy
@@ -686,6 +774,10 @@ impl Ai {
             // One of each who fights with their hands.
             let special = offers.iter().copied().find(|&u| {
                 let d = rules.def(u);
+                if finds(d) {
+                    let have = look.owned(u) + chosen.iter().filter(|&&c| c == u).count();
+                    return have < FINDERS && self.level != AiLevel::Easy && world.player(me).hit_by_stealth;
+                }
                 let earns = d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Earn { .. }));
                 let hands =
                     d.abilities.iter().any(|a| matches!(a.kind, AbilityKind::Act { act, .. } if act != Act::Storm));
@@ -718,7 +810,9 @@ impl Ai {
             });
             let Some(unit) = pick else { continue };
             let price = world.cost_of(unit).credits;
-            if credits >= price {
+            // What does poorly against this enemy waits until the next two good ones are paid for.
+            let poor = guns(rules.def(unit)).next().is_some() && worth(rules, unit, &foes) * 100 < best.0 * POOR;
+            if credits >= price + if poor { 2 * best.1 } else { 0 } {
                 credits -= price;
                 chosen.push(unit);
                 army += rules.def(unit).weapon().is_some() as usize;
@@ -786,6 +880,8 @@ impl Ai {
                         })
                     }
                     AbilityKind::Act { act: Act::Disguise, .. } if u.disguise.is_some() => None,
+                    // Its traps are for people to lay.
+                    AbilityKind::Act { act: Act::Trap { .. }, .. } => None,
                     AbilityKind::Act { act, .. } => {
                         // How far it goes for it: those with a gun take what they pass.
                         let far = if d.weapon().is_some() { Fx::from_int(40) } else { Fx::from_int(1_000) };
@@ -822,16 +918,61 @@ impl Ai {
         sent
     }
 
+    /// Those who find what hides go along with whoever is furthest out, once somebody unseen has
+    /// shot at this side. Returns them all.
+    fn finders(&self, look: &Look, out: &mut Vec<CommandKind>) -> Vec<EntityId> {
+        let (world, rules) = (look.world, look.world.rules);
+        if self.level == AiLevel::Easy || !world.player(self.player).hit_by_stealth {
+            return Vec::new();
+        }
+        let fights = |e: &&&Entity| {
+            let d = rules.def(e.def);
+            d.is_unit() && !d.flies() && !finds(d) && matches!(e.order, Order::AttackMove { .. }) && e.inside.is_none()
+        };
+        let front = look.mine.iter().filter(fights).max_by_key(|e| (e.pos.distance(look.home), e.id));
+        let ours = look.mine.iter().filter(|e| finds(rules.def(e.def)) && e.hp > 0 && !world.scripted(e.id));
+        let ours: Vec<_> = ours.collect();
+        for e in &ours {
+            match (e.order, front) {
+                (Order::Idle, Some(f)) => {
+                    out.push(CommandKind::Guard { units: vec![e.id], what: Aim::Unit(f.id) });
+                }
+                // Whoever it went with is dead.
+                (Order::Guard { ward: None, .. }, _) => {
+                    out.push(CommandKind::Move { units: vec![e.id], target: look.home });
+                }
+                _ => {}
+            }
+        }
+        ours.iter().map(|e| e.id).collect()
+    }
+
     /// Whether it would make anything of `upgrade`: not of another weapon to switch to, nor of what
     /// only units it hasn't got can do.
     fn has_use(&self, look: &Look, upgrade: UpgradeId) -> bool {
         let rules = look.world.rules;
+        // Better figures pay once there is enough about that has them.
+        let effects = rules.upgrade(upgrade).effects;
+        if !effects.is_empty() {
+            let bettered = |e: &&&Entity| effects.iter().any(|&(d, _)| rules.counts_as(e.def, d));
+            let worth: i64 = look.mine.iter().filter(bettered).map(|e| rules.def(e.def).cost.credits).sum();
+            return worth >= 2 * rules.upgrade(upgrade).cost.credits;
+        }
+        // Neutron mines are for who has mines.
+        let mines = |d: &Def| {
+            d.abilities.iter().any(
+                |a| matches!(a.kind, AbilityKind::Fit { what: Fitting::Mines { better }, .. } if better == upgrade),
+            )
+        };
+        if rules.defs.iter().any(mines) {
+            return look.mine.iter().filter(|e| e.fitted && mines(rules.def(e.def))).count() >= 3;
+        }
+        let by_hand =
+            |k: AbilityKind| k == AbilityKind::Switch || matches!(k, AbilityKind::Act { act: Act::Trap { .. }, .. });
         let mut needy = rules.defs.iter().enumerate().flat_map(|(i, d)| d.abilities.iter().map(move |a| (i, a)));
         let first = needy.clone().find(|(_, a)| a.needs == Some(upgrade));
         first.is_none()
-            || needy.any(|(i, a)| {
-                a.needs == Some(upgrade) && a.kind != AbilityKind::Switch && look.owned(DefId(i as u16)) > 0
-            })
+            || needy.any(|(i, a)| a.needs == Some(upgrade) && !by_hand(a.kind) && look.owned(DefId(i as u16)) > 0)
     }
 
     /// What things are fitted out with and switched over to: a plan for the tech lab, plants
@@ -850,6 +991,15 @@ impl Ai {
             ground.min_by_key(|e| (e.pos.distance(p), e.id)).map(|e| e.pos)
         };
         let short = look.spare_power() < 0;
+        // Of what a thing can be made into it takes the one it has fewest of; a bunker is for
+        // people to fill.
+        let next = |u: &Entity| {
+            let into = rules.def(u.def).abilities.iter().filter_map(|a| match a.kind {
+                AbilityKind::Refit { into, .. } if rules.def(into).garrison == rules.def(u.def).garrison => Some(into),
+                _ => None,
+            });
+            into.min_by_key(|&i| (look.mine.iter().filter(|e| e.def == i).count(), i))
+        };
         for u in look.mine.iter().filter(|e| e.is_complete() && e.inside.is_none() && !e.stunned() && e.hp > 0) {
             let abilities = rules.def(u.def).abilities.iter().enumerate();
             let order = abilities
@@ -867,6 +1017,19 @@ impl Ai {
                             let (least, on) = if u.switched { (30, short) } else { (70, short) };
                             let run = on && u.hp as i64 * 100 >= whole * least;
                             (run != u.switched).then_some(Aim::Here)?
+                        }
+                        AbilityKind::Refit { into, .. } if next(u) != Some(into) => return None,
+                        AbilityKind::Fit { what: Fitting::Rods { .. }, credits: price, .. }
+                            if short && *credits >= price =>
+                        {
+                            *credits -= price;
+                            Aim::Here
+                        }
+                        AbilityKind::Fit { what: Fitting::Mines { .. } | Fitting::Netting, credits: price, .. }
+                            if *credits >= price + 4 * RESERVE =>
+                        {
+                            *credits -= price;
+                            Aim::Here
                         }
                         AbilityKind::Drone { credits: price, .. } | AbilityKind::Refit { credits: price, .. }
                             if *credits >= price + RESERVE =>

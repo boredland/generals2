@@ -226,7 +226,7 @@ fn a_clip_empties_and_reloads() {
     assert_eq!(gaps[..5], [3, 3, 21, 3, 3], "{ticks:?}");
 }
 
-/// A howitzer shell does its full 100 where it lands and 50 out to its outer radius, and
+/// A howitzer shell does its full 150 where it lands and 50 out to its outer radius, and
 /// nothing beyond; the gun can't fire at what stands within its minimum range.
 #[test]
 fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
@@ -242,7 +242,7 @@ fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
     let (gun, van, barracks) = (the(&w, P0, "EU Howitzer"), the(&w, P1, "GLA Radar Van"), the(&w, P1, "GLA Barracks"));
     let mut got: Vec<_> = hits(&mut w, gun, 6 * S).iter().map(|h| (h.1, h.2)).collect();
     got.sort();
-    assert_eq!(got, [(van, 10_000), (barracks, 5_000)]);
+    assert_eq!(got, [(van, 15_000), (barracks, 5_000)]);
 
     let mut w = scene(&[(0, "EU Howitzer", 200, 200), (1, "GLA Barracks", 200 + r + 20, 200)]);
     let gun = the(&w, P0, "EU Howitzer");
@@ -482,12 +482,13 @@ fn eu_buildings_mend_themselves_and_sell_for_half() {
         (1, "GLA Technical", 230, 200),
         (1, "GLA Technical", 230, 240),
     ]);
-    for _ in 0..5 * S {
+    for _ in 0..8 * S {
         w.step();
     }
     let foes: Vec<_> = w.entities().filter(|e| e.def == def("GLA Technical")).map(|e| e.id).collect();
     w.submit(P1, CommandKind::Move { units: foes, target: Vec2::from_int(350, 100) });
-    for _ in 0..4 * S {
+    // They fire on as they leave, for as long as they are in reach.
+    for _ in 0..8 * S {
         w.step();
     }
     let hp = |w: &World| ["EU Barracks", "GLA Barracks"].map(|n| w.entity(the(w, P0, n)).unwrap().hp);
@@ -928,11 +929,15 @@ fn charges_bring_a_building_down() {
 /// is worth 500 at arm's length.
 #[test]
 fn a_mob_thins_out_and_a_terrorist_goes_off() {
-    let mut w =
-        scene(&[(0, "GLA Angry Mob", 200, 200), (1, "GLA Black Market", 235, 200), (1, "GLA Combat Cycle", 200, 238)]);
+    let mut w = scene(&[
+        (0, "GLA Angry Mob", 200, 200),
+        (1, "GLA Black Market", 235, 200),
+        (1, "GLA Combat Cycle", 200, 238),
+        (1, "GLA Combat Cycle", 200, 162),
+    ]);
     let mob = the(&w, P0, "GLA Angry Mob");
     let shots = hits(&mut w, mob, 20 * S);
-    let hurt = w.entity(mob).unwrap().hp;
+    let hurt = w.entity(mob).map_or(0, |m| m.hp);
     let last = shots.last().unwrap().2;
     assert!(hurt < 50_000 && last < 10_000 && last % 1_000 == 0, "{hurt} left, last did {last}");
 

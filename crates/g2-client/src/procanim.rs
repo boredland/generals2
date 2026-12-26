@@ -182,6 +182,8 @@ pub struct Pose {
     pub wind: f32,
     /// How hard it blows, 0 to 1 (`fx::gust`).
     pub gust: f32,
+    /// How much wind has blown so far (`fx::blown`).
+    pub blown: f32,
     /// How many of a crowd have fallen, of those its model shows.
     pub fallen: u8,
     /// On his belly.
@@ -339,7 +341,10 @@ pub fn drive(
         }
         // Rotary guns are quick to run up and slow to run down.
         let secs = d.seen.map_or(0.0, |then| (now - then).clamp(0.0, 0.5));
-        let (want, by) = if fired < SPIN_HOLD { (SPIN, SPIN_UP) } else { (0.0, SPIN_DOWN) };
+        // Those on top of a tank turn as they fire, not as its cannon does.
+        let top = fire.as_ref().and_then(|f| f.1.get(&r.0)).map_or(1e3, |s| now - s.0 as f32 * tick_secs);
+        let turned = if crate::fx::hits_from_top(def) { top } else { fired };
+        let (want, by) = if turned < SPIN_HOLD { (SPIN, SPIN_UP) } else { (0.0, SPIN_DOWN) };
         d.spin += (want - d.spin).clamp(-by * secs, by * secs);
         let spun = (d.pose.spun + d.spin * secs).rem_euclid(TAU);
         d.seen = Some(now);
@@ -376,6 +381,7 @@ pub fn drive(
             working,
             wind: (-wind.z).atan2(wind.x),
             gust: crate::fx::gust(now),
+            blown: crate::fx::blown(now),
             fallen: if def.crowd > 0 { fallen(e.hp, world.max_hp(e)) } else { 0 },
             // The sniper goes unseen on his belly.
             prone: pace > 0.0 && def.name == "EU Sniper",
@@ -385,7 +391,7 @@ pub fn drive(
 
 /// What entity `id` attacks, by its order: where it stands and how high it flies.
 fn aim_target(sim: &Sim, id: EntityId) -> Option<(Vec3, f32)> {
-    let t = sim.world.entity(sim.world.entity(id)?.order.target()?)?;
+    let t = sim.world.entity(sim.world.entity(id)?.aims_at(sim.world.tick())?)?;
     Some((to_world(t.pos), crate::view::flight_height(sim, t)))
 }
 
@@ -489,11 +495,12 @@ fn turn(tf: &Transform, pivot: Vec3, q: Quat) -> Transform {
 /// before it in a wave that runs out to the fly, faster and wider in a gust; in a lull the
 /// cloth sags toward the pole.
 fn flag(rest: &Transform, pole: Vec3, k: u8, len: f32, p: &Pose) -> Transform {
-    let rate = 4.0 + 5.0 * p.gust;
+    // Radians the wave has run: 4 a second in a lull, 9 in a full gust.
+    let run = 4.0 * p.t + 5.0 * p.blown;
     let swing = 0.12 + 0.22 * p.gust;
     let sag = Quat::from_rotation_z(-(1.0 - p.gust) * 0.7);
     let joint = |j: u8| {
-        let yaw = p.wind + swing * (j as f32 + 1.0) * (p.t * rate - j as f32 * 0.9).sin();
+        let yaw = p.wind + swing * (j as f32 + 1.0) * (run - j as f32 * 0.9).sin();
         Quat::from_rotation_y(yaw) * sag
     };
     let start = (0..k).fold(pole, |at, j| at + joint(j) * Vec3::X * len);
@@ -936,6 +943,28 @@ mod tests {
         let at = |t: f32| place(flag.motion, &flag.transform(), &Pose { t, gust: 0.5, ..Pose::default() });
         assert_ne!(at(1.0), at(1.3), "it waves");
         assert_eq!(at(1.0), at(1.0));
+    }
+
+    /// A flag waves no faster an hour into the match than at its start, as gusts come and go.
+    #[test]
+    fn flags_wave_at_one_speed_all_match() {
+        let motion = Motion::Flag { pole: Vec3::ZERO, k: 0, len: 1.0 };
+        let at = |t: f32| {
+            let p = Pose { t, gust: crate::fx::gust(t), blown: crate::fx::blown(t), ..Pose::default() };
+            place(motion, &Transform::IDENTITY, &p).rotation
+        };
+        // The most the cloth turns in a 60th of a second, over a minute from `from`.
+        let fastest = |from: f32| {
+            (0..3600)
+                .map(|i| from + i as f32 / 60.0)
+                .map(|t| at(t).angle_between(at(t + 1.0 / 60.0)))
+                .fold(0.0, f32::max)
+        };
+        for from in [0.0, 600.0, 3600.0] {
+            let turn = fastest(from);
+            // 9 radians a second on a swing of 0.34, and a little for the sag.
+            assert!((0.01..0.07).contains(&turn), "{turn} radians a frame from {from} s");
+        }
     }
 
     /// The mirror of a match at one tick shows every moving part in the same place however

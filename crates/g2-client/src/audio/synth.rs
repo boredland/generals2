@@ -168,7 +168,7 @@ pub fn synth(cue: Cue) -> Vec<f32> {
 }
 
 fn cue_seed(cue: Cue) -> u32 {
-    Cue::ALL.iter().position(|&c| c == cue).unwrap_or(0) as u32 * 0x85eb_ca6b
+    (Cue::ALL.iter().position(|&c| c == cue).unwrap_or(0) as u32).wrapping_mul(0x85eb_ca6b)
 }
 
 /// `secs` of samples from `f(t, i)`.

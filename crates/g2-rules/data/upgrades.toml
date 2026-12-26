@@ -1,5 +1,6 @@
 # Upgrades. Distances, times and figures: see weapons.toml. So far only what a unit can't do
-# without, better bombs, and those of single generals (the building that researches one names it).
+# without, those that better figures, and those of single generals (the building that researches
+# one names it). What a general's version of a unit fires with is bettered as well.
 
 # Arms every Sentry Drone (its `armed_by`).
 [[upgrade]]
@@ -78,6 +79,215 @@ cost = 2500
 research_time = 30
 effects = [{ unit = "gla_mobile_chemist", effect = "damage", percent = 125 }]
 
+# src: Zero Hour, as all that follow.
+[[upgrade]]
+id = "composite_armour"
+name = "Composite Armour"
+cost = 2000
+research_time = 60
+effects = [{ unit = "eu_aegis", effect = "health", add = 100 }, { unit = "eu_laser", effect = "health", add = 100 }, { unit = "eu_railgun", effect = "health", add = 100 }]
+
+# For what flies beside a vehicle, too.
+[[upgrade]]
+id = "drone_armour"
+name = "Drone Armour"
+cost = 500
+research_time = 40
+effects = [{ unit = "eu_sentry", effect = "health", add = 75 }, { unit = "eu_battle_drone", effect = "health", add = 50 }, { unit = "eu_spy_drone", effect = "health", add = 50 }, { unit = "eu_scout_drone", effect = "health", add = 25 }, { unit = "eu_hellfire_drone", effect = "health", add = 25 }]
+
+# The planes'.
+[[upgrade]]
+id = "laser_missiles"
+name = "Laser Missiles"
+cost = 1500
+research_time = 40
+effects = [{ unit = "eu_fighter", effect = "damage", percent = 125 }, { unit = "eu_stealth", effect = "damage", percent = 125 }]
+
+# Only in a horde (their `horde`). Ten Thousand's have it from the start.
+[[upgrade]]
+id = "nationalism"
+name = "Nationalism"
+cost = 2000
+research_time = 60
+effects = [{ unit = "apa_red_guard", effect = "horde", percent = 125 }, { unit = "apa_tank_hunter", effect = "horde", percent = 125 }, { unit = "apa_warlord", effect = "horde", percent = 125 }]
+
+# Whatever has a gatling gun. Ours: at the tech lab, for the war factory's menu is full.
+[[upgrade]]
+id = "chain_guns"
+name = "Chain Guns"
+cost = 1500
+research_time = 45
+effects = [{ unit = "apa_gatling", effect = "damage", percent = 125 }, { unit = "apa_gatling_turret", effect = "damage", percent = 125 }, { unit = "apa_transport_gatling", effect = "damage", percent = 125 }, { unit = "apa_heavy_tank_gatling", effect = "damage", percent = 125, top = true }]
+
+# From the silo; Critical Mass's tanks fire worse already.
+[[upgrade]]
+id = "uranium_shells"
+name = "Uranium Shells"
+cost = 2500
+research_time = 60
+effects = [{ unit = "apa_warlord", effect = "damage", percent = 125 }, { unit = "apa_heavy_tank", effect = "damage", percent = 125 }]
+
+# The fighter's.
+[[upgrade]]
+id = "aircraft_armour"
+name = "Aircraft Armour"
+cost = 1000
+research_time = 40
+effects = [{ unit = "apa_fighter", effect = "health", add = 40 }]
+
+[[upgrade]]
+id = "ap_bullets"
+name = "AP Bullets"
+cost = 2000
+research_time = 60
+effects = [{ unit = "gla_rebel", effect = "damage", percent = 125 }, { unit = "gla_agent", effect = "damage", percent = 125 }, { unit = "gla_gun_truck", effect = "damage", percent = 125 }, { unit = "gla_technical", effect = "damage", percent = 125 }]
+
+[[upgrade]]
+id = "ap_rockets"
+name = "AP Rockets"
+cost = 2000
+research_time = 60
+effects = [{ unit = "gla_rpg", effect = "damage", percent = 125 }, { unit = "gla_rocket_buggy", effect = "damage", percent = 125 }, { unit = "gla_artillery", effect = "damage", percent = 125 }, { unit = "gla_rocket_site", effect = "damage", percent = 125 }]
+
+# What they do and shoot teaches them twice as much.
+[[upgrade]]
+id = "advanced_training"
+name = "Advanced Training"
+cost = 1500
+research_time = 60
+effects = [{ units = ["eu_ranger", "eu_rockets", "eu_sniper", "eu_commando", "eu_fox", "eu_apc", "eu_aegis", "eu_laser", "eu_howitzer", "eu_sentry", "eu_assault_apc", "eu_railgun", "eu_longbow", "eu_fighter", "eu_stealth", "eu_bomber"], effect = "experience", percent = 200 }]
+
+[[upgrade]]
+id = "chemical_suits"
+name = "Chemical Suits"
+cost = 1000
+research_time = 60
+effects = [{ units = ["eu_ranger", "eu_rockets", "eu_sniper", "eu_commando"], effect = "resists", resists = "infantry_suited" }]
+
+# Zero Hour's pay more from oil derricks as well, which aren't in this game.
+[[upgrade]]
+id = "supply_lines"
+name = "Supply Lines"
+cost = 800
+research_time = 30
+effects = [{ unit = "eu_harvester", effect = "load", credits = 60 }]
+
+# A missile beside the gun, for vehicles, buildings and what flies.
+[[upgrade]]
+id = "tow_missile"
+name = "TOW Missile"
+cost = 800
+research_time = 30
+effects = [{ unit = "eu_fox", effect = "second_weapon", leads = true, weapon = { damage = 30, air_damage = 50, kind = "explosion", splash = 5, scatter_infantry = 10, range = 150, air_range = 320, targets = "both", cooldown = 0.2, clip = { shots = 1, reload = 2 }, speed = { from = 150, to = 225, gain = 675 }, missile = true } }]
+
+[[upgrade]]
+id = "countermeasures"
+name = "Countermeasures"
+cost = 1000
+research_time = 40
+effects = [{ units = ["eu_fighter", "eu_stealth", "eu_bomber"], effect = "resists", resists = "plane_flares" }, { unit = "eu_longbow", effect = "resists", resists = "helicopter_flares" }, { units = ["eu_fighter", "eu_stealth", "eu_bomber", "eu_longbow"], effect = "evade", percent = 30 }]
+
+[[upgrade]]
+id = "bunker_busters"
+name = "Bunker Busters"
+cost = 1500
+research_time = 40
+effects = [{ unit = "eu_stealth", effect = "busts", damage = 100 }]
+
+# From the silo. They are faster, and it shows when one is destroyed (their `blast_by`).
+[[upgrade]]
+id = "nuclear_tanks"
+name = "Nuclear Tanks"
+cost = 2000
+research_time = 60
+effects = [{ unit = "apa_warlord", effect = "speed", speed = 35 }, { unit = "apa_heavy_tank", effect = "speed", speed = 30 }]
+
+# The Sunstorm's other shell ("neutron_shells" in abilities.toml).
+[[upgrade]]
+id = "neutron_shells"
+name = "Neutron Shells"
+cost = 2500
+research_time = 60
+
+[[upgrade]]
+id = "subliminal"
+name = "Subliminal Messaging"
+cost = 500
+research_time = 40
+effects = [{ units = ["apa_tower", "apa_transport_speaker", "apa_heavy_tank_speaker"], effect = "aura", share = 200, rate = 25 }]
+
+# Every ring of mines around a building ("mines" in abilities.toml) kills crews from now on.
+[[upgrade]]
+id = "neutron_mines"
+name = "Neutron Mines"
+cost = 500
+research_time = 25
+
+# The Scorpion's. Ours: from the palace; in Zero Hour the war factory's, whose menu is full here.
+[[upgrade]]
+id = "scorpion_rocket"
+name = "Scorpion Rocket"
+cost = 1000
+research_time = 30
+effects = [{ unit = "gla_scorpion", effect = "second_weapon", leads = true, weapon = { damage = 100, kind = "explosion", splash = 5, scatter_infantry = 10, outer = { damage = 80, radius = 25 }, range = 150, min_range = 40, cooldown = 0.2, clip = { shots = 1, reload = 15 }, speed = 150, missile = true } }]
+
+[[upgrade]]
+id = "toxin_shells"
+name = "Toxin Shells"
+cost = 1000
+research_time = 30
+effects = [{ units = ["gla_scorpion", "gla_shrapnel_tank"], effect = "leaves", cloud = { radius = 12, damage = 4, duration = 10, kind = "poison" } }]
+
+# All ten with a rifle.
+[[upgrade]]
+id = "arm_the_mob"
+name = "Arm the Mob"
+cost = 1000
+research_time = 30
+effects = [{ unit = "gla_mob", effect = "weapon", weapon = { damage = 200, kind = "molotov", range = 120, cooldown = 0.25 } }]
+
+# Hides the Rebels (their `stealth_by`).
+[[upgrade]]
+id = "camouflage"
+name = "Camouflage"
+cost = 2000
+research_time = 60
+
+[[upgrade]]
+id = "fortified_structures"
+name = "Fortified Structures"
+cost = 1000
+research_time = 30
+effects = [{ units = ["gla_stash", "gla_barracks", "gla_factory", "gla_tech_lab", "gla_black_market"], effect = "resists", resists = "structure_fortified" }, { unit = "gla_cc", effect = "resists", resists = "structure_tough_fortified" }]
+
+[[upgrade]]
+id = "junk_repair"
+name = "Junk Repair"
+cost = 2000
+research_time = 60
+effects = [{ units = ["gla_technical", "gla_cycle", "gla_scorpion", "gla_gun_truck", "gla_rocket_buggy", "gla_mobile_chemist", "gla_shrapnel_tank", "gla_radar_van", "gla_battle_bus", "gla_bomb_truck", "gla_artillery"], effect = "mend", hp = 2 }]
+
+[[upgrade]]
+id = "buggy_ammo"
+name = "Buggy Ammo"
+cost = 1200
+research_time = 30
+effects = [{ unit = "gla_rocket_buggy", effect = "weapon", weapon = { damage = 20, kind = "explosion", outer = { damage = 5, radius = 10 }, scatter_infantry = 20, range = 300, min_range = 50, cooldown = 0.2, clip = { shots = 12, reload = 6 }, speed = { from = 150, to = 225, gain = 675 }, missile = true } }]
+
+[[upgrade]]
+id = "worker_shoes"
+name = "Worker Shoes"
+cost = 1000
+research_time = 10
+effects = [{ unit = "gla_worker", effect = "speed", speed = 30 }, { unit = "gla_worker", effect = "load", credits = 8 }]
+
+# The Rebels' "booby_trap".
+[[upgrade]]
+id = "booby_trap"
+name = "Booby Trap"
+cost = 1000
+research_time = 30
+
 # ---- Those of single generals ---------------------------------------------------------------
 
 # Skyhammer's: hides their Longbows (`stealth_by`).
@@ -95,6 +305,22 @@ name = "Autoloader"
 cost = 2500
 research_time = 60
 effects = [{ unit = "apa_warlord", effect = "rate", percent = 133 }]
+
+# Ten Thousand's: another quarter in a horde.
+[[upgrade]]
+id = "fanaticism"
+name = "Fanaticism"
+cost = 2000
+research_time = 60
+effects = [{ unit = "apa_red_guard", effect = "horde", percent = 125 }, { unit = "apa_tank_hunter", effect = "horde", percent = 125 }]
+
+# Critical Mass's: their tanks no longer go up when destroyed.
+[[upgrade]]
+id = "isotope_stability"
+name = "Isotope Stability"
+cost = 2000
+research_time = 60
+effects = [{ units = ["apa_warlord", "apa_heavy_tank"], effect = "safe" }]
 
 # Critical Mass's.
 [[upgrade]]

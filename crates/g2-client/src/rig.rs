@@ -461,7 +461,7 @@ pub(crate) fn aim_point(sim: &Sim, id: EntityId) -> Option<Vec3> {
     if sim.world.rules.def(e.def).is_unit() && e.flight.is_none() {
         return None;
     }
-    sim.world.entity(e.order.target()?).map(|t| to_world(t.pos))
+    sim.world.entity(e.aims_at(sim.world.tick())?).map(|t| to_world(t.pos))
 }
 
 /// Turns each turret toward its unit's target at `TURRET_SPEED`; without a target, back

@@ -87,14 +87,31 @@ impl Road {
         best
     }
 
-    /// Where a `d` at `at` is on its lane out, or `home`, if it is on it.
-    fn place(&self, at: Vec2, home: bool, d: &Def) -> Option<usize> {
+    /// Where a `d` at `at` that faces `ahead` is on its lane out, or `home`, if it is on it.
+    fn place(&self, at: Vec2, ahead: Vec2, home: bool, d: &Def) -> Option<usize> {
         if self.points.is_empty() {
             return None;
         }
         let on = (footprint(d)[0] + VERGE / Fx::from_int(2)).min(Fx::from_ratio(3, 2));
         let (off, k) = self.nearest(at, home);
-        (off <= on).then_some(k)
+        if off <= on {
+            return Some(k);
+        }
+        // Done at its dock before it had rolled all the way up, it is still at the end of the other
+        // lane, in the way of the next.
+        let (off, k) = self.nearest(at, !home);
+        let left = *self.half(!home).end() - k;
+        let along = unit(self.points[k] - self.points[k.saturating_sub(1)]);
+        // One on its way across from beside the road isn't on that lane.
+        let straight = off <= VERGE / Fx::from_int(2) && dot(along, ahead) > Fx::from_ratio(9, 10);
+        (straight && left <= footprint(d)[1].floor_int() as usize + 2).then_some(k)
+    }
+
+    /// The next step of `speed` from `at`: onto its lane first, then along it.
+    fn onward(&self, at: Vec2, home: bool, speed: Fx) -> Vec2 {
+        let (off, k) = self.nearest(at, home);
+        let ahead = if off > Fx::ONE { 1 } else { AHEAD.min(self.points.len() / 8).max(1) };
+        at.step_toward(self.points[(k + ahead).min(*self.half(home).end())], speed)
     }
 
     /// Whether something reaching `clear` from `at` would stand on it.
@@ -123,9 +140,10 @@ fn turning(d: &Def) -> Fx {
 }
 
 /// How much of a road each `d` on it takes, so that they needn't wait for each other all the way
-/// round: at a corner they are nearer to each other than along the road.
+/// round: at a corner they are nearer to each other than along the road. On the ground, where one just
+/// out of its dock stands in the turn for longer, some more.
 fn spacing(d: &Def) -> Fx {
-    turning(d) * Fx::from_ratio(115, 100) + VERGE
+    turning(d) * Fx::from_ratio(if d.flies() { 115 } else { 125 }, 100) + VERGE
 }
 
 /// How far off the road a `d` is already in the way of those on it.
@@ -163,7 +181,14 @@ impl World {
             .map(|&(id, driver)| {
                 let e = self.entities.get(driver).unwrap();
                 let home = homeward(e);
-                (id, Driver { id: driver, home, at: roads[&id].place(e.pos, home, self.rules.def(e.def)) })
+                (
+                    id,
+                    Driver {
+                        id: driver,
+                        home,
+                        at: roads[&id].place(e.pos, e.hull.ahead(), home, self.rules.def(e.def)),
+                    },
+                )
             })
             .collect();
         all.sort_unstable_by_key(|(id, d)| (*id, !d.home, d.at.is_none(), d.id));
@@ -225,7 +250,7 @@ impl World {
         let at = |a: Angle| pile.pos + a.ahead().scale(round);
         let front = (Vec2::ZERO - ahead).bearing();
         // It leaves the circle where that turns towards the depot.
-        let turned = |k: u16| Angle(front.0.wrapping_add(k * 512));
+        let turned = |k: u16| Angle(front.0.wrapping_add(k.wrapping_mul(512)));
         let first = (0..32).find(|&k| dot(turned(k).ahead(), Vec2::ZERO - ahead) * off <= round).unwrap_or(32);
         let mut corners = vec![pile.pos - ahead.scale(off)];
         corners.extend((first..=128 - first).map(|k| at(turned(k))));
@@ -477,11 +502,9 @@ impl World {
         if self.takes_turns(id, road, k) {
             return Some((pos, false));
         }
-        // Onto its lane first, then along it.
-        let ahead = if off > Fx::ONE { 1 } else { AHEAD.min(road.points.len() / 8).max(1) };
-        let to = road.points[(k + ahead).min(last)];
-        let p = pos.step_toward(to, speed);
-        Some((if self.follows(id, road, k, p) { pos } else { p }, false))
+        let p = road.onward(pos, home, speed);
+        let waits = self.follows(id, road, k, p).is_some() && !self.goes_first(id, road, speed);
+        Some((if waits { pos } else { p }, false))
     }
 
     /// Collector `id`, at its dock already, drives the rest of the way up to it.
@@ -502,8 +525,39 @@ impl World {
         self.haul(id, depot.unwrap(), pile, home, speed).map_or(pos, |(to, _)| to)
     }
 
-    /// Whether driver `id`, at point `k`, has to wait for the one ahead of it to go to `p`.
-    fn follows(&self, id: EntityId, road: &Road, k: usize, p: Vec2) -> bool {
+    /// Whether driver `id`, held up by the one ahead, is to go on all the same: on a short road hulls
+    /// may touch across its corners, so that each waits for the next all the way round. Then the one
+    /// with the most road ahead of it goes.
+    fn goes_first(&self, id: EntityId, road: &Road, speed: Fx) -> bool {
+        // Whom each waits for, and how far ahead that one is.
+        let next = |id: EntityId| {
+            let e = self.entities.get(id)?;
+            let Order::Gather { phase: GatherPhase::ToPile | GatherPhase::ToDepot { .. }, .. } = e.order else {
+                return None;
+            };
+            let home = homeward(e);
+            self.follows(id, road, road.nearest(e.pos, home).1, road.onward(e.pos, home, speed))
+        };
+        let Some((mut at, mine)) = next(id) else { return false };
+        let long = footprint(self.rules.def(self.entities.get(id).unwrap().def))[1] * Fx::from_int(2) + VERGE;
+        if Fx::from_int(mine as i64) < long {
+            return false;
+        }
+        for _ in 0..road.drivers.len() {
+            if at == id {
+                return true;
+            }
+            match next(at) {
+                Some((then, gap)) if (gap, at) < (mine, id) => at = then,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The driver ahead that `id`, at point `k`, has to wait for before it can go to `p`, and how many
+    /// points ahead it is.
+    fn follows(&self, id: EntityId, road: &Road, k: usize, p: Vec2) -> Option<(EntityId, usize)> {
         let total = road.points.len();
         let e = self.entities.get(id).unwrap();
         let d = self.rules.def(e.def);
@@ -522,18 +576,20 @@ impl World {
             let at = road.points[road.out];
             mine.push(hull(at, unit(road.points[(road.out + 1).min(road.pile)] - at)));
         }
-        road.drivers.iter().filter(|o| o.id != id).any(|o| {
-            let (Some(at), Some(o)) = (o.at, self.entities.get(o.id).filter(|o| o.hp > 0)) else { return false };
+        let held = road.drivers.iter().filter(|o| o.id != id).filter_map(|o| {
+            let (at, o) = (o.at?, self.entities.get(o.id).filter(|o| o.hp > 0)?);
             let gap = (at + total - k) % total;
             // On a short road each is ahead of the other: the nearer one is.
             if gap > near + 2 + if k < 2 { road.out } else { 0 }
                 || 2 * gap > total
                 || (gap == 0 || 2 * gap == total) && id < o.id
             {
-                return false;
+                return None;
             }
-            Fx::from_int(gap as i64) < long || mine.iter().any(|m| self.hull_at(o, o.pos).overlap(m).is_some())
-        })
+            let touch = || mine.iter().any(|m| self.hull_at(o, o.pos).overlap(m).is_some());
+            (Fx::from_int(gap as i64) < long || touch()).then_some((gap, o.id))
+        });
+        held.min().map(|(gap, o)| (o, gap))
     }
 
     /// Whether driver `id`, at point `k`, has to wait before the next stretch with one lane only: for

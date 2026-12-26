@@ -1559,6 +1559,14 @@ impl Slot {
             AbilityKind::Switch | AbilityKind::Salvo { .. } => (Icon::Missile, None),
             AbilityKind::Detonate { .. } | AbilityKind::TouchOff => (Icon::Barrage, None),
             AbilityKind::Clear { .. } => (Icon::Dozer, None),
+            AbilityKind::Fit { what, .. } => (
+                match what {
+                    g2_sim::defs::Fitting::Rods { .. } => Icon::Power,
+                    g2_sim::defs::Fitting::Netting => Icon::Cloak,
+                    g2_sim::defs::Fitting::Mines { .. } => Icon::Barrage,
+                },
+                None,
+            ),
             AbilityKind::Plan(plan) => (
                 match plan {
                     g2_sim::defs::Plan::Bombardment => Icon::Barrage,
@@ -1574,7 +1582,7 @@ impl Slot {
                     Act::Steal { .. } => Icon::Supply,
                     Act::Hijack | Act::Unman | Act::Rig { .. } => Icon::Vehicle,
                     Act::Disable { .. } => Icon::Power,
-                    Act::Charge { .. } | Act::Sabotage { .. } => Icon::Barrage,
+                    Act::Charge { .. } | Act::Trap { .. } | Act::Sabotage { .. } => Icon::Barrage,
                     Act::Knife { .. } | Act::Storm => Icon::Infantry,
                 },
                 None,
@@ -1878,6 +1886,9 @@ fn update_fields(
                     let mut s = format!("{}/{}", shown(e.hp), shown(world.max_hp(e)));
                     if d.veterancy.is_some() {
                         s += &format!("  ·  {}", rank_label(world.rank(e)));
+                    }
+                    if e.massed {
+                        s += "  ·  Horde";
                     }
                     if let Some(done) = e.construction {
                         s += &format!("  ·  building {}%", done * 100 / world.build_ticks_of(e.def));
@@ -2348,7 +2359,7 @@ mod tests {
                 for general in generals {
                     let offers = rules.offers_for(general, maker).len();
                     // A constructor has nothing to sell.
-                    let entries = offers + if d.is_building() { d.researches.len() + 1 } else { 0 };
+                    let entries = offers + if d.is_building() { d.researches.len() + d.abilities.len() + 1 } else { 0 };
                     assert!(entries <= super::GRID_CELLS, "{}: {entries} entries", d.name);
                 }
             }

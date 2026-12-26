@@ -306,9 +306,12 @@ pub struct Hits(pub Vec<Shot>);
 /// Each entity's last shot: the tick it fired, where at and which it was, counted from the first
 /// of the fight, so the view can aim and kick its gun (`procanim.rs`) and fire its barrels in turn
 /// (`fx.rs`), base defences included, which keep no target in their order. Gathered per step like
-/// `Deliveries`, and kept for `FIRE_MEMORY_TICKS`.
+/// `Deliveries`, and kept for `FIRE_MEMORY_TICKS`. The guns on top of a tank (`Def::guns`) fire by
+/// themselves and are counted by themselves, second.
 #[derive(Resource, Default)]
-pub struct Fire(pub std::collections::BTreeMap<g2_sim::EntityId, (u32, g2_sim::Vec2, u32)>);
+pub struct Fire(pub Shots, pub Shots);
+
+type Shots = std::collections::BTreeMap<g2_sim::EntityId, (u32, g2_sim::Vec2, u32)>;
 
 /// How long a shot is remembered: a defence keeps facing where it last fired for this long.
 pub const FIRE_MEMORY_TICKS: u32 = 3 * TICKS_PER_SECOND;
@@ -324,13 +327,17 @@ impl Fire {
                 Event::Hit { shooter, at, splash: false, .. }
                 | Event::Fired { shooter, at, .. }
                 | Event::Loosed { shooter, at, .. } => {
-                    let nth = self.nth(shooter).map_or(0, |n| n.wrapping_add(1));
-                    self.0.insert(shooter, (tick, at, nth));
+                    let gun = world.entity(shooter).map(|s| world.rules.def(s.def));
+                    let top = matches!(e, Event::Hit { .. }) && gun.is_some_and(crate::fx::hits_from_top);
+                    let shots = if top { &mut self.1 } else { &mut self.0 };
+                    let nth = shots.get(&shooter).map_or(0, |s| s.2.wrapping_add(1));
+                    shots.insert(shooter, (tick, at, nth));
                 }
                 _ => {}
             }
         }
         self.0.retain(|_, (t, ..)| *t + FIRE_MEMORY_TICKS >= tick);
+        self.1.retain(|_, (t, ..)| *t + FIRE_MEMORY_TICKS >= tick);
     }
 
     /// Which shot of the fight `id`'s last one was.
@@ -567,12 +574,14 @@ pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
             g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
                 let from = s.map_or(at, |s| s.pos);
+                let top = s.filter(|s| crate::fx::hits_from_top(world.rules.def(s.def)));
+                let nth = top.map_or(nth(shooter), |_| fire.1.get(&shooter).map_or(0, |s| s.2));
                 let look = if s
                     .is_some_and(|s| damage == 0 && world.rules.def(s.def).second.is_some_and(|w| w.mark.is_some()))
                 {
                     Some(crate::fx::Look::Ray { jam: false })
                 } else {
-                    s.map(|s| crate::fx::Look::of_unit(world, s))
+                    s.map(|s| crate::fx::Look::of_hit(world, s))
                 };
                 let target_up = world
                     .entity(target)
@@ -587,7 +596,7 @@ pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
                     air: (s.map_or(0.0, |s| height_of(world, s)), target_up),
                     gun: s.map(|s| s.def),
                     on: Some(target),
-                    nth: nth(shooter),
+                    nth,
                     hull: s.map_or(0.0, facing),
                     crushed: world
                         .events()

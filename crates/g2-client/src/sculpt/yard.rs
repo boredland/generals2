@@ -82,7 +82,7 @@ pub(super) fn panes(c: &mut Clay, x0: f32, x1: f32, y: f32, h: f32, n: usize, se
     c.cuboid(v((x0 + x1) / 2.0, y, 0.0), v(x1 - x0, h, 0.16));
     let w = (x1 - x0) / n as f32;
     for k in 0..n {
-        if scatter(seed * 31 + k as u32) > 0.5 {
+        if scatter(seed.wrapping_mul(31).wrapping_add(k as u32)) > 0.5 {
             c.glow();
         } else {
             c.paint(rgb(0.10, 0.20, 0.25));

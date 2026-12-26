@@ -211,7 +211,8 @@ pub const SOLDIER_HIP: f32 = 0.6;
 
 /// The Thunderfist's stabiliser legs, fully out; the view scales them across while it sets up
 /// or packs up and hides them while packed.
-pub fn outriggers(r: f32) -> Vec<Part> {
+pub fn outriggers(def: &Def) -> Vec<Part> {
+    let r = def.hull[1].to_f32() * 1.2;
     let (l, wd) = (r * 2.4, r * 1.35);
     let mut p = Vec::new();
     for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -395,6 +396,30 @@ mod tests {
             }
         }
         assert!(off.is_empty(), "{off:#?}");
+    }
+
+    /// How large the vehicles are drawn is Zero Hour's: their hulls' width and length, but for
+    /// barrels, blades and bumpers. With `--nocapture` it prints everyone's size, in its units.
+    #[test]
+    fn vehicles_are_drawn_as_large_as_their_hulls() {
+        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for p in parts_for(def) {
+                (lo, hi) = (lo.min(p.at - p.size / 2.0), hi.max(p.at + p.size / 2.0));
+            }
+            let s = (hi - lo) * 4.0;
+            println!("{}: {:.1} long, {:.1} wide, {:.1} high", def.name, s.z, s.x, s.y);
+            if !def.is_unit() || def.flies() {
+                continue;
+            }
+            if def.armour == g2_sim::Armour::Infantry {
+                assert!(def.crowd > 0 || (11.5..14.0).contains(&s.y), "{} stands {:.1} tall", def.name, s.y);
+                continue;
+            }
+            let [length, width] = def.hull.map(|h| h.to_f32() * 8.0);
+            assert!((0.70..1.55).contains(&(s.x / width)), "{}: {:.1} wide, not {width}", def.name, s.x);
+            assert!((0.77..1.65).contains(&(s.z / length)), "{}: {:.1} long, not {length}", def.name, s.z);
+        }
     }
 
     /// Every part is a mesh and an entity, so the counts are a performance budget, not a

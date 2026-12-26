@@ -210,6 +210,34 @@ fn spare_collectors_wait_beside_the_road() {
     assert!(w.stats(P0).earned - before >= 2_400, "{}", w.stats(P0).earned - before);
 }
 
+/// However long the road, those on it never end up each waiting for the next all the way round.
+#[test]
+fn collectors_never_jam() {
+    let sides = [
+        ("APA Harvester", "APA Supply Center"),
+        ("EU Harvester", "EU Supply Center"),
+        ("GLA Worker", "GLA Supply Stash"),
+    ];
+    let runs: Vec<_> = sides
+        .into_iter()
+        .flat_map(|side| (22..=46).step_by(2).map(move |far| (side, far)))
+        .map(|((name, depot), far)| {
+            std::thread::spawn(move || {
+                let (mut w, ..) = haulers(depot, def(name), far, 5);
+                run(&mut w, 30 * S);
+                let halt = (0..8).find(|_| {
+                    let before = w.stats(P0).earned;
+                    run(&mut w, 25 * S);
+                    w.stats(P0).earned == before
+                });
+                halt.map(|k| format!("{name}, {far} apart, after {} s", 30 + 25 * k))
+            })
+        })
+        .collect();
+    let jams: Vec<_> = runs.into_iter().filter_map(|r| r.join().unwrap()).collect();
+    assert!(jams.is_empty(), "nothing brought in: {}", jams.join("; "));
+}
+
 /// Tanks sent past a building, one after the other and as a group, go round it, and one sent into
 /// it stops outside. On the way they may cut a corner.
 #[test]
