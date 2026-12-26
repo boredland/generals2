@@ -281,7 +281,7 @@ impl Grid {
     }
 
     /// `find` where a step into cell `c` costs `toll(c)` times as much; also whether it gets there.
-    fn search(
+    pub(crate) fn search(
         &self,
         from: Vec2,
         end: Vec2,

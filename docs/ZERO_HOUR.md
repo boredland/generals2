@@ -122,7 +122,9 @@ In the order they were built.
 
 9. **Tanks against infantry (done).** What Zero Hour's engine does for a tank and ours didn't:
    vehicles run over soldiers, all but the heroes (the Sentry Drone and the Combat Cycle don't), and the APA
-   Heavy Tank over heroes and any vehicle but another of its kind as well (`CrusherLevel` over `CrushableLevel`); turrets fire while they drive; ranges count from edge to edge. The computer
+   Heavy Tank over heroes and any vehicle but another of its kind as well (`CrusherLevel` over `CrushableLevel`); turrets fire while they drive; ranges count from edge to edge.
+   Units drive round parked vehicles and never shove them; where there is no way round, idle friends drive aside.
+   The computer
    drives its tanks at people. Hordes: five of the APA's soldiers within 30, or five Warlords within 75, fire
    half as fast again, a quarter more with Nationalism and another with Ten Thousand's Fanaticism.
    The upgrades that better figures: Composite Armour, Drone Armour, Laser Missiles, Nationalism, Chain Guns,
