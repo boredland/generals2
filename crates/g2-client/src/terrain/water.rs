@@ -102,21 +102,23 @@ pub(super) fn beside(poly: &[(f32, f32)], p: Vec2, reach: f32) -> bool {
     })
 }
 
-/// The surface of `w` inside the playable area, its depth in the vertices' red, or nothing
+/// The surface of `w` as far as the ground goes, its depth in the vertices' red, or nothing
 /// where all of it lies underground.
 pub(super) fn mesh(layout: &Layout, w: &g2_maps::Water) -> Option<Mesh> {
     let file = layout.source?;
     let y = (w.z - file.base_height) / g2_maps::SAGE_PER_WORLD as f32;
     let outline: Vec<Vec2> = w.outline.iter().map(|&(x, z)| Vec2::from(file.to_world(x, z))).collect();
     let cell = cell_size(layout);
-    let size = Vec2::new(layout.width, layout.height);
-    let lo = (outline.iter().copied().reduce(Vec2::min)? - SPILL).clamp(Vec2::ZERO, size);
-    let hi = (outline.iter().copied().reduce(Vec2::max)? + SPILL).clamp(Vec2::ZERO, size);
+    // From the ground's first corner on.
+    let from = Vec2::splat(-layout.margin());
+    let size = Vec2::new(layout.width, layout.height) - from * 2.0;
+    let lo = (outline.iter().copied().reduce(Vec2::min)? - SPILL - from).clamp(Vec2::ZERO, size);
+    let hi = (outline.iter().copied().reduce(Vec2::max)? + SPILL - from).clamp(Vec2::ZERO, size);
     let (i0, j0) = ((lo.x / cell).floor() as usize, (lo.y / cell).floor() as usize);
     let (nx, nz) = ((hi.x / cell).ceil() as usize - i0 + 1, (hi.y / cell).ceil() as usize - j0 + 1);
     let points: Vec<(Vec2, bool, f32)> = (0..nx * nz)
         .map(|k| {
-            let p = (Vec2::new((i0 + k % nx) as f32, (j0 + k / nx) as f32) * cell).min(size);
+            let p = (Vec2::new((i0 + k % nx) as f32, (j0 + k / nx) as f32) * cell).min(size) + from;
             (p, layout.wets(w, p), y - layout.height(p))
         })
         .collect();

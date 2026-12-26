@@ -39,6 +39,9 @@ pub(super) struct GroundMarks {
     /// What a full scorch multiplies the ground by.
     #[uniform(100)]
     scorch: Vec4,
+    /// `area` for `paint`.
+    #[uniform(100)]
+    painted: Vec4,
     #[texture(101)]
     #[sampler(102)]
     texture: Handle<Image>,
@@ -62,7 +65,7 @@ fn luma(c: Color) -> f32 {
 }
 
 impl GroundMarks {
-    pub fn new(layout: &Layout, texture: Handle<Image>, paint: Handle<Image>) -> GroundMarks {
+    pub fn new(layout: &Layout, texture: Handle<Image>, paint: Handle<Image>, painted: Vec4) -> GroundMarks {
         // Tracks turn the ochre grass (`Layout::color`) into the pale dirt of the roads'
         // shoulders: the dirt colour over the grass's luminance.
         let grass = Color::srgb(0.53, 0.40, 0.21);
@@ -80,6 +83,7 @@ impl GroundMarks {
             // 102/75/23) is about 0.05 per channel in linear; a touch lighter here, since the
             // grade deepens shadows further.
             scorch: Vec4::new(0.06, 0.05, 0.05, 1.0),
+            painted,
             texture,
             paint,
         }

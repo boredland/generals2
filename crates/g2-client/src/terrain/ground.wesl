@@ -22,6 +22,7 @@ struct GroundMarks {
     area: vec4<f32>,
     dirt: vec4<f32>,
     scorch: vec4<f32>,
+    painted: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -57,7 +58,9 @@ fn fragment(
     let uv = (in.world_position.xz - marks.area.xy) / marks.area.zw;
     let m = textureSample(marks_texture, marks_sampler, uv);
     let inside = select(0.0, 1.0, all(uv >= vec2(0.0)) && all(uv <= vec2(1.0)));
-    let paint = textureSample(paint_texture, marks_sampler, uv) * inside;
+    let on = (in.world_position.xz - marks.painted.xy) / marks.painted.zw;
+    let paint = textureSample(paint_texture, marks_sampler, on)
+        * select(0.0, 1.0, all(on >= vec2(0.0)) && all(on <= vec2(1.0)));
     // The grain of each kind of ground (`grain.rs`), as much of each as the mesh says. So that it
     // doesn't show repeating, a second sample, turned and shifted, takes over in places.
     let at = in.world_position.xz;
