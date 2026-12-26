@@ -1,20 +1,24 @@
-//! Sound, synthesized here at startup, unless a native build finds a decoded 2013 alpha
-//! (`alpha.rs`, a development aid): then its effects replace the synthesized cues one for one, units answer in
-//! the alpha's voices, and the menu plays its music in place of ours (`music.rs`). The cues
-//! are made in `synth`, what calls for them is in `cues`, which of them get to play in `mixer`;
-//! this plays them through `bevy_audio`, or in a browser `web`, with the voices (`voice.rs`) and the music.
+//! Sound. The effects are recordings (`sound/effects.pack`, made by `scripts/make-sounds.py`),
+//! which a browser fetches once the game runs; until they are there, and for the few cues that
+//! have none, `synth` makes them at startup. A decoded 2013 alpha a native build finds
+//! (`alpha.rs`, a development aid) comes before ours: then units also answer in the alpha's
+//! voices, and the menu plays its music in place of ours (`music.rs`). What calls for a cue is in `cues`, which of them get to play in `mixer`, what
+//! runs on and on in `engines`; this plays them through `bevy_audio`, or in a browser
+//! `web`, with the voices (`voice.rs`) and the music.
 //!
 //! The sim's events drive the cues. Like the effects in `view.rs`, combat is heard only where
 //! the local player can see one end of it, and the further from the camera's focus the
 //! quieter. `M` mutes.
 
 mod cues;
+mod engines;
 mod mixer;
 mod synth;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-pub use cues::{Cue, Gun, sim_cues};
+pub use cues::{Cue, Engine, Gun, sim_cues};
+use engines::{Bed, Beds};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -54,18 +58,20 @@ impl Plugin for SoundPlugin {
         #[cfg(target_arch = "wasm32")]
         web::build(app);
         if bevys || crate::platform::WEB {
-            app.add_systems(Startup, (compose, crate::voice::fetch)).add_systems(Update, take_music.before(play_music));
+            app.add_systems(Startup, (compose, crate::voice::fetch, fetch_effects.after(load_sounds)))
+                .add_systems(Update, (take_music.before(play_music), take_effects.before(play_cues)));
         }
         app.init_resource::<Muted>()
             .init_resource::<Music>()
             .init_resource::<Mood>()
             .init_resource::<Floor>()
+            .init_resource::<Beds>()
             .add_systems(Startup, load_sounds)
             .add_systems(Update, crate::voice::take)
             // Before the menu applies its queued actions, so each one is heard as a click.
             .add_systems(
                 Update,
-                (toggle_mute.run_if(not(crate::menu::typing)), play_cues, speak, play_music)
+                (toggle_mute.run_if(not(crate::menu::typing)), engines::run, play_cues, speak, play_music)
                     .chain()
                     .before(crate::menu::MenuSet),
             );
@@ -86,13 +92,15 @@ pub struct Sound {
     rate: u32,
     pan: f32,
     loop_from: Option<usize>,
+    /// Its end runs into its start: a repeat needs no fade.
+    seamless: bool,
 }
 
 impl Sound {
     /// `channels` is 1 or 2.
     pub fn new(samples: Arc<[f32]>, channels: u16, rate: u32) -> Sound {
         debug_assert!(matches!(channels, 1 | 2) && samples.len().is_multiple_of(usize::from(channels)));
-        Sound { samples, channels, rate, pan: 0.0, loop_from: None }
+        Sound { samples, channels, rate, pan: 0.0, loop_from: None, seamless: false }
     }
 
     /// A synthesized cue: mono at `RATE`.
@@ -108,6 +116,11 @@ impl Sound {
     pub fn looping(mut self, from: usize) -> Sound {
         self.loop_from = Some(from);
         self
+    }
+
+    /// Repeats without end, made so that its end runs into its start.
+    fn seamless(self) -> Sound {
+        Sound { seamless: true, ..self.looping(0) }
     }
 
     #[cfg(test)]
@@ -154,7 +167,7 @@ impl Decodable for Sound {
             gains: [angle.cos(), angle.sin()],
             at: 0,
             loop_from: self.loop_from.filter(|&f| f < frames),
-            fade: self.rate as usize / 200,
+            fade: if self.seamless { 0 } else { self.rate as usize / 200 },
             wrapped: false,
         }
     }
@@ -233,9 +246,23 @@ const PANS: usize = 9;
 const MAX_PAN: f32 = 0.8;
 
 /// Each cue's sounds, one handle per (variation, pan slot); a cue with several variations
-/// (the alpha's) picks one in turn.
+/// plays them in turn.
 #[derive(Resource)]
-struct Bank(BTreeMap<Cue, Vec<[Handle<Sound>; PANS]>>);
+struct Bank {
+    sounds: BTreeMap<Cue, Vec<[Handle<Sound>; PANS]>>,
+    /// Those that are synthesized, for the recordings to replace.
+    stand_ins: Vec<Cue>,
+}
+
+impl Bank {
+    fn put(&mut self, sounds: &mut Assets<Sound>, cue: Cue, variations: Vec<Sound>) {
+        let handles = variations
+            .into_iter()
+            .map(|sound| std::array::from_fn(|k| sounds.add(sound.clone().panned(pan_of_slot(k)))))
+            .collect();
+        self.sounds.insert(cue, handles);
+    }
+}
 
 /// The alpha's voice lines, by (def name, response), when there are any: they come before our
 /// own (`voice.rs`).
@@ -244,16 +271,15 @@ pub struct Voices(pub BTreeMap<(&'static str, crate::alpha::Response), Vec<Handl
 
 fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache: Option<Res<crate::alpha::Cache>>) {
     let alpha = cache.map(|c| crate::alpha::Sounds::load(&c)).unwrap_or_default();
-    let mut bank = BTreeMap::new();
+    let mut bank = Bank { sounds: BTreeMap::new(), stand_ins: Vec::new() };
     for cue in Cue::ALL {
-        let variations = alpha.effects.get(&cue).cloned().unwrap_or_else(|| ours(cue));
-        let handles = variations
-            .into_iter()
-            .map(|sound| std::array::from_fn(|k| sounds.add(sound.clone().panned(pan_of_slot(k)))))
-            .collect();
-        bank.insert(cue, handles);
+        let variations = alpha.effects.get(&cue).cloned().unwrap_or_else(|| {
+            bank.stand_ins.push(cue);
+            at_pitches(cue, vec![Sound::synth(synth::synth(cue))])
+        });
+        bank.put(&mut sounds, cue, variations);
     }
-    commands.insert_resource(Bank(bank));
+    commands.insert_resource(bank);
     let voices = alpha
         .voices
         .into_iter()
@@ -263,12 +289,109 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
     commands.insert_resource(Music { menu: alpha.music.map(|m| sounds.add(m)), ..default() });
 }
 
-/// Our own sound for `cue`: one heard over and over at a few pitches (its samples shared, played
-/// faster or slower), so a volley doesn't sound like one shot repeated.
-fn ours(cue: Cue) -> Vec<Sound> {
-    let sound = Sound::synth(synth::synth(cue));
-    let pitches: &[f32] = if cue.varies() { &[1.0, 0.93, 1.06, 0.97] } else { &[1.0] };
-    pitches.iter().map(|p| Sound { rate: (RATE as f32 * p) as u32, ..sound.clone() }).collect()
+/// `takes` of a cue, those heard over and over each at a few pitches (its samples shared, played
+/// faster or slower), so a volley doesn't sound like one shot repeated: in turn, every take
+/// comes up before one does again, and then at another pitch.
+fn at_pitches(cue: Cue, takes: Vec<Sound>) -> Vec<Sound> {
+    let pitches: &[f32] = if cue.varies() { &[1.0, 0.94, 1.05, 0.97] } else { &[1.0] };
+    let rounds = 0..pitches.len();
+    rounds
+        .flat_map(|round| {
+            takes.iter().enumerate().map(move |(k, take)| {
+                let pitch = pitches[(k + round) % pitches.len()];
+                Sound { rate: (take.rate as f32 * pitch) as u32, ..take.clone() }
+            })
+        })
+        .collect()
+}
+
+/// The recordings on their way.
+#[derive(Resource)]
+struct Coming(std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>);
+
+/// The recordings being unpacked: what is still to do, and the takes of the one under way.
+#[derive(Resource)]
+struct Unpacking {
+    pack: crate::voice::Lines,
+    left: Vec<Recorded>,
+    takes: Vec<Sound>,
+}
+
+/// What there may be a recording of.
+#[derive(Clone, Copy)]
+enum Recorded {
+    Cue(Cue),
+    Bed(Bed),
+}
+
+impl Recorded {
+    fn key(self) -> &'static str {
+        match self {
+            Recorded::Cue(cue) => cue.key(),
+            Recorded::Bed(bed) => bed.key(),
+        }
+    }
+}
+
+/// What a fight's sounds are turned down by. Nothing limits their sum, and a headquarters falling
+/// in the middle of one would be cut off at full scale.
+const HEADROOM: f32 = 0.75;
+
+/// Samples unpacked a frame, about: some milliseconds' work, so the game doesn't stop for it.
+const UNPACKED: usize = 30_000;
+
+fn fetch_effects(mut commands: Commands) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::platform::pack(crate::platform::Pack::Effects, move |bytes| {
+        let _ = tx.send(bytes);
+    });
+    commands.insert_resource(Coming(std::sync::Mutex::new(rx)));
+}
+
+/// Unpacks the recordings a few a frame, each kind's in place of its stand-in once it has all.
+fn take_effects(
+    mut commands: Commands,
+    coming: Option<Res<Coming>>,
+    unpacking: Option<ResMut<Unpacking>>,
+    (bank, mut beds): (Option<ResMut<Bank>>, ResMut<Beds>),
+    mut sounds: ResMut<Assets<Sound>>,
+) {
+    let Some(mut bank) = bank else { return };
+    if let Some(bytes) = coming.and_then(|c| c.0.lock().unwrap().try_recv().ok()) {
+        commands.remove_resource::<Coming>();
+        let Some(pack) = crate::voice::Lines::open(bytes) else {
+            warn!("the recorded effects can't be read");
+            return;
+        };
+        let cues = bank.stand_ins.iter().map(|&c| Recorded::Cue(c));
+        let left = cues.chain(Bed::ALL.map(Recorded::Bed)).filter(|r| pack.count(r.key()) > 0).collect();
+        commands.insert_resource(Unpacking { pack, left, takes: Vec::new() });
+    }
+    let Some(mut u) = unpacking else { return };
+    let mut done = 0;
+    while done < UNPACKED {
+        let Some(&next) = u.left.last() else {
+            commands.remove_resource::<Unpacking>();
+            return;
+        };
+        let take = u.pack.say(next.key(), u.takes.len());
+        done += take.as_ref().map_or(UNPACKED, Sound::frames);
+        let broken = take.is_none();
+        u.takes.extend(take);
+        if !broken && u.takes.len() < u.pack.count(next.key()) {
+            continue;
+        }
+        u.left.pop();
+        let takes = core::mem::take(&mut u.takes);
+        match next {
+            _ if takes.is_empty() => {}
+            Recorded::Cue(cue) => bank.put(&mut sounds, cue, at_pitches(cue, takes)),
+            Recorded::Bed(bed) => {
+                let sound = takes.into_iter().next().map(Sound::seamless);
+                beds.0.extend(sound.map(|s| (bed, sounds.add(s))));
+            }
+        }
+    }
 }
 
 /// The menus' and the match's music, once there is any: the alpha's menu music when imported,
@@ -352,7 +475,7 @@ fn play_cues(
     sounds: Res<Assets<Sound>>,
     time: Res<Time>,
     (mut mood, mut floor): (ResMut<Mood>, ResMut<Floor>),
-    (mut mixer, mut turn): (Local<mixer::Mixer>, Local<usize>),
+    (mut mixer, mut turns): (Local<mixer::Mixer>, Local<BTreeMap<Cue, usize>>),
 ) {
     let now = time.elapsed_secs();
     mood.cool(time.delta_secs());
@@ -388,13 +511,15 @@ fn play_cues(
         if let mixer::Admit::Instead(e) = admit {
             commands.entity(e).try_despawn();
         }
-        // Variations in turn: a local counter, never the sim's RNG, so sound can't touch
+        // Variations in turn: local counters, never the sim's RNG, so sound can't touch
         // the match.
-        let variations = &bank.0[&cue];
+        let variations = &bank.sounds[&cue];
+        let turn = turns.entry(cue).or_default();
         *turn = turn.wrapping_add(1);
         let handle = variations[*turn % variations.len()][slot].clone();
         let secs = sounds.get(&handle).map_or(1.0, Sound::secs);
-        let volume = Volume::Linear(gain * cue.mix().level * volume);
+        let room = if cue.is_fight() { HEADROOM } else { 1.0 };
+        let volume = Volume::Linear(gain * cue.mix().level * room * volume);
         let e = commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(volume))).id();
         mixer.start(e, cue, gain, now, secs, admit);
         if matches!(cue, Cue::Alert | Cue::News) {
@@ -618,6 +743,93 @@ mod tests {
             let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
             assert!(rms > 0.05, "{cue:?} is nearly silent (rms {rms})");
         }
+    }
+
+    fn recorded() -> crate::voice::Lines {
+        crate::voice::Lines::open(include_bytes!("../sound/effects.pack").to_vec()).expect("the pack opens")
+    }
+
+    /// Everything heard of a fight and every machine is recorded, what is heard most in several
+    /// takes; each take decodes to a short sound that doesn't clip or click. If this fails after
+    /// a change to `sounds.toml`, run `scripts/make-sounds.py`.
+    #[test]
+    fn the_battle_is_recorded() {
+        let pack = recorded();
+        for cue in Cue::ALL {
+            let count = pack.count(cue.key());
+            assert!(count >= if cue.varies() { 2 } else { 0 }, "{cue:?}: {count} takes");
+            assert!(count >= 3 || !matches!(cue, Cue::Shot(_) | Cue::Fall | Cue::Blast), "{cue:?}: {count} takes");
+            for k in 0..count {
+                let s = pack.say(cue.key(), k).unwrap();
+                assert!((0.05..5.0).contains(&s.secs()), "{cue:?} {k}: {} s", s.secs());
+                let v = s.samples();
+                let peak = v.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                assert!((0.2..=1.0).contains(&peak), "{cue:?} {k}: peak {peak}");
+                assert!(v[0].abs() < 0.03 && v[v.len() - 1].abs() < 0.03, "{cue:?} {k}: clicks");
+            }
+        }
+    }
+
+    /// What runs on has one sound each, whose end runs into its start without a jump, and which
+    /// repeats without a fade.
+    #[test]
+    fn what_runs_runs_on() {
+        let pack = recorded();
+        for bed in Bed::ALL {
+            assert_eq!(pack.count(bed.key()), 1, "{bed:?}");
+            let s = pack.say(bed.key(), 0).unwrap().seamless();
+            let v = s.samples();
+            let steps = |v: &[f32]| v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            let seam = (v[0] - v[v.len() - 1]).abs();
+            assert!(seam <= steps(v) * 1.2, "{bed:?}: jumps {seam} at the seam");
+            let gain = std::f32::consts::FRAC_PI_4.cos();
+            let out: Vec<f32> = s.decoder().step_by(2).skip(v.len()).take(200).collect();
+            assert!(out.iter().zip(v).all(|(o, x)| (o - x * gain).abs() < 1e-5), "{bed:?}: fades at the repeat");
+        }
+    }
+
+    /// The pack holds what `sounds.toml` says: as many takes of each kind, and nothing that no
+    /// cue or bed asks for.
+    #[test]
+    fn the_recordings_are_up_to_date() {
+        let (pack, text) = (recorded(), include_str!("../sound/sounds.toml"));
+        let known: Vec<&str> = Cue::ALL.map(Cue::key).into_iter().chain(Bed::ALL.map(Bed::key)).collect();
+        let kinds = text.split("\n[").skip(1).filter(|k| !k.starts_with("recordings]"));
+        for kind in kinds {
+            let key = kind.split(']').next().unwrap();
+            let takes = kind.lines().find(|l| l.starts_with("takes = ")).unwrap();
+            assert!(known.contains(&key), "nothing plays {key}");
+            assert_eq!(pack.count(key), takes.matches("[\"").count(), "{key}");
+        }
+    }
+
+    /// The recordings take the place of what is synthesized a few a frame, and leave the
+    /// alpha's alone.
+    #[test]
+    fn recordings_replace_their_stand_ins() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Sound>().init_resource::<Beds>();
+        app.add_systems(Startup, load_sounds).add_systems(Update, take_effects);
+        app.update();
+        let own = Cue::Shot(Gun::Rifle);
+        app.world_mut().resource_mut::<Bank>().stand_ins.retain(|&c| c != own);
+        let mine = app.world().resource::<Bank>().sounds[&own].clone();
+        app.world_mut().run_system_once(fetch_effects).unwrap();
+        let mut frames = 0;
+        while app.world().contains_resource::<Coming>() || app.world().contains_resource::<Unpacking>() {
+            app.update();
+            frames += 1;
+            assert!(frames < 2_000, "never done");
+        }
+        assert!(frames > 20, "all at once: {frames} frames");
+        let (bank, pack) = (app.world().resource::<Bank>(), recorded());
+        assert_eq!(bank.sounds.keys().count(), Cue::ALL.len());
+        let cannon = Cue::Shot(Gun::Cannon);
+        assert_eq!(bank.sounds[&cannon].len(), pack.count("cannon") * 4, "each take at four pitches");
+        assert_eq!(bank.sounds[&Cue::News].len(), 1, "a tone stays");
+        assert_eq!(app.world().resource::<Beds>().0.len(), Bed::ALL.len());
+        assert_eq!(bank.sounds[&own], mine, "the alpha's stays");
     }
 
     /// A sound with a loop plays its intro once, then repeats from the loop's start without
