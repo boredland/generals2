@@ -198,8 +198,10 @@ Found by holding the approved list against what the other three sides can do.
 **Still to make**
 - *Models (4):* the Budget Cruise's missile in flight, a bee, an FPV drone with its spool of fibre, and a building site in the side's
   own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
-- *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. Waits
-  for the choice of a better voice model.
+- *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. **Every
+  AOC voice, the announcer's too, speaks English with a Ukrainian accent**, each unit in a voice of its own. The accent is how they
+  sound, never the joke: lines are written in good English. Kokoro, which speaks today's lines, has no Ukrainian voice, so being able
+  to do the accent is a condition for the better voice model still to be chosen. A few lines are to be heard and approved before all are made.
 - *Client:* wherever the three sides are listed: names, colour and emblem, portrait, materials and roofs, music, lobby, menu,
   command line. About 20 files; the compiler finds most, not the lists.
 - *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley.
