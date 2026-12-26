@@ -5241,14 +5241,14 @@ impl Rules {
     }
 
     /// The civilian building def for a map building of footprint `radius`: of those whose
-    /// radius is at most `radius` (so it never blocks ground the map left open), the largest;
-    /// `None` if every civilian def is larger. Ties go to the earlier def.
+    /// radius is at most `radius`, the largest, or else the smallest there is: a watch tower is
+    /// thinner than any house. Ties go to the earlier def.
     pub fn civilian_for(&self, radius: Fx) -> Option<DefId> {
-        self.defs
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.role() == Some(BuildingRole::Civilian) && d.radius <= radius)
+        let houses = || self.defs.iter().enumerate().filter(|(_, d)| d.role() == Some(BuildingRole::Civilian));
+        houses()
+            .filter(|(_, d)| d.radius <= radius)
             .max_by_key(|&(i, d)| (d.radius, std::cmp::Reverse(i)))
+            .or_else(|| houses().min_by_key(|&(i, d)| (d.radius, i)))
             .map(|(i, _)| DefId(i as u16))
     }
 }

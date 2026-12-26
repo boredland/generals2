@@ -710,15 +710,15 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         Action::Spawn { forces, .. } => *forces,
         _ => &[],
     }));
-    // What stands on the map from the start: supply piles, oil wells, civilian buildings.
+    // What stands on the map from the start: supply piles and oil wells, and houses.
     let statics: Vec<(Vec2, Fx)> = map
         .supply_piles
         .iter()
         .map(|&(p, _)| (p, rules.def(rules.supply_pile()).radius))
         .chain(map.oil_wells.iter().map(|&(p, _)| (p, rules.def(rules.oil_well()).radius)))
-        .chain(map.civilians.iter().map(|c| (c.at, c.reach())))
         .collect();
     let clear = |p: Vec2, r: Fx, of: &[(Vec2, Fx)]| of.iter().all(|&(q, qr)| q.distance(p) >= qr + r);
+    let off_houses = |p: Vec2, r: Fx| map.civilians.iter().all(|h| h.distance(p) >= r);
     // Buildings first, so units are checked against every one of them.
     let mut buildings: Vec<(Vec2, Fx)> = Vec::new();
     for f in all_forces.clone().filter(|f| rules.def(f.def).is_building()) {
@@ -726,7 +726,7 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         let at = Vec2::from_int(f.at.0, f.at.1);
         let r = d.radius;
         let inside = at.x - r >= Fx::ZERO && at.y - r >= Fx::ZERO && at.x + r <= map.width && at.y + r <= map.height;
-        let room = clear(at, r, &buildings) && clear(at, r, &statics);
+        let room = clear(at, r, &buildings) && clear(at, r, &statics) && off_houses(at, r);
         if !inside || !room || map.terrain_within(at, r) || f.count != 1 {
             return Err(format!("{}: {} at {:?} can't stand there", m.name, d.name, f.at));
         }
@@ -738,7 +738,10 @@ pub fn validate(rules: &Rules, m: &Mission, map: &MapDef) -> Result<(), String> 
         buildings.iter().chain(&statics).map(|&(p, r)| (p, r + Fx::from_int(crate::nav::CLEARANCE))).collect();
     let open = |(x, y): (i64, i64)| {
         let p = Vec2::from_int(x, y);
-        map.contains(p) && map.walkable(p) && clear(p, Fx::ZERO, &blocked)
+        map.contains(p)
+            && map.walkable(p)
+            && clear(p, Fx::ZERO, &blocked)
+            && off_houses(p, Fx::from_int(crate::nav::CLEARANCE))
     };
     let script_ok = |s: Script| match s {
         Script::Hold => true,

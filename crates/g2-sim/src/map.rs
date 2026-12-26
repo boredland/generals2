@@ -40,6 +40,14 @@ impl House {
     pub fn reach(&self) -> Fx {
         Vec2::new(self.body[0], self.body[1]).length().max(self.radius)
     }
+
+    /// How far `p` is from its walls, nothing inside them.
+    pub fn distance(&self, p: Vec2) -> Fx {
+        let (d, ahead) = (p - self.at, self.facing.ahead());
+        let along = (d.x * ahead.x + d.y * ahead.y).abs() - self.body[1];
+        let across = (d.x * ahead.y - d.y * ahead.x).abs() - self.body[0];
+        Vec2::new(along.max(Fx::ZERO), across.max(Fx::ZERO)).length()
+    }
 }
 
 /// Ground height samples on a square grid with `step` world units between samples, sample

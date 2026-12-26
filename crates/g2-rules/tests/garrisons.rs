@@ -35,12 +35,14 @@ fn garrison(w: &mut World, who: PlayerId, units: &[EntityId], container: EntityI
     });
 }
 
-/// A map's houses are the civilian buildings that fit their footprint best.
+/// A map's houses are the civilian buildings that fit their footprint best, a thin tower the
+/// smallest.
 #[test]
 fn a_maps_houses_become_buildings_by_size() {
     let r = rules();
-    assert_eq!(r.civilian_for(Fx::from_int(1)), None);
-    for (radius, def) in [(2, SHANTY), (3, TOWN_HOUSE), (4, TOWN_HOUSE), (5, URBAN_BLOCK), (30, URBAN_BLOCK)] {
+    for (radius, def) in
+        [(1, SHANTY), (2, SHANTY), (3, TOWN_HOUSE), (4, TOWN_HOUSE), (5, URBAN_BLOCK), (30, URBAN_BLOCK)]
+    {
         assert_eq!(r.civilian_for(Fx::from_int(radius)), Some(def), "{radius}");
     }
 }
