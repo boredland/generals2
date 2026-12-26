@@ -320,7 +320,9 @@ fn a_guard_returns_to_its_area() {
     assert!(w.entity(decoy).is_some(), "and let it go once out of reach");
     for &g in &guards {
         let e = w.entity(g).unwrap();
-        assert!(POST.contains(e.pos), "every guard in the area: {:?}", e.pos);
+        // Or up against those who fill it.
+        let off = e.pos.distance(POST.centre());
+        assert!(off < g2_sim::Fx::from_int(POST.radius + 4), "every guard in the area: {:?}", e.pos);
         assert_eq!(e.order, g2_sim::Order::Idle);
     }
 }

@@ -1,4 +1,4 @@
-//! Buildings going up. The finished model is there from the start, cut off at the height the
+//! Buildings going up, and the same backwards for those being sold. The finished model is there from the start, cut off at the height the
 //! work has reached (`site.wesl`), so it rises panel by panel at its true shape instead of
 //! being stretched; its frame and its scaffolding (`sculpt/site.rs`) run ahead of the walls,
 //! a crane swings over them, and all of it comes down again as the roof closes. How far it is
@@ -117,12 +117,6 @@ impl Wardrobe {
     }
 }
 
-/// How far `e` is, 0 to 1, or `None` if it stands.
-fn progress(sim: &Sim, e: &g2_sim::Entity) -> Option<f32> {
-    let done = e.construction?;
-    Some((done as f32 / sim.world.build_ticks_of(e.def).max(1) as f32).clamp(0.0, 1.0))
-}
-
 /// Opens a site for every building that has begun, moves them on, and clears them away.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn build(
@@ -146,7 +140,7 @@ pub fn build(
     }
     for (root, r, children, site) in &mut roots {
         let Some(e) = sim.world.entity(r.0) else { continue };
-        let now = progress(&sim, e);
+        let now = sim.world.standing_share(e);
         let Some(mut site) = site else {
             let Some(done) = now else { continue };
             let def = sim.world.rules.def(e.def);
@@ -203,6 +197,7 @@ pub fn build(
             site.idle += time.delta_secs();
         }
         if site.idle < IDLE_SECS
+            && e.selling.is_none()
             && done > 0.05
             && let (Some(l), Some(relief)) = (&mut living, assets.relief(sim.world.rules.def(e.def)))
         {

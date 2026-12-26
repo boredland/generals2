@@ -212,13 +212,10 @@ fn is_supply(d: &Def) -> bool {
     d.role() == Some(BuildingRole::SupplyCenter)
 }
 
-/// How many collectors keep a supply center busy: big loads need few, small ones many.
+/// How many collectors it wants for each supply center, as Zero Hour's computer does: five for the GLA and
+/// two for the others, besides the one that came with it.
 fn crew(d: &Def) -> u32 {
-    match d.collector().map_or(0, |c| c.capacity) {
-        ..=100 => 7,
-        101..=400 => 3,
-        _ => 2,
-    }
+    if d.collector().is_some_and(|c| c.capacity <= 100) { 6 } else { 3 }
 }
 
 impl Ai {

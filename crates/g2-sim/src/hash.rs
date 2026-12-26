@@ -158,6 +158,18 @@ impl World {
             }
             h.i64(e.cargo);
             h.u64(e.construction.map_or(u64::MAX, u64::from));
+            if let Some(t) = e.selling {
+                h.u64(0x7365_6c6c);
+                h.u64(t as u64);
+            }
+            if let Some(t) = e.door {
+                h.u64(0x646f_6f72);
+                h.u64(t as u64);
+            }
+            if e.pace.0 != crate::fixed::Fx::ZERO {
+                h.i64(e.pace.0.0);
+                h.u64(e.pace.1 as u64);
+            }
             h.u64(e.queue.len() as u64);
             for q in &e.queue {
                 match q.item {

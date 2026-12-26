@@ -216,7 +216,8 @@ impl Alerts {
                 _ => {}
             }
         }
-        let short = world.build_speed(me) < 100;
+        let p = world.player(me);
+        let short = p.power_supply < p.power_drain;
         if short && !self.short {
             self.notice(Kind::Power, None, tick);
         }

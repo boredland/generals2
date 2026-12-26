@@ -248,9 +248,9 @@ fn ray_ground(sim: &Sim, origin: Vec3, dir: Vec3) -> Option<Vec3> {
     None
 }
 
-/// Drops what is gone from the selection; a Sell pressed once is forgotten with its building.
+/// Drops what is gone or sold from the selection; a Sell pressed once is forgotten with its building.
 fn prune_selection(mut sim: ResMut<Sim>, mut sel: ResMut<Selection>) {
-    sel.0.retain(|&id| sim.world.entity(id).is_some_and(|e| e.owner == Some(sim.local)));
+    sel.0.retain(|&id| sim.world.entity(id).is_some_and(|e| e.owner == Some(sim.local) && e.selling.is_none()));
     if sim.selling.is_some() && sim.selling != sel.0.first().copied() {
         sim.selling = None;
     }
@@ -715,7 +715,8 @@ fn mouse(
         }
         // Support jets fly their pass on their own: they can't be selected.
         let selectable = |e: &g2_sim::Entity| {
-            e.owner == Some(me) && e.sent.is_none() && !sim.world.rules.def(e.def).is_support_jet()
+            let ours = e.owner == Some(me) && e.sent.is_none() && e.selling.is_none();
+            ours && !sim.world.rules.def(e.def).is_support_jet()
         };
         // A double click on one of ours adds every one of its kind on screen (OpenRA's
         // `SelectActorsOnScreen` with its selection class).

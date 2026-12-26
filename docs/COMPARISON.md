@@ -100,7 +100,8 @@ it needs a spotter. (An earlier version of this table reckoned our own figures a
 - The load is the same (8 boxes, 9.6 s to load, 2.9 s to unload). The rest of the original's trip goes on
   speeding up, braking, lining up and hovering, which ours skips.
 - **Not a clean comparison:** the original's Supply Center stood roughly twice as far from the yard.
-  Repeat with equal distances before changing anything.
+- **Since then** ours speeds up, brakes and lines up as well (section 7, step 4): 24 s a trip at 300 from the
+  dock and 28 s at 600 for the EU's Harvester.
 
 ### The computer opponent
 
@@ -116,21 +117,21 @@ it needs a spotter. (An earlier version of this table reckoned our own figures a
 
 | | Original | Ours | Verdict |
 |---|---|---|---|
-| Power plant, first building | about 21 s | about 11 s | **Ours twice as fast** |
-| Bulldozer before any power | slower than its nominal 5 s | 5 s | **Ours faster** |
+| Power plant, first building | about 21 s | about 11 s | **Ours twice as fast**; half speed without power since step 4 |
+| Bulldozer before any power | slower than its nominal 5 s | 5 s | **Ours faster**; 10 s since step 4 |
+| GLA Worker, nominally 3 s | 6 s each, five in a row | 3 s | **Ours twice as fast**; 6 s since step 4 |
 | Supply Center | about 16 s | 10-12 s | Ours faster; not explained, perhaps the bulldozer's drive or power |
 | War Factory | 15 s | 15 s | Equal |
-| Crusader / Aegis | 10 s, then 3.25 s for the door (read) | 10 s | Ours faster, see section 7 |
+| Crusader / Aegis | 10 s, then 3.25 s for the door (read) | 10 s | Ours faster; with the door since step 4 |
 | First three tanks out | about 3:20 | about 2:48 | Ours earlier, though I did not play both the same way |
 | Tanks killing Red Guards | about 40 s a squad | 35-51 s (bench: 3 Aegis v 4) | Equal |
 | Three tanks killing a Barracks | about 21 s | 11 s (bench, already in range) | Unclear; the figures match, so the original's may include driving up |
 | Aegis against Warlord, alone | not measured | 13 s, the Aegis wins | - |
 
 **Why the opening differs (read).** With no power plant and nothing drawing power, the original counts
-the supply ratio as 0, not 1 (`Energy::getEnergySupplyRatio`), and builds at its slowest, half speed. Ours says
-"supply covers demand" and builds at full speed (`crates/g2-sim/src/world.rs`, `build_speed`). It is
-a small change, and it slows down every opening. The GLA has no exception in the code or the data, so it would build
-and train at half speed all game. **Time one GLA building in the original before copying that.**
+the supply ratio as 0, not 1 (`Energy::getEnergySupplyRatio`), and builds at its slowest, half speed. Ours said
+"supply covers demand" and built at full speed. The GLA has no exception in the code or the data, and the Workers
+timed above confirm it: it builds and trains at half speed all game. Ours does the same since step 4.
 
 ## 4. Map textures and artifacts
 
@@ -210,7 +211,7 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 | Buildings in the line of fire | Block direct shots | Only terrain does |
 | Fog | Closes 5 s after the last look | At once |
 | Badly damaged units (below 35%) | Slower: riflemen 20 to 10, Humvee 60 to 30, Crusader 30 to 25; most of China's tanks aren't | **Done.** A group goes at the pace of its members when whole; who is damaged falls behind |
-| Starting and stopping | Overlord, bulldozers, Nuke Cannon, helicopters take their time, and tracks turn before they drive | Full speed at once |
+| Starting and stopping | Overlord, bulldozers, Nuke Cannon, helicopters take their time, and tracks turn before they drive | **Done**, but for the Overlord's quicker start with nuclear tanks |
 | Groups | Each at its own pace, unless in formation | All at the slowest one's |
 | Who is inside when it dies | Nothing for houses, bunker and palace, 10% for four carriers, 50% for the Internet Center, death in the rest | Death everywhere but tunnels and the Battle Bus |
 | Emptying a garrison | A flash bang kills up to ten, flame and toxin shots two each; bunkers are proof; below 35% a house throws its men out | A flash bang kills one, the others none; bunkers can be emptied |
@@ -221,11 +222,12 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 
 | What | Original | Ours |
 |---|---|---|
-| A collector's trip, 300 to the yard | Chinook 26-27 s, truck 26-28, worker 24-30 (modelled from the locomotors, within 2 s; fits the 28 s measured) | 15.6, 14.1, 20.5 (measured in the sim) |
-| How many a yard serves | One until it is out of the way again: about 2,500 credits a minute with Chinooks (modelled) | One while it loads: 3,600 with two (measured) |
-| Factory doors | Open before the unit is there, and the next one waits: 3.25 s, China 4, GLA 2 | None |
+| A collector's trip, 300 and 600 to the dock | Chinook 24 and 28 s, truck 21 and 36, worker 20 and 44 (modelled from the locomotors, within 2 s; fits the 28 s measured) | **Done:** 24 and 28, 21 and 36, 20 and 45 (measured in the sim). Before: 15.6, 14.1 and 20.5 at 300 |
+| How many a dock serves | One while it loads; the maps have 575 docks and not one of the yards that keep others waiting until it has left | The same, and loading takes one box longer than it did |
+| Factory doors | Open before the unit is there, and the next one waits: 3.25 s, China 4, GLA 2 | **Done** in the rules; our models don't show them |
 | A building site | Starts at one hit point and gains as it is built | **Done.** Nor does anybody learn from knocking one down |
-| Selling | About 6 s, the money at the end | At once |
+| Building without a power plant | Half speed, the GLA all game (measured) | **Done** |
+| Selling | About 6 s, the money at the end | **Done:** it can be shot down meanwhile, and then pays nothing |
 | Idle bulldozers | Repair what is damaged within 150 after 5 s | Wait for an order |
 | Collectors whose yard is empty | Look within 700, then go home | Cross the whole map |
 | Placing a building | Only in sight, on level ground, clear of enemies | Anywhere free, seen or not |
@@ -260,7 +262,10 @@ Each step is its own change, with the AI surveys run again after it.
 3. **Done. How units behave:** a person's units take only targets in range and in view, leave plain buildings alone
    until told, and strike back together (`avenge.rs`). The computer's are as they were, but for one thing: turrets and
    houses with riflemen in them now count as much to them as units do.
-4. **Economy:** acceleration, the collector's whole trip, doors, selling, and half speed without power once it is timed.
+4. **Done. Economy:** acceleration (`pace.rs`), the collector's whole trip, doors, selling (`sale.rs`), and half speed
+   without power, timed in the original first. Left in the table above: idle bulldozers, collectors whose dock is
+   empty, and where a building may be placed. The GLA's computer now wins four games in five,
+   as only the other sides' trips were too short ("Balance" in [ZERO_HOUR.md](ZERO_HOUR.md)).
 5. **The GLA:** holes, then salvage.
 6. **Garrisons, poison and fire.**
 7. **Normal and Hard:** money, waves and ways in.

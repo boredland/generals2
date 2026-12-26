@@ -11,6 +11,8 @@
 # fires. `overcharge`: percent of its power once switched over, and of its hit points lost a second.
 # `taps`: the enemy satellites it listens in on. `razes`: it fires at buildings that can't fight
 # without being told, for a person too (ATTACK_BUILDINGS).
+# `door`: how long a factory's door takes to open before what is ready comes out, how long it stays open
+# after that, and how long it takes to close (DoorOpeningTime, DoorWaitOpenTime, DoorCloseTime).
 
 [[building]]
 id = "supply_pile"
@@ -40,6 +42,7 @@ faction = "eu"
 role = "command_center"
 power = 0
 produces = ["eu_dozer"]
+door = { opens = 1.5, stays = 3, closes = 1.5 }
 abilities = ["spy_satellite"]
 hp = 5000
 resists = "structure_tough"
@@ -113,6 +116,7 @@ faction = "eu"
 role = "factory"
 power = -1
 produces = ["eu_fox", "eu_apc", "eu_aegis", "eu_howitzer", "eu_sentry", "eu_assault_apc", "eu_railgun", "eu_laser"]
+door = { opens = 3.25, stays = 3, closes = 4 }
 researches = ["sentry_gun", "tow_missile"]
 hp = 2000
 resists = "structure"
@@ -198,6 +202,7 @@ faction = "eu"
 role = "factory"
 power = -1
 produces = ["eu_longbow", "eu_fighter", "eu_stealth", "eu_bomber"]
+door = { opens = 2, stays = 3, closes = 2 }
 hangar = { stands = 4, first = [-62.7, -7.8], step = 27.4, runway = [-70, 72, 32], mends = 10 }
 hp = 1500
 resists = "structure"
@@ -264,6 +269,7 @@ faction = "apa"
 role = "command_center"
 power = 0
 produces = ["apa_crane"]
+door = { opens = 3, stays = 3, closes = 3 }
 hp = 5000
 resists = "structure_tough"
 cost = 2000
@@ -336,6 +342,7 @@ faction = "apa"
 role = "factory"
 power = -1
 produces = ["apa_warlord", "apa_gatling", "apa_dragon", "apa_thunderfist", "apa_heavy_tank", "apa_troop_carrier", "apa_listening_post", "apa_shadow", "apa_sunstorm"]
+door = { opens = 4, stays = 2, closes = 5 }
 hp = 2000
 resists = "structure"
 cost = 2000
@@ -396,6 +403,7 @@ faction = "apa"
 role = "factory"
 power = -1
 produces = ["apa_fighter", "apa_transport"]
+door = { opens = 2, stays = 3, closes = 2 }
 hangar = { stands = 4, first = [-56, -7.8], step = 26.3, runway = [-62, 64, 31], mends = 10 }
 hp = 1500
 resists = "structure"
@@ -548,6 +556,7 @@ name = "GLA War Factory"
 faction = "gla"
 role = "factory"
 produces = ["gla_technical", "gla_cycle", "gla_scorpion", "gla_gun_truck", "gla_rocket_buggy", "gla_mobile_chemist", "gla_shrapnel_tank", "gla_radar_van", "gla_battle_bus", "gla_bomb_truck", "gla_artillery"]
+door = { opens = 2, stays = 3, closes = 2 }
 hp = 2000
 resists = "structure"
 cost = 2500
@@ -710,6 +719,7 @@ faction = "aoc"
 role = "command_center"
 power = 0
 produces = ["aoc_tractor"]
+door = { opens = 1.5, stays = 3, closes = 1.5 }
 hp = 5000
 resists = "structure_tough"
 cost = 2000
@@ -780,6 +790,7 @@ faction = "aoc"
 role = "factory"
 power = -1
 produces = ["aoc_hand_me_down", "aoc_doorstop", "aoc_torpedo", "aoc_delivery", "aoc_budget_cruise", "aoc_loaner"]
+door = { opens = 3.25, stays = 3, closes = 4 }
 researches = ["cope_cages", "duct_tape", "backwards_turret"]
 hp = 2000
 resists = "structure"
@@ -800,6 +811,7 @@ faction = "aoc"
 role = "factory"
 power = -1
 produces = ["aoc_babushka", "aoc_swatter"]
+door = { opens = 2, stays = 3, closes = 2 }
 researches = ["night_shift"]
 hp = 1500
 resists = "structure"

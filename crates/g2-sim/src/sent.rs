@@ -181,7 +181,8 @@ impl World {
             core::mem::take(&mut self.launches).into_iter().partition(|l| l.at_tick <= tick);
         self.launches = later;
         for l in due {
-            let stands = |s| self.entities.get(s).is_some_and(|e| e.hp > 0 && e.owner == Some(l.owner));
+            let stands =
+                |s| self.entities.get(s).is_some_and(|e| e.hp > 0 && e.selling.is_none() && e.owner == Some(l.owner));
             if self.players[l.owner.0 as usize].defeated || !l.site.is_none_or(stands) {
                 continue;
             }

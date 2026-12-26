@@ -963,8 +963,8 @@ mod tests {
     #[test]
     fn fights_in_the_fog_are_silent() {
         // Few pairings fire a shot out of sight of both ends within ten minutes: two Easy ones never do.
-        let players = Sim::players([Faction::Apa, Faction::Eu], true)
-            .map(|p| g2_sim::PlayerSetup { ai: Some(g2_sim::AiLevel::Normal), ..p });
+        let players = Sim::players([Faction::Aoc, Faction::Gla], true)
+            .map(|p| g2_sim::PlayerSetup { ai: Some(g2_sim::AiLevel::Hard), ..p });
         let mut sim = Sim::new(crater_ridge(), None, 3, players);
         let (mut hidden, mut heard_hidden, mut heard_with_fog_off) = (0, 0, 0);
         for _ in 0..30 * 600 {

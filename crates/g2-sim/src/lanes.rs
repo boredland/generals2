@@ -461,7 +461,7 @@ impl World {
         speed: Fx,
     ) -> Option<(Vec2, bool)> {
         let e = self.entities.get(id)?;
-        let (pos, d) = (e.pos, self.rules.def(e.def));
+        let (pos, def, d) = (e.pos, e.def, self.rules.def(e.def));
         let road = self.roads.get(&RoadId { depot, pile, def: e.def }).filter(|r| !r.points.is_empty())?;
         let half = footprint(d);
         let (off, k) = road.nearest(pos, home);
@@ -503,8 +503,13 @@ impl World {
             return Some((pos, false));
         }
         let p = road.onward(pos, home, speed);
-        let waits = self.follows(id, road, k, p).is_some() && !self.goes_first(id, road, speed);
-        Some((if waits { pos } else { p }, false))
+        if self.follows(id, road, k, p).is_some() && !self.goes_first(id, road, speed) {
+            return Some((pos, false));
+        }
+        let left = Fx::from_int(last.saturating_sub(k) as i64);
+        let speed = self.ease(id, left, speed);
+        let road = &self.roads[&RoadId { depot, pile, def }];
+        Some((road.onward(pos, home, speed), false))
     }
 
     /// Collector `id`, at its dock already, drives the rest of the way up to it.

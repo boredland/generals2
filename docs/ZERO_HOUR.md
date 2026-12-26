@@ -37,11 +37,14 @@ In the order they were built.
    save those that Zero Hour lets off (`spares`).
 2. **Economy and tech tree (done).** What a building or unit needs before it can be built; power as
    one grid a side: short of it, building and training slow to the share supplied (50 to 80%) and
-   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them,
+   turrets stop, and with no plant at all, as the GLA all game, they go at half speed;
+   supplies in 75-credit boxes, one collector at a dock at a time and no cap on them,
    driving a road of their own with a lane out and a lane back;
    a supply center brings its first collector; $10,000, a command center and one constructor to
    start; nine queue slots; Red Guards in pairs; income from drop zones and black markets; selling
-   at 50%. Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
+   at 50%, paid once the building is down, six seconds later; factory doors that open before what is ready comes out.
+   Heavy vehicles, bulldozers, helicopters and collectors take their time to speed up and to stop.
+   Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
    The drop zone's crates come by a plane that can be shot down, and the APA's plants overcharge: half as
    much power again, at a cost in hit points.
 3. **The roster below**, with upgrades and unit abilities: hordes, capturing buildings, drones,
@@ -152,14 +155,16 @@ starts of the 33 two-player maps (66 matches a pairing and level; won-lost, the 
 
 | | APA-EU | APA-GLA | EU-GLA |
 |---|---|---|---|
-| Hard | 32-26, 55% | 19-35, 35% | 34-28, 55% |
-| Normal | 22-36, 38% | 14-34, 29% | 25-36, 41% |
+| Hard | 37-22, 63% | 7-53, 12% | 12-49, 20% |
+| Normal | 25-30, 45% | 10-42, 19% | 15-46, 25% |
 
-That is with Zero Hour's sight, damaged speeds, garrison bonus, healing and weak building sites, and with
-artillery and the hidden waiting for orders (December 2026). Over its three pairings, the AntiOrcCoalition
-included, the APA wins 42% (Hard) and 35% (Normal), the EU 52 and 51%, the GLA 53 and 60%, the AntiOrcCoalition 50
-and 52%. Before, on half the maps with four sums of money, the three pairings above stood at 53, 41 and 39%
-(Hard), 46, 42 and 26% (Normal).
+That is with Zero Hour's economy (December 2026). Over its three pairings, the AntiOrcCoalition included, the
+APA wins 36% (Hard) and 28% (Normal), the EU 33 and 38%, the GLA 83 and 78%, the AntiOrcCoalition 44 and 54%.
+Before that step the four stood at 40, 55, 52 and 52% (Hard), 32, 52, 66 and 47% (Normal). The trips did it: a
+Worker's always took what it does in Zero Hour, while a Harvester's or a truck's was much too short. After eight
+minutes on Hard the EU has now earned $25,600 where it had 35,400, the GLA 27,400 where it had 28,500.
+In Zero Hour the computer is given money on Hard, the GLA less of it at first; ours isn't yet
+(step 7 in [COMPARISON.md](COMPARISON.md)).
 
 The APA used to win 18% (Hard) and 10% (Normal) against the GLA, whose Gun Trucks mowed down the soldiers its
 barracks went on training. The trucks are as they were, 10 damage a shot; the AI learnt (below). Staged,
@@ -205,6 +210,7 @@ The AI plays differently too, whichever side it has:
   Radar Van) and sends them along with whoever is furthest out. That shows up the GLA's Rebels as well, which
   helps the EU against it most. Easy does neither.
 - One armed flying transport is enough; the EU and the APA used to sink their money into them.
+- It keeps as many collectors for a supply center as Zero Hour's does: three, the GLA six.
 - Normal builds a second war factory, too, once it has the money; a third stays Hard's.
 - An army that has stopped growing attacks instead of waiting for more.
 - One that has waited three minutes for an edge asks for less of one, after nine for none: two careful sides
