@@ -128,10 +128,10 @@ const STEPS: [Step; 11] = [
     },
     Step {
         title: "Build a Barracks",
-        how: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. Hold Shift while placing to line \
-              up several buildings. {stop} stops a unit, {builder} finds the next idle bulldozer.",
-        touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A red spot can't be \
-                built on: try another. CANCEL puts the building away.",
+        how: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. Drag before you let go to turn \
+              it; hold Shift to place several. {stop} stops a unit, {builder} finds the next idle bulldozer.",
+        touch: "Same again: the bulldozer, BARRACKS in the grid, a spot in your base. A second finger beside \
+                the first turns it. A red spot can't be built on: try another. CANCEL puts the building away.",
         done: |sim, _, _| trains(sim, "EU Recon Trooper"),
     },
     Step {
@@ -318,7 +318,7 @@ mod tests {
         };
         let place = |app: &mut App, def, x, y| {
             let builder = first(app, EU_DOZER);
-            order(app, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y) });
+            order(app, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y), facing: g2_sim::Angle(0) });
         };
         for _ in 0..200 {
             app.update();

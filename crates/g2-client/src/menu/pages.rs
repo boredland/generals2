@@ -598,7 +598,10 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
         ("Hold still, then drag", "Draw a box: selects the units in it that fight, or all if none do"),
         ("Pinch", "Zoom; two fingers also look around"),
         ("Tap the grid", "Build, train, research; holding a cell cancels one (full refund)"),
-        ("Drag a building or a power", "Lifting the finger sets it down; Cancel puts it away"),
+        (
+            "Drag a building or a power",
+            "Lifting the finger sets it down; a second finger beside it, or Turn, turns the building",
+        ),
         ("Tap the minimap", "Go there"),
         ("Army, Builder", "Select every unit that fights; the next idle constructor"),
         ("Attack, then tap", "Attack-move: fight whatever is on the way"),
@@ -621,7 +624,7 @@ fn controls(c: &mut ChildSpawnerCommands, kit: &Kit, mine: &Keys) {
         ("{stop}, {hold}, {guard}", "Stop; hold the position; guard the spot or the unit clicked next"),
         (
             "Click / right-click the grid",
-            "Build, train, research, use an ability; right-click cancels one (full refund)",
+            "Build (drag as you place it to turn it), train, research, abilities; right-click cancels one",
         ),
         ("Ctrl + 0–9, 0–9", "Make a control group, select it (twice: go there)"),
         ("Shift / Alt + 0–9", "Add the group to the selection / go to it; Ctrl + Shift adds to it"),

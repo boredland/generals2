@@ -5,7 +5,9 @@
 //! - One finger dragged holds the ground and pans; held still first, it draws the selection band.
 //! - Two fingers pan and pinch to zoom.
 //! - While a building is placed or a power aimed, the finger carries it and lifting it sets it
-//!   down; a second finger pans instead.
+//!   down; two fingers together pan instead. A second finger beside the one that carries a building
+//!   shows which way that is to face, as dragging the mouse does, and the tray's Turn turns it an
+//!   eighth, under a thumb while the other hand carries.
 //! - On the HUD and in menus a tap is a click (on the nearest button, if it just misses one),
 //!   and holding a build-grid cell is the right click that cancels one.
 //! - A tray of buttons stands in for the keys: whatever the selection can do now.
@@ -24,7 +26,7 @@ use bevy::window::{CursorMoved, PrimaryWindow};
 
 use crate::camera::RtsCamera;
 use crate::hud::HudPanel;
-use crate::input::{Placement, PowerAim, Selection};
+use crate::input::{Placement, PowerAim, Selection, Turning};
 use crate::keys::{Action, Keys};
 use crate::sim::Sim;
 use crate::theme::{ACCENT, HAIRLINE, ON_ACCENT, SURFACE, TEXT};
@@ -37,12 +39,16 @@ pub struct Touch {
     pub active: bool,
     pub attack: bool,
     pub queue: bool,
+    /// Where in the window a second finger is that shows what the carried building is to face.
+    pub toward: Option<Vec2>,
 }
 
 /// A finger that strays less than this (logical pixels) is tapping, not dragging.
 const SLOP: f32 = 12.0;
 /// A finger held still this long (seconds) draws the band, or right-clicks the HUD.
 const HOLD: f64 = 0.4;
+/// A second finger down within this long (seconds) of the first came with it: they pan.
+const TOGETHER: f64 = 0.15;
 /// A tap this far off a button still presses it.
 const REACH: f32 = 14.0;
 
@@ -67,8 +73,9 @@ enum Gesture {
     Pan { id: u64, last: Vec2 },
     /// It draws the selection band: the left button is held.
     Band { id: u64 },
-    /// It carries a placement or an aim.
-    Carry { id: u64 },
+    /// It carries a placement or an aim, for `held` seconds. `other`: a second finger, and
+    /// whether that turns the building rather than having pressed a button.
+    Carry { id: u64, held: f64, other: Option<(u64, bool)> },
     /// Two fingers: their distance and middle last frame.
     Pinch { apart: f32, middle: Vec2 },
     /// Over, until every finger is up.
@@ -82,6 +89,8 @@ enum Tool {
     Key(KeyCode),
     Attack,
     Queue,
+    /// Turns the building in hand.
+    Turn,
     /// Selects every unit that fights, wherever it is.
     Army,
     Deselect,
@@ -126,7 +135,7 @@ fn snap(
     best.map_or((point, None), |(_, at, tool)| (at, tool))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn fingers(
     touches: Res<Touches>,
     mut moved: MessageReader<CursorMoved>,
@@ -142,7 +151,7 @@ fn fingers(
     panels: crate::hud::Panels,
     buttons: Query<(Option<&Tool>, &ComputedNode, &UiGlobalTransform, &InheritedVisibility), Pressable>,
     mut sel: Option<ResMut<Selection>>,
-    carried: (Option<Res<Placement>>, Option<Res<PowerAim>>),
+    mut carried: (Option<Res<Placement>>, Option<Res<PowerAim>>, Option<ResMut<Turning>>),
     sim: Option<Res<Sim>>,
 ) {
     let Ok(mut window) = window.single_mut() else { return };
@@ -154,7 +163,8 @@ fn fingers(
         touch.active = false;
     }
     let playing = crate::menu::playing(ui);
-    let carrying = playing && (carried.0.is_some_and(|p| p.0.is_some()) || carried.1.is_some_and(|a| a.0.is_some()));
+    let placing = playing && carried.0.is_some_and(|p| p.0.is_some());
+    let carrying = placing || playing && carried.1.is_some_and(|a| a.0.is_some());
     // A stutter is no hold: a quick tap across one long frame stays a tap.
     let passed = time.delta_secs_f64().min(0.05);
     let down: Vec<(u64, Vec2)> = touches.iter().map(|t| (t.id(), t.position())).collect();
@@ -163,8 +173,10 @@ fn fingers(
         touch.active = true;
     }
 
-    // A second finger turns whatever the first was doing into a pinch.
-    if down.len() >= 2 && playing && !matches!(*gesture, Gesture::Pinch { .. } | Gesture::Spent) {
+    // A second finger turns whatever the first was doing into a pinch, but for a building it has
+    // carried for a moment.
+    let steady = |g| matches!(g, Gesture::Carry { id, held, .. } if placing && held >= TOGETHER && at(id).is_some());
+    if down.len() >= 2 && playing && !matches!(*gesture, Gesture::Pinch { .. } | Gesture::Spent) && !steady(*gesture) {
         if matches!(*gesture, Gesture::Band { .. }) {
             steps.push_back(Step::Release(MouseButton::Left));
         }
@@ -180,7 +192,7 @@ fn fingers(
             let ui = !playing || crate::hud::over_hud(&panels, start);
             if carrying && !ui {
                 point(Some(start));
-                Gesture::Carry { id: t.id() }
+                Gesture::Carry { id: t.id(), held: 0.0, other: None }
             } else {
                 Gesture::Down { id: t.id(), start, held: 0.0, ui }
             }
@@ -194,6 +206,11 @@ fn fingers(
                         Some(Tool::Key(k)) => steps.extend([Step::Key(k), Step::KeyUp(k)]),
                         Some(Tool::Attack) => touch.attack = !touch.attack,
                         Some(Tool::Queue) => touch.queue = !touch.queue,
+                        Some(Tool::Turn) => {
+                            if let Some(t) = &mut carried.2 {
+                                t.step();
+                            }
+                        }
                         Some(Tool::Army) => {
                             if let (Some(sel), Some(sim)) = (&mut sel, &sim) {
                                 sel.0 = army(sim);
@@ -256,7 +273,7 @@ fn fingers(
                 g
             }
         },
-        g @ Gesture::Carry { id } => match at(id) {
+        Gesture::Carry { id, held, other } => match at(id) {
             None => {
                 if let Some(p) = window.cursor_position().filter(|_| !touches.just_canceled(id)) {
                     let left = MouseButton::Left;
@@ -266,7 +283,22 @@ fn fingers(
             }
             Some(p) => {
                 point(Some(p));
-                g
+                let second = down.iter().find(|d| d.0 != id);
+                let other = second.map(|&(new, spot)| match other {
+                    Some((old, turns)) if old == new => (new, turns),
+                    // Just down: on the tray's button it turns the building a step.
+                    _ => {
+                        let on_hud = crate::hud::over_hud(&panels, spot);
+                        if on_hud
+                            && snap(spot, &buttons).1 == Some(Tool::Turn)
+                            && let Some(t) = &mut carried.2
+                        {
+                            t.step();
+                        }
+                        (new, !on_hud)
+                    }
+                });
+                Gesture::Carry { id, held: held + passed, other }
             }
         },
         Gesture::Pinch { .. } if down.len() < 2 => Gesture::Spent,
@@ -280,6 +312,10 @@ fn fingers(
             Gesture::Pinch { apart: now_apart, middle: now_middle }
         }
         Gesture::Spent => Gesture::Spent,
+    };
+    touch.toward = match *gesture {
+        Gesture::Carry { other: Some((other, true)), .. } => at(other),
+        _ => None,
     };
     if *gesture == Gesture::Spent && down.is_empty() {
         *gesture = Gesture::None;
@@ -306,10 +342,18 @@ fn army(sim: &Sim) -> Vec<g2_sim::EntityId> {
 
 /// What the tray offers for the selection as it is: always the army and the next idle
 /// constructor, then what the selected can do, then a way out.
-fn tools(sim: &Sim, sel: &Selection, carrying: bool, touch: &Touch, keys: &Keys) -> Vec<(Tool, String, bool)> {
+fn tools(
+    sim: &Sim,
+    sel: &Selection,
+    (placing, aiming): (bool, bool),
+    touch: &Touch,
+    keys: &Keys,
+) -> Vec<(Tool, String, bool)> {
     let key = |a, s: &str| (Tool::Key(keys.code(a)), s.to_owned(), false);
-    if carrying {
-        return vec![(Tool::Key(KeyCode::Escape), "Cancel".to_owned(), false)];
+    if placing || aiming {
+        let cancel = (Tool::Key(KeyCode::Escape), "Cancel".to_owned(), false);
+        let turn = placing.then(|| (Tool::Turn, "Turn".to_owned(), false));
+        return [cancel].into_iter().chain(turn).collect();
     }
     let world = &sim.world;
     let rules = world.rules;
@@ -354,7 +398,7 @@ fn tray(
     (scale, settings): (Option<Res<crate::hud::HudScale>>, Res<crate::settings::Settings>),
     mut shown: Local<Vec<(Tool, String, bool)>>,
 ) {
-    let carrying = carried.0.is_some_and(|p| p.0.is_some()) || carried.1.is_some_and(|a| a.0.is_some());
+    let carrying = (carried.0.is_some_and(|p| p.0.is_some()), carried.1.is_some_and(|a| a.0.is_some()));
     let want = match sel {
         Some(sel) if touch.active && crate::menu::playing(ui) && sim.playback.is_none() => {
             tools(&sim, &sel, carrying, &touch, &settings.keys)
@@ -615,7 +659,7 @@ mod tests {
             let free = |at: Vec2| {
                 let ray = cam.viewport_to_world(tf, at).unwrap();
                 let g = ray.origin + *ray.direction * (-ray.origin.y / ray.direction.y);
-                sim.world.check_placement(plant, crate::sim::to_sim(g)).is_ok()
+                sim.world.check_placement(plant, crate::sim::to_sim(g), g2_sim::Angle(0)).is_ok()
             };
             grid.map(|at| (at, free(at))).collect()
         };
@@ -631,15 +675,48 @@ mod tests {
         assert_eq!((p.app.world().resource::<Placement>().0, p.orders()), (None, 1));
     }
 
+    /// A finger beside the one that carries a building shows which way it is to face, also once it
+    /// is up again; two put down together still pan.
+    #[test]
+    fn a_second_finger_turns_the_building() {
+        let mut p = Phone::new();
+        p.app.world_mut().resource_mut::<Placement>().0 = Some(g2_rules::ids::EU_POWER);
+        let facing = |p: &Phone| p.app.world().resource::<Turning>().facing;
+        let near = |p: &Phone, d| assert!(facing(p).off(g2_sim::Angle::degrees(d)).abs() < 200, "{:?}", facing(p));
+        p.finger(1, TouchPhase::Started, CENTRE);
+        p.frames(5);
+        assert_eq!(facing(&p), g2_sim::Angle(0));
+        let was = p.cam();
+        p.finger(2, TouchPhase::Started, CENTRE + Vec2::X * 100.0);
+        p.frames(2);
+        near(&p, 90);
+        p.finger(2, TouchPhase::Moved, CENTRE - Vec2::X * 100.0);
+        p.frames(2);
+        near(&p, 270);
+        p.finger(2, TouchPhase::Ended, CENTRE - Vec2::X * 100.0);
+        p.frames(2);
+        near(&p, 270);
+        assert_eq!(p.cam(), was, "the view stays");
+        p.finger(1, TouchPhase::Canceled, CENTRE);
+        p.frames(3);
+        p.finger(1, TouchPhase::Started, CENTRE);
+        p.finger(2, TouchPhase::Started, CENTRE + Vec2::X * 100.0);
+        p.frames(2);
+        p.finger(2, TouchPhase::Moved, CENTRE + Vec2::X * 200.0);
+        p.frames(2);
+        assert_ne!(p.cam(), was, "together they pan and zoom");
+        near(&p, 270);
+    }
+
     #[test]
     fn the_tray_offers_what_the_selection_can_do() {
         let mut p = Phone::new();
-        let labels = |p: &Phone, carrying| {
+        let labels = |p: &Phone, placing| {
             let w = p.app.world();
             let t = tools(
                 w.resource::<Sim>(),
                 w.resource::<Selection>(),
-                carrying,
+                (placing, false),
                 w.resource::<Touch>(),
                 &Keys::default(),
             );
@@ -648,7 +725,7 @@ mod tests {
         assert_eq!(labels(&p, false), ["Army", "Builder"]);
         p.tap(CENTRE);
         assert_eq!(labels(&p, false), ["Army", "Builder", "Stop", "Queue", "Deselect"], "an unarmed bulldozer");
-        assert_eq!(labels(&p, true), ["Cancel"]);
+        assert_eq!(labels(&p, true), ["Cancel", "Turn"]);
         let sim = p.app.world().resource::<Sim>();
         assert_eq!(army(sim), [], "a new base has builders and harvesters, no army");
     }

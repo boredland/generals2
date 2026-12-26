@@ -345,7 +345,10 @@ pub(crate) mod tests {
         let worker = sim.world.entities().find(|e| e.owner == Some(me) && e.def == GLA_WORKER).unwrap().id;
         let cc = sim.world.entities().find(|e| e.owner == Some(me) && e.def == GLA_CC).unwrap().pos;
         let at = cc + g2_sim::Vec2::from_int(30, if cc.y.to_f32() > 100.0 { -20 } else { 20 });
-        sim.world.submit(me, g2_sim::CommandKind::Build { builder: worker, def: GLA_BARRACKS, pos: at });
+        sim.world.submit(
+            me,
+            g2_sim::CommandKind::Build { builder: worker, def: GLA_BARRACKS, pos: at, facing: g2_sim::Angle(0) },
+        );
         let barracks = loop {
             sim.world.step();
             if let Some(b) = sim.world.entities().find(|e| e.def == GLA_BARRACKS && e.is_complete()) {

@@ -1,18 +1,19 @@
 //! The building in hand, on the ground where it would stand: its own model over the ground it
 //! takes, filled green where it may go up and red (model and all) where it may not, with the
-//! ground its neighbours take ringed around it, so what is in the way shows. The sim keeps
-//! buildings apart by circles (`World::check_placement`), so circles are what is drawn.
+//! ground its neighbours take outlined around it, so what is in the way shows, and an arrow where its
+//! units will come out. What is
+//! drawn are the boxes and circles the sim keeps apart (`World::check_placement`).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use g2_sim::{BuildingRole, Class, DefId};
+use g2_sim::{Angle, BuildingRole, Class, Def, DefId};
 
 use crate::camera::RtsCamera;
-use crate::input::Placement;
-use crate::sim::{Sim, to_sim};
+use crate::input::{Placement, Turning};
+use crate::sim::{Sim, radians, to_sim};
 use crate::theme::{BAD, GOOD};
 
 /// Where the building is held in a frame rendered without a cursor (`--place`).
@@ -23,7 +24,7 @@ pub struct GhostPlugin;
 
 impl Plugin for GhostPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (hold, rings).chain().after(crate::input::InputSet).after(crate::view::ViewSet));
+        app.add_systems(Update, (hold, outlines).chain().after(crate::input::InputSet).after(crate::view::ViewSet));
     }
 }
 
@@ -38,7 +39,11 @@ struct Ghost {
 #[derive(Component)]
 struct Ground;
 
-/// How far around the footprint the neighbours' are ringed.
+/// The building itself, which is turned; the footprint follows the ground and stays as it is.
+#[derive(Component)]
+struct Model;
+
+/// How far around the footprint the neighbours' are outlined.
 const NEAR: f32 = 30.0;
 /// The fill lies this far over the ground: over the paving the buildings stand on, which would
 /// hide it, and under their walls.
@@ -48,7 +53,7 @@ const LIFT: f32 = 1.2;
 fn hold(
     mut commands: Commands,
     sim: Res<Sim>,
-    placing: Res<Placement>,
+    (placing, turning): (Res<Placement>, Option<Res<Turning>>),
     ui: Option<Res<crate::menu::Ui>>,
     held: Option<Res<HeldAt>>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -57,6 +62,7 @@ fn hold(
     assets: Option<Res<crate::view::Assets3d>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut ghosts: Query<(Entity, &Ghost, &mut Transform)>,
+    mut model: Query<&mut Transform, (With<Model>, Without<Ghost>)>,
     grounds: Query<&Mesh3d, With<Ground>>,
 ) {
     let cursor = || {
@@ -66,7 +72,10 @@ fn hold(
         }
         crate::input::cursor_ground(&sim, window, cam.single().ok()?)
     };
-    let at = held.map(|h| h.0).or_else(cursor);
+    let pinned = turning.as_ref().and_then(|t| t.pinned).map(|(_, at)| at);
+    let at = held.map(|h| h.0).or(pinned).or_else(cursor);
+    let facing = turning.map_or(Angle(0), |t| t.facing);
+    let turned = Quat::from_rotation_y(radians(facing));
     let want = placing.0.filter(|_| crate::menu::playing(ui)).zip(at);
     let Some((def, ground)) = want else {
         for (e, ..) in &ghosts {
@@ -79,18 +88,18 @@ fn hold(
     // Where the click would put it: the sim's whole units.
     let spot = to_sim(ground);
     let at = sim.to_world(spot);
-    let ok = world.check_placement(def, spot).is_ok();
-    let r = d.radius.to_f32();
+    let ok = world.check_placement(def, spot, facing).is_ok();
     let color = if ok { GOOD } else { BAD };
 
     if let Ok((_, g, mut tf)) = ghosts.single_mut()
         && g.def == def
         && g.ok == ok
     {
-        if tf.translation != at {
+        let spun = model.single_mut().is_ok_and(|mut m| m.set_if_neq(Transform::from_rotation(turned)));
+        if spun || tf.translation != at {
             tf.translation = at;
             if let Some(mut mesh) = grounds.single().ok().and_then(|m| meshes.get_mut(&m.0)) {
-                *mesh = disc(&sim, at, r);
+                *mesh = self::ground(&sim, d, at, turned);
             }
         }
         return;
@@ -113,24 +122,45 @@ fn hold(
     commands
         .spawn((crate::menu::MatchEntity, Ghost { def, ok }, Transform::from_translation(at), Visibility::default()))
         .with_children(|g| {
-            g.spawn((Ground, Mesh3d(meshes.add(disc(&sim, at, r))), MeshMaterial3d(fill), NotShadowCaster));
-            for (mesh, material, tf) in parts {
-                let material = refused.clone().map_or(material, MeshMaterial3d);
-                g.spawn((mesh, material, tf, NotShadowCaster));
-            }
+            g.spawn((
+                Ground,
+                Mesh3d(meshes.add(self::ground(&sim, d, at, turned))),
+                MeshMaterial3d(fill),
+                NotShadowCaster,
+            ));
+            g.spawn((Model, Transform::from_rotation(turned), Visibility::default())).with_children(|m| {
+                for (mesh, material, tf) in parts {
+                    let material = refused.clone().map_or(material, MeshMaterial3d);
+                    m.spawn((mesh, material, tf, NotShadowCaster));
+                }
+            });
         });
 }
 
-/// Rings the ground the building would take and what its neighbours have, in red where they meet.
-fn rings(mut gizmos: Gizmos, sim: Res<Sim>, ghosts: Query<(&Ghost, &Transform)>) {
+/// Outlines the ground the building would take and what its neighbours have, their ways out with
+/// it, in red what is in the way.
+fn outlines(mut gizmos: Gizmos, sim: Res<Sim>, turning: Option<Res<Turning>>, ghosts: Query<(&Ghost, &Transform)>) {
     let Ok((ghost, tf)) = ghosts.single() else { return };
     let (world, at) = (&sim.world, tf.translation);
     let d = world.rules.def(ghost.def);
-    let r = d.radius.to_f32();
+    let facing = turning.map_or(Angle(0), |t| t.facing);
+    let spot = to_sim(at);
     let color = if ghost.ok { GOOD } else { BAD };
-    let flat =
-        |p: Vec3| Isometry3d::new(p + Vec3::Y * (LIFT + 0.1), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
-    gizmos.circle(flat(at), r, color);
+    let mut outline = |at: Vec3, facing: Angle, rim: Vec<Vec2>, color: Color| {
+        let turned = Quat::from_rotation_y(radians(facing));
+        let on = |p: Vec2| {
+            let p = at + turned * Vec3::new(p.x, 0.0, p.y);
+            p.with_y(sim.ground_y(p.x, p.z) + LIFT + 0.1)
+        };
+        let first = rim[0];
+        gizmos.linestrip(rim.into_iter().chain([first]).map(on), color);
+    };
+    let halves = |half: [g2_sim::Fx; 2]| Vec2::new(half[0].to_f32(), half[1].to_f32());
+    let far = |d: &Def, body: Option<_>| body.map_or(d.radius.to_f32(), |b| halves(b).length());
+    outline(at, facing, rim(d, d.body, 0.0), color);
+    if let Some((middle, half)) = world.exit_strip(ghost.def, spot, facing) {
+        outline(sim.to_world(middle), facing, square(halves(half)), color);
+    }
     let depot = d.role() == Some(BuildingRole::SupplyCenter);
     for e in world.entities() {
         let od = world.rules.def(e.def);
@@ -140,32 +170,72 @@ fn rings(mut gizmos: Gizmos, sim: Res<Sim>, ghosts: Query<(&Ghost, &Transform)>)
         // A supply center keeps further off a pile than anything else does.
         let border =
             if depot && matches!(od.class, Class::SupplyPile) { g2_sim::defs::SUPPLY_BORDER.to_f32() } else { 0.0 };
-        let (there, own) = (sim.to_world(e.pos), od.radius.to_f32() + border);
-        let gap = there.xz().distance(at.xz()) - own - r;
-        if gap < NEAR {
-            gizmos.circle(flat(there), own, if gap < 0.0 { BAD } else { Color::WHITE.with_alpha(0.35) });
+        let body = e.body.or(od.body);
+        let there = sim.to_world(e.pos);
+        if there.xz().distance(at.xz()) - far(od, body) - far(d, d.body) - border >= NEAR {
+            continue;
         }
+        let color = if world.stands_in_way(e, ghost.def, spot, facing) { BAD } else { Color::WHITE.with_alpha(0.35) };
+        outline(there, e.hull, rim(od, body, border), color);
+        if let Some((middle, half)) = world.exit_strip(e.def, e.pos, e.hull) {
+            outline(sim.to_world(middle), e.hull, square(halves(half)), color);
+        }
+    }
+    // Planes leave an airfield by its runway.
+    if d.hangar.is_none() && (!d.produces.is_empty() || d.comes_with.is_some()) {
+        let way = world.exit_way(spot, facing);
+        let way = Vec3::new(way.x.to_f32(), 0.0, way.y.to_f32());
+        let edge = d.body.map_or(d.radius.to_f32(), |b| b[1].to_f32());
+        let on = |far: f32| {
+            let p = at + way * (edge + far);
+            p.with_y(sim.ground_y(p.x, p.z) + LIFT)
+        };
+        gizmos.arrow(on(0.5), on(5.8), color).with_tip_length(2.0);
     }
 }
 
-/// A disc of radius `r` about `at`, laid over the ground's rise and fall, relative to `at`.
-fn disc(sim: &Sim, at: Vec3, r: f32) -> Mesh {
+/// How many points go round a building's ground.
+const ROUND: usize = 40;
+
+/// The edge of the ground a `d` takes, or one with walls of its own (`body`), about its middle and facing +y, `border` further out.
+fn rim(d: &Def, body: Option<[g2_sim::Fx; 2]>, border: f32) -> Vec<Vec2> {
+    if let Some([wide, long]) = body {
+        return square(Vec2::new(wide.to_f32(), long.to_f32()) + border);
+    }
+    let r = d.radius.to_f32() + border;
+    (0..ROUND).map(|k| Vec2::from_angle(k as f32 / ROUND as f32 * std::f32::consts::TAU) * r).collect()
+}
+
+/// Round a box of `half` its width and length, from corner to corner the same way as `rim`'s circle.
+fn square(half: Vec2) -> Vec<Vec2> {
+    let corners = [Vec2::new(1.0, -1.0), Vec2::ONE, Vec2::new(-1.0, 1.0), Vec2::NEG_ONE];
+    let side = ROUND / 4;
+    (0..ROUND)
+        .map(|k| {
+            let (from, to) = (corners[k / side], corners[(k / side + 1) % 4]);
+            from.lerp(to, (k % side) as f32 / side as f32) * half
+        })
+        .collect()
+}
+
+/// The ground a `d` at `at` turned by `turned` takes, laid over its rise and fall, relative to `at`.
+fn ground(sim: &Sim, d: &Def, at: Vec3, turned: Quat) -> Mesh {
     const RINGS: u32 = 6;
-    const ROUND: u32 = 40;
+    let edge = rim(d, d.body, 0.0);
+    let round = edge.len() as u32;
     let mut points = vec![[0.0, LIFT, 0.0]];
     for ring in 1..=RINGS {
-        for k in 0..ROUND {
-            let (s, c) = (k as f32 / ROUND as f32 * std::f32::consts::TAU).sin_cos();
-            let (x, z) = (c * r * ring as f32 / RINGS as f32, s * r * ring as f32 / RINGS as f32);
-            points.push([x, sim.ground_y(at.x + x, at.z + z) - at.y + LIFT, z]);
+        for p in &edge {
+            let p = turned * Vec3::new(p.x, 0.0, p.y) * (ring as f32 / RINGS as f32);
+            points.push([p.x, sim.ground_y(at.x + p.x, at.z + p.z) - at.y + LIFT, p.z]);
         }
     }
     let mut faces: Vec<u32> = Vec::new();
-    for k in 0..ROUND {
-        let next = (k + 1) % ROUND;
+    for k in 0..round {
+        let next = (k + 1) % round;
         faces.extend([0, 1 + next, 1 + k]);
         for ring in 0..RINGS - 1 {
-            let (a, b) = (1 + ring * ROUND, 1 + (ring + 1) * ROUND);
+            let (a, b) = (1 + ring * round, 1 + (ring + 1) * round);
             faces.extend([a + k, a + next, b + k, a + next, b + next, b + k]);
         }
     }
@@ -191,13 +261,14 @@ mod tests {
         let home = sim.to_world(home);
         let free = (0..60)
             .map(|k| home + Vec3::new(k as f32 * 2.0 - 60.0, 0.0, 45.0))
-            .find(|&p| sim.world.check_placement(def, to_sim(p)).is_ok())
+            .find(|&p| sim.world.check_placement(def, to_sim(p), g2_sim::Angle(0)).is_ok())
             .unwrap();
-        let r = sim.world.rules.def(def).radius.to_f32();
-        let mesh = disc(&sim, free, r);
+        let d = sim.world.rules.def(def);
+        let mesh = ground(&sim, d, free, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        let reach = points.iter().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
-        assert!((reach - r).abs() < 0.01, "{reach} of {r}");
+        let reach = [0, 2].map(|k| points.iter().map(|p| p[k].abs()).fold(0.0, f32::max));
+        let [wide, long] = d.body.unwrap().map(|b| b.to_f32());
+        assert!((reach[0] - long).abs() < 0.01 && (reach[1] - wide).abs() < 0.01, "a quarter turned: {reach:?}");
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()

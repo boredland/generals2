@@ -2,8 +2,10 @@
 #
 # `needs`: what must stand before it can be built, one of each group. `needs_power`: it stops
 # while the grid is short; every other building works on. `regen`: its own repair in thousandths
-# of its hit points a second; only the EU's (the USA's) buildings have one. Radii are circles
-# about the size of Zero Hour's boxes. `trip`: it
+# of its hit points a second; only the EU's (the USA's) buildings have one. `body`: the box
+# it stands on, [width, length]: Zero Hour's, but never less than our model, which is about square,
+# covers; one without is round. `exit`: how much ground in front of it stays free for what it trains.
+# `radius` is what shots and those who walk up to it go by. `trip`: it
 # goes off once an enemy is that near. `crew`: the men who fire its weapon, killed one by one, and how
 # long until they are replaced. `assist`: the weapon it helps with when one of its kind near it
 # fires. `overcharge`: percent of its power once switched over, and of its hit points lost a second.
@@ -25,6 +27,7 @@ role = "oil_well"
 hp = 1
 resists = "structure"
 radius = 20
+body = [42, 46]
 experience = 0
 
 # ---- EU ---------------------------------------------------------------------------------
@@ -42,6 +45,8 @@ resists = "structure_tough"
 cost = 2000
 build_time = 45
 radius = 60
+body = [140, 120]
+exit = 25
 regen = 3
 experience = 200
 
@@ -56,6 +61,7 @@ resists = "structure"
 cost = 800
 build_time = 10
 radius = 26
+body = [60, 52]
 regen = 3
 experience = 100
 abilities = ["control_rods"]
@@ -72,6 +78,7 @@ resists = "structure"
 cost = 2000
 build_time = 10
 radius = 44
+body = [90, 88]
 regen = 3
 experience = 200
 needs = ["eu_power"]
@@ -89,6 +96,8 @@ resists = "structure"
 cost = 600
 build_time = 10
 radius = 48
+body = [96, 110]
+exit = 25
 regen = 3
 experience = 100
 
@@ -105,6 +114,8 @@ resists = "structure"
 cost = 2000
 build_time = 15
 radius = 56
+body = [120, 113]
+exit = 25
 regen = 3
 experience = 200
 needs = ["eu_supply"]
@@ -120,6 +131,7 @@ resists = "fire_base"
 cost = 1000
 build_time = 25
 radius = 26
+body = [52, 52]
 turret = 60
 regen = 3
 experience = 200
@@ -135,6 +147,7 @@ resists = "structure"
 cost = 2500
 build_time = 60
 radius = 52
+body = [104, 124]
 turret = 60
 regen = 3
 experience = 250
@@ -158,6 +171,7 @@ resists = "structure"
 cost = 2500
 build_time = 45
 radius = 27
+body = [55, 54]
 regen = 3
 experience = 200
 power = -4
@@ -182,6 +196,7 @@ cost = 1000
 build_time = 30
 radius = 90
 body = [159, 96]
+exit = 25
 regen = 3
 experience = 150
 needs = ["eu_supply"]
@@ -223,6 +238,7 @@ resists = "structure_tough"
 cost = 5000
 build_time = 60
 radius = 50
+body = [99, 128]
 regen = 3
 experience = 400
 needs = ["eu_tech_lab"]
@@ -242,6 +258,8 @@ resists = "structure_tough"
 cost = 2000
 build_time = 45
 radius = 60
+body = [126, 120]
+exit = 25
 experience = 200
 abilities = ["mines"]
 
@@ -256,6 +274,7 @@ resists = "structure"
 cost = 1000
 build_time = 10
 radius = 30
+body = [68, 60]
 experience = 100
 overcharge = { percent = 150, wear = 3 }
 abilities = ["overcharge", "mines"]
@@ -272,6 +291,7 @@ resists = "structure"
 cost = 1500
 build_time = 10
 radius = 48
+body = [96, 104]
 experience = 200
 needs = ["apa_power"]
 comes_with = "apa_harvester"
@@ -289,6 +309,8 @@ resists = "structure"
 cost = 500
 build_time = 10
 radius = 40
+body = [88, 79]
+exit = 25
 experience = 100
 abilities = ["mines"]
 
@@ -304,6 +326,8 @@ resists = "structure"
 cost = 2000
 build_time = 15
 radius = 58
+body = [122, 116]
+exit = 25
 experience = 200
 needs = ["apa_supply"]
 researches = ["black_napalm"]
@@ -322,6 +346,7 @@ resists = "base_defence"
 cost = 1200
 build_time = 25
 radius = 16
+body = [29, 29]
 turret = 180
 experience = 200
 needs = ["apa_power"]
@@ -338,6 +363,7 @@ resists = "structure"
 cost = 2000
 build_time = 45
 radius = 44
+body = [114, 87]
 experience = 200
 power = -2
 needs = ["apa_factory"]
@@ -378,6 +404,7 @@ resists = "structure"
 cost = 500
 build_time = 10
 radius = 8
+body = [15, 15]
 experience = 50
 needs = ["apa_tech_lab"]
 needs_power = true
@@ -396,6 +423,7 @@ resists = "network"
 cost = 2500
 build_time = 30
 radius = 50
+body = [100, 100]
 experience = 200
 needs = ["apa_factory"]
 unique = true
@@ -414,6 +442,7 @@ resists = "structure"
 cost = 400
 build_time = 5
 radius = 20
+body = [39, 39]
 sight = 300
 experience = 20
 needs = ["apa_barracks"]
@@ -432,6 +461,7 @@ resists = "structure_tough"
 cost = 5000
 build_time = 60
 radius = 52
+body = [110, 96]
 experience = 400
 needs = ["apa_tech_lab"]
 needs_power = true
@@ -452,6 +482,8 @@ resists = "structure_tough"
 cost = 2000
 build_time = 45
 radius = 60
+body = [130, 130]
+exit = 25
 experience = 200
 
 [[building]]
@@ -465,6 +497,7 @@ resists = "structure"
 cost = 1500
 build_time = 10
 radius = 36
+body = [72, 72]
 experience = 200
 comes_with = "gla_worker"
 
@@ -480,6 +513,8 @@ resists = "structure"
 cost = 500
 build_time = 10
 radius = 44
+body = [104, 86]
+exit = 25
 experience = 100
 
 [[building]]
@@ -493,6 +528,8 @@ resists = "structure"
 cost = 2500
 build_time = 15
 radius = 50
+body = [124, 100]
+exit = 25
 experience = 200
 needs = ["gla_stash"]
 
@@ -506,6 +543,7 @@ resists = "structure"
 cost = 2500
 build_time = 45
 radius = 50
+body = [116, 100]
 experience = 300
 needs = ["gla_factory"]
 researches = ["anthrax_beta", "toxin_shells", "scorpion_rocket", "arm_the_mob", "camouflage", "fortified_structures"]
@@ -522,6 +560,7 @@ resists = "structure"
 cost = 2500
 build_time = 30
 radius = 35
+body = [71, 70]
 experience = 200
 needs = ["gla_tech_lab"]
 income = { credits = 20, every = 2 }
@@ -613,6 +652,7 @@ resists = "structure_tough"
 cost = 5000
 build_time = 60
 radius = 68
+body = [137, 142]
 experience = 400
 needs = ["gla_tech_lab"]
 
