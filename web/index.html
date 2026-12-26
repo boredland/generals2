@@ -117,7 +117,7 @@
   // The soundtrack from YouTube, loaded once the game runs with its music turned up. The game's own
   // plays until the player is ready, and again should it fail or be closed, which lasts until the
   // page is next opened.
-  const tube = { on: true, player: null, ready: false, pool: null, rested: false, failures: 0, volume: 0 };
+  const tube = { on: true, player: null, ready: false, pool: null, rested: false, resting: false, failures: 0, volume: 0 };
   // The playlist's pieces by our side, whose part theirs plays, and the menus' (""); without its
   // half-hour medleys of the same. The AntiOrcCoalition plays nobody's part, and has the game's own
   // music.
@@ -134,8 +134,12 @@
     $('tube').hidden = true;
   };
   const tubeFailed = () => { tubeOff(); note('YouTube’s player didn’t work; the game plays its own music.'); };
-  // The player rests while a side has the game's own music, unless somebody presses play in it.
+  // The player rests, folded, while a side has the game's own music, unless somebody presses play in it.
   const tubeRest = (volume) => {
+    if (!tube.resting) {
+      tube.resting = true;
+      fold(true);
+    }
     if (!tube.ready) return false;
     const { PLAYING, PAUSED, CUED } = YT.PlayerState, state = tube.player.getPlayerState();
     if (volume !== tube.volume) {
@@ -181,6 +185,10 @@
   };
   // Only turning the volume off or on stops or starts it: a pause pressed in the player holds.
   const tubeMusic = (side, volume) => {
+    if (tube.resting) {
+      tube.resting = false;
+      fold(keptFolded());
+    }
     if (!tube.player) tubeOpen();
     if (!tube.ready) return false;
     if (volume !== tube.volume) {
@@ -223,11 +231,13 @@
     // Unfolded at the bottom of the window, it moves up to fit.
     if (box.style.top) box.style.top = `${Math.max(0, Math.min(innerHeight - box.offsetHeight, box.offsetTop))}px`;
   };
-  try { fold(localStorage.getItem('youtube-folded') === 'yes'); } catch { fold(false); }
+  const keptFolded = () => { try { return localStorage.getItem('youtube-folded') === 'yes'; } catch { return false; } };
+  fold(keptFolded());
   $('fold').onclick = () => {
     const folded = !$('tube').classList.contains('folded');
     fold(folded);
-    try { localStorage.setItem('youtube-folded', folded ? 'yes' : 'no'); } catch {}
+    // Folded or not while it rests says nothing about when it plays.
+    if (!tube.resting) try { localStorage.setItem('youtube-folded', folded ? 'yes' : 'no'); } catch {}
     if (started) $('game').focus();
   };
   // The title bar's own controls, for while it is folded.
