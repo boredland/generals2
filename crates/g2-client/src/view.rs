@@ -264,7 +264,8 @@ struct PartMeshes {
 /// when a match first needs it, and kept for the matches after.
 #[derive(Default)]
 struct SculptMeshes {
-    made: BTreeSet<u8>,
+    /// And whether with the snow on it.
+    made: BTreeMap<u8, bool>,
     /// The far version of each mesh, by the near one's id.
     far: BTreeMap<AssetId<Mesh>, Handle<Mesh>>,
     pieces: PartMeshes,
@@ -280,17 +281,19 @@ struct SiteMeshes {
 
 impl SculptMeshes {
     /// Makes the meshes of the def called `name`, if it is sculpted and they aren't there yet.
-    fn stock(&mut self, name: &str, meshes: &mut Assets<Mesh>) {
+    fn stock(&mut self, name: &str, snow: bool, meshes: &mut Assets<Mesh>) {
         if let Some(model) = crate::sculpt::model_of(name) {
-            self.stock_model(model, meshes);
+            self.stock_model(model, snow, meshes);
         }
     }
 
-    fn stock_model(&mut self, model: u8, meshes: &mut Assets<Mesh>) {
-        if !self.made.insert(model) {
+    fn stock_model(&mut self, model: u8, snow: bool, meshes: &mut Assets<Mesh>) {
+        let snow = snow && crate::sculpt::holds_snow(model);
+        if self.made.get(&model).is_some_and(|&with| with >= snow) {
             return;
         }
-        let (pieces, relief) = crate::sculpt::meshes(model);
+        self.made.insert(model, snow);
+        let (pieces, relief) = crate::sculpt::meshes(model, snow);
         self.reliefs.insert(model, relief);
         for (part, piece) in pieces {
             let mut add = |pair: [Mesh; 2]| {
@@ -319,8 +322,8 @@ pub(crate) struct Assets3d {
     /// mostly) is drawn on the plain primitives above.
     parts: PartMeshes,
     sculpts: SculptMeshes,
-    /// The factions whose sculpted models are all made (`stock_match`).
-    stocked: Vec<Option<Faction>>,
+    /// The factions whose sculpted models are all made (`stock_match`), without snow or with it.
+    stocked: Vec<(Option<Faction>, bool)>,
     /// Every slot but `Team` per faction (`None` for neutral resources); `SlotKey::vehicle`
     /// keys hold the vehicles' variants of the metal slots.
     materials: BTreeMap<(Option<Faction>, SlotKey), Handle<StandardMaterial>>,
@@ -388,11 +391,11 @@ impl Assets3d {
     }
 
     /// Makes the meshes that `def`'s model needs and that aren't there yet.
-    fn stock(&mut self, def: &g2_sim::Def, meshes: &mut Assets<Mesh>) {
+    fn stock(&mut self, def: &g2_sim::Def, snow: bool, meshes: &mut Assets<Mesh>) {
         if !self.alpha.contains_key(def.name) {
-            self.sculpts.stock(def.name, meshes);
+            self.sculpts.stock(def.name, snow, meshes);
             if def.name == "AOC FPV Drone" {
-                self.sculpts.stock(crate::sculpt::WIRED_FPV, meshes);
+                self.sculpts.stock(crate::sculpt::WIRED_FPV, false, meshes);
             }
         }
     }
@@ -402,13 +405,14 @@ impl Assets3d {
         let world = &sim.world;
         let there = world.entities().filter_map(|e| world.rules.def(e.def).faction);
         let sides = world.players().iter().map(|p| p.faction).chain(there).map(Some);
+        let snow = sim.snowy();
         // And what is nobody's: supplies, oil, the map's own houses.
         for f in sides.chain([None]) {
-            if !self.stocked.contains(&f) {
-                self.stocked.push(f);
-                world.rules.defs.iter().filter(|d| d.faction == f).for_each(|d| self.stock(d, meshes));
+            if !self.stocked.contains(&(f, snow)) {
+                self.stocked.push((f, snow));
+                world.rules.defs.iter().filter(|d| d.faction == f).for_each(|d| self.stock(d, snow, meshes));
                 if f.is_none() && self.alpha.is_empty() {
-                    sim.town.models().into_iter().for_each(|m| self.sculpts.stock_model(m, meshes));
+                    sim.town.models().into_iter().for_each(|m| self.sculpts.stock_model(m, snow, meshes));
                 }
             }
         }
@@ -603,8 +607,8 @@ pub(crate) fn setup_scene(
     if let Some(sim) = sim {
         assets.stock_match(&sim, &mut meshes);
     }
-    for name in sheet.iter().flat_map(|s| &s.models) {
-        assets.sculpts.stock(name, &mut meshes);
+    for sheet in sheet.iter() {
+        sheet.models.iter().for_each(|name| assets.sculpts.stock(name, sheet.snow, &mut meshes));
     }
     commands.insert_resource(assets);
     if textured {
@@ -684,6 +688,8 @@ fn part_bundle(
     p: &Part,
 ) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform) {
     let faction = match p.prim {
+        // The same white on everybody's.
+        _ if crate::sculpt::is_snow(p) => None,
         Prim::Sculpt { model, .. } => crate::sculpt::faction(model),
         _ => faction,
     };
@@ -801,7 +807,10 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
         _ if alpha.is_some() => Vec::new(),
         (Some(stand), _) => stand.parts(),
         (None, Some(k)) => crate::sculpt::parts_for(k, def.radius.to_f32()),
-        (None, None) => models::parts_for(def),
+        (None, None) => {
+            let snow = sim.snowy().then(|| crate::sculpt::snow_for(def.name, def.radius.to_f32()));
+            models::parts_for(def).into_iter().chain(snow.flatten()).collect()
+        }
     };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
@@ -1493,6 +1502,18 @@ pub fn depot_label(sim: &Sim, e: &g2_sim::Entity) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Models are kept from match to match: a building made for a summer map gets its snow when a
+    /// winter map comes, and keeps it.
+    #[test]
+    fn winter_comes_after_summer() {
+        let (mut sculpts, mut meshes) = (SculptMeshes::default(), Assets::<Mesh>::default());
+        let snow = crate::sculpt::snow_for("EU Barracks", 7.0).unwrap();
+        for (winter, there) in [(false, false), (true, true), (false, true)] {
+            sculpts.stock("EU Barracks", winter, &mut meshes);
+            assert_eq!(sculpts.pieces.parts.contains_key(&crate::surface::key(&snow)), there, "winter: {winter}");
+        }
+    }
     use g2_sim::{CommandKind, PlayerId, PlayerSetup, Vec2};
 
     /// Support planes fly clear above every other aircraft, and those that meet above each other.

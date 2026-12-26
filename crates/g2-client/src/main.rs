@@ -124,6 +124,8 @@ struct Args {
     pitch: f32,
     zoom: f32,
     far: bool,
+    /// `--snow`: the models of `--models` as they stand in winter.
+    snow: bool,
     /// Headless only: the battlefield camera the views use (else Close, whatever the player
     /// saved, so shots are the same on every machine), and whether to zoom in as far as the
     /// wheel goes (`--camera closest`: half of Close, where infantry poses can be read).
@@ -171,6 +173,7 @@ fn parse_args() -> Result<Args, String> {
         pitch: 40.0,
         zoom: 1.0,
         far: false,
+        snow: false,
         battlefield: settings::Battlefield::Close,
         closest: false,
         screenshot: None,
@@ -294,6 +297,7 @@ fn parse_args() -> Result<Args, String> {
             "--pitch" => a.pitch = it.next().and_then(|v| v.parse().ok()).ok_or("--pitch needs degrees")?,
             "--zoom" => a.zoom = it.next().and_then(|v| v.parse().ok()).ok_or("--zoom needs a number")?,
             "--far" => a.far = true,
+            "--snow" => a.snow = true,
             "--points" => a.points = true,
             "--no-hud" => a.no_hud = true,
             "--fell-bridge" => {
@@ -388,6 +392,7 @@ fn main() -> AppExit {
                 pitch: args.pitch,
                 zoom: args.zoom,
                 far: args.far,
+                snow: args.snow,
                 built: args.built,
             },
             path,

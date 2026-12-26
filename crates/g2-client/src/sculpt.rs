@@ -478,8 +478,9 @@ pub fn radius(model: u8) -> f32 {
     MODELS[model as usize].radius
 }
 
-/// The meshes of every piece of `model`, in order, and its outline at its own size.
-pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
+/// The meshes of every piece of `model`, in order, with the `snow` on it if that is wanted, and its
+/// outline at its own size.
+pub fn meshes(model: u8, snow: bool) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
     let built = built(model as usize);
     let relief = site::Relief::of(&built.near);
     let parts = parts(model as usize, Some(&built.near));
@@ -493,9 +494,10 @@ pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
         (*part, mesh)
     };
     let mut made: Vec<_> = parts.iter().zip(&built.near).zip(&built.far).map(of).collect();
-    if body(model).is_some() {
-        let near = snow::over(built.near.iter().map(|p| (p.slot, p.motion, &p.shape)));
-        let far = snow::over(built.near.iter().zip(&built.far).map(|(p, far)| (p.slot, p.motion, far)));
+    if snow && holds_snow(model) {
+        let manned = body(model).is_none();
+        let near = snow::over(built.near.iter().map(|p| (p.slot, p.motion, &p.shape)), manned);
+        let far = snow::over(built.near.iter().zip(&built.far).map(|(p, far)| (p.slot, p.motion, far)), manned);
         let part = *SNOW[model as usize].get_or_init(|| snow_part(model, &near));
         let pair = [near.mesh(part.at, part.size), far.mesh(part.at, part.size)];
         made.push((part, PieceMeshes::Still(Box::new(pair))));
@@ -503,7 +505,18 @@ pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
     (made, relief)
 }
 
-/// The snow on each model of a house as a part at its own size.
+/// Whether snow stays on `model`: on a house or wagon of a map's and on a building, not on what
+/// drives, flies or walks. The original keeps the same to it.
+pub fn holds_snow(model: u8) -> bool {
+    body(model).is_some() || def(name(model)).is_some_and(|d| d.is_building())
+}
+
+/// Whether `p` is the snow on a model.
+pub fn is_snow(p: &Part) -> bool {
+    matches!(p.prim, Prim::Sculpt { piece: u8::MAX, .. })
+}
+
+/// The snow on each model that holds any, as a part at its own size.
 static SNOW: [OnceLock<Part>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
 
 fn snow_part(model: u8, shape: &Shape) -> Part {
@@ -512,14 +525,26 @@ fn snow_part(model: u8, shape: &Shape) -> Part {
     Part { prim: Prim::Sculpt { model, piece: u8::MAX }, slot: Slot::Matte, at, size, yaw: 0.0, motion: Motion::Still }
 }
 
+fn snow_on(model: u8) -> Option<Part> {
+    let snow = || {
+        let near = built(model as usize).near;
+        snow_part(model, &snow::over(near.iter().map(|p| (p.slot, p.motion, &p.shape)), body(model).is_none()))
+    };
+    holds_snow(model).then(|| *SNOW[model as usize].get_or_init(snow))
+}
+
 /// The snow on `model` stretched to the box `to`, as `parts_in`, if it can lie on it.
 pub fn snow_in(model: u8, to: [f32; 3]) -> Option<Part> {
     let own = body(model)?;
-    let p = SNOW[model as usize].get_or_init(|| {
-        snow_part(model, &snow::over(built(model as usize).near.iter().map(|p| (p.slot, p.motion, &p.shape))))
-    });
     let s = Vec3::new(to[0] / own[0], to[2] / own[2], to[1] / own[1]);
-    Some(Part { at: p.at * s, size: p.size * s, ..*p })
+    snow_on(model).map(|p| Part { at: p.at * s, size: p.size * s, ..p })
+}
+
+/// The snow on the building called `name` with radius `r`.
+pub fn snow_for(name: &str, r: f32) -> Option<Part> {
+    let model = model_of(name)?;
+    let s = r / radius(model);
+    snow_on(model).map(|p| Part { at: p.at * s, size: p.size * s, ..p })
 }
 
 /// What `model` is called.

@@ -17,6 +17,7 @@ repository.
 2. **The figures are not the problem.** Cost, build time, hit points, speed and the main weapon
    match 1.04 for nearly the whole roster. What differs is **sight**, the **power rule in the
    opening**, and probably **income**.
+   The rules behind the figures differ more (section 7).
 3. **Our models are richer close up than they look in play.** At the default zoom they read as pale
    boxes. The original gets more from outline, contrast, smoke and mess.
 
@@ -65,23 +66,29 @@ writing the same thing and need a check, not a fix:
 
 ### Sight is wrong for most units
 
-We work sight out from weapon range (`crates/g2-sim/src/fog.rs`, `sight`) or use one value for all
-buildings. The original gives each its own `ShroudClearingRange`. In the original's distance units,
-without our added unit radius:
+We work sight out from weapon range (range + 60) or use one value for whatever has no weapon (100 for units, 120
+for buildings; `crates/g2-sim/src/fog.rs`, `sight`). The original gives each its own
+`ShroudClearingRange`. Some of the units that have a `sight` of their own got the wrong figure: the
+original's `VisionRange`, which is how far a unit looks for targets. In the original's distance units, without our
+added unit radius:
 
 | Sees too little | Ours | 1.04 | | Sees too much | Ours | 1.04 |
 |---|---|---|---|---|---|---|
-| EU Recon Trooper | 250 | 400 | | EU Howitzer | 500 | 200 |
-| EU Commando | 275 | 500 | | GLA Rocket Artillery | 500 | 300 |
-| EU Harvester | 300 | 600 | | GLA Rocket Buggy | 450 | 300 |
-| EU Longbow | 350 | 600 | | APA Thunderfist | 450 | 300 |
-| EU Spy Drone | 250 | 500 | | APA Fighter | 470 | 300 |
-| APA Air Transport | 265 | 600 | | APA Heavy Tank | 325 | 200 |
-| Rocket infantry, all sides | 325 | 400 | | GLA Rocket Site | 600 | 400 |
-| EU Tech Lab | 300 | 400 | | Most ordinary buildings | 300 | 200 |
+| APA Air Transport | 175 | 600 | | EU Howitzer | 410 | 200 |
+| EU Longbow | 260 | 600 | | GLA Rocket Site | 600 | 400 |
+| EU Commando | 185 | 500 | | GLA Rocket Artillery | 410 | 300 |
+| EU Harvester | 300 | 600 | | APA Bunker | 300 | 200 |
+| EU Tech Lab | 120 | 400 | | APA Fighter | 380 | 300 |
+| EU Spy Drone | 250 | 500 | | APA Thunderfist, GLA Rocket Buggy, EU Assault APC | 360 | 300 |
+| EU Recon Trooper | 160 | 400 | | APA Sunstorm | 410 | 350 |
+| APA Crane and Harvester | 100 | 300 | | APA Heavy Tank | 235 | 200 |
+| Command centers | 120 | 300 | | | | |
+| Rocket infantry, all sides | 235 | 400 | | | | |
+| Most tanks and light vehicles | 210 | 300 | | | | |
+| Ordinary buildings | 120 | 200 | | | | |
 
-The effect: scouting with infantry, the collector or drones is weaker than it should be, and artillery
-finds its own targets, where in the original it needs a spotter.
+Nearly everything sees too little; artillery sees too far and finds its own targets, where in the original
+it needs a spotter. (An earlier version of this table reckoned our own figures at the wrong scale.)
 
 ### Income is probably too fast
 
@@ -107,7 +114,7 @@ finds its own targets, where in the original it needs a spotter.
 | Bulldozer before any power | slower than its nominal 5 s | 5 s | **Ours faster** |
 | Supply Center | about 16 s | 10-12 s | Ours faster; not explained, perhaps the bulldozer's drive or power |
 | War Factory | 15 s | 15 s | Equal |
-| Crusader / Aegis | 10 s | 10 s | Equal |
+| Crusader / Aegis | 10 s, then 3.25 s for the door (read) | 10 s | Ours faster, see section 7 |
 | First three tanks out | about 3:20 | about 2:48 | Ours earlier, though I did not play both the same way |
 | Tanks killing Red Guards | about 40 s a squad | 35-51 s (bench: 3 Aegis v 4) | Equal |
 | Three tanks killing a Barracks | about 21 s | 11 s (bench, already in range) | Unclear; the figures match, so the original's may include driving up |
@@ -116,17 +123,16 @@ finds its own targets, where in the original it needs a spotter.
 **Why the opening differs (read).** With no power plant and nothing drawing power, the original counts
 the supply ratio as 0, not 1 (`Energy::getEnergySupplyRatio`), and builds at its slowest, half speed. Ours says
 "supply covers demand" and builds at full speed (`crates/g2-sim/src/world.rs`, `build_speed`). It is
-a small change, and it slows down every EU and APA opening. **Open question:** as written, EA's formula
-(`ThingTemplate::calcTimeToBuild`) has no exception for the GLA, who never have power, so it would build
-at half speed all game. Time a GLA building in the original before copying the rule.
+a small change, and it slows down every opening. The GLA has no exception in the code or the data, so it would build
+and train at half speed all game. **Time one GLA building in the original before copying that.**
 
 ## 4. Map textures and artifacts
 
 **Since fixed** (for all official maps): ground colours by terrain type, asphalt and the other road types at
 their real widths, the railway, frosted grass and fallen leaves, the scorch blotches, rock with cracks and
 ledges on cliffs, a texture for each kind of ground, town and freight yard buildings by what each is on the
-map, at its size and turned as it stands there, under snow on winter maps, the train on curved track, the roads with round corners, trees of the original's sizes, the map's own land outside it, a soft edge of sight and black
-unexplored ground. The table below is what was seen before. Still open: large rock formations.
+map, at its size and turned as it stands there, under snow on winter maps, the train on curved track, the roads with round corners, trees of the original's sizes, the map's own land outside it, a soft edge of sight, black
+unexplored ground, and snow on the players' buildings in winter. The table below is what was seen before. Still open: large rock formations.
 
 All on Alpine Assault. Places are given on our map view, with the EU base at the top.
 
@@ -163,14 +169,87 @@ footage. That suits desert maps. The fault is that it is laid over alpine, winte
 
 ## 6. Suggested order
 
-1. Railway drawn as road, and frosted grass drawn as snow: two small name-matching fixes.
-2. A ground palette by the map's climate (green, desert, winter, city), and asphalt as its own road type.
-3. A rock texture for cliffs, then one detail texture for each kind of ground (both done).
-4. Half-speed building before the first power plant, once the GLA's case has been timed in the original.
-5. Each unit's own sight from 1.04.
-6. Repeat the income measurement at equal distance, then give the collector acceleration if it holds up.
-7. Contrast and side colour at the default zoom, darker chimney smoke, a proper supply yard, a visible load
-   under the collector.
-8. House types by climate; crane, containers and train as scenery (done).
+For the maps everything is done but the large rock formations. For the rules see the end of section 7. For the look:
+contrast and side colour at the default zoom, darker chimney smoke, a proper supply yard, and a visible load under
+the collector.
 
-Steps 4 to 6 change the balance, so the AI match surveys need running again after them.
+## 7. The rules, read against the original's source
+
+Read on 26 December 2026 in `vendor/superhackers/GeneralsGameCode`, which says where its fixes depart from
+retail, with the 1.04 data. `vendor/ports/GeneralsX` is the same code made to run on Linux and macOS and adds
+nothing to the rules. We read how a rule works and write our own; no code is copied. Everything here is **read**
+on both sides unless it says otherwise, and nothing has been changed yet. Distances are the original's.
+
+### Missing
+
+| What | Original | Ours |
+|---|---|---|
+| GLA holes | A destroyed GLA building leaves a hole of 500 hit points; after 20 s a free worker rebuilds it | The building is gone |
+| Salvage | A vehicle killed by a GLA salvager leaves a crate: up to two better weapons or armour, else a 25% chance of a rank, else $25-75 | None |
+| Retaliation | Hit within 200, a human player's idle units within 120 strike back and return | They stand by |
+| Poison | Goes on for 3 s after each touch, the same damage every 0.1 s, on infantry; healing stops it | Only while in the cloud, once a second |
+| Fire | The Inferno Cannon's shells leave burning ground, three close together a firestorm; what is flamed burns on | None of it |
+| Garrison | +33% range, +25% damage | Only the building's radius on top of the range |
+| EU Harvester | Carries eight, drops men by rope | Supplies only |
+| EU Sniper | Hidden while still, even shooting; detects at 200 | Neither |
+
+### Different, and it shows
+
+| What | Original | Ours |
+|---|---|---|
+| Idle and attack-moving units | A human's take only targets already in range and don't follow; the computer's look further | All look 60 beyond their range and follow |
+| Ordinary buildings | A human's units leave them alone unless told | Attacked when no unit is near |
+| Artillery | Never fires on its own when idle | Does |
+| Hidden units | Rebel, Commando, Agent and Sentry Drone hold their fire while hidden | They shoot and give themselves away |
+| Buildings in the line of fire | Block direct shots | Only terrain does |
+| Fog | Closes 5 s after the last look | At once |
+| Badly damaged units (below 35%) | Slower: riflemen 20 to 10, Humvee 60 to 30, Crusader 30 to 25; most of China's tanks aren't | No slower |
+| Starting and stopping | Overlord, bulldozers, Nuke Cannon, helicopters take their time, and tracks turn before they drive | Full speed at once |
+| Groups | Each at its own pace, unless in formation | All at the slowest one's |
+| Who is inside when it dies | Nothing for houses, bunker and palace, 10% for four carriers, 50% for the Internet Center, death in the rest | Death everywhere but tunnels and the Battle Bus |
+| Emptying a garrison | A flash bang kills up to ten, flame and toxin shots two each; bunkers are proof; below 35% a house throws its men out | A flash bang kills one, the others none; bunkers can be emptied |
+| Veterans | From elite on 10 hit points a second, after 5 s of peace | Heroic only, 2 a second, always |
+| Empty houses | Can be shot down | Can't be harmed |
+
+### Economy
+
+| What | Original | Ours |
+|---|---|---|
+| A collector's trip, 300 to the yard | Chinook 26-27 s, truck 26-28, worker 24-30 (modelled from the locomotors, within 2 s; fits the 28 s measured) | 15.6, 14.1, 20.5 (measured in the sim) |
+| How many a yard serves | One until it is out of the way again: about 2,500 credits a minute with Chinooks (modelled) | One while it loads: 3,600 with two (measured) |
+| Factory doors | Open before the unit is there, and the next one waits: 3.25 s, China 4, GLA 2 | None |
+| A building site | Starts at one hit point and gains as it is built | Full hit points at once |
+| Selling | About 6 s, the money at the end | At once |
+| Idle bulldozers | Repair what is damaged within 150 after 5 s | Wait for an order |
+| Collectors whose yard is empty | Look within 700, then go home | Cross the whole map |
+| Placing a building | Only in sight, on level ground, clear of enemies | Anywhere free, seen or not |
+
+### The computer opponent
+
+The original's is a set of scripts, which we read from the game's own file.
+
+| What | Original | Ours |
+|---|---|---|
+| Easy's attacks | A signal at about 7:00 and then every 210 s, with small teams of fixed make-up | From 6:00 everybody who is idle, five or more, checked every second |
+| Hard's money | Given $10,000 at about 0:40 and 3:10, $15,000 at 6:30, $20,000 at 12:20 (the GLA less at first) | None |
+| Normal and Hard | Attack from about 3:00 every 90 s, or as soon as a first team stands; never weigh the odds | Gather one army until it is half as strong again as what they have seen |
+| Ways in | Middle, flank and back, by team | One line to the nearest building |
+| Harassing | Hard sends teams after supply trucks | None |
+| Sight | Sees everything | Only what it has scouted |
+| Powers on Easy | Superweapons only | Generals' powers from 6:00 |
+
+It explains what was measured: our Easy ends an idle player in one push, theirs probes.
+
+### Suggested order
+
+Each step is its own change, with the AI surveys run again after it.
+
+1. **Plain figures and flags:** sight from 1.04, the Spy Drone's hit points, artillery and hidden units that hold their fire, damaged
+   speeds, the garrison bonus, veterans' healing, sites that start weak.
+2. **Easy:** small attacks at the original's times, no generals' powers. It matters most to new players.
+3. **How units behave:** targets only in range, no unasked attacks on plain buildings, and retaliation, all three
+   together, or units become too passive.
+4. **Economy:** acceleration, the collector's whole trip, doors, selling, and half speed without power once it is timed.
+5. **The GLA:** holes, then salvage.
+6. **Garrisons, poison and fire.**
+7. **Normal and Hard:** money, waves and ways in.
