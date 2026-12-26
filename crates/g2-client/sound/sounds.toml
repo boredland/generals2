@@ -1,0 +1,484 @@
+# The recordings the game's effects are cut from, and how: read by scripts/make-sounds.py, which
+# packs them into effects.pack. All are released under CC0 on archive.org: the Red Library,
+# Gold Tapes and SSE Library are the film sound effects of the USC Cinema and Sunset Editorial
+# collections, "firearms:" is Still North Media's Free Firearm Sound Effects Library.
+#
+# Each table below is a kind of sound (`Cue::key` in audio/cues.rs, `Bed::key` in audio/engines.rs):
+#   secs    how long
+#   takes   its takes, which the game plays in turn: a recording, the second its attack is at
+#           (snapped to the steepest rise near it, unless `snap = false`), and a pitch if not `pitch`
+#   under   layers below them: for each a list the takes go through in turn, of a recording, the
+#           second, its level in dB, and a pitch and a delay if any
+#   rounds  how many shots a burst has, and the seconds between them
+#   clean   dB taken off what is steady in the recording: tape hiss and hum
+#   above, below   Hz it is limited to;  bass, bright   dB more under 140 Hz and over 2500 Hz
+#   sub     a falling sine under it, which tape never held: from and to Hz, the seconds it falls
+#           and rings, and its level in dB
+#   drive   dB into a soft ceiling: gunfire is dense, not only loud
+#   tail, hold   seconds it dies away over, after so many;  in, out   seconds it fades over
+#   loop    a sound that goes on: the seconds its end is blended into its start; `even` levels it
+#   loud    how loud its loudest 50 ms come out, in dB: the same for every take
+#
+# The Gold Tapes begin, and some end, with a voice that says what they are: mind the seconds.
+
+[recordings]
+ak = "firearms:AK-47/C_28P.wav"
+ar = "firearms:AR-15/D_32P.wav"
+sks = "firearms:SKS/U_14P.wav"
+savage = "firearms:Savage 10 .300 Blackout/T_27P.wav"
+mosin = "firearms:Mosin Nagant/M_21P.wav"
+mosin-far = "firearms:Mosin Nagant/M_26P.wav"
+arisaka = "firearms:Arisaka/E_18P.wav"
+tikka = "firearms:Tikka/W_24P.wav"
+springfield = "firearms:1917/B_16P.wav"
+shotgun = "firearms:CD/H_16P.wav"
+shotgun-2 = "firearms:Nova/O_17P.wav"
+browning = "SSE_Library_GUNS/AUTOMATIC/GUNAuto_50 cal Browning machine gun_CS_USC.wav"
+bolt = "SSE_Library_GUNS/MECHANISM/GUNMech_Cocking bolt action rifle; indoors_CS_USC.wav"
+rifle-empty = "SSE_Library_GUNS/MECHANISM/GUNMech_Cock and fire empty rifle; many takes_CS_USC.wav"
+blasts = "GOLD_TAPE_35_Gun_Shots/G35-15-Explosive Blasts.wav"
+gun-large = "GOLD_TAPE_33_Explosions_and_War/G33-05-Large Gun Firing.wav"
+gun-with-hit = "Red_Library_Guns_Artillery/R12-39-Large Gun Fires with Explosion.wav"
+howitzer-155 = "Red_Library_Guns_Artillery/R12-36-155mm Howitzer Fires.wav"
+howitzer-105 = "Red_Library_Guns_Artillery/R12-35-105mm Howitzer in Battle.wav"
+naval-6 = "SSE_Library_GUNS/CANNON/GUNCano_6 inch navel cannon fired up close_CS_USC.wav"
+naval-8 = "SSE_Library_GUNS/CANNON/GUNCano_8 inch navel cannon fired with shell whines_CS_USC.wav"
+mortar = "SSE_Library_GUNS/ARTILLERY/GUNArtl_Mortar fire_CS_USC.wav"
+mortar-far = "SSE_Library_GUNS/ARTILLERY/GUNArtl_Mortar Fire; long reverb_CS_USC.wav"
+bazooka = "SSE_Library_GUNS/ARTILLERY/GUNArtl_Bazooka shooting_CS_USC.wav"
+bazooka-shot = "SSE_Library_GUNS/ARTILLERY/GUNArtl_Bazooka shot_CS_USC.wav"
+rocket-small = "SSE_Library_AIRCRAFT/ROCKET/AERORckt_Small rocket launch_CS_USC.wav"
+flamethrower = "SSE_Library_FIRE/BURST/FIREBrst_Flame thrower_CS_USC.wav"
+nozzle = "SSE_Library_AIR/HISS/AIRHiss_Air nozzle spraying this way and that_CS_USC.wav"
+zaps = "SSE_Library_SCIFI/WEAPON/SCIWeap_Laser zaps_CS_USC.wav"
+sparks = "SSE_Library_ELECTRICITY/SPARKS/ELECSprk_Huge hissing electric sparks nearby_CS_USC.wav"
+discharge = "SSE_Library_ELECTRICITY/ZAP/ELECZap_Machine made electrical lightning explosions_CS_USC.wav"
+tesla = "SSE_Library_ELECTRICITY/SPARKS/ELECSprk_Tesla coil sparking and humming_CHS_USC.wav"
+tesla-hum = "SSE_Library_ELECTRICITY/BUZZ & HUM/ELECBuzz_Tesla coil hum_CHS_USC.wav"
+ricochet = "SSE_Library_BULLETS/RICOCHET/BLLTRico_Rifle ricochets_CS_USC.wav"
+gallery = "SSE_Library_BULLETS/IMPACT/BLLTImpt_Shooting gallery; hitting metal targets_CS_USC.wav"
+grenade = "SSE_Library_EXPLOSIONS/REAL/EXPLReal_Grenade explodes_CHS_USC.wav"
+grenades = "GOLD_TAPE_33_Explosions_and_War/G33-03-Grenades Exploding.wav"
+grenades-3 = "SSE_Library_EXPLOSIONS/REAL/EXPLReal_Hand grenade; 3 explosions_CHS_USC.wav"
+napalm = "SSE_Library_EXPLOSIONS/REAL/EXPLReal_Napalm bomb explosion_CS_USC.wav"
+blast-crisp = "Red_Library_Explosions/R30-06-Big Crisp Explosions.wav"
+explosions-11 = "Red_Library_Explosions/R28-38-Eleven Large Explosions.wav"
+debris = "Red_Library_Explosions/R30-01-Large Explosions with Debris.wav"
+huge = "Red_Library_Explosions/R09-52-Huge Explosion with Long Decay.wav"
+huge-short = "Red_Library_Explosions/R09-53-Huge Explosion.wav"
+huge-wood = "Red_Library_Explosions/R09-48-Huge Explosion with Wood and Sand Debris.wav"
+booming = "Red_Library_Explosions/R09-47-Booming Blast.wav"
+buildings = "SSE_Library_EXPLOSIONS/REAL/EXPLReal_Several large buildings exploding_CS_USC.wav"
+falling = "GOLD_TAPE_26_Crashes/G26-13-Buildings Falling.wav"
+glass-debris = "Red_Library_Explosions/R29-33-Large Explosion with Metal and Glass Debris.wav"
+crash-heavy = "SSE_Library_DESTRUCTION/CRASH & DEBRIS/DESTRCrsh_Big heavy car crash_CS_USC.wav"
+crash-glass = "SSE_Library_DESTRUCTION/CRASH & DEBRIS/DESTRCrsh_Big auto car crash with glass_CS_USC.wav"
+fall-dirt = "GOLD_TAPE_24_Body_Falls/G24-02-Body Fall on Dirt.wav"
+man-screams = "Red_Library_Voices_Men_1/R21-09-Man Screams.wav"
+man-screams-2 = "Red_Library_Voices_Men_1/R21-11-Man Screams.wav"
+male-scream = "SSE_Library_VOICES/SCREAM/VOXScrm_Male scream_CS_USC.wav"
+cliff = "SSE_Library_VOICES/SCREAM/VOXScrm_Man screams as he falls off cliff (sounds_CS_USC.wav"
+grunts = "Red_Library_Voices_Men_2/R19-16-Male Grunts.wav"
+tank-start = "SSE_Library_VEHICLES/MILITARY/VEHMil_Army tank starts drives_CS_USC.wav"
+tank-short = "SSE_Library_VEHICLES/MILITARY/VEHMil_Military Tank or bulldozer; short_CS_USC.wav"
+tank-m4 = "GOLD_TAPE_15_Tanks_Bulldozers/G15-23-M-4 Tank Pass By.wav"
+rover = "SSE_Library_VEHICLES/TRUCK VAN & SUV/VEHTruck_Land Rover starts drives 35 mph over grassy_CS_USC.wav"
+jeep = "SSE_Library_VEHICLES/MILITARY/VEHMil_Vintage jeep drives in & stops_CS_USC.wav"
+motorbike = "SSE_Library_VEHICLES/MOTORCYCLE/VEHMoto_Motorcycle start and ride away; comes back;_CS_USC.wav"
+motorbike-loud = "SSE_Library_VEHICLES/MOTORCYCLE/VEHMoto_Motorcycle start and ride by; very loud_CS_USC.wav"
+harley = "SSE_Library_VEHICLES/MOTORCYCLE/VEHMoto_Harley Davidson motorcycle start and away_CS_USC.wav"
+heli-by = "SSE_Library_AIRCRAFT/HELICOPTER/AEROHeli_Helicopter fly by_CS_USC.wav"
+heli-hover = "GOLD_TAPE_36_Helicopters/G36-20-Helicopter Hovers.wav"
+jet-f86 = "GOLD_TAPE_08_09_10_11_Aircraft-Jets/G09-15_F-86 Fast Fly By.wav"
+jet-f86-2 = "GOLD_TAPE_08_09_10_11_Aircraft-Jets/G09-14_F-86 Fast Fly By.wav"
+jet-by = "Red_Library_Aircraft_Jets/R03-01-Military Jet Fly By.wav"
+jet-soaring = "Red_Library_Aircraft_Jets/R02-46-Large Jet Soaring Through Air.wav"
+prairie = "SSE_Library_WIND/GENERAL/WIND_Jim Cook?s wind; bluster; prairie wind_CS_USC.wav"
+clank = "Red_Library_Metal/R16-31-Metal Clank and Ring.wav"
+thump-metal = "Red_Library_Metal/R16-35-Metal Thump.wav"
+
+# --- Guns ---
+
+[rifle]
+secs = 0.9
+takes = [["ak", 0.61], ["sks", 3.57], ["ar", 0.70], ["ak", 6.02], ["savage", 0.95], ["sks", 13.29]]
+bass = 3
+sub = [150, 70, 0.03, 0.05, -4]
+drive = 4
+tail = 0.12
+hold = 0.05
+loud = -10
+
+[machine]
+secs = 0.8
+takes = [["mosin", 1.03], ["mosin", 5.01], ["arisaka", 0.35], ["arisaka", 4.48]]
+under = [[["browning", 7.93, -5], ["browning", 11.68, -5], ["browning", 6.61, -5], ["browning", 9.08, -5]]]
+pitch = 0.82
+rounds = [4, 0.105]
+bass = 4
+sub = [120, 62, 0.03, 0.04, 2]
+drive = 5
+loud = -10
+
+[gatling]
+secs = 0.75
+takes = [["sks", 6.75], ["ak", 3.25], ["ar", 5.64], ["ak", 9.15]]
+pitch = 0.86
+rounds = [9, 0.042]
+bass = 5
+sub = [130, 80, 0.02, 0.022, 1]
+drive = 6
+loud = -10
+
+[sniper]
+secs = 1.5
+takes = [["tikka", 0.75], ["springfield", 0.60], ["tikka", 5.37]]
+under = [[["mosin-far", 1.13, -8], ["mosin-far", 6.10, -8], ["mosin-far", 10.74, -8]]]
+pitch = 0.9
+sub = [140, 55, 0.04, 0.09, -2]
+drive = 7
+tail = 0.4
+loud = -9
+
+[cannon]
+secs = 1.5
+takes = [["blasts", 15.17], ["blasts", 17.91], ["blasts", 21.44], ["blasts", 9.08]]
+under = [
+    [["shotgun", 0.60, -5, 0.6], ["shotgun", 4.11, -5, 0.6], ["shotgun-2", 3.70, -5, 0.6]],
+    [["gun-large", 18.38, -4], ["gun-with-hit", 3.03, -4], ["gun-large", 3.88, -4]],
+]
+clean = 10
+sub = [110, 46, 0.05, 0.16, 1]
+drive = 5
+tail = 0.35
+loud = -8
+
+[heavy]
+secs = 1.9
+takes = [["howitzer-155", 13.61], ["naval-6", 0.26], ["naval-8", 20.40], ["howitzer-155", 37.84]]
+under = [
+    [["shotgun", 0.60, -5, 0.45], ["shotgun-2", 3.70, -5, 0.45], ["shotgun", 4.11, -5, 0.45]],
+    [["blasts", 15.17, -4, 0.8], ["blasts", 21.44, -4, 0.8]],
+]
+clean = 10
+sub = [90, 36, 0.07, 0.24, 2]
+drive = 6
+tail = 0.5
+loud = -7
+
+[rocket]
+secs = 1.3
+takes = [["bazooka", 1.34], ["bazooka", 6.18], ["bazooka", 11.01], ["bazooka-shot", 0.0]]
+under = [[["rocket-small", 0.0, -2], ["rocket-small", 0.0, -2, 0.85], ["rocket-small", 0.0, -2, 1.12]]]
+clean = 8
+bass = 5
+sub = [120, 48, 0.06, 0.14, -1]
+bright = 4
+drive = 3
+tail = 0.6
+hold = 0.3
+loud = -10
+
+[flame]
+secs = 1.0
+takes = [["flamethrower", 18.3], ["flamethrower", 25.9], ["flamethrower", 40.5], ["flamethrower", 73.6]]
+snap = false
+above = 90
+bright = 5
+drive = 1
+in = 0.12
+out = 0.5
+loud = -11
+
+[spray]
+secs = 0.9
+takes = [["nozzle", 20.5], ["nozzle", 22.0], ["nozzle", 24.0]]
+snap = false
+in = 0.1
+out = 0.45
+loud = -13
+
+[laser]
+secs = 0.7
+takes = [["zaps", 2.42], ["zaps", 5.97], ["zaps", 17.37], ["zaps", 25.17]]
+under = [[["sparks", 0.17, -9]]]
+sub = [130, 60, 0.03, 0.06, -5]
+bright = 1
+drive = 2
+tail = 0.22
+loud = -11
+
+[rail]
+secs = 1.2
+takes = [["zaps", 8.49, 0.7], ["zaps", 12.61, 0.7], ["zaps", 21.98, 0.7]]
+under = [
+    [["tikka", 0.75, -3, 0.7], ["springfield", 0.60, -3, 0.7], ["tikka", 5.37, -3, 0.7]],
+    [["discharge", 0.06, -6], ["discharge", 7.00, -6]],
+]
+sub = [120, 45, 0.05, 0.12, 0]
+drive = 5
+tail = 0.35
+loud = -9
+
+[pulse]
+secs = 0.7
+takes = [["tesla", 11.0], ["tesla", 12.3], ["tesla", 13.6]]
+under = [[["tesla-hum", 9.0, -2, 0.5]]]
+snap = false
+below = 6000
+in = 0.12
+out = 0.35
+loud = -14
+
+[launch]
+secs = 1.9
+takes = [["mortar", 3.54], ["howitzer-105", 19.84], ["mortar-far", 0.48], ["howitzer-105", 15.64]]
+under = [
+    [["shotgun-2", 3.70, -6, 0.4], ["shotgun", 0.60, -6, 0.4]],
+    [["howitzer-155", 7.84, -3], ["gun-large", 10.77, -3]],
+]
+clean = 10
+sub = [85, 38, 0.08, 0.26, 2]
+drive = 5
+tail = 0.5
+loud = -8
+
+# --- What they hit ---
+
+[ping]
+secs = 0.9
+takes = [["ricochet", 0.60], ["ricochet", 1.78], ["ricochet", 5.18], ["ricochet", 9.65], ["ricochet", 11.49], ["ricochet", 3.61]]
+under = [[["gallery", 2.84, -4], ["gallery", 8.44, -4], ["gallery", 17.02, -4], ["gallery", 21.76, -4]]]
+clean = 12
+above = 200
+drive = 0
+tail = 0.25
+loud = -14
+
+[burst]
+secs = 1.2
+takes = [["grenade", 0.05], ["grenades", 1.25], ["grenades", 4.72], ["blast-crisp", 5.21]]
+under = [[["shotgun", 0.60, -8, 0.5], ["grenades-3", 0.78, -4], ["grenades-3", 1.60, -4]]]
+clean = 10
+bass = 6
+sub = [95, 42, 0.05, 0.16, 1]
+drive = 4
+tail = 0.3
+loud = -9
+
+[blast]
+secs = 2.2
+takes = [["explosions-11", 2.18], ["blast-crisp", 3.16], ["explosions-11", 22.04], ["blast-crisp", 9.77], ["explosions-11", 37.60]]
+under = [
+    [["grenade", 0.05, -4], ["grenades-3", 0.78, -4, 0.8], ["napalm", 0.42, -4]],
+    [["debris", 1.84, -7, 1.0, 0.12], ["debris", 20.16, -7, 1.0, 0.12]],
+]
+clean = 8
+bass = 5
+sub = [80, 34, 0.08, 0.3, 2]
+drive = 5
+tail = 0.55
+loud = -7.5
+
+[strike]
+secs = 4.6
+takes = [["huge", 0.42], ["huge-short", 0.17], ["huge-wood", 1.16]]
+under = [
+    [["buildings", 31.17, -3], ["buildings", 47.46, -3], ["buildings", 56.25, -3]],
+    [["booming", 0.50, -4, 0.7], ["booming", 6.72, -4, 0.7]],
+    [["grenade", 0.05, -4, 0.7]],
+]
+clean = 6
+bass = 6
+sub = [70, 27, 0.15, 0.75, 3]
+drive = 7
+tail = 1.4
+hold = 0.6
+out = 2.0
+loud = -5.5
+
+[crush]
+secs = 0.7
+takes = [["fall-dirt", 6.84], ["fall-dirt", 8.45], ["fall-dirt", 10.22]]
+under = [[["crash-heavy", 0.21, -9, 0.8], ["crash-heavy", 0.79, -9, 0.8]]]
+clean = 10
+sub = [100, 50, 0.04, 0.09, -2]
+drive = 3
+tail = 0.2
+loud = -11
+
+[fall]
+secs = 1.1
+takes = [["man-screams-2", 5.10], ["grunts", 8.31], ["male-scream", 0.25], ["man-screams-2", 7.92], ["cliff", 0.53], ["man-screams-2", 2.98], ["man-screams", 5.24]]
+clean = 6
+above = 130
+drive = -2
+tail = 0.4
+hold = 0.4
+loud = -13
+
+[unit]
+secs = 2.1
+takes = [["grenade", 0.05, 0.85], ["blast-crisp", 24.70], ["napalm", 0.42, 1.1], ["blast-crisp", 2.18]]
+under = [
+    [["crash-heavy", 0.21, -5, 1.0, 0.05], ["crash-glass", 0.05, -5, 1.0, 0.05], ["crash-heavy", 1.36, -5, 0.9, 0.05]],
+    [["glass-debris", 23.68, -5], ["debris", 32.75, -5]],
+]
+clean = 8
+bass = 4
+sub = [95, 40, 0.06, 0.2, 0]
+drive = 5
+tail = 0.6
+hold = 0.3
+loud = -8
+
+[building]
+secs = 3.6
+takes = [["buildings", 22.98], ["buildings", 38.28], ["buildings", 47.46]]
+under = [
+    [["falling", 9.83, -4, 1.0, 0.35], ["falling", 52.62, -4, 1.0, 0.35], ["falling", 38.94, -4, 1.0, 0.35]],
+    [["huge-short", 0.17, -2]],
+]
+clean = 6
+bass = 8
+sub = [75, 30, 0.12, 0.5, 2]
+drive = 6
+tail = 1.3
+hold = 0.8
+out = 1.6
+loud = -6.5
+
+# --- Machines ---
+
+[off-tracks]
+secs = 3.0
+takes = [["tank-start", 11.0], ["tank-short", 2.0], ["tank-start", 37.0]]
+snap = false
+clean = 8
+bass = 14
+pitch = 0.85
+drive = 1
+in = 0.25
+out = 1.5
+loud = -12
+
+[off-wheels]
+secs = 2.6
+takes = [["rover", 12.8], ["jeep", 4.8], ["rover", 22.4]]
+snap = false
+clean = 8
+above = 60
+drive = 0
+in = 0.2
+out = 1.4
+loud = -13
+
+[off-bike]
+secs = 2.4
+takes = [["motorbike", 4.2], ["motorbike-loud", 12.2]]
+snap = false
+clean = 8
+drive = 0
+in = 0.2
+out = 1.3
+loud = -13
+
+[off-rotor]
+secs = 3.0
+takes = [["heli-by", 9.6], ["heli-by", 18.6]]
+snap = false
+clean = 4
+bass = 5
+in = 0.6
+out = 1.6
+loud = -13
+
+[off-jet]
+secs = 3.4
+takes = [["jet-f86", 21.6], ["jet-by", 3.4], ["jet-f86-2", 26.2]]
+snap = false
+clean = 8
+bass = 8
+pitch = 0.75
+drive = 1
+in = 0.4
+out = 2.0
+loud = -11
+
+[run-tracks]
+secs = 7.0
+loop = 1.0
+takes = [["tank-m4", 60.0]]
+clean = 4
+bass = 14
+even = 0.5
+loud = -14
+
+[run-wheels]
+secs = 6.0
+loop = 1.0
+takes = [["rover", 27.5]]
+clean = 4
+even = 0.5
+loud = -14
+
+[run-bike]
+secs = 5.0
+loop = 0.8
+takes = [["harley", 75.0]]
+even = 0.5
+loud = -14
+
+[run-rotor]
+secs = 6.0
+loop = 0.8
+takes = [["heli-hover", 72.0]]
+even = 0.6
+loud = -14
+
+[run-jet]
+secs = 6.0
+loop = 1.5
+takes = [["jet-soaring", 19.5]]
+clean = 4
+bass = 12
+pitch = 0.8
+even = 0.5
+loud = -14
+
+[wind]
+secs = 9.0
+loop = 2.0
+takes = [["prairie", 10.0]]
+clean = 3
+even = 2.0
+loud = -14
+
+# --- The interface ---
+
+[click]
+secs = 0.09
+takes = [["bolt", 2.56]]
+under = [[["rifle-empty", 5.45, -5]]]
+above = 900
+bright = 5
+tail = 0.02
+hold = 0.015
+loud = -14
+
+[cash]
+secs = 0.7
+takes = [["clank", 0.33, 1.5], ["clank", 1.05, 1.5]]
+clean = 12
+above = 900
+tail = 0.15
+loud = -16
+
+[built]
+secs = 1.3
+takes = [["thump-metal", 0.68, 0.7], ["thump-metal", 1.25, 0.7]]
+under = [[["clank", 0.33, -8, 0.6, 0.16]]]
+clean = 10
+sub = [90, 50, 0.05, 0.12, -3]
+tail = 0.35
+loud = -12
