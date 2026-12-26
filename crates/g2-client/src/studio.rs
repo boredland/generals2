@@ -22,6 +22,8 @@ pub struct Sheet {
     pub zoom: f32,
     /// Show the plainer models of a zoomed-out view.
     pub far: bool,
+    /// With the snow on them that lies there in winter.
+    pub snow: bool,
     /// Show buildings going up, once at each of these shares of the work, instead of the finished
     /// model from two sides.
     pub built: Vec<f32>,
@@ -145,7 +147,8 @@ fn stand(
             let Some((model, own)) = crate::sculpt::model_of(&sheet.models[k]).zip(own_box(&sheet.models[k])) else {
                 continue;
             };
-            let parts = crate::sculpt::parts_in(model, own);
+            let mut parts = crate::sculpt::parts_in(model, own);
+            parts.extend(crate::sculpt::snow_in(model, own).filter(|_| sheet.snow));
             let turned = Quat::from_rotation_y(if copy == 1 { std::f32::consts::PI + 0.45 } else { 0.4 });
             commands
                 .spawn((Transform::from_xyz(x, 0.0, 0.0).with_rotation(turned), Visibility::Visible))
@@ -161,6 +164,9 @@ fn stand(
         };
         let faction = def.faction;
         let team = faction.map_or(0, |f| f as usize);
+        let snow = crate::sculpt::snow_for(def.name, def.radius.to_f32()).filter(|_| sheet.snow);
+        let mut model = crate::view::still_model(&assets, def, faction, team);
+        model.extend(crate::view::still_parts(&assets, snow.as_slice(), faction, team, false));
         let done = sheet.built.get(copy).copied();
         let back = done.is_none() && copy == 1;
         let yaw = if back { std::f32::consts::PI + 0.65 } else { 0.6 };
@@ -174,7 +180,7 @@ fn stand(
             let mut wear = |layer, base: &_| MeshMaterial3d(wardrobe.wear(layer, base, &materials, &mut rising));
             let turned = Transform::from_xyz(x, 0.0, 0.0).with_rotation(Quat::from_rotation_y(yaw));
             commands.spawn((turned, Visibility::Visible)).with_children(|s| {
-                for (mesh, material, tf) in crate::view::still_model(&assets, def, faction, team) {
+                for (mesh, material, tf) in model {
                     s.spawn((mesh, wear(crate::sculpt::site::Layer::Walls, &material.0), tf));
                 }
                 for (layer, part, mesh) in assets.site_pieces(def.name) {
@@ -187,7 +193,7 @@ fn stand(
         commands
             .spawn((Transform::from_xyz(x, -low, 0.0).with_rotation(Quat::from_rotation_y(yaw)), Visibility::Visible))
             .with_children(|s| {
-                for (mut mesh, material, tf) in crate::view::still_model(&assets, def, faction, team) {
+                for (mut mesh, material, tf) in model {
                     if sheet.far {
                         mesh = assets.far_mesh(&mesh);
                     }

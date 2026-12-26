@@ -188,6 +188,11 @@ impl Sim {
         }));
     }
 
+    /// Whether it is winter on the map: snow lies on what stands there.
+    pub fn snowy(&self) -> bool {
+        self.source.as_ref().is_some_and(MapFile::snowy)
+    }
+
     /// Whether the local player has explored world point `(x, z)` (always, with the fog off).
     pub fn explored_at(&self, x: f32, z: f32) -> bool {
         let v = self.world.vision(self.local);
