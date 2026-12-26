@@ -429,6 +429,11 @@ impl MapFile {
             .collect()
     }
 
+    /// Whether its author made it winter there, when the original draws its buildings under snow.
+    pub fn snowy(&self) -> bool {
+        self.world.get("weather") == Some(&Value::Int(1))
+    }
+
     /// The big things on it that nobody can enter.
     pub fn landmarks(&self) -> Vec<Landmark<'_>> {
         let (w, h) = self.world_size();

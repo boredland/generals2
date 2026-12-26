@@ -23,6 +23,7 @@ mod neutral;
 mod outfits;
 mod own;
 pub mod site;
+mod snow;
 mod support;
 mod tanks;
 mod town;
@@ -439,7 +440,39 @@ pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
         };
         (*part, mesh)
     };
-    (parts.iter().zip(&built.near).zip(&built.far).map(of).collect(), relief)
+    let mut made: Vec<_> = parts.iter().zip(&built.near).zip(&built.far).map(of).collect();
+    if body(model).is_some() {
+        let near = snow::over(built.near.iter().map(|p| (p.slot, p.motion, &p.shape)));
+        let far = snow::over(built.near.iter().zip(&built.far).map(|(p, far)| (p.slot, p.motion, far)));
+        let part = *SNOW[model as usize].get_or_init(|| snow_part(model, &near));
+        let pair = [near.mesh(part.at, part.size), far.mesh(part.at, part.size)];
+        made.push((part, PieceMeshes::Still(Box::new(pair))));
+    }
+    (made, relief)
+}
+
+/// The snow on each model of a house as a part at its own size.
+static SNOW: [OnceLock<Part>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
+
+fn snow_part(model: u8, shape: &Shape) -> Part {
+    let (at, size) = if shape.pos.is_empty() { (Vec3::ZERO, Vec3::ONE) } else { shape.bounds() };
+    // After any piece of the model's own.
+    Part { prim: Prim::Sculpt { model, piece: u8::MAX }, slot: Slot::Matte, at, size, yaw: 0.0, motion: Motion::Still }
+}
+
+/// The snow on `model` stretched to the box `to`, as `parts_in`, if it can lie on it.
+pub fn snow_in(model: u8, to: [f32; 3]) -> Option<Part> {
+    let own = body(model)?;
+    let p = SNOW[model as usize].get_or_init(|| {
+        snow_part(model, &snow::over(built(model as usize).near.iter().map(|p| (p.slot, p.motion, &p.shape))))
+    });
+    let s = Vec3::new(to[0] / own[0], to[2] / own[2], to[1] / own[1]);
+    Some(Part { at: p.at * s, size: p.size * s, ..*p })
+}
+
+/// What `model` is called.
+pub fn name(model: u8) -> &'static str {
+    MODELS[model as usize].name
 }
 
 /// Everything of one material that moves as one.
@@ -462,6 +495,8 @@ struct Shape {
     /// Which way the map's `u` and `v` run at each vertex.
     run: Vec<[Vec3; 2]>,
     color: Vec<Vec3>,
+    /// How much of the sky each vertex sees; none for a track band's.
+    open: Vec<f32>,
     index: Vec<u32>,
 }
 
@@ -1208,6 +1243,7 @@ impl Clay {
                         };
                         cast.push(open);
                         let open = open as f32 / 255.0;
+                        shape.open.push(open);
                         (open, shape.push(p, n, f.normal, finish_color(fin, f, p, n, open)))
                     })
                 });
