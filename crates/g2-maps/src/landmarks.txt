@@ -15,7 +15,8 @@ TrainCar02 7.5 29 7.5 22
 TrainCar023 7.5 29 7.5 22
 TrainCar03 7.5 29 7.5 22
 TrainCar04 7.5 29 7.5 22
-TrainCarFlat 7.5 29 7.5 22
+TrainCab 7.5 29 7.5 22
+TrainCarFlat 7.5 29 7.5 16
 TrainCarRocket 7.5 29 7.5 22
 TrainTank 7.5 29 7.5 22
 TrainTank3 7.5 29 7.5 22

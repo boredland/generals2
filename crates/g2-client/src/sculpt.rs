@@ -71,7 +71,7 @@ const fn house(name: &'static str, body: [f32; 3], shape: fn(&mut Clay) -> Finis
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 172] = [
+static MODELS: [Model; 174] = [
     model("EU Aegis Tank", 4.04, tanks::aegis),
     model("APA Warlord Tank", 4.67, tanks::warlord),
     model("GLA Scorpion Tank", 4.45, tanks::scorpion),
@@ -245,6 +245,8 @@ static MODELS: [Model; 172] = [
     house("Coal Wagon", [4.85, 1.25, 3.00], town::coal_wagon),
     house("Locomotive", [4.95, 1.25, 3.80], town::locomotive),
     house("Tunnel Mouth", [4.70, 2.60, 5.80], town::tunnel_mouth),
+    house("Flat Wagon", [4.85, 1.25, 2.60], town::flat_wagon),
+    house("Brake Van", [4.85, 1.25, 3.70], town::brake_van),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left

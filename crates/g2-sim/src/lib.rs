@@ -32,6 +32,7 @@ pub mod powers;
 pub mod replay;
 pub mod rng;
 pub mod sight;
+pub mod train;
 pub mod world;
 
 pub use command::{Command, CommandKind, Reject};

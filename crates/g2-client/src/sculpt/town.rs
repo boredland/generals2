@@ -2247,6 +2247,85 @@ pub(super) fn coal_wagon(c: &mut Clay) -> Finish {
     Finish { dusty: 0.12, ..plain() }
 }
 
+/// A flat wagon with sawn timber under straps and a crate behind it.
+pub(super) fn flat_wagon(c: &mut Clay) -> Finish {
+    c.speck = 0.6;
+    bogies(c, 4.6);
+    let boards = rgb(0.38, 0.28, 0.18);
+    c.bevel = 0.02;
+    for k in 0..if c.far { 1 } else { 12 } {
+        let (x, w) = if c.far { (0.0, 9.1) } else { (-4.17 + k as f32 * 0.758, 0.72) };
+        c.matte(boards * (0.85 + 0.3 * scatter(k))).cuboid(v(x, 1.0, 0.0), v(w, 0.14, 2.3));
+    }
+    let wood = rgb(0.62, 0.46, 0.27);
+    for row in 0..4u32 {
+        for k in 0..if c.far { 1 } else { 5 } {
+            let (z, w) = if c.far { (0.0, 1.9) } else { (-0.76 + k as f32 * 0.38, 0.35) };
+            // The ends of the beams don't line up.
+            let off = (scatter(row * 5 + k) - 0.5) * 0.3;
+            c.matte(wood * (0.8 + 0.35 * scatter(row * 7 + k + 30)));
+            c.cuboid(v(-1.35 + off, 1.32 + row as f32 * 0.34, z), v(5.6, 0.31, w));
+        }
+    }
+    c.metal(rgb(0.24, 0.23, 0.22));
+    for x in [-3.2, -1.35, 0.5] {
+        c.cuboid(v(x, 2.52, 0.0), v(0.12, 0.05, 2.0));
+        for s in [-1.0, 1.0] {
+            c.cuboid(v(x, 1.8, s * 1.02), v(0.12, 1.45, 0.07));
+        }
+    }
+    let crate_ = rgb(0.33, 0.37, 0.25);
+    c.bevel = 0.04;
+    c.paint(crate_).cuboid(v(3.2, 1.78, 0.0), v(1.9, 1.42, 1.8));
+    c.paint(crate_ * 0.7);
+    for s in [-1.0, 1.0] {
+        for x in [2.4, 3.2, 4.0] {
+            c.cuboid(v(x, 1.78, s * 0.92), v(0.14, 1.42, 0.08));
+        }
+        c.cuboid(v(3.2, 2.42, s * 0.92), v(1.9, 0.12, 0.09));
+    }
+    Finish { dusty: 0.5, ..plain() }
+}
+
+/// The guard's van at the tail: a cabin with a lookout on its roof, a platform at either end.
+pub(super) fn brake_van(c: &mut Clay) -> Finish {
+    c.speck = 0.6;
+    bogies(c, 4.6);
+    let red = rgb(0.46, 0.13, 0.09);
+    c.metal(rgb(0.25, 0.24, 0.23)).cuboid(v(0.0, 0.98, 0.0), v(9.2, 0.14, 2.2));
+    c.bevel = 0.04;
+    c.paint(red).cuboid(v(0.0, 1.95, 0.0), v(6.6, 1.85, 2.1));
+    c.metal(rgb(0.24, 0.24, 0.25)).slab(
+        -4.4,
+        4.4,
+        &[(-1.2, 2.86), (1.2, 2.86), (1.0, 3.06), (0.4, 3.18), (-0.4, 3.18), (-1.0, 3.06)],
+    );
+    c.paint(red * 0.9).cuboid(v(0.5, 3.3, 0.0), v(1.9, 0.6, 1.5));
+    c.metal(rgb(0.24, 0.24, 0.25)).cuboid(v(0.5, 3.64, 0.0), v(2.2, 0.1, 1.8));
+    c.turned(v(-2.2, 3.05, 0.45), Vec3::Y, &[(0.0, 0.13), (0.6, 0.13), (0.62, 0.2), (0.7, 0.2)], 8);
+    c.bevel = 0.0;
+    for s in [-1.0, 1.0] {
+        c.paint(rgb(0.72, 0.62, 0.42)).cuboid(v(0.0, 1.3, s * 1.06), v(6.6, 0.12, 0.05));
+        glass(c);
+        for x in [-2.2, -0.6, 1.9] {
+            c.cuboid(v(x, 2.2, s * 1.06), v(0.8, 0.62, 0.05));
+        }
+        c.cuboid(v(0.5, 3.36, s * 0.76), v(1.4, 0.32, 0.05));
+        c.cuboid(v(s * 3.31, 2.2, 0.55), v(0.05, 0.62, 0.6));
+        c.paint(red * 0.6).cuboid(v(s * 3.31, 1.85, -0.35), v(0.06, 1.55, 0.75));
+        c.metal(rgb(0.24, 0.24, 0.25));
+        for z in [-1.0, 1.0] {
+            c.cuboid(v(s * 4.3, 1.95, z), v(0.09, 1.85, 0.09));
+        }
+        if !c.far {
+            rail(c, &[v(s * 3.35, 1.05, 1.0), v(s * 4.3, 1.05, 1.0), v(s * 4.3, 1.05, 0.3)], 0.85);
+            rail(c, &[v(s * 3.35, 1.05, -1.0), v(s * 4.3, 1.05, -1.0), v(s * 4.3, 1.05, -0.3)], 0.85);
+        }
+        c.glow().cuboid(v(-4.42, 2.6, s * 0.85), v(0.08, 0.2, 0.2));
+    }
+    Finish { dusty: 0.4, ..plain() }
+}
+
 /// A diesel that pulls them, its nose to `+X`.
 pub(super) fn locomotive(c: &mut Clay) -> Finish {
     c.speck = 0.6;

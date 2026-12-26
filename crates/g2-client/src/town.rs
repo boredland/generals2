@@ -33,6 +33,8 @@ pub struct Town {
     houses: BTreeMap<(i64, i64), Stand>,
     /// What nobody can live in.
     pub landmarks: Vec<Stand>,
+    /// The cars of each train that runs (`trains.rs`), the engine first.
+    pub trains: Vec<Vec<Stand>>,
 }
 
 /// The models that may stand for a template, one picked by where the building stands: the first
@@ -169,7 +171,10 @@ const LOOKS: &[(&str, &[&str])] = &[
     ("TrainTunnel", &["Tunnel Mouth"]),
     ("TrainTank", &["Tank Wagon"]),
     ("TrainCoal", &["Coal Wagon"]),
+    ("TrainCarFlat", &["Flat Wagon"]),
+    ("TrainCarRocket", &["Flat Wagon"]),
     ("TrainCar", &["Goods Wagon"]),
+    ("TrainCab", &["Brake Van"]),
     ("TrainEngine", &["Locomotive"]),
 ];
 
@@ -329,6 +334,13 @@ impl Town {
             stand.snow = file.snowy();
             town.landmarks.push(stand);
         }
+        for t in file.trains() {
+            let car = |(name, s): &(&str, g2_maps::Footprint)| {
+                let stand = Stand::of(name, Vec2::ZERO, 0.0, size(s))?;
+                Some(Stand { snow: file.snowy(), ..stand })
+            };
+            town.trains.push(t.cars.iter().filter_map(car).collect());
+        }
         town
     }
 
@@ -339,7 +351,7 @@ impl Town {
 
     /// Every model the map needs.
     pub fn models(&self) -> std::collections::BTreeSet<u8> {
-        self.houses.values().chain(&self.landmarks).map(|s| s.model).collect()
+        self.houses.values().chain(&self.landmarks).chain(self.trains.iter().flatten()).map(|s| s.model).collect()
     }
 }
 

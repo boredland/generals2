@@ -197,6 +197,7 @@ pub fn crater_ridge() -> MapDef {
         civilians: Vec::new(),
         bridges: Vec::new(),
         heights: Default::default(),
+        trains: Vec::new(),
     }
 }
 

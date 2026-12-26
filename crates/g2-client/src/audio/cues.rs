@@ -56,8 +56,13 @@ pub enum Cue {
     Strike,
     /// Someone under a tank's tracks.
     Crush,
+    /// The wheels of a train on a joint of the rails, and what it says to those in its way.
+    Rails,
+    Horn,
     /// A unit or building destroyed.
-    Kill { building: bool },
+    Kill {
+        building: bool,
+    },
     /// One of our units rolled out, or one of our researches finished.
     Ready,
     /// One of our buildings finished.
@@ -77,7 +82,7 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 24] = [
+    pub const ALL: [Cue; 26] = [
         Cue::Shot(Gun::Rifle),
         Cue::Shot(Gun::Machine),
         Cue::Shot(Gun::Cannon),
@@ -102,6 +107,8 @@ impl Cue {
         Cue::Promoted,
         Cue::Alert,
         Cue::News,
+        Cue::Rails,
+        Cue::Horn,
     ];
 
     /// Level, priority, how many at once and seconds between two: gunfire under the blasts, what
@@ -123,6 +130,8 @@ impl Cue {
             Cue::Blast => (0.55, 3, 6, 0.05),
             Cue::Strike => (0.85, 5, 4, 0.08),
             Cue::Crush => (0.4, 3, 3, 0.08),
+            Cue::Rails => (0.34, 2, 3, 0.09),
+            Cue::Horn => (0.5, 6, 1, 2.5),
             Cue::Kill { building: false } => (0.45, 4, 5, 0.05),
             Cue::Kill { building: true } => (0.7, 5, 3, 0.1),
             Cue::Cash => (0.15, 6, 2, 0.08),
@@ -175,7 +184,7 @@ impl Cue {
 
     /// Heard over and over, so it is played at a few pitches in turn.
     pub fn varies(self) -> bool {
-        self.is_fight()
+        self.is_fight() || self == Cue::Rails
     }
 }
 
@@ -222,6 +231,12 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                 out.push((Cue::Shot(Gun::of(Look::of_bolt(world.rules.def(def)))), Some(from)));
             }
             Event::RunOver { at, .. } if seen(at) => out.push((Cue::Crush, Some(at))),
+            Event::HitByTrain { at, def, .. } if seen(at) => {
+                let d = world.rules.def(def);
+                let man = d.armour == Armour::Infantry && d.is_unit();
+                out.push((if man { Cue::Crush } else { Cue::Kill { building: d.is_building() } }, Some(at)));
+                out.push((Cue::Horn, Some(at)));
+            }
             Event::Struck { at, .. } if seen(at) => out.push((Cue::Burst, Some(at))),
             Event::Fired { from, .. } if seen(from) => out.push((Cue::Launch, Some(from))),
             Event::Landed { at, source, .. } if seen(at) => {
@@ -252,5 +267,6 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
             _ => {}
         }
     }
+    out.extend(crate::trains::knocks(sim).into_iter().map(|at| (Cue::Rails, Some(at))));
     out
 }
