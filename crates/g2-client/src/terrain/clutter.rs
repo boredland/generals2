@@ -14,7 +14,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::shapes::{self, Clutter, Prims, Shape};
-use super::{BASE_SITE, Layout, MapFile, RESOURCE_SITE, ROAD_HALF_WIDTH, fbm, hash};
+use super::{BASE_SITE, Layout, MapFile, RESOURCE_SITE, fbm, hash};
 
 /// One piece of junk on the ground.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -63,7 +63,7 @@ impl Placer<'_> {
         let steep = if matches!(item.kind, Clutter::Fence(_)) { 0.15 } else { 0.3 };
         item.footprint().iter().all(|&(p, r)| {
             layout.sites.iter().all(|&(c, s)| c.distance(p) > s + r)
-                && (on_road_ok || layout.road(p) > ROAD_HALF_WIDTH + r + 0.3)
+                && (on_road_ok || layout.road(p) > r + 0.3)
                 && layout.border(p) < 0.05
                 && layout.water_depth(p).is_none()
                 && layout.slope(p) < steep
@@ -103,7 +103,7 @@ pub(super) fn place(layout: &Layout, trees: Vec<(Vec2, f32)>) -> Vec<Item> {
     }
     // Along the roads: a line of utility poles down one side of each long road, and junk
     // dumped on both shoulders.
-    for (k, road) in layout.roads.iter().enumerate() {
+    for (k, road) in layout.roads.iter().enumerate().filter(|(_, r)| r.kind.is_highway()) {
         let len = road.length();
         let r = |slot: u32, q: u32| hash(k as i32, slot as i32, seed.wrapping_add(4000 + q));
         if len > 60.0 {
@@ -111,7 +111,7 @@ pub(super) fn place(layout: &Layout, trees: Vec<(Vec2, f32)>) -> Vec<Item> {
             let poles = (len / 32.0) as u32;
             for n in 1..poles {
                 let t = n as f32 / poles as f32;
-                let at = road.point(t) + road.normal(t) * side * (ROAD_HALF_WIDTH + 2.2);
+                let at = road.point(t) + road.normal(t) * side * (road.kind.half + 2.2);
                 placer.try_add(
                     Item { kind: Clutter::Pole, at, yaw: r(n, 1) * TAU, seed: seed ^ (k as u32 * 977 + n) },
                     false,
@@ -138,7 +138,7 @@ pub(super) fn place(layout: &Layout, trees: Vec<(Vec2, f32)>) -> Vec<Item> {
                 ],
                 r(n, 6),
             );
-            let gap = ROAD_HALF_WIDTH + 0.8 + kind.radius() * if matches!(kind, Clutter::Fence(_)) { 0.0 } else { 1.0 };
+            let gap = road.kind.half + 0.8 + kind.radius() * if matches!(kind, Clutter::Fence(_)) { 0.0 } else { 1.0 };
             let normal = road.normal(t);
             let at = road.point(t) + normal * side * (gap + r(n, 7) * 3.0);
             // Fences and cars line up with the road; the rest lie any way.
@@ -246,7 +246,7 @@ pub(super) fn growth(layout: &Layout, trees: &[(Vec2, f32)]) -> Vec<Item> {
                 // Reeds stand together, in long runs.
                 if (-0.25..0.35).contains(&depth)
                     && fbm(at.x * 0.03, at.y * 0.03, 2, 79) > 0.47
-                    && layout.road(at) > ROAD_HALF_WIDTH
+                    && layout.road(at) > 0.0
                 {
                     out.push(item(Clutter::Reeds));
                 }
@@ -254,7 +254,7 @@ pub(super) fn growth(layout: &Layout, trees: &[(Vec2, f32)]) -> Vec<Item> {
             }
             if r(2) < layout.lushness(at)
                 && layout.pads.iter().all(|&(c, r)| c.distance(at) > r)
-                && layout.road(at) > ROAD_HALF_WIDTH + 1.0
+                && layout.road(at) > 1.0
                 && layout.border(at) < 0.05
                 && layout.water_depth(at).is_none()
                 && layout.slope(at) < 0.5
