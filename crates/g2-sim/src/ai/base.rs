@@ -408,7 +408,7 @@ impl Ai {
         if let Some(pos) = pos
             && let Some(b) = builder(pos, &busy)
         {
-            out.push(CommandKind::Build { builder: b, def, pos });
+            out.push(CommandKind::Build { builder: b, def, pos, facing: crate::fixed::Angle(0) });
             busy.push(b);
             return (credits - price, busy);
         }

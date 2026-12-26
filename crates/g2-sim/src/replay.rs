@@ -5,13 +5,13 @@
 use crate::command::{Aim, Command, CommandKind};
 use crate::defs::{DefId, Faction, ScienceId, UpgradeId};
 use crate::entity::{EntityId, PlayerId, Product};
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 use crate::map::{AiLevel, PlayerSetup};
 
 const MAGIC: &[u8; 4] = b"G2RP";
 /// Only this version decodes: a replay plays by the rules it was recorded with, and those of
 /// the versions before 23 are gone.
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 28;
 /// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
 /// Encodes "no mission" .
@@ -242,11 +242,12 @@ impl Writer {
                 self.ids(units);
                 self.id(*pile);
             }
-            CommandKind::Build { builder, def, pos } => {
+            CommandKind::Build { builder, def, pos, facing } => {
                 self.u8(2);
                 self.id(*builder);
                 self.u16(def.0);
                 self.pos(*pos);
+                self.u16(facing.0);
             }
             CommandKind::Construct { units, site } => {
                 self.u8(3);
@@ -439,7 +440,12 @@ impl Reader<'_> {
         Ok(match self.u8()? {
             0 => CommandKind::Move { units: self.ids()?, target: self.pos()? },
             1 => CommandKind::Gather { units: self.ids()?, pile: self.id()? },
-            2 => CommandKind::Build { builder: self.id()?, def: DefId(self.u16()?), pos: self.pos()? },
+            2 => CommandKind::Build {
+                builder: self.id()?,
+                def: DefId(self.u16()?),
+                pos: self.pos()?,
+                facing: Angle(self.u16()?),
+            },
             3 => CommandKind::Construct { units: self.ids()?, site: self.id()? },
             4 => CommandKind::Train { producer: self.id()?, def: DefId(self.u16()?) },
             5 => CommandKind::CancelTrain { producer: self.id()? },

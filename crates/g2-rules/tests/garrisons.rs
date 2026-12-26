@@ -104,6 +104,20 @@ fn a_long_house_is_as_long_as_its_walls() {
     until(&mut w, 60 * S, "the house burns", |w| w.entity(house).is_none_or(|h| h.hp < hp));
 }
 
+/// Building beside a long house, its walls count and not a circle: there is room off its side
+/// where there is none off its end.
+#[test]
+fn a_long_house_keeps_only_the_ground_within_its_walls() {
+    let half = [Fx::from_int(3), Fx::from_int(14)];
+    let w = town_of(half, [Faction::Eu, Faction::Apa], &[]).w;
+    let at = w.entity(first(&w, None, TOWN_HOUSE)).unwrap().pos;
+    let [wide, long] = rules().def(EU_POWER).body.unwrap();
+    let off = half[0] + wide + long;
+    let place = |deg| w.check_placement(EU_POWER, at + Angle::degrees(deg).ahead().scale(off), Angle(0));
+    assert_eq!([place(30), place(210)], [Err(Reject::InvalidPlacement); 2], "off its ends");
+    assert_eq!([place(120), place(300)], [Ok(()); 2], "off its sides");
+}
+
 /// Riflemen inside reach their range from the building's edge. They can't be targeted; the
 /// building is shot instead.
 #[test]

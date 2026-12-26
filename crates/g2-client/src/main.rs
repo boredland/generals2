@@ -3,11 +3,12 @@
 //!   g2-client [--map NAME] [--faction eu|apa|gla|aoc] [--enemy eu|apa|gla|aoc] [--general NAME]
 //!             [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
-//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--place DEF] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
+//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--place DEF[@DEGREES]] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
 //!             to a path holding {}, e.g. clip/{}.png); `--hover-slot N` shows the tooltip of
 //!             build-grid button N (from 0) as if hovered, for the `--select`ed building;
-//!             `--place DEF` holds a building over the middle of the view, about to be placed
+//!             `--place DEF` holds a building over the middle of the view, about to be placed,
+//!             facing DEGREES counterclockwise from down the map
 //!
 //! `--mission N|KEY` plays a mission of the campaign (1-9, or its key, e.g. `first-light`) on
 //! its own map and forces instead of a skirmish, at `--difficulty easy|normal|hard` (Normal by
@@ -107,7 +108,7 @@ struct Args {
     select: Option<String>,
     /// Headless only: show the tooltip of this build-grid button, as if hovered.
     hover_slot: Option<usize>,
-    place: Option<String>,
+    place: Option<(String, u16)>,
     /// Headless only: show the imported intro movie, held at this frame.
     movie_frame: Option<usize>,
     /// Headless only: a clip of this many frames, one sim tick each, instead of one shot.
@@ -266,7 +267,12 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--select" => a.select = Some(it.next().ok_or("--select needs a def name")?),
-            "--place" => a.place = Some(it.next().ok_or("--place needs a building's name")?),
+            "--place" => {
+                let v = it.next().ok_or("--place needs a building's name")?;
+                let (name, degrees) = v.split_once('@').unwrap_or((&v, "0"));
+                let degrees = degrees.parse::<u16>().map_err(|_| format!("--place DEF@DEGREES, got {v:?}"))?;
+                a.place = Some((name.to_owned(), degrees % 360));
+            }
             "--hover-slot" => {
                 a.hover_slot =
                     Some(it.next().and_then(|v| v.parse().ok()).ok_or("--hover-slot needs a grid button number")?)
@@ -628,7 +634,7 @@ mod headless {
         pub select: Option<String>,
         pub hover_slot: Option<usize>,
         /// A building held over the middle of the view, as if about to be placed.
-        pub place: Option<String>,
+        pub place: Option<(String, u16)>,
         pub movie_frame: Option<usize>,
         pub frames: Option<u32>,
         pub no_hud: bool,
@@ -779,7 +785,7 @@ mod headless {
         }
         app.insert_resource(crate::input::Selection(selected.into_iter().collect()));
         let held = match &place {
-            Some(name) => match app.world().resource::<Sim>().world.rules.find(name) {
+            Some((name, _)) => match app.world().resource::<Sim>().world.rules.find(name) {
                 Some(def) => Some(def),
                 None => {
                     eprintln!("--place: there is no {name}");
@@ -789,6 +795,8 @@ mod headless {
             None => None,
         };
         app.insert_resource(crate::input::Placement(held));
+        let degrees = place.as_ref().map_or(0, |p| p.1);
+        app.insert_resource(crate::input::Turning::held(g2_sim::Angle::degrees(i64::from(degrees))));
         if let Some(n) = hover_slot {
             app.insert_resource(crate::tooltip::HoverSlot(n));
         }

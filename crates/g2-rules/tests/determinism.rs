@@ -3,7 +3,7 @@
 use g2_rules::ids::*;
 use g2_rules::{crater_ridge, map_by_name, rules};
 use g2_sim::replay::Replay;
-use g2_sim::{CommandKind, Faction, MatchSetup, PlayerId, PlayerSetup, Vec2, World, record, verify_replay};
+use g2_sim::{Angle, CommandKind, Faction, MatchSetup, PlayerId, PlayerSetup, Vec2, World, record, verify_replay};
 
 fn setup(seed: u64, ai: [bool; 2], factions: [Faction; 2]) -> MatchSetup {
     MatchSetup {
@@ -34,7 +34,10 @@ fn scripted_match(seed: u64, ticks: u32) -> (World, Replay) {
         match w.tick() {
             10 => {
                 let builder = mine(EU_DOZER).unwrap();
-                w.submit(me, CommandKind::Build { builder, def: EU_POWER, pos: Vec2::from_int(140, 90) });
+                w.submit(
+                    me,
+                    CommandKind::Build { builder, def: EU_POWER, pos: Vec2::from_int(140, 90), facing: Angle(0) },
+                );
             }
             1_000 => {
                 let producer = mine(EU_CC).unwrap();
@@ -43,7 +46,10 @@ fn scripted_match(seed: u64, ticks: u32) -> (World, Replay) {
             }
             2_500 => {
                 let builder = mine(EU_DOZER).unwrap();
-                w.submit(me, CommandKind::Build { builder, def: EU_BARRACKS, pos: Vec2::from_int(60, 150) });
+                w.submit(
+                    me,
+                    CommandKind::Build { builder, def: EU_BARRACKS, pos: Vec2::from_int(60, 150), facing: Angle(0) },
+                );
             }
             _ => {}
         }

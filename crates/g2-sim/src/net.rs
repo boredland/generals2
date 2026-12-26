@@ -53,10 +53,10 @@ use crate::replay::{DecodeError, HASH_INTERVAL, Reader, Replay, Writer};
 use crate::world::World;
 
 /// Bumped on any change to `Message` or to how turns are scheduled.
-pub const PROTOCOL: u16 = 11;
+pub const PROTOCOL: u16 = 12;
 /// Bumped on any change to simulation logic that the rules tables don't show (AI, combat,
 /// movement): two machines must run the same sim, or they drift apart within a second.
-pub const SIM_VERSION: u32 = 41;
+pub const SIM_VERSION: u32 = 42;
 
 /// What both machines must agree on before a match: `SIM_VERSION` and the rules tables
 /// (every unit, building, weapon, general, upgrade, support power and science). Two different

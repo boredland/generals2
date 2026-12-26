@@ -1,6 +1,6 @@
 use crate::defs::{DefId, ScienceId, UpgradeId};
 use crate::entity::{EntityId, PlayerId};
-use crate::fixed::Vec2;
+use crate::fixed::{Angle, Vec2};
 
 /// A player intent scheduled for a specific tick. Commands are the only input to the
 /// simulation, so a replay is just the match setup plus this list.
@@ -21,11 +21,13 @@ pub enum CommandKind {
         units: Vec<EntityId>,
         pile: EntityId,
     },
-    /// Place a foundation and send `builder` to construct it.
+    /// Place a foundation that faces `facing` and send `builder` to construct it. 0 is a building
+    /// nobody turned, whose units come out on the side toward the map's centre (`World::exit_way`).
     Build {
         builder: EntityId,
         def: DefId,
         pos: Vec2,
+        facing: Angle,
     },
     /// Send constructors to help finish an existing foundation.
     Construct {

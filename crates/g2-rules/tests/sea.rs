@@ -9,7 +9,7 @@ use g2_rules::rules;
 use g2_sim::command::Reject;
 use g2_sim::mission::{Difficulty, Force, MissionId};
 use g2_sim::world::Event;
-use g2_sim::{CommandKind, EntityId, Faction, Fx, Order, Rules, Vec2, World};
+use g2_sim::{Angle, CommandKind, EntityId, Faction, Fx, Order, Rules, Vec2, World};
 
 /// The river, the AntiOrcCoalition west of it and the EU east.
 fn banks(more: &[Force]) -> World {
@@ -52,13 +52,19 @@ fn boats_keep_to_the_water() {
 fn a_ramp_launches_boats() {
     let mut w = banks(&[Force::new(0, AOC_FACTORY, 60, 110), Force::new(0, AOC_TRACTOR, 160, 90)]);
     let dozer = first(&w, P0, AOC_TRACTOR);
-    let build = |x: i64| CommandKind::Build { builder: dozer, def: AOC_RAMP, pos: Vec2::from_int(x, 90) };
+    let build = |x: i64| CommandKind::Build {
+        builder: dozer,
+        def: AOC_RAMP,
+        pos: Vec2::from_int(x, 90),
+        facing: Angle::degrees(45),
+    };
     assert_eq!(order(&mut w, P0, build(140)), vec![Reject::InvalidPlacement]);
     assert_eq!(order(&mut w, P0, build(178)), vec![]);
     until(&mut w, 120 * S, "the ramp", |w| all(w, P0, AOC_RAMP).iter().any(|&r| w.entity(r).unwrap().is_complete()));
     let ramp = first(&w, P0, AOC_RAMP);
     order(&mut w, P0, CommandKind::Train { producer: ramp, def: AOC_BATHTUB });
     until(&mut w, 60 * S, "a boat", |w| !all(w, P0, AOC_BATHTUB).is_empty());
+    assert_eq!(w.entity(ramp).unwrap().hull, Angle(0), "it faces the water, however it was turned");
     let boat = first(&w, P0, AOC_BATHTUB);
     assert!(wet(&w, boat));
     assert!(w.offers_of(P0, AOC_TRACTOR).contains(&AOC_RAMP));

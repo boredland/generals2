@@ -8,7 +8,7 @@ use g2_rules::ids::*;
 use g2_rules::rules;
 use g2_sim::mission::Force;
 use g2_sim::world::SELL_PERCENT;
-use g2_sim::{CommandKind, EntityId, Faction, Order, Reject, Vec2, World};
+use g2_sim::{Angle, CommandKind, EntityId, Faction, Order, Reject, Vec2, World};
 
 /// P1's tank drives up to `target`, shoots it below `hp` and drives off again.
 fn wound(w: &mut World, tank: EntityId, target: EntityId, hp: i32) {
@@ -42,7 +42,7 @@ fn foundations_and_units_cannot_be_sold() {
     let dozer = first(&w, P0, EU_DOZER);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: dozer }), vec![Reject::CannotSell]);
     let pos = Vec2::from_int(130, 100);
-    assert_eq!(order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos }), vec![]);
+    assert_eq!(order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos, facing: Angle(0) }), vec![]);
     let site = first(&w, P0, EU_POWER);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: site }), vec![Reject::CannotSell]);
     assert!(w.entity(site).is_some());
@@ -89,7 +89,11 @@ fn a_constructor_mends_a_damaged_building() {
     wound(&mut w, tank, post, max / 2);
     assert_eq!(order(&mut w, P0, mend), vec![]);
     // At a corner of the barracks' box the middles are further apart than at its side.
-    let near = rules().def(APA_BARRACKS).radius + rules().def(APA_CRANE).radius + g2_sim::Fx::from_int(3);
+    let corner = |d| {
+        let [wide, long] = rules().def(d).body.unwrap();
+        Vec2::new(wide, long).length()
+    };
+    let near = corner(APA_BARRACKS) + corner(APA_CRANE);
     until(&mut w, 900, "at work", |w| {
         cranes.iter().all(|&d| w.entity(d).unwrap().pos.distance(w.entity(post).unwrap().pos) <= near)
     });

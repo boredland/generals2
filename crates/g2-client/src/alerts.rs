@@ -424,7 +424,15 @@ mod tests {
         let (me, them) = (sim.local, PlayerId(1));
         let w = &mut sim.world;
         let worker = w.entities().find(|e| e.owner == Some(them) && e.def == GLA_WORKER).unwrap().id;
-        w.submit(them, CommandKind::Build { builder: worker, def: GLA_BARRACKS, pos: Vec2::from_int(290, 270) });
+        w.submit(
+            them,
+            CommandKind::Build {
+                builder: worker,
+                def: GLA_BARRACKS,
+                pos: Vec2::from_int(290, 270),
+                facing: g2_sim::Angle(0),
+            },
+        );
         let barracks = loop {
             w.step();
             if let Some(b) = w.entities().find(|e| e.def == GLA_BARRACKS && e.is_complete()) {
@@ -529,11 +537,11 @@ mod tests {
             (1..12)
                 .flat_map(|r| [(-1, 0), (0, -1), (-1, -1), (1, 0), (0, 1), (1, 1)].map(|(x, y)| (x * r, y * r)))
                 .map(|(x, y)| at + Vec2::from_int(x * 30, y * 30))
-                .find(|&p| w.check_placement(def, p).is_ok())
+                .find(|&p| w.check_placement(def, p, g2_sim::Angle(0)).is_ok())
         };
         let dozer = one(w, me, EU_DOZER).unwrap();
         let pos = spot(w, EU_POWER, w.entity(dozer).unwrap().pos).unwrap();
-        w.submit(me, CommandKind::Build { builder: dozer, def: EU_POWER, pos });
+        w.submit(me, CommandKind::Build { builder: dozer, def: EU_POWER, pos, facing: g2_sim::Angle(0) });
         let said: Vec<Kind> = (0..10).flat_map(|_| step(w).0).collect();
         assert_eq!(said, [Kind::Money]);
         // The GLA's way to a Scud Storm.
@@ -547,7 +555,7 @@ mod tests {
             let def = rules.defs.iter().position(|d| d.name == *name && d.like.is_none()).unwrap();
             let def = g2_sim::DefId(def as u16);
             let pos = spot(w, def, start).unwrap_or_else(|| panic!("no room for step {k}"));
-            w.submit(them, CommandKind::Build { builder: worker, def, pos });
+            w.submit(them, CommandKind::Build { builder: worker, def, pos, facing: g2_sim::Angle(0) });
             for _ in 0..30 * 150 {
                 let (a, b) = step(w);
                 seen.0.extend(a);

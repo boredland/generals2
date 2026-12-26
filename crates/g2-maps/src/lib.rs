@@ -1668,8 +1668,15 @@ mod tests {
             for end in [b.a, b.b] {
                 let (x, z) = map.to_world(end.0, end.1);
                 let at = Vec2::new(fx(x), fx(z));
-                assert!(bare.check_placement(plant, at).is_ok(), "{at:?}: blocked without the deck mask");
-                assert_eq!(decked.check_placement(plant, at).err(), Some(Reject::InvalidPlacement), "{at:?}");
+                assert!(
+                    bare.check_placement(plant, at, g2_sim::Angle(0)).is_ok(),
+                    "{at:?}: blocked without the deck mask"
+                );
+                assert_eq!(
+                    decked.check_placement(plant, at, g2_sim::Angle(0)).err(),
+                    Some(Reject::InvalidPlacement),
+                    "{at:?}"
+                );
             }
         }
     }

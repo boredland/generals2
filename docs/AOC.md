@@ -159,6 +159,9 @@ side the roof is open; the disguise makes a closed model needless.
 | Eavesdropper | Speaker Tower's price, Listening Outpost's ear | 500 | 300 | -1 | detects within 300 |
 | Flamingo Pond | Scud Storm | 5000 | 4000 | -10 | the superweapon |
 
+Their ground follows the rule of the others' (`buildings.toml`): Zero Hour's box, but never less than our model covers; the Dugout,
+Cafe and Garage keep their exits free. The Ramp always faces the water, however it is turned.
+
 Order: Generator -> Post Office -> Garage or Meadow -> Think Shed -> Crowdfunder, Pond, and the Loaner, Budget Cruise, Special Delivery, Beekeeper.
 Cafe from the start; Gamer and Neighbour need the Garage. Pitchfork needs a Generator.
 The Tractor's menu has 12 buildings of 12 places, 11 on a dry map.
@@ -314,8 +317,9 @@ Each step ends with all tests green and something to play.
    *Boats:* section 1.8. The AI (`ai/navy.rs`) builds a ramp where the enemy has something by the water or boats afloat, keeps up to three
    of each, sends Ducks at the dearest thing and Bathtubs in pairs; soldiers at home that can reach a boat go to the bank. On Easy it builds none.
    It changes hardly any match: with boats AOC-APA 37-23, AOC-EU 29-31, AOC-GLA 33-27 (Hard, all 33 two-player maps), without 37-23, 28-31, 33-27.
-   Since the houses of imported maps have real walls (merged 26 December 2026): AOC-APA 41-17, AOC-EU 22-40, AOC-GLA 32-29.
+   Since the houses of imported maps have real walls (merged 26 December 2026): AOC-APA 41-17, AOC-EU 22-40, AOC-GLA 32-29. Since buildings
+   take boxes and keep their exits free as well: 34-28, 26-34, 35-28, so the AOC wins 51%, the EU 56%, the APA 45%, the GLA 44%.
    *Bath Night*, the ninth mission: sink the APA's flagship and burn the depot on its quay before she sails at 8:00. The Normal AI wins it
-   in the player's seat on every difficulty: in about six minutes on Easy and Normal, in about thirteen on Hard.
+   in the player's seat on every difficulty, mostly in six to nine minutes, also with somewhat more or less money (72 of 72 matches).
    *Heard:* an outboard motor, a duck that quacks as it sets off; 20 lines for the two boats in voices of their own.
    *Generals:* section 4.1, six models of their own, on the ladder of the challenge, which has eleven battles now.

@@ -76,7 +76,7 @@ impl Ai {
         shores.sort_by_key(|p| (p.distance(look.home), p.x, p.y));
         shores.dedup();
         let good = |p: Vec2| {
-            world.check_placement(def, p).is_ok()
+            world.check_placement(def, p, crate::fixed::Angle(0)).is_ok()
                 && world.nav.same_area(p, builder)
                 && !narrows(world, def, p)
                 && world.slipway(d, p).is_some_and(|w| marks.iter().any(|m| world.joined(w, m.water)))

@@ -749,6 +749,12 @@ pub(crate) fn still_parts(
     seen.map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
 }
 
+/// Which way a plane stands on its airfield: to the runway, which turns with the building.
+fn stand_faces(sim: &Sim, flight: g2_sim::entity::Flight) -> Quat {
+    let field = flight.field.and_then(|f| sim.world.entity(f));
+    Quat::from_rotation_y(field.map_or(0.0, crate::sim::facing))
+}
+
 /// How `e` is drawn if it is a house of an imported map.
 pub fn house<'a>(sim: &'a Sim, e: &g2_sim::Entity) -> Option<&'a crate::town::Stand> {
     let civilian = sim.world.rules.def(e.def).role() == Some(BuildingRole::Civilian);
@@ -804,10 +810,12 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
         crate::procanim::Drive::new(e.id),
         Transform::from_translation(sim.to_world(e.pos) + Vec3::Y * flight_height(sim, e)).with_rotation(
             // A plane comes into view on its course.
-            if e.flight.is_some() {
-                Quat::from_rotation_y(e.vel.x.to_f32().atan2(e.vel.y.to_f32()))
-            } else {
-                stand.map_or(Quat::IDENTITY, |s| s.turn())
+            match e.flight {
+                Some(f) if f.aloft() => Quat::from_rotation_y(e.vel.x.to_f32().atan2(e.vel.y.to_f32())),
+                Some(f) => stand_faces(sim, f),
+                None if stand.is_some() => stand.map_or(Quat::IDENTITY, |s| s.turn()),
+                None if !def.is_unit() => Quat::from_rotation_y(crate::sim::facing(e)),
+                None => Quat::IDENTITY,
             },
         ),
         Visibility::default(),
@@ -1120,7 +1128,7 @@ fn interpolate(
         let (to, haste) = if matches!(flight.phase, g2_sim::entity::FlightPhase::Taxi { .. }) {
             (heading.normalize_or(nose), 6.0)
         } else if !flight.aloft() {
-            (Vec3::Z, 1.5)
+            (stand_faces(&sim, flight) * Vec3::Z, 1.5)
         } else if heading.length_squared() > 1e-6 {
             (heading.normalize(), 7.0)
         } else {

@@ -10,7 +10,7 @@ use g2_sim::command::Reject;
 use g2_sim::entity::Product;
 use g2_sim::mission::Force;
 use g2_sim::world::Event;
-use g2_sim::{CommandKind, EntityId, Faction, Fx, Order, PlayerId, Vec2, World};
+use g2_sim::{Angle, CommandKind, EntityId, Faction, Fx, Order, PlayerId, Vec2, World};
 
 const START: i64 = 10_000;
 
@@ -37,7 +37,7 @@ fn foundations_cost_up_front_and_need_a_constructor_on_site() {
     let mut w = eu();
     let dozer = first(&w, P0, EU_DOZER);
     let pos = Vec2::from_int(130, 110);
-    assert_eq!(order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos }), vec![]);
+    assert_eq!(order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos, facing: Angle(0) }), vec![]);
     assert_eq!(w.player(P0).credits, START - rules().def(EU_POWER).cost.credits);
     let site = first(&w, P0, EU_POWER);
     order(&mut w, P0, CommandKind::Stop { units: vec![dozer] });
@@ -50,11 +50,74 @@ fn foundations_cost_up_front_and_need_a_constructor_on_site() {
     assert_eq!(w.entity(dozer).unwrap().order, Order::Idle);
 }
 
+/// What a building trains comes out of its front, whichever way that was turned; out of one nobody
+/// turned, toward the map's centre. Either way it all replays.
+#[test]
+fn units_come_out_where_a_turned_building_faces() {
+    for (facing, out) in [(0, Vec2::from_int(0, 1)), (90, Vec2::from_int(1, 0)), (225, Vec2::from_int(-1, -1))] {
+        let mut setup = skirmish([Faction::Eu, Faction::Gla], 100_000);
+        setup.map = crater_ridge();
+        let mut w = World::new(&setup, rules());
+        let build = |w: &mut World, def, x, y, facing| {
+            let builder = first(w, P0, EU_DOZER);
+            let (pos, facing) = (Vec2::from_int(x, y), Angle::degrees(facing));
+            assert_eq!(order(w, P0, CommandKind::Build { builder, def, pos, facing }), vec![]);
+            let site = first(w, P0, def);
+            assert_eq!(w.entity(site).unwrap().hull, facing);
+            until(w, 120 * S, "construction", |w| w.entity(site).unwrap().is_complete());
+            site
+        };
+        build(&mut w, EU_POWER, 60, 110, 0);
+        let barracks = build(&mut w, EU_BARRACKS, 40, 80, facing);
+        order(&mut w, P0, CommandKind::Train { producer: barracks, def: EU_RANGER });
+        until(&mut w, 60 * S, "training", |w| !all(w, P0, EU_RANGER).is_empty());
+        let off = w.entity(first(&w, P0, EU_RANGER)).unwrap().pos - w.entity(barracks).unwrap().pos;
+        assert!(off.bearing().off(out.bearing()).abs() < 400, "{facing}: {off:?}");
+        let replay = w.replay(&setup);
+        let decoded = g2_sim::Replay::decode(&replay.encode()).unwrap();
+        assert_eq!(g2_sim::verify_replay(&decoded, setup.map.clone(), rules()), Ok(w.state_hash()));
+    }
+}
+
+/// Buildings take the box they stand on, turned as they are: two may stand wall to wall, a narrow
+/// gap takes a long one only end on, and the ground in front of what trains units stays free.
+#[test]
+fn buildings_are_kept_apart_by_their_boxes() {
+    let w = stage(
+        &[Faction::Eu, Faction::Gla],
+        vec![Force::new(0, EU_ORBITAL_CANNON, 200, 200), Force::new(0, EU_BARRACKS, 300, 180)],
+    )
+    .w;
+    let half = |d| rules().def(d).body.unwrap();
+    let hair = Fx::from_ratio(1, 10);
+    let at = |x: Fx, y: Fx| Vec2::from_int(200, 200) + Vec2::new(x, y);
+    let ok = |def, pos, facing| w.check_placement(def, pos, Angle::degrees(facing)).is_ok();
+    let [wide, long] = half(EU_ORBITAL_CANNON);
+    assert!(long > wide + Fx::from_int(3));
+    // Beside it, side to side; then with its long side across.
+    let beside = at(wide * Fx::from_int(2) + hair, Fx::ZERO);
+    assert!(ok(EU_ORBITAL_CANNON, beside, 0) && ok(EU_ORBITAL_CANNON, beside, 180));
+    assert!(!ok(EU_ORBITAL_CANNON, beside, 90) && !ok(EU_ORBITAL_CANNON, beside, 45));
+    assert!(!ok(EU_ORBITAL_CANNON, at(wide * Fx::from_int(2) - hair, Fx::ZERO), 0));
+    assert!(ok(EU_ORBITAL_CANNON, at(wide + long + hair, Fx::ZERO), 90));
+    // The barracks trains toward the middle of the map (+y here): nothing right there, but behind it.
+    let (b, plant) = (Vec2::from_int(300, 180), half(EU_POWER));
+    let near = half(EU_BARRACKS)[1] + plant[1] + hair;
+    let exit = rules().def(EU_BARRACKS).exit;
+    assert!(exit > Fx::from_int(6));
+    assert!(!ok(EU_POWER, b + Vec2::new(Fx::ZERO, near), 0));
+    assert!(ok(EU_POWER, b + Vec2::new(Fx::ZERO, near + exit), 0));
+    assert!(ok(EU_POWER, b - Vec2::new(Fx::ZERO, near), 0));
+    // Its own way out must be free as well: a second one may turn its back to the first, not its front.
+    let behind = b - Vec2::new(Fx::ZERO, half(EU_BARRACKS)[1] * Fx::from_int(2) + hair);
+    assert!(ok(EU_BARRACKS, behind, 180) && !ok(EU_BARRACKS, behind, 0));
+}
+
 #[test]
 fn unaffordable_and_foreign_commands_are_rejected_without_side_effects() {
     let mut w = World::new(&skirmish([Faction::Eu; 2], 100), rules());
     let (dozer, theirs) = (first(&w, P0, EU_DOZER), first(&w, P1, EU_DOZER));
-    let build = CommandKind::Build { builder: dozer, def: EU_POWER, pos: Vec2::from_int(130, 110) };
+    let build = CommandKind::Build { builder: dozer, def: EU_POWER, pos: Vec2::from_int(130, 110), facing: Angle(0) };
     assert_eq!(order(&mut w, P0, build), vec![Reject::InsufficientFunds]);
     assert_eq!(w.player(P0).credits, 100);
     assert!(all(&w, P0, EU_POWER).is_empty(), "no foundation placed");
@@ -71,7 +134,7 @@ fn cancelling_a_foundation_refunds_it_in_full() {
     let mut w = eu();
     let (dozer, cc) = (first(&w, P0, EU_DOZER), first(&w, P0, EU_CC));
     let pos = Vec2::from_int(130, 110);
-    order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos });
+    order(&mut w, P0, CommandKind::Build { builder: dozer, def: EU_POWER, pos, facing: Angle(0) });
     let site = first(&w, P0, EU_POWER);
     until(&mut w, 20 * S, "under way", |w| w.entity(site).unwrap().construction.is_some_and(|t| t > 0));
     assert_eq!(order(&mut w, P0, CommandKind::CancelConstruction { site }), vec![]);
@@ -292,7 +355,10 @@ fn razing_every_base_building_defeats_a_player() {
     let mut w = World::new(&setup, rules());
     let build = |w: &mut World, def, x, y| {
         let builder = first(w, P0, APA_CRANE);
-        assert_eq!(order(w, P0, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y) }), vec![]);
+        assert_eq!(
+            order(w, P0, CommandKind::Build { builder, def, pos: Vec2::from_int(x, y), facing: Angle(0) }),
+            vec![]
+        );
         let site = first(w, P0, def);
         until(w, 120 * S, "construction", |w| w.entity(site).unwrap().is_complete());
         site
