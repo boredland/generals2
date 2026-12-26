@@ -1,8 +1,8 @@
 // The ground: the standard PBR material, with the map's marks (`marks.rs`) applied to its
-// colour before lighting, and bare rock where it is steep. Structure after Bevy's `extended_material` example.
+// colour before lighting, the grain of its kind, and bare rock where it is steep. Structure after Bevy's `extended_material` example.
 
 import bevy_pbr::render::{
-    pbr_bindings::{base_color_texture, base_color_sampler},
+    pbr_bindings::{base_color_texture, base_color_sampler, emissive_texture, emissive_sampler},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
 };
@@ -33,6 +33,9 @@ var marks_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var paint_texture: texture_2d<f32>;
 
+// World units one tile of the savanna's or the pavement's grain covers, and of the other kinds'.
+const GRAIN_TILE: f32 = 14.0;
+const KINDS_TILE: f32 = 20.0;
 // World units one tile of the rock covers.
 const ROCK_TILE: f32 = 15.0;
 
@@ -55,8 +58,17 @@ fn fragment(
     let m = textureSample(marks_texture, marks_sampler, uv);
     let inside = select(0.0, 1.0, all(uv >= vec2(0.0)) && all(uv <= vec2(1.0)));
     let paint = textureSample(paint_texture, marks_sampler, uv) * inside;
-    // The base material multiplied the vertex colour by the whole texture; only its red is the grain.
-    let detail = pbr_input.material.base_color.r / max(in.color.r, 0.001);
+    // The grain of each kind of ground (`grain.rs`), as much of each as the mesh says. So that it
+    // doesn't show repeating, a second sample, turned and shifted, takes over in places.
+    let at = in.world_position.xz;
+    let hard = textureSample(base_color_texture, base_color_sampler, at / GRAIN_TILE).r * 1.3;
+    let swirl = mat2x2(0.788, 0.616, -0.616, 0.788);
+    let one = textureSample(emissive_texture, emissive_sampler, at / KINDS_TILE);
+    let two = textureSample(emissive_texture, emissive_sampler, swirl * at / KINDS_TILE + vec2(0.37, 0.71));
+    let which = textureSample(base_color_texture, base_color_sampler, at / 97.0).g;
+    let kinds = vec4(in.uv, in.uv_b);
+    let soft = mix(one, two, smoothstep(0.42, 0.58, which)) * (255.0 / 128.0);
+    let detail = dot(kinds, soft) + (1.0 - dot(kinds, vec4(1.0))) * hard;
     var c = in.color.rgb * detail;
     // Bare rock, laid on from three sides so that steep faces aren't smeared; wider than high there,
     // as in layers.
@@ -84,9 +96,9 @@ fn fragment(
         pbr_input.N = normalize(pbr_input.N - lean * 0.9 * k);
     }
 
-    // Roads and patches (`roads.rs`): sRGB times cover. They keep a little of the ground's grain.
+    // Roads and patches (`roads.rs`): sRGB times cover. They have a little of the pavement's grain.
     let laid = pow(paint.rgb / max(paint.a, 0.004), vec3(2.2));
-    c = mix(c, laid * mix(1.0, detail, 0.35), paint.a);
+    c = mix(c, laid * mix(1.0, hard, 0.5), paint.a);
     let grain = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(c, marks.dirt.rgb * grain, m.g * inside);
     c = c * mix(1.0, m.r * 2.0, inside);

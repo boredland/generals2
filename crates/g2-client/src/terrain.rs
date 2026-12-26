@@ -10,6 +10,7 @@
 //! sim stays flat and models are lifted onto the ground (`Sim::to_world`).
 
 mod clutter;
+mod grain;
 mod marks;
 mod plants;
 mod roads;
@@ -18,11 +19,9 @@ mod tones;
 mod water;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use g2_maps::MapFile;
 
 use crate::sim::{Sim, to_world};
@@ -503,6 +502,12 @@ impl<'a> Layout<'a> {
     /// The ground's colour at `p` (linear), and in its fourth part how much of it is bare rock, which
     /// the shader draws as such.
     fn color(&self, p: Vec2) -> [f32; 4] {
+        self.ground(p).0
+    }
+
+    /// The colour, and how much of the ground at `p` is grass, dirt, sand and snow, for its grain
+    /// (`grain.rs`). The rest is paved; the built-in map, which has one grain all over, is all rest.
+    fn ground(&self, p: Vec2) -> ([f32; 4], Vec4) {
         // Measured against the 2013 alpha frames: its ground is warm brown-ochre dry grass
         // (about sRGB 135/103/62), with darker olive only in scattered tufts and patches.
         let dirt = Vec3::new(0.56, 0.41, 0.24);
@@ -522,6 +527,11 @@ impl<'a> Layout<'a> {
         let grass = grass.lerp(straw, bleach).lerp(olive * 0.85, dense);
         let compacted = Vec3::new(0.60, 0.46, 0.29);
         let mut bare = 0.0;
+        let mix = self.ground_mix(p);
+        // Between rocks lies dirt.
+        let mut kinds =
+            mix.map_or(Vec4::ZERO, |[grass, dirt, sand, rock, snow, _]| Vec4::new(grass, dirt + rock, sand, snow));
+        let imported = if mix.is_some() { 1.0 } else { 0.0 };
         let (mut c, compacted, rock) = match self.ground_tone(p) {
             // Mostly dry grass, with large dirt patches and fine breakup.
             None => {
@@ -541,7 +551,7 @@ impl<'a> Layout<'a> {
                 // Steep faces read as cliffs whatever was painted on them.
                 let steep = ((self.slope(p) - 0.6) * 2.0).clamp(0.0, 1.0);
                 let c = c.lerp(self.cliff * (0.8 + fine * 0.4), steep);
-                let painted = self.ground_mix(p).map_or(0.0, |m| m[Ground::Rock as usize]);
+                let painted = mix.map_or(0.0, |m| m[Ground::Rock as usize]);
                 bare = (painted * 0.75).max(steep).max((self.border(p) * 1.4).min(1.0));
                 // Trodden ground is the ground itself, darker and earthier.
                 (c, (tone * 0.8).lerp(compacted * 0.8, 0.35), self.cliff * 0.5)
@@ -554,6 +564,7 @@ impl<'a> Layout<'a> {
             let x = centre.distance(p) / r + rag * 0.5;
             let k = ((0.9 - x) / 0.4).clamp(0.0, 1.0);
             c = c.lerp(compacted * (0.94 + fine * 0.12), k * 0.8);
+            kinds = kinds.lerp(Vec4::Y * imported, k * 0.8);
         }
         // Water: a sandy bank, wet and dark at the edge, and a dim bed; the surface is a
         // separate mesh.
@@ -561,8 +572,9 @@ impl<'a> Layout<'a> {
             let bank = ((deep + 1.3 + (fine - 0.5) * 1.2) / 0.9).clamp(0.0, 1.0);
             let wet = ((deep + 0.45) / 0.4).clamp(0.0, 1.0);
             // Under snow the bank is frozen mud and shingle.
-            let cold = self.ground_mix(p).map_or(0.0, |m| m[Ground::Snow as usize]);
+            let cold = mix.map_or(0.0, |m| m[Ground::Snow as usize]);
             let sand = sand.lerp(Vec3::new(0.60, 0.59, 0.57), cold);
+            kinds = kinds.lerp(Vec4::new(0.0, cold, 1.0 - cold, 0.0) * imported, bank * 0.8);
             c = c.lerp(sand * 0.94, bank * 0.6).lerp(sand * Vec3::new(0.56, 0.52, 0.46), wet * 0.85);
             c = c.lerp(Vec3::new(0.18, 0.20, 0.16), (deep / 3.0).clamp(0.0, 0.9));
         }
@@ -576,7 +588,7 @@ impl<'a> Layout<'a> {
         let c = c * grain * speckle;
         // Authored in sRGB; vertex colours are linear.
         let c = Color::srgb(c.x, c.y, c.z).to_linear();
-        [c.red, c.green, c.blue, bare]
+        ([c.red, c.green, c.blue, bare], kinds)
     }
 
     fn is_clear(&self, p: Vec2, margin: f32) -> bool {
@@ -652,12 +664,16 @@ fn ground_mesh(layout: &Layout) -> Mesh {
     let mut positions = Vec::with_capacity(nx * nz);
     let mut colors = Vec::with_capacity(nx * nz);
     let mut uvs = Vec::with_capacity(nx * nz);
+    let mut uvs_b = Vec::with_capacity(nx * nz);
     for j in 0..nz {
         for i in 0..nx {
             let p = Vec2::new(x0 + i as f32 * cell, z0 + j as f32 * cell);
             positions.push([p.x, layout.height(p), p.y]);
-            colors.push(layout.color(p));
-            uvs.push([p.x / DETAIL_TILE, p.y / DETAIL_TILE]);
+            let (color, kinds) = layout.ground(p);
+            colors.push(color);
+            // The shader finds its textures by position, so these carry something else to it.
+            uvs.push([kinds.x, kinds.y]);
+            uvs_b.push([kinds.z, kinds.w]);
         }
     }
     let mut indices = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
@@ -672,114 +688,10 @@ fn ground_mesh(layout: &Layout) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
     mesh.insert_indices(Indices::U32(indices));
     mesh.compute_smooth_normals();
     mesh
-}
-
-/// World units per repeat of the detail texture.
-const DETAIL_TILE: f32 = 14.0;
-const DETAIL_SIZE: u32 = 256;
-
-/// How steep the rock's fine relief is stored: its height's change over two texels, times this.
-const ROCK_LEAN: f32 = 6.0;
-
-/// Relief of bare rock (0 to 1) on an `n` × `n` tile that repeats: jagged crests and creases, finer
-/// ones upon them, broken into ledges, with grit on it all.
-fn rock_heights(n: usize) -> Vec<f32> {
-    let tiled = |p: Vec2, cells: i32, seed: u32| {
-        let q = p * cells as f32;
-        let (c, f) = (q.floor(), q - q.floor());
-        let g = |i: i32, j: i32| hash((c.x as i32 + i).rem_euclid(cells), (c.y as i32 + j).rem_euclid(cells), seed);
-        let s = f * f * (Vec2::splat(3.0) - f * 2.0);
-        (g(0, 0).lerp(g(1, 0), s.x)).lerp(g(0, 1).lerp(g(1, 1), s.x), s.y)
-    };
-    let mut out = Vec::with_capacity(n * n);
-    for y in 0..n {
-        for x in 0..n {
-            let p = Vec2::new(x as f32, y as f32) / n as f32;
-            let bend = |cells, by: f32| Vec2::new(tiled(p, cells, 1801) - 0.5, tiled(p, cells, 1802) - 0.5) * by;
-            let q = p + bend(4, 0.16) + bend(11, 0.06);
-            // Noise folded at its middle: sharp crests on the odd layers, sharp creases on the even.
-            let (mut h, mut amp, mut sum, mut cells) = (0.0, 1.0, 0.0, 3);
-            for layer in 0..5 {
-                let fold = ((tiled(q, cells, 1810 + layer) - 0.5).abs() * 3.0).min(1.0);
-                h += amp * if layer % 2 == 0 { fold.sqrt() } else { 1.0 - fold };
-                sum += amp;
-                amp *= 0.62;
-                cells = cells * 2 + 1;
-            }
-            let h = h / sum;
-            // Ledges: the height gathers at steps.
-            let step = h * 7.0;
-            let ledge = (step.floor() + (step.fract() * 2.2 - 0.6).clamp(0.0, 1.0)) / 7.0;
-            let grit = tiled(p, 128, 1831) - 0.5;
-            out.push(((h.lerp(ledge, 0.4) - 0.2) * 1.5 + grit * 0.12).clamp(0.0, 1.0));
-        }
-    }
-    out
-}
-
-/// The ground's fine grain in red (grass tufts, pebbles, cracks), multiplied over the vertex colours
-/// of all of it: about 1 on average, so it doesn't darken. In the other channels bare rock, for
-/// the shader to lay on cliffs: its height, and how that leans along u and v. One texture for both,
-/// as a browser's shaders may read only 16.
-fn detail_image() -> Image {
-    let n = DETAIL_SIZE as usize;
-    let period = 16;
-    let tiled = |x: f32, y: f32, scale: i32, seed: u32| {
-        // Value noise on a lattice that wraps every `scale` cells.
-        let (fx, fy) = (x * scale as f32, y * scale as f32);
-        let (xi, yi) = (fx.floor() as i32, fy.floor() as i32);
-        let (tx, ty) = (fx - xi as f32, fy - yi as f32);
-        let s = |t: f32| t * t * (3.0 - 2.0 * t);
-        let g = |a: i32, b: i32| hash(a.rem_euclid(scale), b.rem_euclid(scale), seed);
-        let (a, b, c, d) = (g(xi, yi), g(xi + 1, yi), g(xi, yi + 1), g(xi + 1, yi + 1));
-        let top = a + (b - a) * s(tx);
-        let bot = c + (d - c) * s(tx);
-        top + (bot - top) * s(ty)
-    };
-    let rock = rock_heights(n);
-    let mut data = Vec::with_capacity(n * n * 4);
-    for y in 0..n {
-        for x in 0..n {
-            let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
-            let tufts = tiled(u, v, period * 4, 3);
-            let blades = tiled(u, v, period * 8, 5);
-            let pebbles = tiled(u, v, period * 2, 7);
-            // Two texels per cell at most: finer grit would alias, and average to grey in the
-            // mips anyway.
-            let grit = tiled(u, v, period * 8, 9);
-            // Dark tuft clumps with lit blade tips and a fine grit: the footage's ground is
-            // busy at every scale, not smooth. Centred so the texture averages 1.0.
-            let tuft = ((tufts - 0.5) * 4.0).clamp(0.0, 1.0);
-            let shade = 0.91 + blades * 0.38 - tuft * 0.3 + (pebbles - 0.5) * 0.16 + (grit - 0.5) * 0.2;
-            let l = (shade.clamp(0.4, 1.3) / 1.3 * 255.0) as u8;
-            let at = |dx: usize, dy: usize| rock[(y + dy) % n * n + (x + dx) % n];
-            // The rock's slope along u and v, 128 for level.
-            let lean = |d: f32| (d * ROCK_LEAN * 127.0 + 128.0).clamp(0.0, 255.0) as u8;
-            let (gu, gv) = (at(1, 0) - at(n - 1, 0), at(0, 1) - at(0, n - 1));
-            data.extend_from_slice(&[l, (at(0, 0) * 255.0) as u8, lean(gu), lean(gv)]);
-        }
-    }
-    let mut image = Image::new(
-        Extent3d { width: DETAIL_SIZE, height: DETAIL_SIZE, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    mip_chain(&mut image);
-    // The ground is seen at a steep angle across a wide depth range: without mips the detail
-    // rings and shimmers in the distance, and without anisotropy it smears near the camera.
-    let mut sampler = ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        ..ImageSamplerDescriptor::linear()
-    };
-    sampler.set_anisotropic_filter(16);
-    image.sampler = ImageSampler::Descriptor(sampler);
-    image
 }
 
 /// Appends a box-filtered mip chain to a level-0 image (wgpu wants the levels concatenated).
@@ -917,9 +829,9 @@ fn spawn_terrain(
     let paint = images.add(roads::Paint::of(&layout).image());
     let ground = ground_materials.add(GroundMaterial {
         base: StandardMaterial {
-            // Detail is stored at /1.3 to fit 8 bits; scale back so it averages out near 1.
-            base_color: Color::linear_rgb(1.3, 1.3, 1.3),
-            base_color_texture: Some(images.add(detail_image())),
+            // Both are only for the ground's own shader, which works out the colour itself.
+            base_color_texture: Some(images.add(grain::near(layout.source.is_some()))),
+            emissive_texture: layout.source.map(|_| images.add(grain::kinds())),
             perceptual_roughness: 0.95,
             reflectance: 0.2,
             ..default()
