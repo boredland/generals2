@@ -193,6 +193,31 @@ pub struct Road {
     pub name: String,
     pub a: (f32, f32),
     pub b: (f32, f32),
+    /// Whether its author wants a sharp corner at `a` and at `b`.
+    pub angled: [bool; 2],
+    /// Whether its corners are rounded off no more than they have to be.
+    pub tight: bool,
+}
+
+/// A road piece with the points of its way from `a` to `b`: straight, with its share of the bends
+/// into the pieces that it goes on in.
+#[derive(Debug, Clone)]
+pub struct Way {
+    pub road: Road,
+    pub points: Vec<(f32, f32)>,
+    /// Whether another piece goes on in the same direction where it starts and where it ends.
+    pub joined: [bool; 2],
+}
+
+impl Road {
+    fn is_track(&self) -> bool {
+        self.name.to_ascii_lowercase().starts_with("traintrack")
+    }
+
+    /// Its ends, each with the other one.
+    fn ends(&self) -> [(Point, Point); 2] {
+        [(self.a, self.b), (self.b, self.a)]
+    }
 }
 
 /// SAGE units per raw height step (`MAP_HEIGHT_SCALE`).
@@ -532,7 +557,7 @@ impl MapFile {
             round.extend((1..=steps as usize).map(|k| (a.0 + (b.0 - a.0) * part(k), a.1 + (b.1 - a.1) * part(k), a.2)));
         }
         // The waypoints cut the corners of the track a little otherwise than its bends do.
-        let tracks: Vec<_> = self.tracks().into_iter().map(|t| t.1).collect();
+        let tracks: Vec<_> = self.tracks().into_iter().map(|t| t.points).collect();
         let off = |&(x, y, _): &(f32, f32, bool)| match nearest(&tracks, (x, y)) {
             Some(t) if unit(t, (x, y)).1 < 11.0 => (t.0 - x, t.1 - y),
             _ => (0.0, 0.0),
@@ -880,39 +905,46 @@ impl MapFile {
         self.segments(0x2, 0x4)
     }
 
-    /// Railway track, as `roads` gives it, with the points of its way: straights joined by bends, as
-    /// the original rounds off the corners between them. Where lines part, the one that turns least
-    /// goes on, and the other leaves it in a bend of its own.
-    pub fn tracks(&self) -> Vec<(Road, Vec<(f32, f32)>)> {
+    /// Railway track, as `roads` gives it, with its way: straights joined by bends, as the original
+    /// rounds off the corners between them. Where lines part, the one that turns least goes on, and
+    /// the other leaves it in a bend of its own.
+    pub fn tracks(&self) -> Vec<Way> {
         let mut pieces = self.roads();
-        pieces.retain(|r| r.name.to_ascii_lowercase().starts_with("traintrack"));
-        let ends = |k: usize| [(pieces[k].a, pieces[k].b), (pieces[k].b, pieces[k].a)];
-        // The end of another piece in which piece `k` best goes on from its end `n`, unless that
-        // turns too sharply for a railway.
+        pieces.retain(|r| r.is_track());
+        // The end of another piece in which one best goes on from its end `n`, unless that turns too
+        // sharply for a railway.
         let on = |k: usize, n: usize| {
-            let (p, far) = ends(k)[n];
+            let (p, far) = pieces[k].ends()[n];
             let back = unit(p, far).0;
             let turn = |&(j, m): &(usize, usize)| {
-                let d = unit(ends(j)[m].0, ends(j)[m].1).0;
+                let d = unit(pieces[j].ends()[m].0, pieces[j].ends()[m].1).0;
                 -(d.0 * back.0 + d.1 * back.1)
             };
-            let there = (0..pieces.len()).flat_map(|j| [(j, 0), (j, 1)]);
-            let there = there.filter(|&(j, m)| j != k && unit(ends(j)[m].0, p).1 < 1.0);
-            there.filter(|e| turn(e) > 0.3).max_by(|a, b| turn(a).total_cmp(&turn(b)))
+            let there = meeting(&pieces, k, n).filter(|e| turn(e) > 0.3);
+            there.max_by(|a, b| turn(a).total_cmp(&turn(b)))
         };
-        let way = |k: usize| {
-            let half = |n: usize| {
-                let (p, far) = ends(k)[n];
-                let Some((j, m)) = on(k, n) else { return vec![p] };
-                let next = ends(j)[m];
-                let bend = bend(p, unit(next.0, next.1), unit(p, far));
-                // Two that go on in each other share the bend.
-                if on(j, m) == Some((k, n)) { bend[bend.len() / 2..].to_vec() } else { bend }
-            };
-            half(0).into_iter().chain(half(1).into_iter().rev()).collect()
+        let ways = rounded(&pieces, on, |_, p, from, to| bend(p, from, to, BEND, false));
+        ways.collect()
+    }
+
+    /// The other roads, with their ways: where just two pieces of one type meet, the corner is
+    /// rounded off to a part of a circle, unless its author wants it sharp. `radius` is that of a
+    /// type's bends in SAGE units; it is a third of that where they are tight, and less where the
+    /// pieces are too short for it.
+    pub fn streets(&self, radius: impl Fn(&str) -> f32) -> Vec<Way> {
+        let mut pieces = self.roads();
+        pieces.retain(|r| !r.is_track());
+        let on = |k: usize, n: usize| {
+            let mut there = meeting(&pieces, k, n).filter(|&(j, _)| pieces[j].name == pieces[k].name);
+            let (j, m) = there.next()?;
+            let sharp = there.next().is_some() || pieces[k].angled[n] || pieces[j].angled[m];
+            (!sharp).then_some((j, m))
         };
-        let ways: Vec<_> = (0..pieces.len()).map(way).collect();
-        pieces.into_iter().zip(ways).collect()
+        let ways = rounded(&pieces, on, |[a, b], p, from, to| {
+            let wide = radius(&a.name) / if a.tight || b.tight { 3.0 } else { 1.0 };
+            bend(p, from, to, wide, true)
+        });
+        ways.collect()
     }
 
     /// Bridges: consecutive objects flagged as a bridge's first and second point
@@ -930,7 +962,9 @@ impl MapFile {
             }
             if let Some(b) = it.next_if(|b| b.flags & second != 0) {
                 let short = |n: &str| n.rsplit('/').next().unwrap_or(n).to_owned();
-                out.push(Road { name: short(&o.name), a: (o.x, o.y), b: (b.x, b.y) });
+                let angled = [o, b].map(|p| p.flags & 0x8 != 0);
+                let tight = o.flags & 0x40 != 0;
+                out.push(Road { name: short(&o.name), a: (o.x, o.y), b: (b.x, b.y), angled, tight });
             }
         }
         out
@@ -1003,19 +1037,53 @@ fn nearest(tracks: &[Vec<Point>], p: Point) -> Option<Point> {
 /// straights on either side leave room for that.
 const BEND: f32 = 110.0;
 
+/// The ends of other pieces that lie where the end `n` of piece `k` does.
+fn meeting(pieces: &[Road], k: usize, n: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let p = pieces[k].ends()[n].0;
+    let there = (0..pieces.len()).filter(move |&j| j != k).flat_map(|j| [(j, 0), (j, 1)]);
+    there.filter(move |&(j, m)| unit(pieces[j].ends()[m].0, p).1 < 1.0)
+}
+
+/// The ways of `pieces`, of which each goes on from each end in the piece's end that `on` says, by
+/// the bend that `bend` makes of the two pieces, the corner and the ways to and from it.
+fn rounded(
+    pieces: &[Road],
+    on: impl Fn(usize, usize) -> Option<(usize, usize)>,
+    bend: impl Fn([&Road; 2], Point, (Point, f32), (Point, f32)) -> Vec<Point>,
+) -> impl Iterator<Item = Way> {
+    let next: Vec<_> = (0..pieces.len()).map(|k| [on(k, 0), on(k, 1)]).collect();
+    pieces.iter().enumerate().map(move |(k, road)| {
+        let half = |n: usize| {
+            let (p, far) = road.ends()[n];
+            let Some((j, m)) = next[k][n] else { return vec![p] };
+            let to = pieces[j].ends()[m];
+            let bend = bend([road, &pieces[j]], p, unit(to.0, to.1), unit(p, far));
+            // Two that go on in each other share the bend.
+            if next[j][m] == Some((k, n)) { bend[bend.len() / 2..].to_vec() } else { bend }
+        };
+        let points = half(0).into_iter().chain(half(1).into_iter().rev()).collect();
+        Way { road: road.clone(), points, joined: next[k].map(|e| e.is_some()) }
+    })
+}
+
 /// The bend that rounds off the corner at `p` between the ways `from` and `to` from there, each a
 /// direction and a length: from the one straight to the other, its middle at the middle point.
-fn bend(p: Point, from: (Point, f32), to: (Point, f32)) -> Vec<Point> {
+/// `radius` is its radius at most; it is part of a circle if `circle`, else it sets in and ends
+/// more gently.
+fn bend(p: Point, from: (Point, f32), to: (Point, f32), radius: f32, circle: bool) -> Vec<Point> {
     const PARTS: usize = 12;
     // Half the turn: its tangent from the angle between the two ways, by plain arithmetic.
     let cos = -(from.0.0 * to.0.0 + from.0.1 * to.0.1);
     let tan = ((1.0 - cos).max(0.0) / (1.0 + cos).max(1e-3)).sqrt();
-    let reach = (BEND * tan).min(from.1 * 0.48).min(to.1 * 0.48);
+    let reach = (radius * tan).min(from.1 * 0.48).min(to.1 * 0.48);
     let ends = [from.0, to.0].map(|d| (p.0 + d.0 * reach, p.1 + d.1 * reach));
+    // The corner weighs as much in a circle as the cosine of half the turn.
+    let corner = if circle { ((1.0 + cos).max(0.0) / 2.0).sqrt() } else { 1.0 };
     let at = |k: usize| {
         let t = k as f32 / PARTS as f32;
-        let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
-        (ends[0].0 * a + p.0 * b + ends[1].0 * c, ends[0].1 * a + p.1 * b + ends[1].1 * c)
+        let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t) * corner, t * t];
+        let sum = if circle { a + b + c } else { 1.0 };
+        ((ends[0].0 * a + p.0 * b + ends[1].0 * c) / sum, (ends[0].1 * a + p.1 * b + ends[1].1 * c) / sum)
     };
     (0..=PARTS).map(at).collect()
 }
@@ -1553,7 +1621,7 @@ mod tests {
             assert!(map.landmarks().iter().all(|l| !l.template.starts_with("TrainEngine")));
             let line = &train.line;
             assert!(line[0].at == line[line.len() - 1].at && !line[0].under, "{game}");
-            let tracks: Vec<_> = map.tracks().into_iter().map(|t| t.1).collect();
+            let tracks: Vec<_> = map.tracks().into_iter().map(|t| t.points).collect();
             let turn = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
                 let (p, q) = (unit(a, b).0, unit(b, c).0);
                 (p.0 * q.0 + p.1 * q.1).clamp(-1.0, 1.0).acos().to_degrees()
@@ -1582,6 +1650,44 @@ mod tests {
         }
         let river = load_official("Zero Hour", "Winding River", "Winding River.map");
         assert!(river.trains().is_empty() && river.landmarks().iter().any(|l| l.template == "TrainCab"));
+    }
+
+    /// A corner between two pieces of a road is part of a circle that leaves both straights without
+    /// a kink; one that its author wants sharp stays, and so does a junction.
+    #[test]
+    fn roads_have_round_corners() {
+        let piece = |a, b, angled| Road { name: "TwoLane".into(), a, b, angled: [false, angled], tight: false };
+        let corner = |angled| [piece((0.0, 0.0), (200.0, 0.0), angled), piece((200.0, 0.0), (200.0, 200.0), false)];
+        let ways = |pieces: &[Road]| {
+            let mut map = load_official("Zero Hour", "Alpine Assault", "Alpine Assault.map");
+            let point = map.objects.iter().find(|o| o.flags & 0x2 != 0).unwrap().clone();
+            let end = |r: &Road, p: Point, n: usize| MapObject {
+                name: r.name.clone(),
+                x: p.0,
+                y: p.1,
+                flags: [0x2, 0x4][n] | if r.angled[n] { 0x8 } else { 0 },
+                ..point.clone()
+            };
+            map.objects = pieces.iter().flat_map(|r| [end(r, r.a, 0), end(r, r.b, 1)]).collect();
+            map.streets(|_| 50.0)
+        };
+        let round = ways(&corner(false));
+        assert!(round[0].joined == [false, true] && round[1].joined == [true, false]);
+        assert_eq!(round[0].points.last(), round[1].points.first());
+        for p in round.iter().flat_map(|w| &w.points).filter(|p| p.0 > 150.01 && p.1 < 49.99) {
+            assert!((unit(*p, (150.0, 50.0)).1 - 50.0).abs() < 0.1, "{p:?} is off the circle");
+        }
+        for sharp in [ways(&corner(true)), {
+            let [a, b] = corner(false);
+            ways(&[a, b, piece((200.0, 0.0), (400.0, 0.0), false)])
+        }] {
+            assert!(sharp.iter().all(|w| w.points.len() == 2 && w.joined == [false; 2]));
+        }
+        // On a real map most of the corners between two pieces are round.
+        let map = load_official("Zero Hour", "Alpine Assault", "Alpine Assault.map");
+        let streets = map.streets(|_| 50.0);
+        assert!(streets.iter().filter(|w| w.joined != [false; 2]).count() * 2 > streets.len());
+        assert_eq!(streets.len() + map.tracks().len(), map.roads().len());
     }
 
     /// Deck widths come per bridge type: Bear Town Beatdown's `IronSectionalDoublewide2` (the
