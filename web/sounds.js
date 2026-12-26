@@ -30,8 +30,13 @@ const UNITS = {
 const ROLES = { create: 'VoiceCreate', select: 'VoiceSelect', move: 'VoiceMove', attack: 'VoiceAttack' };
 // Our effects (audio/cues.rs, `Cue::key`) and the events that do for them.
 const EFFECTS = {
-  rifle: ['RangerWeapon', 'RedGuardWeapon'], machine: ['HumveeWeapon'], cannon: ['CrusaderTankWeapon', 'PaladinTankWeapon'],
+  rifle: ['RangerWeapon', 'RedGuardWeapon'], machine: ['HumveeWeapon'], gatling: ['GattlingTankWeapon'], sniper: ['PathfinderWeapon'],
+  cannon: ['CrusaderTankWeapon', 'BattlemasterTankWeapon'], heavy: ['OverlordTankWeapon', 'PaladinTankWeapon'], flame: ['DragonTankWeaponLoop'],
+  spray: ['ToxinTractorWeaponLoop'], laser: ['LaserCrusaderWeapon', 'AvengerAirLaserWeapon'],
   rocket: ['MissileDefenderWeapon'], launch: ['InfernoCannonWeapon'], burst: ['ExplosionRocketBuggyMissile'], ping: ['VehicleImpactLight'], blast: ['ExplosionGeneric'], strike: ['ExplosionCarpetBomb'],
+  crush: ['InfantryCrush'], fall: ['RangerVoiceDie', 'RedGuardVoiceDie', 'RebelVoiceDie'],
+  'off-tracks': ['CrusaderTankMoveStart', 'BattleMasterTankMoveStart', 'OverlordTankMoveStart'], 'off-wheels': ['HumveeMoveStart', 'TechnicalMoveStart'],
+  'off-bike': ['CombatBikeMoveStart'], 'off-jet': ['RaptorAfterburner'],
   building: ['BuildingDie'], unit: ['TankDie'], cash: ['MoneyDeposited'], click: ['GUICommandBarClick'], refused: ['NoCanDoSound'],
   promoted: ['UnitPromoted'],
 };

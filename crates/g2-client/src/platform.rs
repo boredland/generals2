@@ -11,6 +11,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Whether this build runs in a browser.
 pub const WEB: bool = cfg!(target_arch = "wasm32");
 
+/// The packs of sounds that come with the game.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pack {
+    /// What units and announcers say (`voice/lines.pack`).
+    Voices,
+    /// Guns, blasts, engines and the rest (`sound/effects.pack`).
+    Effects,
+}
+
 /// Runs `work` on a thread of its own; in a browser right here, before this returns.
 pub fn background(work: impl FnOnce() + Send + 'static) {
     if WEB {
@@ -57,9 +66,12 @@ mod imp {
         None
     }
 
-    /// Hands over the spoken lines (`voice.rs`).
-    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
-        got(include_bytes!("../voice/lines.pack").to_vec());
+    /// Hands over a pack of sounds (`voice.rs`).
+    pub fn pack(which: Pack, got: impl FnOnce(Vec<u8>) + Send + 'static) {
+        got(match which {
+            Pack::Voices => include_bytes!("../voice/lines.pack").to_vec(),
+            Pack::Effects => include_bytes!("../sound/effects.pack").to_vec(),
+        });
     }
 
     pub fn now() -> SystemTime {
@@ -182,11 +194,16 @@ mod imp {
         Some(code)
     }
 
-    /// Fetches the spoken lines (`voice.rs`), beside the page; if they don't come, nobody speaks.
-    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
+    /// Fetches a pack of sounds (`voice.rs`), beside the page; if the voices don't come, nobody
+    /// speaks, and without the effects what is synthesized stays.
+    pub fn pack(which: Pack, got: impl FnOnce(Vec<u8>) + Send + 'static) {
         let ask = || -> Result<(), wasm_bindgen::JsValue> {
             let request = web_sys::XmlHttpRequest::new()?;
-            request.open_with_async("GET", "lines.pack", true)?;
+            let name = match which {
+                Pack::Voices => "lines.pack",
+                Pack::Effects => "effects.pack",
+            };
+            request.open_with_async("GET", name, true)?;
             request.set_response_type(web_sys::XmlHttpRequestResponseType::Arraybuffer);
             let r = request.clone();
             // Fires once, for an answer and a failure alike, and frees itself.

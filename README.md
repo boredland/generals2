@@ -64,7 +64,8 @@ what does another job than in Zero Hour, unit by unit.
   its free seat. In a running match a seat is its player's, by a random token, and kept for five minutes; the
   other player's game sends whoever comes back the turns they missed, or the whole match to play through.
 - **Look** (`crates/g2-client`, [docs/STYLE.md](docs/STYLE.md)): Bevy 0.20 on WebGL 2. Every model is
-  sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
+  sculpted by code (`sculpt/`), every texture made at startup or in the build, the interface our own.
+  Effects are cut from public-domain recordings (`sound/`).
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
   Players who own Generals or Zero Hour can use its voices and effects instead: *Sound sources* reads them from their folder, in the browser.
   The original soundtrack can play from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces: off until turned on there, and nothing is loaded from YouTube before.
@@ -275,6 +276,8 @@ Every change to the simulation must keep replays bit-exact:
 The difference: Strong Hold reimplements an existing game and checks it against the original binary. Generals 2 never shipped, so we check against our own recorded replays.
 
 ## Legal
+
+The effects in `crates/g2-client/sound/effects.pack` are cut from recordings released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/) on archive.org: the film sound effects of the USC Cinema and Sunset Editorial collections (*Red Library*, *Gold Tape* and *SSE Library*) and Still North Media's [firearm sound library](https://archive.org/details/the-free-firearm-sound-effects-library-by-still-north-media). `crates/g2-client/sound/sounds.toml` names each one; the recordings themselves aren't in this repository.
 
 The voices in `crates/g2-client/voice/lines.pack` were spoken by two open text-to-speech models, [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (Apache-2.0) and [Chatterbox](https://huggingface.co/ResembleAI/chatterbox) (MIT, which marks its speech inaudibly as generated); the words are ours. Every voice was made up by VoxCPM2 from a description in words; none is a real person's (`crates/g2-client/voice/refs/` has a clip of each). The models aren't in this repository. *Sound sources* (`web/sounds.js`) reads EA's sounds from a copy the player owns and keeps them in their browser: none are in this repository, on the server or linked to.
 
