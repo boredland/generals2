@@ -4,11 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::audio::{AudioPlayer, AudioSink, AudioSinkPlayback, PlaybackSettings, Volume};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::audio::AudioSinkPlayback;
+use bevy::audio::{AudioPlayer, PlaybackSettings, Volume};
 use bevy::prelude::*;
 use g2_sim::EntityId;
 
-use super::{Cue, Engine, Muted, Sound, attenuation};
+use super::{AudioSink, Cue, Engine, Muted, Sound, attenuation};
 use crate::camera::RtsCamera;
 use crate::sim::Sim;
 

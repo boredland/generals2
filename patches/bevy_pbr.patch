@@ -1,0 +1,170 @@
+--- a/src/render/mesh.rs
++++ b/src/render/mesh.rs
+@@ -3817,6 +3817,19 @@
+     /// Bind groups for meshes with morph targets.
+     morph_targets: MeshMorphTargetBindGroups,
+     lightmaps: HashMap<(MeshSlabId, LightmapSlabIndex), BindGroup>,
++    /// Half Past Zero: the buffers all of these were made with, but for the metadata ones.
++    /// While they stay the same the bind groups are kept from frame to frame.
++    made_with: Option<SharedBuffers>,
++    /// Half Past Zero: the metadata buffer each slab's bind groups were made with.
++    metadata: HashMap<MeshSlabId, BufferId>,
++}
++
++/// Half Past Zero: what every mesh's bind group is made with, besides its own metadata.
++#[derive(Clone, PartialEq)]
++struct SharedBuffers {
++    model: (<Buffer as core::ops::Deref>::Target, u64, Option<core::num::NonZero<u64>>),
++    /// The current and the previous joint matrices; `None` while nothing is skinned.
++    skins: Option<(BufferId, BufferId)>,
+ }
+ 
+ /// Stores bind groups for each mesh with morph targets.
+@@ -3894,14 +3907,47 @@
+                 MeshMorphTargetBindGroups::Storage(HashMap::default())
+             },
+             lightmaps: HashMap::default(),
++            made_with: None,
++            metadata: HashMap::default(),
+         }
+     }
+ 
++    /// Half Past Zero: throws away only the bind groups that are out of date. Without storage
++    /// buffers (WebGL 2) every mesh has a metadata buffer and so bind groups of its own, and to make
++    /// thousands of them anew took most of a frame.
++    ///
++    /// Morph targets and lightmaps aren't tracked: with any of them, everything goes.
++    fn discard_stale(&mut self, now: Option<SharedBuffers>, mesh_allocator: &MeshAllocator) {
++        if now.is_none() || self.made_with != now {
++            self.reset();
++            self.made_with = now;
++            return;
++        }
++        let MeshPhaseBindGroups {
++            metadata,
++            model_only,
++            skinned,
++            ..
++        } = self;
++        metadata.retain(|slab, made_with| {
++            let current = mesh_allocator
++                .buffer_for_slab(*slab)
++                .is_some_and(|buffer| buffer.id() == *made_with);
++            if !current {
++                model_only.remove(slab);
++                skinned.remove(slab);
++            }
++            current
++        });
++    }
++
+     pub fn reset(&mut self) {
+         self.model_only.clear();
+         self.skinned.clear();
+         self.morph_targets.clear();
+         self.lightmaps.clear();
++        self.metadata.clear();
++        self.made_with = None;
+     }
+ 
+     /// Get the appropriate `BindGroup` for `RenderMesh` with the given keys.
+@@ -4033,7 +4079,25 @@
+                 )
+             }
+         };
+-        cpu_preprocessing_mesh_bind_groups.reset();
++        // Half Past Zero: was `reset()`.
++        let shared = match &instance_data_binding {
++            BindingResource::Buffer(b)
++                if weights_uniform.current_buffer.buffer().is_none()
++                    && render_lightmaps.slabs.is_empty() =>
++            {
++                Some(SharedBuffers {
++                    model: (b.buffer.clone(), b.offset, b.size),
++                    skins: skins_uniform.all_skins().next().map(|_| {
++                        (
++                            skins_uniform.current_buffer.id(),
++                            skins_uniform.prev_buffer.id(),
++                        )
++                    }),
++                })
++            }
++            _ => None,
++        };
++        cpu_preprocessing_mesh_bind_groups.discard_stale(shared, &mesh_allocator);
+ 
+         // In this path, we only have a single set of bind groups for all phases.
+         prepare_mesh_bind_groups_for_phase(
+@@ -4121,9 +4185,17 @@
+     let layouts = &mesh_pipeline.mesh_layouts;
+ 
+     for metadata_slab_id in mesh_allocator.metadata_slabs() {
+-        let metadata_buffer = mesh_allocator
+-            .buffer_for_slab(metadata_slab_id)
+-            .unwrap_or(&metadata_fallback_buffer.buffer);
++        // Half Past Zero: `discard_stale` left those that are still good.
++        if groups.metadata.contains_key(&metadata_slab_id) {
++            continue;
++        }
++        let own_metadata_buffer = mesh_allocator.buffer_for_slab(metadata_slab_id);
++        let metadata_buffer = own_metadata_buffer.unwrap_or(&metadata_fallback_buffer.buffer);
++        if groups.made_with.is_some()
++            && let Some(buffer) = own_metadata_buffer
++        {
++            groups.metadata.insert(metadata_slab_id, buffer.id());
++        }
+         groups.model_only.insert(
+             metadata_slab_id,
+             layouts.model_only(render_device, pipeline_cache, &model, metadata_buffer),
+@@ -4131,27 +4203,30 @@
+ 
+         // Create the skinned mesh bind group with the current and previous buffers
+         // (the latter being for motion vector computation).
+-        let (skin, prev_skin) = (&skins_uniform.current_buffer, &skins_uniform.prev_buffer);
+-        groups.skinned.insert(
+-            metadata_slab_id,
+-            MeshBindGroupPair {
+-                motion_vectors: layouts.skinned_motion(
+-                    render_device,
+-                    pipeline_cache,
+-                    &model,
+-                    metadata_buffer,
+-                    skin,
+-                    prev_skin,
+-                ),
+-                no_motion_vectors: layouts.skinned(
+-                    render_device,
+-                    pipeline_cache,
+-                    &model,
+-                    metadata_buffer,
+-                    skin,
+-                ),
+-            },
+-        );
++        // Half Past Zero: only if there is anything skinned.
++        if groups.made_with.as_ref().is_none_or(|b| b.skins.is_some()) {
++            let (skin, prev_skin) = (&skins_uniform.current_buffer, &skins_uniform.prev_buffer);
++            groups.skinned.insert(
++                metadata_slab_id,
++                MeshBindGroupPair {
++                    motion_vectors: layouts.skinned_motion(
++                        render_device,
++                        pipeline_cache,
++                        &model,
++                        metadata_buffer,
++                        skin,
++                        prev_skin,
++                    ),
++                    no_motion_vectors: layouts.skinned(
++                        render_device,
++                        pipeline_cache,
++                        &model,
++                        metadata_buffer,
++                        skin,
++                    ),
++                },
++            );
++        }
+ 
+         // Create the morphed bind groups with storage buffers.
+         if weights_uniform.current_buffer.buffer().is_some() {

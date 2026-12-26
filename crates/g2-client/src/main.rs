@@ -536,7 +536,7 @@ fn windowed(
     }
     let mut app = App::new();
     alpha::register(&mut app);
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+    let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Half Past Zero".into(),
             // In a browser the game fills the page's canvas.
@@ -545,28 +545,32 @@ fn windowed(
             ..default()
         }),
         ..default()
-    }))
-    .insert_resource(sim)
-    .insert_resource(ui)
-    .insert_resource(saves::Library::at_home())
-    .add_plugins((
-        SimPlugin,
-        menu::MenuPlugin { blocking: false },
-        terrain::TerrainPlugin,
-        view::ViewPlugin,
-        skyfall::SkyfallPlugin,
-        camera::CameraPlugin,
-        input::InputPlugin,
-        (hud::HudPlugin, thumbs::ThumbsPlugin, ghost::GhostPlugin),
-        (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin, training::TrainingPlugin),
-        audio::SoundPlugin,
-        movie::MoviePlugin,
-        rig::RigPlugin,
-        touch::TouchPlugin,
-    ))
-    .add_systems(Startup, (spawn_camera, lobby::follow_invitation))
-    .add_systems(Last, saves::autosave_on_exit)
-    .add_systems(Update, settings::apply_window);
+    });
+    // A browser plays the sounds itself (`audio/web.rs`).
+    #[cfg(target_arch = "wasm32")]
+    let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+    app.add_plugins(plugins)
+        .insert_resource(sim)
+        .insert_resource(ui)
+        .insert_resource(saves::Library::at_home())
+        .add_plugins((
+            SimPlugin,
+            menu::MenuPlugin { blocking: false },
+            terrain::TerrainPlugin,
+            view::ViewPlugin,
+            skyfall::SkyfallPlugin,
+            camera::CameraPlugin,
+            input::InputPlugin,
+            (hud::HudPlugin, thumbs::ThumbsPlugin, ghost::GhostPlugin),
+            (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin, training::TrainingPlugin),
+            audio::SoundPlugin,
+            movie::MoviePlugin,
+            rig::RigPlugin,
+            touch::TouchPlugin,
+        ))
+        .add_systems(Startup, (spawn_camera, lobby::follow_invitation))
+        .add_systems(Last, saves::autosave_on_exit)
+        .add_systems(Update, settings::apply_window);
     if let Some(path) = record {
         app.insert_resource(sim::RecordTo(path)).add_systems(Last, sim::save_replay_on_exit);
     }
