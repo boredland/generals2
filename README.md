@@ -107,6 +107,7 @@ web/               the page the game runs in; site/ the website around it
 server/            the multiplayer server: a Cloudflare Worker with Durable Objects (server/moved: the old address's redirect)
 scripts/igpu-only/ LD_PRELOAD shim + wrapper that restricts Vulkan to the integrated GPU on the build host
 archive/           research material, local-only and untracked (fetch scripts in scripts/)
+patches/           changes to upstream code, and the patched bevy_pbr the game is built with (patches/README.md)
 vendor/            upstream source as git submodules (reference only), see vendor/README.md
 docs/STYLE.md      visual target: mood and readability requirements, models, interface
 docs/ZERO_HOUR.md  Zero Hour's gameplay: decisions, sources, what is done and left out, balance, the roster
