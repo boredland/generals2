@@ -3,10 +3,11 @@
 //!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
 //!             [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
-//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
+//!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--place DEF] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
 //!             headless: simulate N ticks, render one frame (or, with --frames, a clip of frames
 //!             to a path holding {}, e.g. clip/{}.png); `--hover-slot N` shows the tooltip of
-//!             build-grid button N (from 0) as if hovered, for the `--select`ed building
+//!             build-grid button N (from 0) as if hovered, for the `--select`ed building;
+//!             `--place DEF` holds a building over the middle of the view, about to be placed
 //!
 //! `--mission N|KEY` plays a mission of the campaign (1-8, or its key, e.g. `first-light`) on
 //! its own map and forces instead of a skirmish, at `--difficulty easy|normal|hard` (Normal by
@@ -41,6 +42,7 @@ mod dossier;
 mod feedback;
 mod front;
 mod fx;
+mod ghost;
 mod hud;
 mod input;
 mod keys;
@@ -102,6 +104,7 @@ struct Args {
     select: Option<String>,
     /// Headless only: show the tooltip of this build-grid button, as if hovered.
     hover_slot: Option<usize>,
+    place: Option<String>,
     /// Headless only: show the imported intro movie, held at this frame.
     movie_frame: Option<usize>,
     /// Headless only: a clip of this many frames, one sim tick each, instead of one shot.
@@ -154,6 +157,7 @@ fn parse_args() -> Result<Args, String> {
         paused: false,
         select: None,
         hover_slot: None,
+        place: None,
         movie_frame: None,
         frames: None,
         no_hud: false,
@@ -258,6 +262,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--select" => a.select = Some(it.next().ok_or("--select needs a def name")?),
+            "--place" => a.place = Some(it.next().ok_or("--place needs a building's name")?),
             "--hover-slot" => {
                 a.hover_slot =
                     Some(it.next().and_then(|v| v.parse().ok()).ok_or("--hover-slot needs a grid button number")?)
@@ -431,6 +436,7 @@ fn main() -> AppExit {
                 size: args.size,
                 select: args.select,
                 hover_slot: args.hover_slot,
+                place: args.place,
                 movie_frame: args.movie_frame,
                 frames: args.frames,
                 no_hud: args.no_hud,
@@ -549,7 +555,7 @@ fn windowed(
         skyfall::SkyfallPlugin,
         camera::CameraPlugin,
         input::InputPlugin,
-        (hud::HudPlugin, thumbs::ThumbsPlugin),
+        (hud::HudPlugin, thumbs::ThumbsPlugin, ghost::GhostPlugin),
         (tooltip::TooltipPlugin, alerts::AlertsPlugin, mission_hud::MissionHudPlugin, training::TrainingPlugin),
         audio::SoundPlugin,
         movie::MoviePlugin,
@@ -613,6 +619,8 @@ mod headless {
         pub size: (u32, u32),
         pub select: Option<String>,
         pub hover_slot: Option<usize>,
+        /// A building held over the middle of the view, as if about to be placed.
+        pub place: Option<String>,
         pub movie_frame: Option<usize>,
         pub frames: Option<u32>,
         pub no_hud: bool,
@@ -621,8 +629,20 @@ mod headless {
     }
 
     pub fn run(mut sim: Sim, ui: crate::menu::Ui, net: crate::lobby::Net, capture: Capture) -> AppExit {
-        let Capture { ticks, path, view, size, select, hover_slot, movie_frame, frames, no_hud, battlefield, closest } =
-            capture;
+        let Capture {
+            ticks,
+            path,
+            view,
+            size,
+            select,
+            hover_slot,
+            place,
+            movie_frame,
+            frames,
+            no_hud,
+            battlefield,
+            closest,
+        } = capture;
         // The wheel zooms in to half the default view (`camera.rs`).
         let distance = battlefield.distance() * if closest { 0.5 } else { 1.0 };
         sim.speed = 0;
@@ -716,6 +736,7 @@ mod headless {
             crate::alerts::AlertsPlugin,
             (crate::mission_hud::MissionHudPlugin, crate::training::TrainingPlugin),
             crate::rig::RigPlugin,
+            crate::ghost::GhostPlugin,
         ))
         .insert_resource(hits)
         .insert_resource(alerts)
@@ -723,8 +744,7 @@ mod headless {
         // Warm-up frames run on wall time; frozen effects survive until the capture.
         .insert_resource(crate::view::FreezeEffects)
         .insert_resource(crate::hud::HeadlessScreen(Vec2::new(size.0 as f32, size.1 as f32)))
-        .add_systems(Update, crate::camera::fit_view)
-        .init_resource::<crate::input::Placement>();
+        .add_systems(Update, crate::camera::fit_view);
         if pictures {
             app.add_plugins(crate::thumbs::ThumbsPlugin);
         }
@@ -738,6 +758,17 @@ mod headless {
             return AppExit::error();
         }
         app.insert_resource(crate::input::Selection(selected.into_iter().collect()));
+        let held = match &place {
+            Some(name) => match app.world().resource::<Sim>().world.rules.find(name) {
+                Some(def) => Some(def),
+                None => {
+                    eprintln!("--place: there is no {name}");
+                    return AppExit::error();
+                }
+            },
+            None => None,
+        };
+        app.insert_resource(crate::input::Placement(held));
         if let Some(n) = hover_slot {
             app.insert_resource(crate::tooltip::HoverSlot(n));
         }
@@ -806,6 +837,9 @@ mod headless {
                 }
             }
         };
+        if held.is_some() {
+            world.insert_resource(crate::ghost::HeldAt(cam.pivot));
+        }
         // An image-target camera is not picked as the UI camera automatically; the HUD must be in
         // the shot, unless asked to leave it out.
         let mut camera = world.spawn((crate::look::camera_bundle(), target.clone(), cam.transform(), cam));

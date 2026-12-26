@@ -218,7 +218,7 @@ add `"wayland"` on a host that has them. It keeps the profile, saves, replays an
 | R / F / C / G | The selected units' first to fourth ability, also cells of the build grid. One used in place goes now; one aimed at something is armed and the next left click aims it, right click / Esc disarms |
 | U | Everyone out of the selected buildings and vehicles |
 | B | Open the sheet your general's points are spent on |
-| F1-F9 | Arm a power, in the order of the tiles beside the minimap, once a point has bought it and it is charged; left click aims it, right click / Esc disarms. A superweapon is one of them once it stands. While an orbital beam or a gunship is at work, its key gives it a new aim |
+| F1-F9 | Arm a power, in the order of the tiles up the right edge, once a point has bought it and it is charged; left click aims it, right click / Esc disarms. A superweapon is one of them once it stands. While an orbital beam or a gunship is at work, its key gives it a new aim |
 | F10 | Surrender |
 | M | Mute / unmute sound (not while typing in a text field) |
 | Esc | Pause menu (save, options, surrender, quit to menu, resume); in the main menu, Esc goes back |

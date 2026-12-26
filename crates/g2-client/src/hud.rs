@@ -4,18 +4,21 @@
 //!
 //! - Top centre: the match pill, every side's tag around the clock.
 //! - Top left: the menu and the game speed.
-//! - Bottom left: money and power over the minimap, with team and resource dots.
-//! - Beside it: the support powers as tiles with a cooldown sweep.
-//! - Bottom right, while something is selected: its card (a picture of the model, name, health,
-//!   status, training queue with progress) and the 3×3 build/production grid, each button with its
-//!   picture, name, price and the progress of what it is training.
+//! - Bottom left: the minimap, with team and resource dots.
+//! - Bottom centre: the build tray, two rows of six, each button filled by its picture, with its
+//!   name, price and the progress of what it is training; money and power on top of it.
+//! - Bottom right: the selection's card (a picture of the model, name, health, status, training
+//!   queue with progress).
+//! - Up the right edge from there: the general's points and the support powers as tiles with a
+//!   cooldown sweep.
 //! - World overlays: collector count over own supply centers (red at the faction cap), health bars
 //!   over the selection and damaged entities.
 //!
 //! Everything scales with the window's height over 720 lines, so the HUD keeps its share of the
 //! screen (and its text stays legible) at 1080p and above, times the player's HUD Size option.
-//! A window as low as a phone on its side gets the compact layout instead (`COMPACT`): the same
-//! zones around a smaller minimap, and cells as big as a fingertip.
+//! A window as low as a phone on its side gets the compact layout instead (`COMPACT`), which has
+//! no width for three zones: money over a smaller minimap, the powers beside it, and the card over
+//! a tray of three columns bottom right, there only with a selection, in cells as big as a fingertip.
 
 mod art;
 mod points;
@@ -96,6 +99,10 @@ struct GridGlyph(usize);
 /// How many of a build-tray button's item the selection has queued.
 #[derive(Component)]
 struct GridCount(usize);
+
+/// The shade its name and price stand on, over a picture only.
+#[derive(Component)]
+struct GridShade(usize);
 
 /// The selection card's silhouette, hidden without a selection.
 #[derive(Component)]
@@ -507,10 +514,10 @@ impl HudScale {
             // side must fit whatever is asked for.
             (screen.y / 390.0 * size.factor()).clamp(0.8, 1.4).min(screen.x / 520.0)
         } else {
-            // The bottom panels span about 1130 of 1280 columns, so a narrower window scales by
+            // The bottom panels span about 1160 of 1280 columns, so a narrower window scales by
             // its width; below 0.85 the 11.5 px labels would drop under 10 px.
             let fit = (screen.y / 720.0).min(screen.x / 1280.0);
-            (fit * size.factor()).clamp(0.85, 4.0).min(screen.x / 1140.0)
+            (fit * size.factor()).clamp(0.85, 4.0).min(screen.x / 1180.0)
         };
         HudScale { k, compact }
     }
@@ -536,7 +543,7 @@ struct Sizes {
     cell: (f32, f32),
     /// A support-power tile's face.
     power: f32,
-    /// The selection card's width beside the build tray; on a phone it lies over it instead.
+    /// The selection card's width; on a phone it lies over the build tray and is as wide.
     card: f32,
     margin: f32,
     /// Inside a panel.
@@ -550,7 +557,8 @@ impl Sizes {
     }
 }
 
-const FULL: Sizes = Sizes { minimap: MINIMAP, cell: (96.0, 60.0), power: 56.0, card: 226.0, margin: MARGIN, pad: 10.0 };
+const FULL: Sizes =
+    Sizes { minimap: MINIMAP, cell: (104.0, 65.0), power: 56.0, card: 226.0, margin: MARGIN, pad: 10.0 };
 /// A finger needs about 44 px each way.
 const SMALL: Sizes = Sizes { minimap: 108.0, cell: (88.0, 44.0), power: 46.0, card: 0.0, margin: 6.0, pad: 6.0 };
 /// Between the build tray's buttons.
@@ -566,9 +574,36 @@ impl Sizes {
 
     /// The selection's panel and its margin.
     fn right_plate(&self) -> f32 {
-        let card = if self.card > 0.0 { self.card + self.pad } else { 0.0 };
-        self.margin + 2.0 * self.pad + 2.0 + card + 3.0 * self.cell.0 + 2.0 * GAP
+        let inside = if self.compact() { self.tray() } else { self.card };
+        self.margin + 2.0 * self.pad + 2.0 + inside
     }
+
+    /// Buttons in a row of the build tray.
+    fn columns(&self) -> usize {
+        if self.compact() { 3 } else { 6 }
+    }
+
+    /// The build tray's buttons, across.
+    fn tray(&self) -> f32 {
+        let n = self.columns() as f32;
+        n * self.cell.0 + (n - 1.0) * GAP
+    }
+
+    /// The build tray's two rows with their panel, where it is always there: how tall.
+    fn bar(&self) -> f32 {
+        2.0 * self.cell.1 + GAP + 2.0 * self.pad + 2.0
+    }
+}
+
+/// Support-power tiles in a column up the right edge, and how wide a column is with its gap.
+const POWERS_UP: usize = 5;
+const POWERS_WIDE: f32 = 76.0;
+
+/// How much of the right edge the column of powers takes, in layout pixels: the touch buttons
+/// stand beside it. None in the compact layout, which has them beside the minimap.
+pub(crate) fn powers_width(sim: &Sim, compact: bool) -> f32 {
+    let tiles = sim.powers().iter().flatten().count() + usize::from(points::any(&sim.world));
+    if compact || tiles == 0 { 0.0 } else { tiles.div_ceil(POWERS_UP) as f32 * POWERS_WIDE + 18.0 }
 }
 
 /// Sizes and type for one HUD build: everything is laid out for 1280x720 (compact: 844x390)
@@ -615,16 +650,17 @@ impl Pen {
     }
 }
 
-/// The selection's panel, there only while something is selected.
+/// The compact layout's panel of the selection, there only while something is selected.
 #[derive(Component)]
 struct SelectionPanel;
 
-/// The build tray in it, there only for a selection that makes something.
+/// The build tray in it, there only for a selection that makes something. The full layout's is
+/// always there, its buttons empty without one, so nothing on the bar moves.
 #[derive(Component)]
 struct Tray;
 
-/// Shows the selection's panel with a selection, the build tray with something in it, and in the
-/// compact layout only the tray's rows with something in them.
+/// In the compact layout, shows the selection's panel with a selection, the build tray with
+/// something in it, and only the tray's rows with something in them.
 fn selection_panel(
     sim: Res<Sim>,
     sel: Res<Selection>,
@@ -744,20 +780,18 @@ fn spawn(
         });
     }
 
-    // Bottom left: money and power over the minimap.
-    let mut corner = abs(pen.px(sizes.margin), auto(), auto(), pen.px(sizes.margin));
-    corner.flex_direction = FlexDirection::Column;
-    corner.row_gap = pen.px(6.0);
-    commands.spawn((root(), corner)).with_children(|p| {
+    // Money and power on one strip: over the build tray, on a phone over the minimap.
+    let money = |p: &mut ChildSpawnerCommands| {
         let strip = Node {
             height: pen.px(if compact { 24.0 } else { 32.0 }),
-            padding: UiRect::horizontal(pen.px(if compact { 8.0 } else { 12.0 })),
+            padding: UiRect::horizontal(pen.px(if compact { 8.0 } else { 16.0 })),
+            column_gap: pen.px(if compact { 8.0 } else { 22.0 }),
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
             ..default()
         };
         p.spawn((panel(strip), HudPanel)).with_children(|h| {
-            let (sign, size) = if compact { (11.0, 13.0) } else { (14.0, 17.0) };
+            let (sign, size) = if compact { (11.0, 13.0) } else { (14.0, 19.0) };
             h.spawn((pen.text("$0", size, TEXT, true), Field::Money));
             // GLA runs without power: nothing to show.
             if faction.uses_power() {
@@ -770,12 +804,22 @@ fn spawn(
                         pw.spawn((pen.text("0/0", size - 3.0, TEXT, true), Field::Power));
                         // The compact strip has no room for a meter.
                         if !compact {
-                            pen.meter(pw, Node { width: pen.px(44.0), ..default() }, 5.0, ACCENT, Meter::Power);
+                            pen.meter(pw, Node { width: pen.px(64.0), ..default() }, 5.0, ACCENT, Meter::Power);
                         }
                     },
                 );
             }
         });
+    };
+
+    // Bottom left: the minimap.
+    let mut corner = abs(pen.px(sizes.margin), auto(), auto(), pen.px(sizes.margin));
+    corner.flex_direction = FlexDirection::Column;
+    corner.row_gap = pen.px(6.0);
+    commands.spawn((root(), corner)).with_children(|p| {
+        if compact {
+            money(p);
+        }
         p.spawn((panel(Node { padding: UiRect::all(pen.px(BEZEL)), ..default() }), HudPanel)).with_children(|w| {
             w.spawn((
                 // The fog layer overshoots the map by part of a cell; the clip cuts it.
@@ -791,122 +835,182 @@ fn spawn(
         });
     });
 
-    // Beside the minimap: the general's and the faction's support powers as tiles, with the line
-    // that says what an armed power waits for above them.
     let powers: Vec<(usize, g2_sim::defs::Power)> =
         sim.powers().into_iter().enumerate().filter_map(|(slot, p)| Some((slot, p?))).collect();
-    let tray_left = sizes.left_plate() + 8.0;
     let points = points::any(world);
-    // As many side by side as fit beside the selection's panel, the rest in a row above.
-    let tile = if compact { sizes.power } else { 72.0 };
-    let row = ((screen.x / k - tray_left - sizes.right_plate() - 14.0 + 4.0) / (tile + 4.0)).floor().max(1.0);
-    let rows = ((powers.len() + usize::from(points)) as f32 / row).ceil().max(1.0);
-    let (tall, above) = if compact { (sizes.power + 4.0, 74.0) } else { (sizes.power + 26.0, 122.0) };
-    let mut hint = abs(pen.px(tray_left + 4.0), auto(), auto(), pen.px(above + (rows - 1.0) * tall));
-    hint.width = pen.px(420.0);
-    commands.spawn((root(), hint)).with_children(|h| {
-        h.spawn((pen.text("", 15.0, WARN, true), shadow(), Field::Aim));
-    });
-    if points || !powers.is_empty() {
-        let mut tray = abs(pen.px(tray_left), auto(), auto(), pen.px(sizes.margin));
-        (tray.column_gap, tray.row_gap) = (pen.px(4.0), pen.px(4.0));
-        tray.padding = UiRect::all(pen.px(6.0));
-        tray.flex_wrap = FlexWrap::WrapReverse;
-        tray.align_items = AlignItems::FlexStart;
-        tray.max_width = pen.px(row * (tile + 4.0) + 12.0);
-        commands.spawn((root(), panel(tray), HudPanel)).with_children(|t| {
-            if points {
-                points::tile(t, &pen, &art);
-            }
-            for (slot, p) in powers {
-                power_tile(t, &pen, &art, slot, &p);
-            }
-        });
-    }
+    let buttons = |g: &mut ChildSpawnerCommands| {
+        for i in 0..GRID_CELLS {
+            grid_button(g, &pen, &art, i);
+        }
+    };
+    let tray = Node {
+        display: Display::Grid,
+        grid_template_columns: RepeatedGridTrack::px(sizes.columns() as u16, sizes.cell.0 * k),
+        row_gap: pen.px(GAP),
+        column_gap: pen.px(GAP),
+        ..default()
+    };
+    // What an armed power or ability waits for.
+    let hint = || (pen.text("", 15.0, WARN, true), shadow(), Field::Aim);
 
-    // Bottom right: the selection's card (portrait, name, health, status, training) beside the
-    // 3×3 build tray; on a phone over it and without its portrait, for the battlefield is what
-    // there is to see.
-    let mut right = abs(auto(), pen.px(sizes.margin), auto(), pen.px(sizes.margin));
-    right.column_gap = pen.px(sizes.pad);
-    right.padding = UiRect::all(pen.px(sizes.pad));
-    let mut card = Node { width: pen.px(sizes.card), column_gap: pen.px(10.0), ..default() };
     if compact {
+        // Beside the minimap: the general's points and the powers, with the hint above them. As
+        // many side by side as fit beside the selection's panel, the rest in a row above.
+        let tray_left = sizes.left_plate() + 8.0;
+        let tile = sizes.power + 4.0;
+        let row = ((screen.x / k - tray_left - sizes.right_plate() - 10.0) / tile).floor().max(1.0);
+        let rows = ((powers.len() + usize::from(points)) as f32 / row).ceil().max(1.0);
+        let mut over = abs(pen.px(tray_left + 4.0), auto(), auto(), pen.px(74.0 + (rows - 1.0) * tile));
+        over.width = pen.px(420.0);
+        commands.spawn((root(), over)).with_child(hint());
+        if points || !powers.is_empty() {
+            let mut node = abs(pen.px(tray_left), auto(), auto(), pen.px(sizes.margin));
+            (node.column_gap, node.row_gap) = (pen.px(4.0), pen.px(4.0));
+            node.padding = UiRect::all(pen.px(6.0));
+            node.flex_wrap = FlexWrap::WrapReverse;
+            node.align_items = AlignItems::FlexStart;
+            node.max_width = pen.px(row * tile + 12.0);
+            commands.spawn((root(), panel(node), HudPanel)).with_children(|t| {
+                if points {
+                    points::tile(t, &pen, &art);
+                }
+                for (slot, p) in &powers {
+                    power_tile(t, &pen, &art, *slot, p);
+                }
+            });
+        }
+        // Bottom right: the selection's card, without its portrait, over the build tray, for the
+        // battlefield is what there is to see.
+        let mut right = abs(auto(), pen.px(sizes.margin), auto(), pen.px(sizes.margin));
         right.flex_direction = FlexDirection::Column;
         right.row_gap = pen.px(4.0);
-        card.width = pen.px(3.0 * sizes.cell.0 + 2.0 * GAP);
+        right.padding = UiRect::all(pen.px(sizes.pad));
+        commands.spawn((root(), panel(right), HudPanel, SelectionPanel, Visibility::Hidden)).with_children(|p| {
+            p.spawn(Node { flex_direction: FlexDirection::Column, width: pen.px(sizes.tray()), ..default() })
+                .with_children(|c| selection_card(c, &pen, &art, trim));
+            p.spawn((tray, Tray)).with_children(buttons);
+        });
+        return;
     }
-    commands.spawn((root(), panel(right), HudPanel, SelectionPanel, Visibility::Hidden)).with_children(|p| {
-        p.spawn(card).with_children(|c| {
-            c.spawn((
-                Node {
-                    width: pen.px(72.0),
-                    height: pen.px(72.0),
-                    flex_shrink: 0.0,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border_radius: pen.round(),
-                    display: if compact { Display::None } else { Display::Flex },
-                    ..default()
-                },
-                BackgroundGradient::from(LinearGradient::to_bottom(vec![
-                    ColorStop::auto(trim.mix(&Color::BLACK, 0.55)),
-                    ColorStop::auto(trim.mix(&Color::BLACK, 0.86)),
-                ])),
-            ))
-            .with_child((
-                Node { width: percent(PORTRAIT_GLYPH), height: percent(PORTRAIT_GLYPH), ..default() },
-                ImageNode::new(art.icon(Icon::Building)),
-                Visibility::Hidden,
-                Portrait,
-            ));
-            c.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                flex_basis: px(0),
-                row_gap: pen.px(4.0),
+
+    // Bottom centre: the build tray between the minimap and the selection's card, the money on top
+    // of it and the hint on top of that.
+    let mut middle = abs(pen.px(sizes.left_plate()), pen.px(sizes.right_plate()), auto(), pen.px(sizes.margin));
+    middle.flex_direction = FlexDirection::Column;
+    middle.align_items = AlignItems::Center;
+    middle.row_gap = pen.px(6.0);
+    commands.spawn((root(), middle)).with_children(|m| {
+        m.spawn(hint());
+        money(m);
+        m.spawn((panel(Node { padding: UiRect::all(pen.px(sizes.pad)), ..default() }), HudPanel)).with_children(|p| {
+            p.spawn(tray).with_children(buttons);
+        });
+    });
+
+    // Bottom right: the selection's card, and up the edge from it the general's points and the
+    // powers, a second column to the left of a full one.
+    let mut right = abs(auto(), pen.px(sizes.margin), auto(), pen.px(sizes.margin));
+    right.flex_direction = FlexDirection::Column;
+    right.align_items = AlignItems::FlexEnd;
+    right.row_gap = pen.px(8.0);
+    commands.spawn((root(), right)).with_children(|r| {
+        // `None` is the points' tile, nearest the card.
+        let tiles: Vec<Option<&(usize, g2_sim::defs::Power)>> =
+            points.then_some(None).into_iter().chain(powers.iter().map(Some)).collect();
+        if !tiles.is_empty() {
+            let node = Node {
+                flex_direction: FlexDirection::RowReverse,
+                align_items: AlignItems::FlexEnd,
+                column_gap: pen.px(4.0),
+                padding: UiRect::all(pen.px(6.0)),
                 ..default()
-            })
-            .with_children(|col| {
-                col.spawn((pen.text("", if compact { 14.0 } else { 17.0 }, TEXT, true), Field::SelName));
-                pen.meter(col, Node::default(), 5.0, GOOD, Meter::Health);
-                col.spawn((pen.text("", if compact { 12.0 } else { 13.0 }, MUTED, false), Field::SelInfo));
-                // Training: hidden (display none) until the selection has something queued.
-                col.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: pen.px(4.0),
-                        display: Display::None,
-                        ..default()
-                    },
-                    QueueRow,
-                ))
-                .with_children(|q| {
-                    q.spawn((pen.text("", if compact { 12.0 } else { 13.0 }, TEXT, false), Field::Queue));
-                    pen.meter(q, Node::default(), 5.0, ACCENT, Meter::Queue);
-                });
+            };
+            r.spawn((panel(node), HudPanel)).with_children(|t| {
+                for column in tiles.chunks(POWERS_UP) {
+                    let up = Node { flex_direction: FlexDirection::ColumnReverse, row_gap: pen.px(4.0), ..default() };
+                    t.spawn(up).with_children(|t| {
+                        for tile in column {
+                            match tile {
+                                None => points::tile(t, &pen, &art),
+                                Some((slot, p)) => power_tile(t, &pen, &art, *slot, p),
+                            }
+                        }
+                    });
+                }
             });
-        });
-        p.spawn((
-            Node {
-                display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::px(3, sizes.cell.0 * k),
-                row_gap: pen.px(GAP),
-                column_gap: pen.px(GAP),
-                ..default()
-            },
-            Tray,
-        ))
-        .with_children(|g| {
-            for i in 0..GRID_CELLS {
-                grid_button(g, &pen, &art, i);
-            }
-        });
+        }
+        let card = Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: pen.px(6.0),
+            width: pen.px(sizes.card + 2.0 * sizes.pad + 2.0),
+            min_height: pen.px(sizes.bar()),
+            padding: UiRect::all(pen.px(sizes.pad)),
+            ..default()
+        };
+        r.spawn((panel(card), HudPanel)).with_children(|c| selection_card(c, &pen, &art, trim));
     });
 }
 
-/// One build-tray button: the slot's picture (its class icon until the picture is taken) with its
-/// name over the top and price at the foot, the progress of what the selection is training from it
+/// The selection's card: its picture beside its name and health, then its status and what it is
+/// training. A phone's has no picture.
+fn selection_card(c: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, trim: Color) {
+    let compact = pen.sizes.compact();
+    let small = if compact { 12.0 } else { 13.0 };
+    c.spawn(Node { column_gap: pen.px(10.0), ..default() }).with_children(|top| {
+        top.spawn((
+            Node {
+                width: pen.px(PORTRAIT * crate::thumbs::ASPECT),
+                height: pen.px(PORTRAIT),
+                flex_shrink: 0.0,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: pen.round(),
+                overflow: Overflow::clip(),
+                display: if compact { Display::None } else { Display::Flex },
+                ..default()
+            },
+            BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                ColorStop::auto(trim.mix(&Color::BLACK, 0.55)),
+                ColorStop::auto(trim.mix(&Color::BLACK, 0.86)),
+            ])),
+        ))
+        .with_child((
+            Node { height: percent(PORTRAIT_GLYPH), aspect_ratio: Some(1.0), ..default() },
+            ImageNode::new(art.icon(Icon::Building)),
+            Visibility::Hidden,
+            Portrait,
+        ));
+        let names = Node {
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            row_gap: pen.px(4.0),
+            ..default()
+        };
+        top.spawn(names).with_children(|col| {
+            col.spawn((
+                pen.text("", if compact { 14.0 } else { 16.0 }, TEXT, true),
+                LineHeight::RelativeToFont(1.1),
+                Field::SelName,
+            ));
+            pen.meter(col, Node::default(), 5.0, GOOD, Meter::Health);
+        });
+    });
+    c.spawn((pen.text("", small, MUTED, false), Field::SelInfo));
+    // Training: hidden (display none) until the selection has something queued.
+    c.spawn((
+        Node { flex_direction: FlexDirection::Column, row_gap: pen.px(4.0), display: Display::None, ..default() },
+        QueueRow,
+    ))
+    .with_children(|q| {
+        q.spawn((pen.text("", small, TEXT, false), Field::Queue));
+        pen.meter(q, Node::default(), 5.0, ACCENT, Meter::Queue);
+    });
+}
+
+/// One build-tray button, filled by the slot's picture (its class icon until the picture is
+/// taken), with its name along the top and price at the foot on a shade, the progress of what the selection is training from it
 /// along the bottom edge, and the count queued.
 fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, i: usize) {
     let (_, tall) = pen.sizes.cell;
@@ -927,10 +1031,21 @@ fn grid_button(g: &mut ChildSpawnerCommands, pen: &Pen, art: &HudArt, i: usize) 
         GridButton(i),
     ))
     .with_children(|b| {
-        // To the right and low, under the name, which may run over it.
-        let mut picture = abs(auto(), pen.px(1.0), auto(), pen.px(1.0));
-        (picture.width, picture.height) = (pen.px(tall - 6.0), pen.px(tall - 6.0));
-        b.spawn((picture, ImageNode::new(art.icon(Icon::Vehicle)), Visibility::Hidden, GridGlyph(i)));
+        // `grid_faces` sizes it for what it shows.
+        let picture = abs(auto(), px(0), auto(), px(0));
+        b.spawn((picture, ImageNode::new(art.icon(Icon::Vehicle)), Visibility::Hidden, GridGlyph(i)))
+            // Dark behind the name and the price, clear between them.
+            .with_child((
+                abs(px(0), px(0), px(0), px(0)),
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::percent(Color::BLACK.with_alpha(0.7), 0.0),
+                    ColorStop::percent(Color::BLACK.with_alpha(0.0), 48.0),
+                    ColorStop::percent(Color::BLACK.with_alpha(0.0), 62.0),
+                    ColorStop::percent(Color::BLACK.with_alpha(0.75), 100.0),
+                ])),
+                Visibility::Hidden,
+                GridShade(i),
+            ));
         b.spawn(Node {
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::SpaceBetween,
@@ -1129,12 +1244,11 @@ fn spawn_alpha_extras(commands: &mut Commands, k: f32) {
     });
 }
 
-/// The alpha's 6×3 ability grid, filled with this game's first nine build slots: the top
-/// row and the first three of the second, as the alpha's own buttons were numbered. Each
-/// button is the alpha's build icon for that def, with the price in its corner.
+/// The alpha's 6×3 ability grid, filled with this game's build slots along its first two
+/// rows. Each button is the alpha's build icon for that def, with the price in its corner.
 pub(crate) fn alpha_grid(g: &mut ChildSpawnerCommands, w: f32, h: f32) {
     let (cw, ch) = (w / 6.0, h / 3.0);
-    for i in 0..9 {
+    for i in 0..GRID_CELLS {
         let (col, row) = (i % 6, i / 6);
         g.spawn((
             Node {
@@ -1264,12 +1378,10 @@ fn grid_faces(
     mut thumbs: Option<ResMut<crate::thumbs::Thumbs>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     forced: Option<Res<crate::tooltip::HoverSlot>>,
-    mut faces: Query<
-        (&GridButton, &RelativeCursorPosition, &mut BackgroundColor, &mut BorderColor, &mut Node),
-        Without<GridIcon>,
-    >,
-    mut glyphs: Query<(&GridGlyph, &mut ImageNode, &mut Visibility), Without<GridButton>>,
+    mut faces: Query<(&GridButton, &RelativeCursorPosition, &mut BackgroundColor, &mut BorderColor), Without<GridIcon>>,
+    mut glyphs: Query<(&GridGlyph, &mut ImageNode, &mut Node, &mut Visibility), Without<GridButton>>,
     mut counts: Query<(&GridCount, &mut Text)>,
+    mut shades: Query<(&GridShade, &mut Visibility), Without<GridGlyph>>,
 ) {
     let Some(art) = art else { return };
     let world = &sim.world;
@@ -1291,14 +1403,10 @@ fn grid_faces(
             open && (researching(slot) || slot_cost(&sim, slot) <= credits)
         })
     };
+    let mut pictured = [false; GRID_CELLS];
     let mut states = [Face::Off; GRID_CELLS];
-    for (button, cursor, mut fill, mut edge, mut node) in &mut faces {
+    for (button, cursor, mut fill, mut edge) in &mut faces {
         let slot = menu.get(button.0).copied().flatten();
-        let shown = button.0 < GRID_ROWS_SHOWN || menu.len() > GRID_ROWS_SHOWN;
-        let display = if shown { Display::Flex } else { Display::None };
-        if node.display != display {
-            node.display = display;
-        }
         // A headless shot's `--hover-slot` lights its button as the cursor would.
         let over = cursor.cursor_over() || forced.as_ref().is_some_and(|f| f.0 == button.0);
         let face = match slot {
@@ -1317,7 +1425,7 @@ fn grid_faces(
         fill.set_if_neq(BackgroundColor(back));
         edge.set_if_neq(BorderColor::all(rim));
     }
-    for (glyph, mut img, mut vis) in &mut glyphs {
+    for (glyph, mut img, mut node, mut vis) in &mut glyphs {
         let Some(&slot) = menu.get(glyph.0).and_then(Option::as_ref) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
@@ -1335,6 +1443,13 @@ fn grid_faces(
             None if usable(glyph.0) => Color::WHITE,
             None => Color::srgba(1.0, 1.0, 1.0, 0.35),
         };
+        pictured[glyph.0] = picture.is_some();
+        // A picture fills the button; an icon stands at its right, clear of the name.
+        let (wide, right) = if picture.is_some() { (percent(100), px(0)) } else { (Val::Auto, percent(4)) };
+        let (tall, ratio) = if picture.is_some() { (percent(100), None) } else { (percent(66), Some(1.0)) };
+        if node.height != tall {
+            (node.width, node.right, node.height, node.aspect_ratio) = (wide, right, tall, ratio);
+        }
         let want = picture.unwrap_or_else(|| {
             art.icon(match slot {
                 Slot::Def(d) => Icon::of_def(world.rules.def(d)),
@@ -1350,6 +1465,9 @@ fn grid_faces(
             img.color = tint;
         }
         vis.set_if_neq(Visibility::Inherited);
+    }
+    for (shade, mut vis) in &mut shades {
+        vis.set_if_neq(if pictured[shade.0] { Visibility::Inherited } else { Visibility::Hidden });
     }
     for (count, mut t) in &mut counts {
         let n = menu
@@ -1452,17 +1570,27 @@ fn portrait(
     let Some(art) = art else { return };
     let world = &sim.world;
     let focus = sel.0.first().and_then(|&id| world.entity(id));
-    let shown = if focus.is_some() { Visibility::Inherited } else { Visibility::Hidden };
     let Ok((mut img, mut node, mut vis)) = icon.single_mut() else { return };
-    vis.set_if_neq(shown);
-    if let Some(e) = focus {
+    let Some(e) = focus else {
+        // Nothing selected: the general's star.
+        vis.set_if_neq(Visibility::Inherited);
+        let star = art.icon(Icon::Star);
+        if img.image != star {
+            img.image = star;
+            img.color = art::trim(world.player(sim.local).faction);
+            (node.height, node.aspect_ratio) = (percent(PORTRAIT_GLYPH), Some(1.0));
+        }
+        return;
+    };
+    {
+        vis.set_if_neq(Visibility::Inherited);
         let picture = thumbs.as_deref_mut().and_then(|t| t.get(crate::thumbs::Key::of(&sim, e.def, e.owner)));
         let (want, tint, side) = match picture {
-            Some(p) => (p, Color::WHITE, percent(100)),
+            Some(p) => (p, Color::WHITE, (percent(100), Some(crate::thumbs::ASPECT))),
             None => (
                 art.icon(Icon::of_def(world.rules.def(e.def))),
                 Color::WHITE.mix(&art::trim(world.player(sim.local).faction), 0.3),
-                percent(PORTRAIT_GLYPH),
+                (percent(PORTRAIT_GLYPH), Some(1.0)),
             ),
         };
         if img.image != want {
@@ -1471,12 +1599,14 @@ fn portrait(
         if img.color != tint {
             img.color = tint;
         }
-        if node.width != side {
-            (node.width, node.height) = (side, side);
+        if (node.height, node.aspect_ratio) != side {
+            (node.height, node.aspect_ratio) = side;
         }
     }
 }
 
+/// How tall the portrait is.
+const PORTRAIT: f32 = 66.0;
 /// The portrait silhouette's share of its tile.
 const PORTRAIT_GLYPH: f32 = 82.0;
 
@@ -1646,17 +1776,15 @@ pub(crate) fn build_menu(sim: &Sim, sel: &Selection) -> Vec<Option<Slot>> {
         menu.extend(can);
     }
     if ours && world.sale_price(e.id).is_some() {
-        let last = if menu.len() < GRID_ROWS_SHOWN { GRID_ROWS_SHOWN } else { GRID_CELLS } - 1;
-        menu.resize(menu.len().max(last), None);
+        // Always the last cell, so it is never where a thing to build was.
+        menu.resize(menu.len().max(GRID_CELLS - 1), None);
         menu.push(Some(Slot::Sell));
     }
     menu
 }
 
-/// Cells in the build grid: three rows, and a fourth for a menu that needs it (Zero Hour's
-/// constructors and war factories).
+/// Cells in the build grid: two rows of six, a phone's four of three.
 const GRID_CELLS: usize = 12;
-const GRID_ROWS_SHOWN: usize = 9;
 
 /// Why `player` can't have a `def` yet, whatever their money: in a word for its button, and in
 /// a sentence for its tooltip.
@@ -1873,7 +2001,7 @@ fn update_fields(
             }
             Field::SelName => {
                 t.0 = match (sel.0.len(), focus) {
-                    (0, _) | (_, None) => String::new(),
+                    (0, _) | (_, None) => me.general.map_or(me.faction.name(), |g| rules.general(g).name).to_owned(),
                     (1, Some(e)) => rules.def(e.def).name.to_owned(),
                     (n, Some(_)) => format!("{n} units"),
                 }
@@ -1968,7 +2096,7 @@ fn update_fields(
                     && let Some((word, _)) = locked(world, sim.local, d)
                 {
                     t.0 = word;
-                    color.set_if_neq(TextColor(FAINT));
+                    color.set_if_neq(TextColor(MUTED));
                 } else if let (Some(Slot::Ability(_, n)), Some(e)) = (slot, focus) {
                     let price = slot_cost(&sim, slot.unwrap());
                     let wait = unready(world, e, n);
@@ -2451,7 +2579,8 @@ mod tests {
             for size in HudSize::ALL {
                 let s = at(w, h, size);
                 let sizes = if s.compact { &SMALL } else { &FULL };
-                let across = sizes.left_plate() + 8.0 + sizes.power + 14.0 + sizes.right_plate();
+                let between = if s.compact { sizes.power + 14.0 } else { sizes.tray() + 2.0 * sizes.pad + 2.0 + 8.0 };
+                let across = sizes.left_plate() + 8.0 + between + sizes.right_plate();
                 assert!(across * s.k <= w, "{w}x{h} {size:?}: {} across", across * s.k);
                 assert_eq!(s.compact, h < 500.0);
                 if s.compact && size != HudSize::Small && w > 600.0 {
