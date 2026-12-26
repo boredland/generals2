@@ -4,26 +4,29 @@
 //! along the roads and around the bases. All generated here; no textures or game assets.
 //!
 //! On the built-in map the layout is procedural and the playable area stays flat. On an
-//! imported Generals / Zero Hour map, the original's relief, painted ground classes, roads,
-//! water areas and tree positions drive the same procedural look. Terrain is visual only: the
+//! imported Generals / Zero Hour map, the original's relief, painted ground types, roads,
+//! water areas and tree positions drive it, in the colours of that map (`tones.rs`,
+//! `roads.rs`): green in the Alps, white in winter, sand in the desert. Terrain is visual only: the
 //! sim stays flat and models are lifted onto the ground (`Sim::to_world`).
 
 mod clutter;
+mod grain;
 mod marks;
 mod plants;
+mod roads;
 mod shapes;
+mod tones;
 mod water;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use g2_maps::MapFile;
 
 use crate::sim::{Sim, to_world};
 use plants::{Kind, Prop};
+use roads::Road;
 use shapes::{Clutter, Prims};
 
 type GroundMaterial = ExtendedMaterial<StandardMaterial, marks::GroundMarks>;
@@ -34,9 +37,22 @@ type WaterMaterial = ExtendedMaterial<StandardMaterial, water::Ripples>;
 fn cell_size(layout: &Layout) -> f32 {
     if layout.source.is_some() { 3.0 } else { 2.0 }
 }
+/// The tone of the rock an imported map has most of (sRGB), or a plain grey-brown one's.
+fn commonest_rock(file: &MapFile) -> Vec3 {
+    let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
+    for j in 0..file.grid_h {
+        for i in 0..file.grid_w {
+            if let Some(class) = file.texture_class(i, j).filter(|c| Ground::of(c) == Ground::Rock) {
+                *count.entry(class).or_default() += 1;
+            }
+        }
+    }
+    let most = count.into_iter().max_by_key(|&(_, n)| n);
+    most.map_or(Vec3::new(0.50, 0.47, 0.42), |(class, _)| tones::tone(class).0)
+}
+
 /// Extra ground beyond the playable area, so the camera never sees the edge of the world.
 const APRON: f32 = 120.0;
-const ROAD_HALF_WIDTH: f32 = 5.0;
 
 pub struct TerrainPlugin;
 
@@ -52,9 +68,9 @@ impl Plugin for TerrainPlugin {
 
 /// A scatter prop with its ground footprint, so buildings placed later can hide it.
 #[derive(Component)]
-struct Scenery {
-    at: Vec2,
-    radius: f32,
+pub(crate) struct Scenery {
+    pub at: Vec2,
+    pub radius: f32,
 }
 
 /// What hides scenery: every shown building's footprint (an enemy building in the fog must
@@ -272,41 +288,6 @@ pub fn fbm(x: f32, y: f32, octaves: u32, seed: u32) -> f32 {
 
 // ---- layout ---------------------------------------------------------------------------------
 
-/// A road is a quadratic Bézier between two points, bent by a deterministic sideways offset.
-struct Road {
-    a: Vec2,
-    ctrl: Vec2,
-    b: Vec2,
-}
-
-impl Road {
-    fn new(a: Vec2, b: Vec2, bend: f32) -> Road {
-        let mid = (a + b) / 2.0;
-        let normal = (b - a).perp().normalize_or_zero();
-        Road { a, ctrl: mid + normal * bend, b }
-    }
-
-    fn point(&self, t: f32) -> Vec2 {
-        let u = 1.0 - t;
-        self.a * u * u + self.ctrl * 2.0 * u * t + self.b * t * t
-    }
-
-    /// Distance from `p` to the curve, sampled; plenty accurate at road widths.
-    fn distance(&self, p: Vec2) -> f32 {
-        (0..=48).map(|i| self.point(i as f32 / 48.0).distance(p)).fold(f32::MAX, f32::min)
-    }
-
-    /// Unit vector to the left of the direction of travel at `t`.
-    fn normal(&self, t: f32) -> Vec2 {
-        let along = (self.ctrl - self.a) * (1.0 - t) + (self.b - self.ctrl) * t;
-        along.perp().normalize_or(Vec2::Y)
-    }
-
-    fn length(&self) -> f32 {
-        (0..16).map(|i| self.point(i as f32 / 16.0).distance(self.point((i + 1) as f32 / 16.0))).sum()
-    }
-}
-
 /// How far from its start a base's buildings reach, footprint included. Measured: the AI's
 /// buildings away from resources, sampled every 10 s over 12-minute Normal and Easy matches
 /// (three faction pairings) on Crater Ridge, Tournament Desert and Red Rock, reach a median
@@ -334,6 +315,8 @@ struct Layout<'a> {
     resources: Vec<(Vec2, bool)>,
     /// From the map's name: the same map always gets the same scatter, clutter and marks.
     seed: u32,
+    /// What an imported map's steep faces and outer ridge are made of: its commonest rock.
+    cliff: Vec3,
     /// The original map when one is imported: heights, painted ground and water come from it.
     source: Option<&'a MapFile>,
 }
@@ -353,12 +336,15 @@ impl Ground {
     /// Classifies by the texture class name (`GrassMediumType3`, `CliffLargeType1snow`, ...).
     pub(crate) fn of(class: &str) -> Ground {
         let c = class.to_ascii_lowercase();
-        if c.contains("snow") {
+        // Many a type with snow in its name is only dusted with it (`tones::Fleck::Frost`).
+        if c.starts_with("snow") || (c.starts_with("dirt") && c.contains("snow")) {
             Ground::Snow
-        } else if c.contains("cliff") || c.contains("rock") || c.contains("mountain") {
+        } else if c.contains("cliff") || c.starts_with("rock") || c.contains("mountain") {
             Ground::Rock
         } else if ["asphalt", "concrete", "parking", "cobble", "wood", "bridge"].iter().any(|k| c.contains(k)) {
             Ground::Paved
+        } else if c.starts_with("sand") {
+            Ground::Sand
         } else if c.contains("grass") || c.contains("crops") || c.contains("field") {
             Ground::Grass
         } else if c.contains("sand") || c.contains("desert") || c.contains("beach") {
@@ -386,39 +372,37 @@ impl<'a> Layout<'a> {
             sites.push((p(pos), RESOURCE_SITE));
             resources.push((p(pos), k >= map.supply_piles.len()));
         }
-        for &(pos, r) in &map.civilians {
-            pads.push((p(pos), r.to_f32() + 4.0));
-            sites.push((p(pos), r.to_f32() + 2.0));
+        for h in &map.civilians {
+            pads.push((p(h.at), h.reach().to_f32() + 3.0));
+            sites.push((p(h.at), h.reach().to_f32() + 1.0));
+        }
+        for l in &sim.town.landmarks {
+            pads.push((l.at, l.half().length() + 1.0));
+            sites.push((l.at, l.half().length() + 0.5));
         }
         // FNV-1a of the name.
         let seed = map.name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
         match &sim.source {
             // The original road network, as straight segments between road points.
             Some(file) => {
-                // Real roads only; markings (arrows, words, parking lines, caution areas)
-                // are decals in the original and would read as dirt tracks here.
-                const ROADS: [&str; 7] = ["road", "lane", "path", "cobble", "gravel", "sidewalk", "track"];
                 for r in file.roads() {
-                    let n = r.name.to_ascii_lowercase();
-                    if !ROADS.iter().any(|k| n.contains(k)) {
-                        continue;
+                    if let Some(kind) = roads::Kind::of(&r.name) {
+                        let (a, b) = (file.to_world(r.a.0, r.a.1), file.to_world(r.b.0, r.b.1));
+                        roads.push(Road::new(kind, a.into(), b.into(), 0.0));
                     }
-                    let a = Vec2::from(file.to_world(r.a.0, r.a.1));
-                    let b = Vec2::from(file.to_world(r.b.0, r.b.1));
-                    roads.push(Road::new(a, b, 0.0));
                 }
             }
             // Built-in map: a main road between the bases, plus a spur from each resource.
             None => {
                 if let [a, b, ..] = spawns.as_slice() {
-                    roads.push(Road::new(*a, *b, 60.0));
+                    roads.push(Road::new(roads::Kind::WORN, *a, *b, 60.0));
                 }
                 for (i, &(pos, _)) in map.supply_piles.iter().chain(map.oil_wells.iter()).enumerate() {
                     let q = p(pos);
                     let nearest =
                         spawns.iter().copied().min_by(|x, y| x.distance(q).total_cmp(&y.distance(q))).unwrap_or(q);
                     let bend = if i % 2 == 0 { 18.0 } else { -18.0 };
-                    roads.push(Road::new(nearest, q, bend));
+                    roads.push(Road::new(roads::Kind::WORN, nearest, q, bend));
                 }
             }
         }
@@ -432,10 +416,12 @@ impl<'a> Layout<'a> {
             bases: spawns,
             resources,
             seed,
+            cliff: sim.source.as_ref().map_or(Vec3::ZERO, commonest_rock),
             source: sim.source.as_ref(),
         }
     }
 
+    /// Distance from `p` to the nearest road's edge, negative on a road.
     fn road(&self, p: Vec2) -> f32 {
         self.roads.iter().map(|r| r.distance(p)).fold(f32::MAX, f32::min)
     }
@@ -478,19 +464,35 @@ impl<'a> Layout<'a> {
         ridge + undulate
     }
 
+    /// Where to look up the painted ground for `p`: moved by noise and averaged over four samples
+    /// ±1.5 units apart, so the borders between types are ragged and soft instead of following the
+    /// source's square cells (we don't read its blend tiles).
+    fn samples(&self, p: Vec2) -> [Vec2; 4] {
+        let warp = Vec2::new(fbm(p.x * 0.09, p.y * 0.09, 3, 71) - 0.5, fbm(p.x * 0.09, p.y * 0.09, 3, 73) - 0.5) * 9.0;
+        [(-1.5, -1.5), (1.5, -1.5), (-1.5, 1.5), (1.5, 1.5)].map(|(x, y)| p + warp + Vec2::new(x, y))
+    }
+
     /// Painted ground around `p` as weights per `Ground` (Grass, Dirt, Sand, Rock, Snow, Paved).
-    /// Four noise-warped samples ±1.5 units apart are averaged, so class boundaries are ragged
-    /// and soft instead of following the source's square cells (we don't read its blend tiles).
     fn ground_mix(&self, p: Vec2) -> Option<[f32; 6]> {
         let file = self.source?;
-        let warp = Vec2::new(fbm(p.x * 0.09, p.y * 0.09, 3, 71) - 0.5, fbm(p.x * 0.09, p.y * 0.09, 3, 73) - 0.5) * 9.0;
         let mut mix = [0.0; 6];
-        for o in [Vec2::new(-1.5, -1.5), Vec2::new(1.5, -1.5), Vec2::new(-1.5, 1.5), Vec2::new(1.5, 1.5)] {
-            let q = p + warp + o;
-            let g = file.class_at(q.x, q.y).map_or(Ground::Dirt, Ground::of);
-            mix[g as usize] += 0.25;
+        for q in self.samples(p) {
+            mix[file.class_at(q.x, q.y).map_or(Ground::Dirt, Ground::of) as usize] += 0.25;
         }
         Some(mix)
+    }
+
+    /// The colour an imported map's ground is painted around `p`.
+    fn ground_tone(&self, p: Vec2) -> Option<Vec3> {
+        let file = self.source?;
+        Some(self.samples(p).map(|q| tones::tone(file.class_at(q.x, q.y).unwrap_or("")).0).iter().sum::<Vec3>() / 4.0)
+    }
+
+    /// How much of the ground around `p` has `fleck` scattered over it, 0 to 1.
+    fn flecked(&self, p: Vec2, fleck: tones::Fleck) -> f32 {
+        let Some(file) = self.source else { return 0.0 };
+        let has = |q: &Vec2| file.class_at(q.x, q.y).is_some_and(|c| tones::tone(c).1 == fleck);
+        self.samples(p).iter().filter(|q| has(q)).count() as f32 / 4.0
     }
 
     /// Steepness of the rendered ground at `p` (rise per unit run).
@@ -501,7 +503,15 @@ impl<'a> Layout<'a> {
         Vec2::new(dx, dz).length() / (2.0 * e)
     }
 
+    /// The ground's colour at `p` (linear), and in its fourth part how much of it is bare rock, which
+    /// the shader draws as such.
     fn color(&self, p: Vec2) -> [f32; 4] {
+        self.ground(p).0
+    }
+
+    /// The colour, and how much of the ground at `p` is grass, dirt, sand and snow, for its grain
+    /// (`grain.rs`). The rest is paved; the built-in map, which has one grain all over, is all rest.
+    fn ground(&self, p: Vec2) -> ([f32; 4], Vec4) {
         // Measured against the 2013 alpha frames: its ground is warm brown-ochre dry grass
         // (about sRGB 135/103/62), with darker olive only in scattered tufts and patches.
         let dirt = Vec3::new(0.56, 0.41, 0.24);
@@ -510,8 +520,6 @@ impl<'a> Layout<'a> {
         let olive = Vec3::new(0.38, 0.33, 0.16);
         let rock = Vec3::new(0.24, 0.20, 0.16);
         let sand = Vec3::new(0.72, 0.58, 0.38);
-        let snow = Vec3::new(0.86, 0.88, 0.90);
-        let paved = Vec3::new(0.42, 0.41, 0.39);
         let big = fbm(p.x * 0.012, p.y * 0.012, 4, 21);
         let fine = fbm(p.x * 0.25, p.y * 0.25, 3, 31);
         let grass = ochre.lerp(olive, ((fbm(p.x * 0.04, p.y * 0.04, 3, 41) - 0.35) * 1.6).clamp(0.0, 0.7));
@@ -521,42 +529,46 @@ impl<'a> Layout<'a> {
         let bleach = ((fbm(p.x * 0.05, p.y * 0.05, 3, 43) - 0.55) * 3.0).clamp(0.0, 0.4);
         let dense = ((0.42 - fbm(p.x * 0.07, p.y * 0.07, 3, 47)) * 3.0).clamp(0.0, 0.45);
         let grass = grass.lerp(straw, bleach).lerp(olive * 0.85, dense);
-        let mut c = match self.ground_mix(p) {
+        let compacted = Vec3::new(0.60, 0.46, 0.29);
+        let mut bare = 0.0;
+        let mix = self.ground_mix(p);
+        // Between rocks lies dirt.
+        let mut kinds =
+            mix.map_or(Vec4::ZERO, |[grass, dirt, sand, rock, snow, _]| Vec4::new(grass, dirt + rock, sand, snow));
+        let imported = if mix.is_some() { 1.0 } else { 0.0 };
+        let (mut c, compacted, rock) = match self.ground_tone(p) {
             // Mostly dry grass, with large dirt patches and fine breakup.
             None => {
                 let grass_amt = ((big - 0.18) * 4.0 + (fine - 0.5) * 1.4).clamp(0.0, 1.0);
-                dirt.lerp(grass, grass_amt)
+                let c = dirt.lerp(grass, grass_amt);
+                // Worn road: bright centre, soft shoulders; the tyre ruts are marks (`marks.rs`).
+                // An imported map's roads are painted (`roads.rs`).
+                let edge = fbm(p.x * 0.15, p.y * 0.15, 2, 51) * 3.0;
+                let on_road = (1.0 - ((self.road(p) + edge) / 4.0)).clamp(0.0, 1.0);
+                (c.lerp(road, on_road), compacted, rock)
             }
-            // Imported map: the original painting, re-coloured in our palette with our breakup.
-            // Sand sits close to dirt so desert/grass edges read as savanna, not camouflage.
-            Some(mix) => {
-                let colours = [
-                    grass,
-                    dirt.lerp(grass, ((big - 0.45) * 2.0).clamp(0.0, 0.5)),
-                    sand.lerp(dirt, 0.35),
-                    rock * (0.8 + fine * 0.5),
-                    snow,
-                    paved,
-                ];
-                let base = mix.iter().zip(colours).fold(Vec3::ZERO, |acc, (&w, col)| acc + col * w);
+            // Imported map: the original's painting in our tones, with our breakup.
+            Some(tone) => {
+                // The grade (`look::grading`) adds a good deal of colour of its own.
+                let tone = Vec3::splat(tone.dot(Vec3::new(0.3, 0.59, 0.11))).lerp(tone, 0.72) * 0.94;
+                let c = tone * (1.0 + bleach * 0.3 - dense * 0.3 + (fine - 0.5) * 0.12);
                 // Steep faces read as cliffs whatever was painted on them.
-                let cliff = ((self.slope(p) - 0.6) * 2.0).clamp(0.0, 1.0);
-                base.lerp(rock * (0.7 + fine * 0.6), cliff)
+                let steep = ((self.slope(p) - 0.6) * 2.0).clamp(0.0, 1.0);
+                let c = c.lerp(self.cliff * (0.8 + fine * 0.4), steep);
+                let painted = mix.map_or(0.0, |m| m[Ground::Rock as usize]);
+                bare = (painted * 0.75).max(steep).max((self.border(p) * 1.4).min(1.0));
+                // Trodden ground is the ground itself, darker and earthier.
+                (c, (tone * 0.8).lerp(compacted * 0.8, 0.35), self.cliff * 0.5)
             }
         };
-        // Worn road: bright centre, soft shoulders; the tyre ruts are marks (`marks.rs`).
-        let d = self.road(p);
-        let edge = fbm(p.x * 0.15, p.y * 0.15, 2, 51) * 3.0;
-        let on_road = (1.0 - ((d - ROAD_HALF_WIDTH + edge) / 4.0)).clamp(0.0, 1.0);
-        c = c.lerp(road, on_road);
         // Bare compacted dirt under the bases and around resources, as the footage's bases
         // stand on: solid out to about half the pad, then breaking up raggedly into the grass.
-        let compacted = Vec3::new(0.60, 0.46, 0.29);
         let rag = fbm(p.x * 0.08, p.y * 0.08, 3, 53) - 0.5;
         for &(centre, r) in &self.pads {
             let x = centre.distance(p) / r + rag * 0.5;
             let k = ((0.9 - x) / 0.4).clamp(0.0, 1.0);
             c = c.lerp(compacted * (0.94 + fine * 0.12), k * 0.8);
+            kinds = kinds.lerp(Vec4::Y * imported, k * 0.8);
         }
         // Water: a sandy bank, wet and dark at the edge, and a dim bed; the surface is a
         // separate mesh.
@@ -564,8 +576,9 @@ impl<'a> Layout<'a> {
             let bank = ((deep + 1.3 + (fine - 0.5) * 1.2) / 0.9).clamp(0.0, 1.0);
             let wet = ((deep + 0.45) / 0.4).clamp(0.0, 1.0);
             // Under snow the bank is frozen mud and shingle.
-            let cold = self.ground_mix(p).map_or(0.0, |m| m[Ground::Snow as usize]);
+            let cold = mix.map_or(0.0, |m| m[Ground::Snow as usize]);
             let sand = sand.lerp(Vec3::new(0.60, 0.59, 0.57), cold);
+            kinds = kinds.lerp(Vec4::new(0.0, cold, 1.0 - cold, 0.0) * imported, bank * 0.8);
             c = c.lerp(sand * 0.94, bank * 0.6).lerp(sand * Vec3::new(0.56, 0.52, 0.46), wet * 0.85);
             c = c.lerp(Vec3::new(0.18, 0.20, 0.16), (deep / 3.0).clamp(0.0, 0.9));
         }
@@ -578,11 +591,12 @@ impl<'a> Layout<'a> {
         let speckle = if fbm(p.x * 1.9, p.y * 1.9, 1, 67) > 0.78 { 0.8 } else { 1.0 };
         let c = c * grain * speckle;
         // Authored in sRGB; vertex colours are linear.
-        Color::srgb(c.x, c.y, c.z).to_linear().to_f32_array()
+        let c = Color::srgb(c.x, c.y, c.z).to_linear();
+        ([c.red, c.green, c.blue, bare], kinds)
     }
 
     fn is_clear(&self, p: Vec2, margin: f32) -> bool {
-        self.road(p) > ROAD_HALF_WIDTH + margin
+        self.road(p) > margin
             && self.clearings.iter().all(|&(c, r)| c.distance(p) > r + margin)
             && self.border(p) < 0.05
             && self.water_depth(p).is_none()
@@ -654,12 +668,16 @@ fn ground_mesh(layout: &Layout) -> Mesh {
     let mut positions = Vec::with_capacity(nx * nz);
     let mut colors = Vec::with_capacity(nx * nz);
     let mut uvs = Vec::with_capacity(nx * nz);
+    let mut uvs_b = Vec::with_capacity(nx * nz);
     for j in 0..nz {
         for i in 0..nx {
             let p = Vec2::new(x0 + i as f32 * cell, z0 + j as f32 * cell);
             positions.push([p.x, layout.height(p), p.y]);
-            colors.push(layout.color(p));
-            uvs.push([p.x / DETAIL_TILE, p.y / DETAIL_TILE]);
+            let (color, kinds) = layout.ground(p);
+            colors.push(color);
+            // The shader finds its textures by position, so these carry something else to it.
+            uvs.push([kinds.x, kinds.y]);
+            uvs_b.push([kinds.z, kinds.w]);
         }
     }
     let mut indices = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
@@ -674,69 +692,10 @@ fn ground_mesh(layout: &Layout) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uvs_b);
     mesh.insert_indices(Indices::U32(indices));
     mesh.compute_smooth_normals();
     mesh
-}
-
-/// World units per repeat of the detail texture.
-const DETAIL_TILE: f32 = 14.0;
-const DETAIL_SIZE: u32 = 256;
-
-/// Tiling grayscale detail (grass tufts, pebbles, cracks) multiplied over the vertex colours, so
-/// the ground has a fine, busy texture at close zoom. Mean is ~1.0 so it
-/// modulates without darkening. Periodic noise keeps the tile seamless.
-fn detail_image() -> Image {
-    let n = DETAIL_SIZE as usize;
-    let period = 16;
-    let tiled = |x: f32, y: f32, scale: i32, seed: u32| {
-        // Value noise on a lattice that wraps every `scale` cells.
-        let (fx, fy) = (x * scale as f32, y * scale as f32);
-        let (xi, yi) = (fx.floor() as i32, fy.floor() as i32);
-        let (tx, ty) = (fx - xi as f32, fy - yi as f32);
-        let s = |t: f32| t * t * (3.0 - 2.0 * t);
-        let g = |a: i32, b: i32| hash(a.rem_euclid(scale), b.rem_euclid(scale), seed);
-        let (a, b, c, d) = (g(xi, yi), g(xi + 1, yi), g(xi, yi + 1), g(xi + 1, yi + 1));
-        let top = a + (b - a) * s(tx);
-        let bot = c + (d - c) * s(tx);
-        top + (bot - top) * s(ty)
-    };
-    let mut data = Vec::with_capacity(n * n * 4);
-    for y in 0..n {
-        for x in 0..n {
-            let (u, v) = (x as f32 / n as f32, y as f32 / n as f32);
-            let tufts = tiled(u, v, period * 4, 3);
-            let blades = tiled(u, v, period * 8, 5);
-            let pebbles = tiled(u, v, period * 2, 7);
-            // Two texels per cell at most: finer grit would alias, and average to grey in the
-            // mips anyway.
-            let grit = tiled(u, v, period * 8, 9);
-            // Dark tuft clumps with lit blade tips and a fine grit: the footage's ground is
-            // busy at every scale, not smooth. Centred so the texture averages 1.0.
-            let tuft = ((tufts - 0.5) * 4.0).clamp(0.0, 1.0);
-            let shade = 0.91 + blades * 0.38 - tuft * 0.3 + (pebbles - 0.5) * 0.16 + (grit - 0.5) * 0.2;
-            let l = (shade.clamp(0.4, 1.3) / 1.3 * 255.0) as u8;
-            data.extend_from_slice(&[l, l, l, 255]);
-        }
-    }
-    let mut image = Image::new(
-        Extent3d { width: DETAIL_SIZE, height: DETAIL_SIZE, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    mip_chain(&mut image);
-    // The ground is seen at a steep angle across a wide depth range: without mips the detail
-    // rings and shimmers in the distance, and without anisotropy it smears near the camera.
-    let mut sampler = ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        ..ImageSamplerDescriptor::linear()
-    };
-    sampler.set_anisotropic_filter(16);
-    image.sampler = ImageSampler::Descriptor(sampler);
-    image
 }
 
 /// Appends a box-filtered mip chain to a level-0 image (wgpu wants the levels concatenated).
@@ -816,7 +775,7 @@ fn scatter(layout: &Layout) -> Vec<(Prop, Vec2, f32, f32)> {
             }
             let t = (n as f32 + r(1)) / steps as f32;
             let side = if r(2) < 0.5 { -1.0 } else { 1.0 };
-            let centre = road.point(t) + road.normal(t) * side * (ROAD_HALF_WIDTH + 5.0 + r(3) * 4.0);
+            let centre = road.point(t) + road.normal(t) * side * (road.kind.half + 5.0 + r(3) * 4.0);
             let palms = if r(4) < 0.4 { 1 + (r(5) * 2.0) as u32 } else { 0 };
             for m in 0..palms + 2 + (r(6) * 2.0) as u32 {
                 let p = centre + Vec2::from_angle(r(10 + m) * std::f32::consts::TAU) * r(20 + m) * 3.5;
@@ -871,16 +830,17 @@ fn spawn_terrain(
     // Nothing grows on burnt ground.
     items.extend(clutter::growth(&layout, &trees).into_iter().filter(|i| marks.at(i.at).2 < 0.15));
     let marks = images.add(marks.image());
+    let paint = images.add(roads::Paint::of(&layout).image());
     let ground = ground_materials.add(GroundMaterial {
         base: StandardMaterial {
-            // Detail is stored at /1.3 to fit 8 bits; scale back so it averages out near 1.
-            base_color: Color::linear_rgb(1.3, 1.3, 1.3),
-            base_color_texture: Some(images.add(detail_image())),
+            // Both are only for the ground's own shader, which works out the colour itself.
+            base_color_texture: Some(images.add(grain::near(layout.source.is_some()))),
+            emissive_texture: layout.source.map(|_| images.add(grain::kinds())),
             perceptual_roughness: 0.95,
             reflectance: 0.2,
             ..default()
         },
-        extension: marks::GroundMarks::new(&layout, marks),
+        extension: marks::GroundMarks::new(&layout, marks, paint),
     });
     commands.spawn((crate::menu::MatchEntity, Mesh3d(meshes.add(ground_mesh(&layout))), MeshMaterial3d(ground)));
     let (sheet, points) = fog_sheet(&layout);
@@ -1281,7 +1241,7 @@ mod tests {
         let props = scatter(&layout);
         assert!(props.len() > 50, "{} props", props.len());
         for (_, p, _, _) in props {
-            assert!(layout.road(p) > ROAD_HALF_WIDTH);
+            assert!(layout.road(p) > 0.0);
             for &(c, r) in &layout.clearings {
                 assert!(c.distance(p) > r);
             }
@@ -1593,16 +1553,49 @@ mod tests {
                     for &(res, _) in map.supply_piles.iter().chain(&map.oil_wells) {
                         assert!(p(res).distance(at) > RESOURCE_SITE + r, "{name}: {item:?} at a resource");
                     }
-                    for &(c, cr) in &map.civilians {
-                        assert!(p(c).distance(at) > cr.to_f32() + r, "{name}: {item:?} in a building");
+                    for h in &map.civilians {
+                        assert!(p(h.at).distance(at) > h.reach().to_f32() + r, "{name}: {item:?} in a building");
                     }
                     let parked = layout.source.is_some() && item.kind.kerbside();
-                    assert!(parked || layout.road(at) > ROAD_HALF_WIDTH, "{name}: {item:?} on a road");
+                    assert!(parked || layout.road(at) > 0.0, "{name}: {item:?} on a road");
                     assert!(layout.water_depth(at).is_none() && layout.border(at) < 0.05, "{name}: {item:?}");
                     assert!(trees.iter().all(|&(t, tr)| t.distance(at) > tr + r), "{name}: {item:?} on a tree");
                 }
             }
         }
+    }
+
+    /// An Alpine map is green with grey roads and a real railway, not savanna criss-crossed by dirt
+    /// roads, and one map's roads aren't laid over another's.
+    #[test]
+    fn an_imported_map_has_its_own_colours_and_roads() {
+        use roads::Surface;
+        let sim = imported("zh:Alpine Assault");
+        let layout = Layout::from_sim(&sim);
+        let (mut green, mut open) = (0, 0);
+        for j in 0..60 {
+            for i in 0..60 {
+                let p = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) / 60.0 * Vec2::new(layout.width, layout.height);
+                if layout.ground_mix(p).unwrap()[Ground::Grass as usize] == 1.0 && layout.border(p) == 0.0 {
+                    let [r, g, b, _] = layout.color(p);
+                    open += 1;
+                    green += usize::from(g > r && g > b);
+                }
+            }
+        }
+        assert!(open > 500 && green * 10 > open * 8, "{green} of {open} grassy points are green");
+        let count = |f: fn(Surface) -> bool| layout.roads.iter().filter(|r| f(r.kind.surface)).count();
+        assert!(count(|s| s == Surface::Rails) > 100);
+        assert!(count(|s| matches!(s, Surface::Asphalt(_))) > 40);
+        let start = std::time::Instant::now();
+        let paint = roads::Paint::of(&layout);
+        println!("painted {} x {} units in {:?}", layout.width, layout.height, start.elapsed());
+        // The middle of a stretch of railway is painted over the ground.
+        let rail = layout.roads.iter().find(|r| r.kind.surface == Surface::Rails).unwrap();
+        assert!(paint.at(rail.point(0.5)).w > 0.8);
+        // The built-in map has none of it: its roads are in the ground's own colours.
+        let sim = built_in();
+        assert_eq!(roads::Paint::of(&Layout::from_sim(&sim)).at(Vec2::splat(100.0)), Vec4::ZERO);
     }
 
     /// The same map always gets the same scenery, clutter and ground marks; a different map

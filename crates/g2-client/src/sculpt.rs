@@ -27,8 +27,10 @@ mod neutral;
 mod outfits;
 mod own;
 pub mod site;
+mod snow;
 mod support;
 mod tanks;
+mod town;
 mod yard;
 
 use std::collections::BTreeMap;
@@ -52,18 +54,31 @@ use crate::surface::{TILE, TREAD_PHASES};
 struct Model {
     name: &'static str,
     radius: f32,
+    /// Half its length and depth and its height, for one that is stretched to any box (`parts_in`).
+    /// Those of `town` stand for no def.
+    body: Option<[f32; 3]>,
     shape: fn(&mut Clay) -> Finish,
 }
 
 const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) -> Model {
-    Model { name, radius, shape }
+    Model { name, radius, body: None, shape }
 }
 
-/// In the order of the stored shade (`SHADE`); a part names its model by its place here.
+/// A model for the box `body`, its front on one of the long sides.
+const fn boxed(name: &'static str, radius: f32, body: [f32; 3], shape: fn(&mut Clay) -> Finish) -> Model {
+    Model { name, radius, body: Some(body), shape }
+}
+
+const fn house(name: &'static str, body: [f32; 3], shape: fn(&mut Clay) -> Finish) -> Model {
+    // The largest of them, seldom more than one on a map, may have more in them.
+    boxed(name, if body[0] > 6.5 { 6.0 } else { 5.0 }, body, shape)
+}
+
 /// The Gamer's drone on a fibre: what `AOC FPV Drone` looks like once that is researched.
 pub const WIRED_FPV: &str = "AOC FPV Drone (Fibre)";
 
-static MODELS: [Model; 170] = [
+/// In the order of the stored shade (`SHADE`); a part names its model by its place here.
+static MODELS: [Model; 215] = [
     model("EU Aegis Tank", 4.04, tanks::aegis),
     model("APA Warlord Tank", 4.67, tanks::warlord),
     model("GLA Scorpion Tank", 4.45, tanks::scorpion),
@@ -154,9 +169,9 @@ static MODELS: [Model; 170] = [
     model("APA Air Transport", 6.0, aircraft::apa_transport),
     model("Supply Pile", 4.0, neutral::supply_pile),
     model("Oil Well", 5.0, neutral::oil_well),
-    model("Shanty", 2.0, neutral::shanty),
-    model("Town House", 3.0, neutral::town_house),
-    model("Urban Block", 5.0, neutral::urban_block),
+    boxed("Shanty", 2.0, [2.05, 1.8, 2.9], neutral::shanty),
+    boxed("Town House", 3.0, [2.6, 2.25, 7.1], neutral::town_house),
+    boxed("Urban Block", 5.0, [3.9, 3.5, 9.9], neutral::urban_block),
     model("APA Bomber", 2.5, aircraft::apa_bomber),
     model("EU Spy Drone", 2.5, support::spy_drone),
     model("EU Cargo Plane", 6.0, support::eu_cargo),
@@ -234,6 +249,52 @@ static MODELS: [Model; 170] = [
     model("AOC Rubber Duck", 2.25, boats::duck),
     model("APA Flagship", 10.0, boats::flagship),
     model(WIRED_FPV, 1.79, aoc::fpv_wired),
+    // What stands for no def but for a building of a map's own.
+    house("Timbered House", [4.20, 2.70, 8.30], town::timbered),
+    house("Plastered House", [4.20, 2.70, 8.30], town::plastered),
+    house("Inn", [4.20, 2.70, 8.30], town::inn),
+    house("Chalet", [5.05, 3.60, 6.80], town::chalet),
+    house("Barn", [4.40, 3.50, 4.40], town::barn),
+    house("Windmill", [4.40, 2.50, 8.00], town::windmill),
+    house("Ministry", [7.80, 4.90, 9.00], town::ministry),
+    house("Town Hall", [7.80, 4.90, 12.00], town::town_hall),
+    house("Flats", [6.00, 3.10, 9.20], town::flats),
+    house("High-Rise", [5.00, 4.20, 15.60], town::high_rise),
+    house("Offices", [7.00, 6.00, 17.20], town::offices),
+    house("Shop House", [3.35, 2.70, 8.20], town::shop_house_red),
+    house("Corner Shop", [3.35, 2.70, 8.20], town::shop_house_blue),
+    house("Store", [5.00, 4.35, 4.80], town::store),
+    house("Temple", [5.20, 3.85, 7.50], town::temple),
+    house("Tea House", [4.00, 3.20, 8.30], town::tea_house),
+    house("Rampart", [6.00, 2.75, 5.20], town::rampart),
+    house("Bazaar House", [3.35, 3.40, 7.60], town::bazaar_ochre),
+    house("Merchant's House", [3.35, 3.40, 7.60], town::bazaar_white),
+    house("Courtyard House", [4.25, 3.55, 4.40], town::courtyard_ochre),
+    house("Yard House", [4.25, 3.55, 4.40], town::courtyard_white),
+    house("Tenement", [5.10, 3.30, 11.50], town::tenement),
+    house("Domed Hall", [6.80, 5.00, 8.20], town::domed_hall),
+    house("Minaret", [1.40, 1.40, 12.80], town::minaret),
+    house("Guard Tower", [1.85, 1.75, 7.90], town::guard_tower),
+    house("Warehouse", [5.80, 4.50, 5.50], town::warehouse),
+    house("Hangar", [4.60, 3.50, 3.90], town::hangar),
+    house("Bunker", [3.20, 2.90, 2.40], town::bunker),
+    house("Tent", [2.80, 2.30, 2.40], town::tent),
+    house("Grass Hut", [2.20, 2.00, 3.70], town::grass_hut),
+    house("Outhouse", [0.80, 0.80, 2.50], town::outhouse),
+    house("Filling Station", [5.80, 5.30, 4.40], town::filling_station),
+    house("Refinery", [9.40, 9.40, 8.40], town::refinery),
+    house("Red Container", [4.80, 1.30, 2.50], town::freight_red),
+    house("Blue Container", [4.80, 1.30, 2.50], town::freight_blue),
+    house("Green Container", [4.80, 1.30, 2.50], town::freight_green),
+    house("Gantry Crane", [4.20, 2.50, 8.50], town::gantry),
+    house("Water Tower", [2.25, 2.25, 7.20], town::water_tower),
+    house("Gas Tanks", [4.10, 2.40, 3.40], town::gas_tanks),
+    house("Oil Tank", [5.80, 5.80, 7.20], town::oil_tank),
+    house("Goods Wagon", [4.85, 1.25, 3.70], town::wagon),
+    house("Tank Wagon", [4.85, 1.25, 3.60], town::tank_wagon),
+    house("Coal Wagon", [4.85, 1.25, 3.00], town::coal_wagon),
+    house("Locomotive", [4.95, 1.25, 3.80], town::locomotive),
+    house("Tunnel Mouth", [4.70, 2.60, 5.80], town::tunnel_mouth),
 ];
 
 /// A model shaped twice: as it is seen close by, and from far off with its small fittings left
@@ -316,6 +377,19 @@ pub fn model_of(name: &str) -> Option<u8> {
 pub fn parts_for(model: u8, r: f32) -> Vec<Part> {
     let s = r / radius(model);
     let part = |p: &Part| Part { at: p.at * s, size: p.size * s, motion: p.motion.scaled(s), ..*p };
+    parts(model as usize, None).iter().map(part).collect()
+}
+
+/// The box `model` was shaped for, if it can be stretched to another.
+pub fn body(model: u8) -> Option<[f32; 3]> {
+    MODELS[model as usize].body
+}
+
+/// The parts of `model` stretched to the box `to`: half its length and depth, and its height.
+pub fn parts_in(model: u8, to: [f32; 3]) -> Vec<Part> {
+    let own = body(model).unwrap_or(to);
+    let s = Vec3::new(to[0] / own[0], to[2] / own[2], to[1] / own[1]);
+    let part = |p: &Part| Part { at: p.at * s, size: p.size * s, motion: p.motion.scaled(s.y), ..*p };
     parts(model as usize, None).iter().map(part).collect()
 }
 
@@ -416,7 +490,39 @@ pub fn meshes(model: u8) -> (Vec<(Part, PieceMeshes)>, site::Relief) {
         };
         (*part, mesh)
     };
-    (parts.iter().zip(&built.near).zip(&built.far).map(of).collect(), relief)
+    let mut made: Vec<_> = parts.iter().zip(&built.near).zip(&built.far).map(of).collect();
+    if body(model).is_some() {
+        let near = snow::over(built.near.iter().map(|p| (p.slot, p.motion, &p.shape)));
+        let far = snow::over(built.near.iter().zip(&built.far).map(|(p, far)| (p.slot, p.motion, far)));
+        let part = *SNOW[model as usize].get_or_init(|| snow_part(model, &near));
+        let pair = [near.mesh(part.at, part.size), far.mesh(part.at, part.size)];
+        made.push((part, PieceMeshes::Still(Box::new(pair))));
+    }
+    (made, relief)
+}
+
+/// The snow on each model of a house as a part at its own size.
+static SNOW: [OnceLock<Part>; MODELS.len()] = [const { OnceLock::new() }; MODELS.len()];
+
+fn snow_part(model: u8, shape: &Shape) -> Part {
+    let (at, size) = if shape.pos.is_empty() { (Vec3::ZERO, Vec3::ONE) } else { shape.bounds() };
+    // After any piece of the model's own.
+    Part { prim: Prim::Sculpt { model, piece: u8::MAX }, slot: Slot::Matte, at, size, yaw: 0.0, motion: Motion::Still }
+}
+
+/// The snow on `model` stretched to the box `to`, as `parts_in`, if it can lie on it.
+pub fn snow_in(model: u8, to: [f32; 3]) -> Option<Part> {
+    let own = body(model)?;
+    let p = SNOW[model as usize].get_or_init(|| {
+        snow_part(model, &snow::over(built(model as usize).near.iter().map(|p| (p.slot, p.motion, &p.shape))))
+    });
+    let s = Vec3::new(to[0] / own[0], to[2] / own[2], to[1] / own[1]);
+    Some(Part { at: p.at * s, size: p.size * s, ..*p })
+}
+
+/// What `model` is called.
+pub fn name(model: u8) -> &'static str {
+    MODELS[model as usize].name
 }
 
 /// Everything of one material that moves as one.
@@ -439,6 +545,8 @@ struct Shape {
     /// Which way the map's `u` and `v` run at each vertex.
     run: Vec<[Vec3; 2]>,
     color: Vec<Vec3>,
+    /// How much of the sky each vertex sees; none for a track band's.
+    open: Vec<f32>,
     index: Vec<u32>,
 }
 
@@ -1185,6 +1293,7 @@ impl Clay {
                         };
                         cast.push(open);
                         let open = open as f32 / 255.0;
+                        shape.open.push(open);
                         (open, shape.push(p, n, f.normal, finish_color(fin, f, p, n, open)))
                     })
                 });
@@ -1500,7 +1609,9 @@ mod tests {
         for (k, &Model { name, .. }) in MODELS.iter().enumerate() {
             // The drone on a fibre is a second look of the plain one.
             let name = if name == WIRED_FPV { "AOC FPV Drone" } else { name };
-            let radius = def(name).unwrap_or_else(|| panic!("no def is called {name}")).radius.to_f32();
+            let def = def(name);
+            assert!(def.is_some() || MODELS[k].body.is_some(), "no def is called {name}");
+            let radius = def.map_or(MODELS[k].radius, |d| d.radius.to_f32());
             let built = built(k);
             let pieces = &built.near;
             let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();
@@ -1512,7 +1623,7 @@ mod tests {
             }
             // A crowd stands for as many soldiers of five pieces each.
             let (most, draws) = match radius {
-                _ if def(name).unwrap().crowd > 0 => (20_000, 32),
+                _ if def.is_some_and(|d| d.crowd > 0) => (20_000, 32),
                 // The one ship, of which a mission has one.
                 _ if name == "APA Flagship" => (45_000, 40),
                 r if r > 5.0 => (32_000, 24),
@@ -1520,11 +1631,14 @@ mod tests {
                 r if r > 4.0 => (24_000, 20),
                 _ => (20_000, 20),
             };
-            assert!(triangles <= most, "{name} has {triangles} triangles");
+            if triangles > most {
+                heavy.push(format!("{name} has {triangles} triangles"));
+            }
             assert!(pieces.len() <= draws, "{name} has {} pieces", pieces.len());
             for p in pieces {
                 assert!(!p.shape.index.is_empty(), "{name}: a {:?} piece came out empty", p.slot);
-                assert!(p.shape.pos.iter().chain(&p.shape.normal).chain(&p.shape.color).all(|v| v.is_finite()));
+                let numbers = p.shape.pos.iter().chain(&p.shape.normal).chain(&p.shape.color);
+                assert!(numbers.into_iter().all(|v| v.is_finite()), "{name}: not a number");
                 assert!(
                     p.shape.normal.iter().all(|n| (n.length() - 1.0).abs() < 1e-3),
                     "{name}: a normal isn't a unit"

@@ -1585,7 +1585,7 @@ fn portrait(
     };
     {
         vis.set_if_neq(Visibility::Inherited);
-        let picture = thumbs.as_deref_mut().and_then(|t| t.get(crate::thumbs::Key::of(&sim, e.def, e.owner)));
+        let picture = thumbs.as_deref_mut().and_then(|t| t.get(crate::thumbs::Key::of_entity(&sim, e)));
         let (want, tint, side) = match picture {
             Some(p) => (p, Color::WHITE, (percent(100), Some(crate::thumbs::ASPECT))),
             None => (
@@ -2004,7 +2004,7 @@ fn update_fields(
             Field::SelName => {
                 t.0 = match (sel.0.len(), focus) {
                     (0, _) | (_, None) => me.general.map_or(me.faction.name(), |g| rules.general(g).name).to_owned(),
-                    (1, Some(e)) => rules.def(e.def).name.to_owned(),
+                    (1, Some(e)) => crate::view::house(&sim, e).map_or(rules.def(e.def).name, |h| h.name()).to_owned(),
                     (n, Some(_)) => format!("{n} units"),
                 }
             }

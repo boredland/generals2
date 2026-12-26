@@ -58,6 +58,8 @@ pub(crate) struct Key {
     pub def: DefId,
     pub faction: Option<Faction>,
     pub team: usize,
+    /// The model drawn for it where that isn't the def's own: a house of an imported map.
+    pub model: Option<u8>,
 }
 
 impl Key {
@@ -67,7 +69,13 @@ impl Key {
             def,
             faction: owner.map(|o| sim.world.player(o).faction),
             team: owner.map_or(0, |o| sim.teams[o.0 as usize]),
+            model: None,
         }
+    }
+
+    /// `e` as it stands on the map.
+    pub(crate) fn of_entity(sim: &Sim, e: &g2_sim::Entity) -> Key {
+        Key { model: crate::view::house(sim, e).map(|h| h.model()), ..Key::of(sim, e.def, e.owner) }
     }
 }
 
@@ -234,7 +242,12 @@ fn shoot(
         if !busy.contains(&false) {
             break;
         }
-        let parts = crate::view::still_model(&assets, sim.world.rules.def(key.def), key.faction, key.team);
+        let parts = match key.model.and_then(|m| Some((m, crate::sculpt::body(m)?))) {
+            Some((m, own)) => {
+                crate::view::still_parts(&assets, &crate::sculpt::parts_in(m, own), key.faction, key.team, false)
+            }
+            None => crate::view::still_model(&assets, sim.world.rules.def(key.def), key.faction, key.team),
+        };
         // A faction building held by nobody has no model of its own: it keeps its silhouette.
         if parts.is_empty() {
             t.state = State::Ready;

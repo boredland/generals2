@@ -708,7 +708,7 @@ pub static MISSIONS: [Mission; 9] = [
             f(0, EU_BARRACKS, 110, 122),
             f(0, EU_FACTORY, 39, 54),
             f(0, EU_POWER, 25, 122),
-            f(0, EU_CANNON_TURRET, 78, 150),
+            f(0, EU_CANNON_TURRET, 77, 153),
             f(0, EU_CANNON_TURRET, 115, 88),
             f(0, EU_AEGIS, 96, 81).times(3),
             f(0, EU_RANGER, 135, 105).times(4),

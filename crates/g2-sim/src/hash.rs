@@ -45,10 +45,10 @@ impl crate::map::MapDef {
         // Hashed only when present, so maps without them keep their fingerprint.
         if !self.civilians.is_empty() {
             h.u64(self.civilians.len() as u64);
-            for &(p, r) in &self.civilians {
-                h.i64(p.x.0);
-                h.i64(p.y.0);
-                h.i64(r.0);
+            for c in &self.civilians {
+                for v in [c.at.x.0, c.at.y.0, c.radius.0, c.body[0].0, c.body[1].0, c.facing.0 as i64] {
+                    h.i64(v);
+                }
             }
         }
         // Hashed only when present, so flat maps (Crater Ridge) keep their fingerprint.

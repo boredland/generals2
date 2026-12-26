@@ -98,7 +98,8 @@ fn draw(mut gizmos: Gizmos, sim: Res<Sim>, time: Res<Time>, mut marks: ResMut<Ma
         match m.target.and_then(|id| sim.world.entity(id)) {
             Some(e) => {
                 if flash_on(m.age) {
-                    let r = sim.world.rules.def(e.def).radius.to_f32() + 1.5;
+                    let own = sim.world.rules.def(e.def).radius.to_f32();
+                    let r = crate::view::house(&sim, e).map_or(own, |h| h.half().max_element()) + 1.5;
                     gizmos.circle(flat(sim.to_world(e.pos)), r, c);
                     gizmos.circle(flat(sim.to_world(e.pos)), r + 0.4, c);
                 }

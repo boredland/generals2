@@ -208,7 +208,8 @@ Ours, each after the bargain of one of Zero Hour's (`generals.toml`):
 | **Open Secret**: spies | Stealth | Passer-By (hidden), Garden Gnome (a hidden Eavesdropper) | *Nobody Home* hides the units in one place for good; Doorstops and Babushkas hidden; the Neighbour for 600 without a Garage | Loaner, Torpedo |
 
 Hard against each of the four sides without a general, both starts of eight maps, 64 matches each (won-lost, the rest
-undecided): Hive Mind 35-22, Long Shot 27-27, Open Secret 31-26. Without the Budget Cruise as well, Open Secret won 15 and lost 40.
+undecided): Hive Mind 31-25, Long Shot 39-18, Open Secret 32-20 (before the houses of imported maps had real
+walls: 35-22, 27-27, 31-26). Without the Budget Cruise as well, Open Secret won 15 and lost 40.
 
 ## 5. What was missing
 
@@ -313,7 +314,8 @@ Each step ends with all tests green and something to play.
    *Boats:* section 1.8. The AI (`ai/navy.rs`) builds a ramp where the enemy has something by the water or boats afloat, keeps up to three
    of each, sends Ducks at the dearest thing and Bathtubs in pairs; soldiers at home that can reach a boat go to the bank. On Easy it builds none.
    It changes hardly any match: with boats AOC-APA 37-23, AOC-EU 29-31, AOC-GLA 33-27 (Hard, all 33 two-player maps), without 37-23, 28-31, 33-27.
+   Since the houses of imported maps have real walls (merged 26 December 2026): AOC-APA 41-17, AOC-EU 22-40, AOC-GLA 32-29.
    *Bath Night*, the ninth mission: sink the APA's flagship and burn the depot on its quay before she sails at 8:00. The Normal AI wins it
-   in the player's seat on every difficulty, in about six minutes.
+   in the player's seat on every difficulty: in about six minutes on Easy and Normal, in about thirteen on Hard.
    *Heard:* an outboard motor, a duck that quacks as it sets off; 20 lines for the two boats in voices of their own.
    *Generals:* section 4.1, six models of their own, on the ladder of the challenge, which has eleven battles now.
