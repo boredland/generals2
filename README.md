@@ -237,7 +237,7 @@ The main menu and the pause menu open **Options**, OpenRA's camera and input set
 | Control Scheme | Modern (left click selects, right click orders, middle button pans), Classic (left click orders the selection unless it is on one of your own units or buildings, which it selects; right click deselects; right button pans). OpenRA's third, Other RTS, differs from Modern only in confirming order modes picked from buttons, which this game doesn't have |
 | Pan Behaviour | Joystick (the view runs toward the cursor, faster the further it is dragged), Standard (the battlefield follows the cursor), Inverted, Disabled. A drag shorter than 8 pixels is a click |
 | Alternate Mouse Panning | Off, On: pan with the other button (middle under Classic, right under Modern) |
-| Screen Edge Panning | On, Off |
+| Screen Edge Panning | On, Off. Starts within 6% of the window's shorter side (32 to 80 pixels) from the edge and gets faster toward it; over the HUD, or while drawing a selection box, only the outermost 8 pixels pan |
 | Lock Mouse to Window | Off, On (confines the cursor; macOS can't, and leaves it free) |
 | Pan Speed | 4 of 7 (OpenRA's 30 on its 10-50 slider): keys, the screen edge and Joystick drags |
 | Zoom Speed | 3 of 7 (OpenRA's 0.04 on its 0.01-0.4 exponential slider): the zoom per wheel notch, compounded so in and out cancel |
