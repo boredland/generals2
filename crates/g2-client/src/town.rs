@@ -22,6 +22,8 @@ pub struct Stand {
     size: [f32; 3],
     /// How many copies stand side by side and behind one another to fill it.
     rows: (u32, u32),
+    /// Whether snow lies on it.
+    snow: bool,
 }
 
 /// The looks of a map's buildings.
@@ -232,7 +234,7 @@ impl Stand {
         let (sx, sz) = (long / nx / own[0], wide / nz / own[1]);
         let mean = (sx * sz).sqrt();
         let high = high.clamp(own[2] * mean * 0.75, own[2] * mean * 1.5);
-        Some(Stand { at, yaw, lift: 0.0, model, size: [long, wide, high], rows: (nx as u32, nz as u32) })
+        Some(Stand { at, yaw, lift: 0.0, model, size: [long, wide, high], rows: (nx as u32, nz as u32), snow: false })
     }
 
     /// Turns its front to `there` if that lies behind it.
@@ -245,6 +247,10 @@ impl Stand {
 
     pub fn model(&self) -> u8 {
         self.model
+    }
+
+    pub fn name(&self) -> &'static str {
+        sculpt::name(self.model)
     }
 
     pub fn height(&self) -> f32 {
@@ -270,7 +276,9 @@ impl Stand {
     pub fn parts(&self) -> Vec<Part> {
         let (nx, nz) = self.rows;
         let half = Vec2::new(self.size[0] / nx as f32, self.size[1] / nz as f32);
-        let one = sculpt::parts_in(self.model, [half.x, half.y, self.size[2]]);
+        let size = [half.x, half.y, self.size[2]];
+        let mut one = sculpt::parts_in(self.model, size);
+        one.extend(sculpt::snow_in(self.model, size).filter(|_| self.snow));
         let mut out = Vec::with_capacity(one.len() * (nx * nz) as usize);
         for i in 0..nx {
             for j in 0..nz {
@@ -308,6 +316,7 @@ impl Town {
             if let Some(road) = nearest(&streets, at) {
                 stand.face(road);
             }
+            stand.snow = file.snowy();
             town.houses.insert(key(b.house.at), stand);
         }
         for l in file.landmarks() {
@@ -317,6 +326,7 @@ impl Town {
             let on =
                 |o: &&Stand| l.template.starts_with("ShippingContainer") && o.at.distance(at) < stand.size[1] * 1.6;
             stand.lift = town.landmarks.iter().filter(on).map(|o| o.lift + o.size[2]).fold(0.0, f32::max);
+            stand.snow = file.snowy();
             town.landmarks.push(stand);
         }
         town
@@ -395,5 +405,20 @@ mod tests {
             }
         }
         assert!(off.is_empty(), "{off:#?}");
+    }
+
+    /// Snow lies on a house's roof and not on its walls, and only where the map says it is winter.
+    #[test]
+    fn snow_lies_on_roofs() {
+        for name in ["Timbered House", "High-Rise", "Goods Wagon"] {
+            let model = sculpt::model_of(name).unwrap();
+            let own = sculpt::body(model).unwrap();
+            let bare = Stand { at: Vec2::ZERO, yaw: 0.0, lift: 0.0, model, size: own, rows: (2, 1), snow: false };
+            let white = Stand { snow: true, ..bare };
+            assert_eq!(white.parts().len(), bare.parts().len() + 2, "a layer for each copy of {name}");
+            let layer = sculpt::snow_in(model, own).unwrap();
+            assert!(layer.at.y + layer.size.y / 2.0 > own[2] * 0.6, "{name}: {layer:?}");
+            assert!(layer.size.x > own[0] && layer.size.z > own[1], "{name}: {layer:?}");
+        }
     }
 }
