@@ -106,6 +106,9 @@ it needs a spotter. (An earlier version of this table reckoned our own figures a
 
 - **Measured, ours:** against a player who does nothing, Easy China first does damage at 6:47 and has won
   by 7:44. Seeds 1, 7 and 11 gave the same match to the second, so the seed changes nothing here.
+- **Since Easy plays by the original's teams** (section 7, step 2): the first hit comes between 7:20 and 7:29
+  on that map (8:25 to 8:29 for Prism and Critical Mass, whose signal comes every 240 s), from 3 to 10 units.
+  A player who has built nothing still loses the lone Command Center to them, between 8:16 and 11:09.
 - **Seen, original:** Easy China first hit the base at about 8:55, did little and had not followed up by
   10:40. It had lost troops to two of my attacks, so this too is only a hint that ours is harsher.
 
@@ -233,15 +236,16 @@ The original's is a set of scripts, which we read from the game's own file.
 
 | What | Original | Ours |
 |---|---|---|
-| Easy's attacks | A signal at about 7:00 and then every 210 s, with small teams of fixed make-up | From 6:00 everybody who is idle, five or more, checked every second |
+| Easy's attacks | A signal at about 7:00 and then every 210 s, with small teams of fixed make-up | **Done**, the same in a skirmish. Missions keep the old waves |
 | Hard's money | Given $10,000 at about 0:40 and 3:10, $15,000 at 6:30, $20,000 at 12:20 (the GLA less at first) | None |
 | Normal and Hard | Attack from about 3:00 every 90 s, or as soon as a first team stands; never weigh the odds | Gather one army until it is half as strong again as what they have seen |
 | Ways in | Middle, flank and back, by team | One line to the nearest building |
 | Harassing | Hard sends teams after supply trucks | None |
 | Sight | Sees everything | Only what it has scouted |
-| Powers on Easy | Superweapons only | Generals' powers from 6:00 |
+| Powers on Easy | Superweapons only | **Done** |
+| Easy's handicap | None in a skirmish; 80% rate of fire and 150% health for the player only in the campaign | **Done**, removed |
 
-It explains what was measured: our Easy ends an idle player in one push, theirs probes.
+It explains what was measured before step 2: our Easy ended an idle player in one push, theirs probes.
 
 ### Suggested order
 
@@ -249,7 +253,10 @@ Each step is its own change, with the AI surveys run again after it.
 
 1. **Done. Plain figures and flags:** sight from 1.04, the Spy Drone's hit points, artillery and hidden units that hold their fire, damaged
    speeds, the garrison bonus, veterans' healing, sites that start weak.
-2. **Easy:** small attacks at the original's times, no generals' powers. It matters most to new players.
+2. **Done. Easy:** small attacks at the original's times, no generals' powers, no handicap, and its buildings by the
+   original's clock: a turret at 3:20, technology at 13:20, a superweapon at an hour. Its teams are in `opponent.toml`.
+   Two differences are left: ours replaces each loss at once where the original waits until the whole team is dead,
+   and ours has to find the enemy first. China's two Hackers are left out.
 3. **How units behave:** targets only in range, no unasked attacks on plain buildings, and retaliation, all three
    together, or units become too passive.
 4. **Economy:** acceleration, the collector's whole trip, doors, selling, and half speed without power once it is timed.

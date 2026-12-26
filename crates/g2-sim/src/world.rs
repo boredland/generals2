@@ -1137,8 +1137,8 @@ impl World {
     }
 
     /// `w` as unit `e` fires it, as Zero Hour's `WeaponBonus` works: every bonus of
-    /// one sort (its owner's upgrades, its rank, a damage status, an Easy AI's 80% rate of
-    /// fire) adds up, then damage and range are multiplied by theirs and the times between
+    /// one sort (its owner's upgrades, its rank, a damage status)
+    /// adds up, then damage and range are multiplied by theirs and the times between
     /// shots divided by the rate.
     pub(crate) fn unit_weapon(&self, e: &Entity, w: crate::defs::Weapon) -> crate::defs::Weapon {
         self.bettered(e, w, false)
@@ -1182,9 +1182,6 @@ impl World {
                 damage += if bombard { crate::defs::PLAN_DAMAGE - 100 } else { 0 };
                 range += if search { crate::defs::PLAN_RANGE - 100 } else { 0 };
             }
-            if self.handicapped(owner) {
-                rate -= 20;
-            }
         }
         if let (rank @ 1.., Some(v)) = (self.rank(e) as usize, self.rules.def(e.def).veterancy) {
             damage += v.gains.damage[rank - 1] - 100;
@@ -1210,11 +1207,6 @@ impl World {
             }
         }
         w
-    }
-
-    /// Whether `player` is a skirmish Easy AI, playing with Zero Hour's Easy handicaps.
-    pub(crate) fn handicapped(&self, player: PlayerId) -> bool {
-        self.ai.get(player.0 as usize).and_then(|a| a.as_ref()).is_some_and(|a| a.handicapped())
     }
 
     pub fn nearest_pile(&self, from: Vec2) -> Option<EntityId> {
@@ -4679,10 +4671,6 @@ impl World {
     fn resolve_shots(&mut self) {
         for (shooter, by, target, damage, splash) in core::mem::take(&mut self.shots) {
             let Some(t) = self.entities.get(target) else { continue };
-            // A skirmish Easy AI hits a human's units and buildings for two thirds, as Zero
-            // Hour's Easy gives them 150% health.
-            let human = t.owner.is_some_and(|o| self.ai_level(o).is_none());
-            let damage = if damage > 0 && human && self.handicapped(by) { (damage * 2 / 3).max(1) } else { damage };
             let held = t.owner.is_some_and(|o| self.plans(o)[1]) && crate::outfit::drilled(self.rules.def(t.def));
             let damage = if held { (damage as i64 * crate::defs::PLAN_TAKEN / 100) as i32 } else { damage };
             let tick = self.tick;

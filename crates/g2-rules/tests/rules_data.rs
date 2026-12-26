@@ -5,7 +5,7 @@ use g2_rules::data::{FILES, LoadError, load, parse};
 use g2_sim::net::build_id;
 
 /// The embedded files with `name`'s text edited by `edit`.
-fn with(name: &str, edit: impl FnOnce(&str) -> String) -> [(&'static str, &'static str); 8] {
+fn with(name: &str, edit: impl FnOnce(&str) -> String) -> [(&'static str, &'static str); 9] {
     let mut files = FILES;
     let file = files.iter_mut().find(|(n, _)| *n == name).expect(name);
     file.1 = Box::leak(edit(file.1).into_boxed_str());
@@ -20,7 +20,7 @@ fn units() -> &'static str {
     FILES.iter().find(|(n, _)| *n == "units.toml").unwrap().1
 }
 
-fn err(files: [(&'static str, &'static str); 8]) -> LoadError {
+fn err(files: [(&'static str, &'static str); 9]) -> LoadError {
     match parse(files) {
         Ok(_) => panic!("bad rules accepted"),
         Err(e) => e,
@@ -69,6 +69,11 @@ fn bad_input_is_refused_with_where_it_is() {
     let e = err(with("units.toml", |t| t.replacen("\"eu_power\", \"eu_supply\"", "\"eu_power\", \"eu_suply\"", 1)));
     assert_eq!(e.field, "eu_dozer.builds[1]", "{e}");
     assert!(e.message.contains("eu_suply"), "{e}");
+    // Easy's teams: a unit nobody has, and one of another side.
+    let e = err(with("opponent.toml", |t| t.replacen("eu_ranger = 3", "eu_rangr = 3", 1)));
+    assert_eq!(e.field, "easy[0].teams[0].units.eu_rangr", "{e}");
+    let e = err(with("opponent.toml", |t| t.replacen("eu_ranger = 3", "gla_rebel = 3", 1)));
+    assert!(e.message.contains("isn't of this side"), "{e}");
     // An id the code uses, gone.
     let e = err(with("units.toml", |t| t.replacen("id = \"eu_dozer\"", "id = \"eu_bulldozer\"", 1)));
     assert_eq!((e.field.as_str(), e.line), ("eu_dozer", 0), "{e}");

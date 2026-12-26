@@ -114,7 +114,7 @@ fn line(w: &World, id: PlayerId) -> String {
 }
 
 /// Each level against the one below, every pairing of sides from both starts on one map: the
-/// stronger wins clearly (measured: Hard against Normal 23 of 32, Normal against Easy 29).
+/// stronger wins clearly (measured: Hard against Normal 19 of 32, Normal against Easy all 32).
 #[test]
 fn each_level_beats_the_one_below() {
     for (strong, weak, least) in [(AiLevel::Hard, AiLevel::Normal, 18), (AiLevel::Normal, AiLevel::Easy, 23)] {
@@ -139,9 +139,9 @@ fn each_level_beats_the_one_below() {
 
 /// Against a player who builds nothing, Easy and Normal hold their first attack until their
 /// pace allows it, and Easy keeps its army small: measured on Crater Ridge, nothing has come from
-/// Easy after six minutes, the first hit lands at 276-302 s from Normal as from Hard, and at 6:00
-/// Easy has 6-11 armed units, Normal 21-28 and Hard, whose waves are at it, 22-28 (the
-/// AntiOrcCoalition, with fewer and dearer ones, 17).
+/// Easy after six minutes (its first teams leave at seven), the first hit lands at 277-310 s from
+/// Normal as from Hard, and at 6:00
+/// Easy has 3 or 4 armed units, Normal 21-27 and Hard, whose waves are at it, 21-26.
 #[test]
 fn easy_and_normal_give_a_new_player_time() {
     let r = rules();
@@ -176,7 +176,7 @@ fn easy_and_normal_give_a_new_player_time() {
                 pace.first_attack
             );
             match level {
-                AiLevel::Easy => assert!(army <= 15, "{f:?} Easy has {army} armed units at 6:00"),
+                AiLevel::Easy => assert!(army <= 6, "{f:?} Easy has {army} armed units at 6:00"),
                 AiLevel::Normal => assert!(army <= 32, "{f:?} Normal has {army} armed units at 6:00"),
                 _ => assert!(army >= 15 && first_hit.is_some(), "{f:?} Hard: {army} units, first hit {first_hit:?}"),
             }
