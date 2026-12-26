@@ -43,12 +43,17 @@
   #own button.plain, #more { color: #f0f4f7; background: #ffffff14; border: 1px solid #ffffff1f; }
   #more { padding: 8px 18px; font-size: 14px; }
   #own #state { color: #f0f4f7; }
-  /* YouTube's terms: a player is no smaller than 200 by 200, and nothing lies over it. */
+  /* Folded, the player keeps its size and plays on, cut off below its title bar. */
   #tube { position: fixed; top: calc(56px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 240px;
     overflow: hidden; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
   #tube header { display: flex; align-items: center; justify-content: space-between; padding-left: 12px; font-size: 13px;
     color: #a4b0bb; cursor: move; touch-action: none; }
-  #tube button { padding: 4px 12px; color: #f0f4f7; background: none; border: 0; }
+  #tube.folded { height: 32px; }
+  #tube header { height: 32px; }
+  #tube header span { flex: 1; }
+  #tube svg { display: block; width: 14px; height: 14px; fill: currentColor; }
+  #tube:not(.folded) .media, #pause.playing .play, #pause:not(.playing) .stop { display: none; }
+  #tube button { padding: 4px 10px; color: #f0f4f7; background: none; border: 0; }
   #tube iframe { display: block; width: 240px; height: 200px; border: 0; }
   [hidden] { display: none !important; }
   @media (orientation: portrait) and (pointer: coarse) { #turn.ready { display: flex; } }
@@ -65,13 +70,16 @@
   <p id="said">Loading the game…</p>
   <p id="detail"></p>
 </div>
-<div id="tube" hidden><header>Soundtrack<button aria-label="Turn off the YouTube player">✕</button></header><div id="video"></div></div>
+<div id="tube" hidden><header><span>Soundtrack</span>
+  <button id="pause" class="media" aria-label="Play"><svg viewBox="0 0 14 14"><path class="play" d="M3 1l10 6-10 6z"/><path class="stop" d="M2 1h4v12H2zM8 1h4v12H8z"/></svg></button>
+  <button id="next" class="media" aria-label="Next piece"><svg viewBox="0 0 14 14"><path d="M1 1l8 6-8 6zM10 1h3v12h-3z"/></svg></button>
+  <button id="fold" aria-controls="video"></button><button id="untube" aria-label="Turn off the YouTube player">✕</button></header><div id="video"></div></div>
 <div id="own" hidden><div>
   <h2>Sound sources</h2>
   <p>The game has its own voices, effects and music. If you own Command &amp; Conquer Generals or Zero Hour,
     it can use that game’s voices and effects instead: pick the folder it is installed in.</p>
   <p>The original soundtrack can play from <a href="https://www.youtube.com/playlist?list=PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z" target="_blank" rel="noopener">a
-    YouTube playlist</a>, in a small player over the game. That connects this browser to YouTube, which sees that you watch and may show ads.</p>
+    YouTube playlist</a>, in a small player over the game, with the music of the side you play. That connects this browser to YouTube, which sees that you watch and may show ads.</p>
   <p>It is also <a href="https://www.prestomusic.com/classical/products/8732276--command-conquer-generals-original-soundtrack" target="_blank" rel="noopener">sold as an album</a>.</p>
   <p>Nothing is uploaded: your files stay in this browser. Those of Generals are Electronic Arts’, which has no part in this game.</p>
   <p id="state"></p>
@@ -134,11 +142,19 @@
   window.ownSound = (key, turn) => { const all = own?.sounds[key]; return all?.[turn % all.length]; };
   // The soundtrack from YouTube, for those who turned it on: nothing is loaded from there before.
   // The game's music plays until the player is ready, and again should it fail.
-  const tube = { on: false, player: null, ready: false, begun: false, failures: 0, volume: 0 };
+  const tube = { on: false, player: null, ready: false, pool: null, failures: 0, volume: 0 };
+  // The playlist's pieces by our side, whose part theirs plays, and the menus' (""); without its
+  // half-hour medleys of the same.
+  const SONGS = {
+    '': 'JTSQ7_pvdLM xtiOj8NMvN0 Z1Mglt-jH7w',
+    eu: 'qcNmjotd0JU 2yoBpxhH1uo DElJ1gqlaSk 1NxBjtbGLZ0 tGU55rKlTeU n0FUh7TLads 5B1UZOKkI1I LQ7YsTCCCT4',
+    apa: 'AEpVkpFBJIE B_WipjkrttE CSTRfIoJNoQ cJWZOIIrjwU krFrqD5utXA 4xl73PTQmCM PxXcDsodpGo 6BnNo1ar-bM oJw7GIke9WY',
+    gla: 'rMPgp5NDFBk UC_3X_vVLNA 2_LMFf1Co4Y bKstfRttQkk sDe-ktXTbwI l8fvdW758Zs sLriuOCFGA8 o4FZWCuIBu0 yWqJsg29bZo',
+  };
   try { tube.on = localStorage.getItem('youtube') === 'on'; } catch {}
   const tubeOff = () => {
     tube.player?.destroy();
-    Object.assign(tube, { player: null, ready: false, begun: false, failures: 0, volume: 0 });
+    Object.assign(tube, { player: null, ready: false, pool: null, failures: 0, volume: 0 });
     $('tube').hidden = true;
   };
   const tubeFailed = () => { tubeOff(); tube.on = false; note('YouTube’s player didn’t work; the game plays its own music.'); };
@@ -162,35 +178,43 @@
     $('tube').hidden = false;
     const made = tube.player = new YT.Player('video', {
       width: 240, height: 200, host: 'https://www.youtube-nocookie.com',
-      playerVars: { listType: 'playlist', list: 'PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z', loop: 1, playsinline: 1, disablekb: 1, fs: 0 },
+      playerVars: { playsinline: 1, disablekb: 1, fs: 0 },
       events: {
         onReady: () => {
-          if (tube.player !== made) return;
-          tube.ready = true;
-          made.setShuffle(true); made.setLoop(true);
+          if (tube.player === made) tube.ready = true;
         },
-        onStateChange: ({ data }) => { if (data === YT.PlayerState.PLAYING) tube.failures = 0; },
+        onStateChange: ({ data }) => {
+          const { PLAYING, BUFFERING } = YT.PlayerState, playing = data === PLAYING || data === BUFFERING;
+          if (data === PLAYING) tube.failures = 0;
+          $('pause').classList.toggle('playing', playing);
+          $('pause').ariaLabel = playing ? 'Pause' : 'Play';
+        },
         // A video that is gone or barred here is passed over, but not in circles.
         onError: () => { if (tube.player === made) ++tube.failures < 5 ? made.nextVideo() : tubeFailed(); },
       },
     });
   };
   // Only turning the volume off or on stops or starts it: a pause pressed in the player holds.
-  const tubeMusic = (volume) => {
+  const tubeMusic = (side, volume) => {
     if (!tube.player) tubeOpen();
     if (!tube.ready) return false;
     if (volume !== tube.volume) {
+      tube.player.setVolume(volume * 60);
       if (volume <= 0) tube.player.pauseVideo();
-      else {
-        tube.player.setVolume(volume * 60);
-        // The shuffle leaves the first piece where it is: the first time, start anywhere.
-        const songs = tube.begun ? 0 : tube.player.getPlaylist()?.length;
-        if (songs) tube.player.playVideoAt(Math.floor(Math.random() * songs));
-        else if (tube.volume <= 0) tube.player.playVideo();
-        tube.begun = true;
-      }
-      tube.volume = volume;
+      else if (tube.volume <= 0 && side === tube.pool) tube.player.playVideo();
     }
+    if (volume > 0 && side !== tube.pool) {
+      const songs = (SONGS[side] ?? SONGS['']).split(' ');
+      for (let k = songs.length - 1; k > 0; k--) {
+        const other = Math.floor(Math.random() * (k + 1));
+        [songs[k], songs[other]] = [songs[other], songs[k]];
+      }
+      const held = tube.volume > 0 && [YT.PlayerState.PAUSED, YT.PlayerState.CUED].includes(tube.player.getPlayerState());
+      if (held) tube.player.cuePlaylist(songs); else tube.player.loadPlaylist(songs);
+      tube.player.setLoop(true);
+      tube.pool = side;
+    }
+    tube.volume = volume;
     return true;
   };
   document.addEventListener('visibilitychange', () => {
@@ -204,9 +228,31 @@
   addEventListener('blur', () => setTimeout(() => {
     if (started && $('own').hidden && $('tube').contains(document.activeElement)) $('game').focus();
   }, 100));
-  $('tube').querySelector('button').onclick = () => { tubeSet(false); if (started) $('game').focus(); };
+  const fold = (folded) => {
+    const box = $('tube');
+    box.classList.toggle('folded', folded);
+    $('fold').textContent = folded ? '▾' : '▴';
+    $('fold').ariaLabel = folded ? 'Unfold the YouTube player' : 'Fold the YouTube player; it plays on';
+    $('fold').ariaExpanded = !folded;
+    // Unfolded at the bottom of the window, it moves up to fit.
+    if (box.style.top) box.style.top = `${Math.max(0, Math.min(innerHeight - box.offsetHeight, box.offsetTop))}px`;
+  };
+  try { fold(localStorage.getItem('youtube-folded') === 'yes'); } catch { fold(false); }
+  $('fold').onclick = () => {
+    const folded = !$('tube').classList.contains('folded');
+    fold(folded);
+    try { localStorage.setItem('youtube-folded', folded ? 'yes' : 'no'); } catch {}
+    if (started) $('game').focus();
+  };
+  // The title bar's own controls, for while it is folded.
+  $('pause').onclick = () => {
+    if (tube.ready) $('pause').classList.contains('playing') ? tube.player.pauseVideo() : tube.player.playVideo();
+    if (started) $('game').focus();
+  };
+  $('next').onclick = () => { if (tube.ready) tube.player.nextVideo(); if (started) $('game').focus(); };
+  $('untube').onclick = () => { tubeSet(false); if (started) $('game').focus(); };
   $('tube').querySelector('header').onpointerdown = (e) => {
-    if (e.target.tagName === 'BUTTON') return;
+    if (e.target.closest('button')) return;
     const box = $('tube'), at = box.getBoundingClientRect(), [dx, dy] = [e.clientX - at.left, e.clientY - at.top];
     e.currentTarget.setPointerCapture(e.pointerId);
     e.currentTarget.onpointermove = (m) => {
@@ -216,8 +262,8 @@
       box.style.top = `${Math.max(0, Math.min(innerHeight - at.height, m.clientY - dy))}px`;
     };
   };
-  // The game asks about once a second, and whenever its volume changes.
-  window.pageMusic = (volume) => tube.on && (!!tube.player || volume > 0) && tubeMusic(volume);
+  // The game asks about once a second, and whenever the volume or the side changes.
+  window.pageMusic = (side, volume) => tube.on && (!!tube.player || volume > 0) && tubeMusic(side, volume);
   const panel = (state) => {
     const voices = Object.keys(own?.sounds ?? {}).length > 0;
     $('state').textContent = state ?? (voices ? 'Now playing the voices and effects of Generals.' : 'Now playing the game’s own voices and effects.')

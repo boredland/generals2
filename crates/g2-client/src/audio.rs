@@ -481,8 +481,8 @@ fn speak(
     *speaker = Speaker { line: Some(e), until: now + SPEECH_GAP.max(secs + BREATH) };
 }
 
-/// The volume the page was last asked to play its music at, whether it does, and when that was.
-type Asked = Option<(f32, bool, f32)>;
+/// The side whose music the page was last asked to play and how loud, whether it does, and when that was.
+type Asked = Option<((&'static str, f32), bool, f32)>;
 /// Seconds until the page is asked again though nothing changed: the player turns its music on
 /// and off, and it takes a moment to load.
 const ASK_AGAIN: f32 = 1.0;
@@ -539,7 +539,7 @@ fn play_music(
     movie: Option<Res<crate::movie::Playing>>,
     (time, mood, floor): (Res<Time>, Res<Mood>, Res<Floor>),
     mut duck: Local<Option<f32>>,
-    mut asked: Local<Asked>,
+    (sim, mut asked): (Option<Res<Sim>>, Local<Asked>),
 ) {
     let mut track = match ui {
         Some(u) if u.screen != crate::menu::Screen::Match && !u.paused => Track::Menu,
@@ -554,8 +554,12 @@ fn play_music(
     // The soundtrack the page plays, if the player wants it: it steps back for a voice as ours does.
     let now = time.elapsed_secs();
     let loud = if muted.0 { 0.0 } else { volume * if now < floor.0 { UNDER } else { 1.0 } };
-    if asked.is_none_or(|(was, _, then)| was != loud || now - then >= ASK_AGAIN) {
-        *asked = Some((loud, crate::platform::page_music(loud), now));
+    let side = match sim {
+        Some(s) if track != Track::Menu => crate::voice::side_key(s.world.player(s.local).faction),
+        _ => "",
+    };
+    if asked.is_none_or(|(was, _, then)| was != (side, loud) || now - then >= ASK_AGAIN) {
+        *asked = Some(((side, loud), crate::platform::page_music(side, loud), now));
     }
     let theirs = asked.is_some_and(|(_, theirs, _)| theirs);
     // The intro movie has its own soundtrack; the music starts once it is over.
