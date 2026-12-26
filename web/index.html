@@ -32,17 +32,10 @@
   progress::-webkit-progress-value { background: #c8f356; border-radius: 3px; }
   progress::-moz-progress-bar { background: #c8f356; border-radius: 3px; }
   #detail { font-size: 12px; -webkit-user-select: text; user-select: text; overflow-wrap: anywhere; }
+  #credit { font-size: 12px; }
+  #credit a { color: inherit; }
   #note { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); padding: 10px 18px;
     color: #f0f4f7; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
-  #own { position: fixed; inset: 0; overflow: auto; padding: 20px; background: #0a0e13; }
-  #own > div { max-width: 40em; margin: auto; display: flex; flex-direction: column; gap: 12px; }
-  #own h2 { margin: 0; letter-spacing: -.01em; }
-  #own a { color: inherit; }
-  #own nav { display: flex; flex-wrap: wrap; gap: 10px; }
-  #own button { padding: 10px 18px; font-size: 15px; }
-  #own button.plain, #more { color: #f0f4f7; background: #ffffff14; border: 1px solid #ffffff1f; }
-  #more { padding: 8px 18px; font-size: 14px; }
-  #own #state { color: #f0f4f7; }
   /* Folded, the player keeps its size and plays on, cut off below its title bar. */
   #tube { position: fixed; top: calc(56px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); width: 240px;
     overflow: hidden; background: #151c24; border: 1px solid #ffffff2b; border-radius: 10px; }
@@ -66,31 +59,14 @@
   <p id="how">Tap to select and to give orders, drag to look around, hold and drag to select many, pinch to zoom.</p>
   <progress id="bar" max="1" value="0"></progress>
   <button id="play" disabled>Play</button>
-  <button id="more" onclick="soundsPanel()">Sound sources</button>
   <p id="said">Loading the game…</p>
   <p id="detail"></p>
+  <p id="credit">The music plays from <a href="https://www.youtube.com/playlist?list=PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z" target="_blank" rel="noopener">YouTube</a>, which sees that you listen and may show ads. To play without it, close its player.</p>
 </div>
 <div id="tube" hidden><header><span>Soundtrack</span>
   <button id="pause" class="media" aria-label="Play"><svg viewBox="0 0 14 14"><path class="play" d="M3 1l10 6-10 6z"/><path class="stop" d="M2 1h4v12H2zM8 1h4v12H8z"/></svg></button>
   <button id="next" class="media" aria-label="Next piece"><svg viewBox="0 0 14 14"><path d="M1 1l8 6-8 6zM10 1h3v12h-3z"/></svg></button>
-  <button id="fold" aria-controls="video"></button><button id="untube" aria-label="Turn off the YouTube player">✕</button></header><div id="video"></div></div>
-<div id="own" hidden><div>
-  <h2>Sound sources</h2>
-  <p>The game has its own voices, effects and music. If you own Command &amp; Conquer Generals or Zero Hour,
-    it can use that game’s voices and effects instead: pick the folder it is installed in.</p>
-  <p>The original soundtrack can play from <a href="https://www.youtube.com/playlist?list=PLamnoxId_aK0yKiJGl7Q6Z7h8F73LId_Z" target="_blank" rel="noopener">a
-    YouTube playlist</a>, in a small player over the game, with the music of the side you play. That connects this browser to YouTube, which sees that you watch and may show ads.</p>
-  <p>It is also <a href="https://www.prestomusic.com/classical/products/8732276--command-conquer-generals-original-soundtrack" target="_blank" rel="noopener">sold as an album</a>.</p>
-  <p>Nothing is uploaded: your files stay in this browser. Those of Generals are Electronic Arts’, which has no part in this game.</p>
-  <p id="state"></p>
-  <nav>
-    <button id="folder">Pick the game’s folder</button>
-    <button id="youtube">Play from YouTube</button>
-    <button id="remove" class="plain">Remove the game’s sounds</button>
-    <button id="close" class="plain">Close</button>
-  </nav>
-  <input id="files" type="file" webkitdirectory multiple hidden>
-</div></div>
+  <button id="fold" aria-controls="video"></button><button id="untube" aria-label="Close the YouTube player">✕</button></header><div id="video"></div></div>
 <p id="note" hidden></p>
 <div id="turn"><h1>Half Past Zero</h1><p>Turn your device sideways to play.</p>
   <button onclick="this.parentNode.remove()">Play like this</button></div>
@@ -133,16 +109,15 @@
     clearTimeout(note.timer); note.timer = setTimeout(() => { $('note').hidden = true; }, 4000);
   };
 
-  // Earlier versions kept an imported copy of the 2013 alpha here, about 200 MB nothing reads now.
+  // Earlier versions kept an imported copy of the 2013 alpha here, about 200 MB, and sounds from a
+  // player's own Generals; nothing reads either now.
   (async () => (await navigator.storage.getDirectory()).removeEntry('alpha.pack'))().catch(() => {});
+  try { indexedDB.deleteDatabase('half-past-zero-sounds'); } catch {}
 
-  // A player's own sounds (sounds.js). The game asks for them by these names.
-  let own = null, changed = false, busy = false;
-  window.ownSounds = (key) => own?.sounds[key]?.length ?? 0;
-  window.ownSound = (key, turn) => { const all = own?.sounds[key]; return all?.[turn % all.length]; };
-  // The soundtrack from YouTube, for those who turned it on: nothing is loaded from there before.
-  // The game's music plays until the player is ready, and again should it fail.
-  const tube = { on: false, player: null, ready: false, pool: null, failures: 0, volume: 0 };
+  // The soundtrack from YouTube, loaded once the game runs with its music turned up. The game's own
+  // plays until the player is ready, and again should it fail or be closed, which lasts until the
+  // page is next opened.
+  const tube = { on: true, player: null, ready: false, pool: null, failures: 0, volume: 0 };
   // The playlist's pieces by our side, whose part theirs plays, and the menus' (""); without its
   // half-hour medleys of the same.
   const SONGS = {
@@ -151,19 +126,13 @@
     apa: 'AEpVkpFBJIE B_WipjkrttE CSTRfIoJNoQ cJWZOIIrjwU krFrqD5utXA 4xl73PTQmCM PxXcDsodpGo 6BnNo1ar-bM oJw7GIke9WY',
     gla: 'rMPgp5NDFBk UC_3X_vVLNA 2_LMFf1Co4Y bKstfRttQkk sDe-ktXTbwI l8fvdW758Zs sLriuOCFGA8 o4FZWCuIBu0 yWqJsg29bZo',
   };
-  try { tube.on = localStorage.getItem('youtube') === 'on'; } catch {}
   const tubeOff = () => {
+    tube.on = false;
     tube.player?.destroy();
     Object.assign(tube, { player: null, ready: false, pool: null, failures: 0, volume: 0 });
     $('tube').hidden = true;
   };
-  const tubeFailed = () => { tubeOff(); tube.on = false; note('YouTube’s player didn’t work; the game plays its own music.'); };
-  const tubeSet = (on) => {
-    if (!on) tubeOff();
-    tube.on = on;
-    try { localStorage.setItem('youtube', on ? 'on' : 'off'); } catch {}
-    if (!$('own').hidden) panel();
-  };
+  const tubeFailed = () => { tubeOff(); note('YouTube’s player didn’t work; the game plays its own music.'); };
   const tubeApi = () => tubeApi.loading ??= new Promise((done, failed) => {
     window.onYouTubeIframeAPIReady = done;
     const script = document.createElement('script');
@@ -226,7 +195,7 @@
   });
   // A click in the player takes the keyboard along; the game gets it back.
   addEventListener('blur', () => setTimeout(() => {
-    if (started && $('own').hidden && $('tube').contains(document.activeElement)) $('game').focus();
+    if (started && $('tube').contains(document.activeElement)) $('game').focus();
   }, 100));
   const fold = (folded) => {
     const box = $('tube');
@@ -250,7 +219,7 @@
     if (started) $('game').focus();
   };
   $('next').onclick = () => { if (tube.ready) tube.player.nextVideo(); if (started) $('game').focus(); };
-  $('untube').onclick = () => { tubeSet(false); if (started) $('game').focus(); };
+  $('untube').onclick = () => { tubeOff(); if (started) $('game').focus(); };
   $('tube').querySelector('header').onpointerdown = (e) => {
     if (e.target.closest('button')) return;
     const box = $('tube'), at = box.getBoundingClientRect(), [dx, dy] = [e.clientX - at.left, e.clientY - at.top];
@@ -264,53 +233,10 @@
   };
   // The game asks about once a second, and whenever the volume or the side changes.
   window.pageMusic = (side, volume) => tube.on && (!!tube.player || volume > 0) && tubeMusic(side, volume);
-  const panel = (state) => {
-    const voices = Object.keys(own?.sounds ?? {}).length > 0;
-    $('state').textContent = state ?? (voices ? 'Now playing the voices and effects of Generals.' : 'Now playing the game’s own voices and effects.')
-      + (tube.on ? ' The music comes from YouTube once the game runs.' : ' The music is the game’s own.');
-    $('youtube').textContent = tube.on ? 'Stop playing from YouTube' : 'Play from YouTube';
-    for (const id of ['folder', 'remove']) $(id).disabled = busy;
-    $('remove').hidden = !voices;
-    // The game takes its effects in as it starts.
-    $('close').textContent = changed && started ? 'Restart the game' : 'Close';
-  };
-  window.soundsPanel = () => { $('own').hidden = false; panel(); };
-  $('close').onclick = () => {
-    if (changed && started) return location.reload();
-    $('own').hidden = true; if (started) $('game').focus();
-  };
-  $('folder').onclick = () => $('files').click();
-  $('youtube').onclick = () => tubeSet(!tube.on);
-  $('files').onchange = async () => {
-    const files = [...$('files').files]; $('files').value = '';
-    if (!files.length || busy) return;
-    busy = true; panel('Reading…');
-    let state;
-    try {
-      const { gather, merge, save } = await import('./sounds.js');
-      const found = await gather(files, panel);
-      if (!Object.keys(found.sounds).length) {
-        state = 'No sounds of Generals or Zero Hour in there. Pick the folder with the game’s .big files.';
-      } else {
-        panel('Keeping them in this browser…');
-        const both = merge(own, found);
-        await save(both); own = both; changed = true;
-        navigator.storage?.persist?.();
-      }
-    } catch (e) {
-      state = `That didn’t work: ${e.message || e}. A private window can’t keep files, and the browser needs some space.`;
-    }
-    busy = false; panel(state);
-  };
-  $('remove').onclick = async () => {
-    try { await (await import('./sounds.js')).clear(); } catch (e) { return panel(`That didn’t work: ${e.message || e}`); }
-    own = null; changed = true; panel();
-  };
-
   // What stopped the game goes on the page: a phone has no console to look in.
   const fail = (why, detail = '') => {
     $('cover').style.display = 'flex'; $('turn').classList.remove('ready');
-    $('bar').hidden = true; $('play').hidden = $('more').hidden = true;
+    $('bar').hidden = true; $('play').hidden = $('credit').hidden = true;
     $('said').textContent = why; $('detail').textContent = detail && `${detail.slice(0, 400)} (${navigator.userAgent})`;
   };
   // A panic's message goes to the console, and then the game stops with a bare "unreachable".
@@ -330,11 +256,10 @@
 
   try {
     if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');
-    const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm.gz'),
-      import('./sounds.js').then((s) => s.load()).then((o) => { own = o ?? null; }).catch((e) => console.warn('your sounds could not be opened', e))]);
+    const [{ default: init }, module] = await Promise.all([import('./g2-client.js'), download('./g2-client_bg.wasm.gz')]);
     $('bar').hidden = true; $('said').textContent = ''; $('play').disabled = false;
     $('play').onclick = async () => {
-      $('play').disabled = true; $('more').hidden = true; $('said').textContent = 'Starting…';
+      $('play').disabled = true; $('said').textContent = 'Starting…';
       // As the browser likes: the game starts either way, and never waits for the answer, which
       // some browsers don't give.
       if (touch) (async () => {

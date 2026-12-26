@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/g2-sim", "crates/g2-rules", "crates/g2-maps", "crates/g2-client", "crates/g2-tools", "crates/g2-frostbite"]
+exclude = ["patches/bevy_pbr"]
+
+# Bevy 0.20 with one change: patches/README.md.
+[patch.crates-io]
+bevy_pbr = { path = "patches/bevy_pbr" }
 
 [workspace.package]
 version = "0.1.0"

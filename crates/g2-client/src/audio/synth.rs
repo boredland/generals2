@@ -1,7 +1,8 @@
 //! The synthesized cues: each a fraction of a second of filtered noise, sine sweeps and
-//! envelopes, the same on every run.
+//! envelopes, the same on every run. They stand in until the recordings are there
+//! (`sound/effects.pack`), and for what has none.
 
-use super::{Cue, Gun, RATE};
+use super::{Cue, Engine, Gun, RATE};
 
 /// Renders `cue`, normalised to a peak of 0.9 so no sound clips on its own.
 pub fn synth(cue: Cue) -> Vec<f32> {
@@ -21,12 +22,38 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 (lp.apply(noise.next()) * 1.6 * env(u, 0.001, 0.018) + sine(160.0, u) * env(u, 0.001, 0.025) * 0.7) * on
             })
         }
+        // Nine light rounds, too close together to count.
+        Cue::Shot(Gun::Gatling) => {
+            let mut lp = Lowpass::new(2_600.0);
+            render(0.42, |t, _| {
+                let u = t % 0.04;
+                let on = if t < 0.36 { 1.0 } else { 0.0 };
+                (lp.apply(noise.next()) * 1.5 * env(u, 0.001, 0.012) + sine(130.0, u) * env(u, 0.001, 0.018) * 0.8) * on
+            })
+        }
+        // The rifle's crack, bigger, and what comes back from the hills.
+        Cue::Shot(Gun::Sniper) => {
+            let mut lp = Lowpass::new(1_400.0);
+            render(0.9, |t, _| {
+                let n = noise.next();
+                let echo = lp.apply(n) * (env(t, 0.03, 0.25) * 0.5);
+                n * env(t, 0.001, 0.03) + sine_sweep(170.0, 70.0, 0.1, t) * env(t, 0.001, 0.07) * 0.8 + echo
+            })
+        }
         // A sine dropping 90 to 45 Hz under low-passed noise.
         Cue::Shot(Gun::Cannon) => {
             let mut lp = Lowpass::new(1_200.0);
             render(0.4, |t, _| {
                 let thump = sine_sweep(90.0, 45.0, 0.25, t) * env(t, 0.002, 0.12);
                 thump + lp.apply(noise.next()) * env(t, 0.001, 0.05) * 1.2
+            })
+        }
+        // The cannon's big brother: lower, longer.
+        Cue::Shot(Gun::Heavy) => {
+            let mut lp = Lowpass::new(900.0);
+            render(0.7, |t, _| {
+                let thump = sine_sweep(75.0, 36.0, 0.35, t) * env(t, 0.002, 0.2);
+                thump + lp.apply(noise.next()) * env(t, 0.001, 0.09) * 1.4
             })
         }
         // A pop, then the motor: noise that brightens as it leaves and dies away.
@@ -58,6 +85,11 @@ pub fn synth(cue: Cue) -> Vec<f32> {
         Cue::Shot(Gun::Laser) => render(0.28, |t, _| {
             let tone = sine_sweep(2_400.0, 500.0, 0.18, t) + sine_sweep(3_620.0, 760.0, 0.18, t) * 0.5;
             tone * env(t, 0.002, 0.07) + noise.next() * env(t, 0.001, 0.012) * 0.5
+        }),
+        // A crack, and a tone that falls away under it.
+        Cue::Shot(Gun::Rail) => render(0.5, |t, _| {
+            let tone = sine_sweep(1_800.0, 90.0, 0.25, t) * env(t, 0.002, 0.12);
+            tone + noise.next() * env(t, 0.001, 0.02) + sine_sweep(110.0, 45.0, 0.2, t) * env(t, 0.002, 0.12)
         }),
         // A wavering hum.
         Cue::Shot(Gun::Pulse) => render(0.5, |t, _| {
@@ -129,7 +161,31 @@ pub fn synth(cue: Cue) -> Vec<f32> {
             let breath = (t / 0.07).min(1.0) * ((1.5 - t) / 0.18).clamp(0.0, 1.0);
             (reed(277.0) + reed(330.0) * 0.9 + reed(415.0) * 0.7) * breath * (0.94 + 0.06 * sine(5.0, t)) * 0.4
         }),
-        // A vehicle or squad lost: a crunch, then debris.
+        // A grunt: a falling buzz, as through a mouth.
+        Cue::Fall => {
+            let mut lp = Lowpass::new(900.0);
+            render(0.35, |t, _| {
+                let f = 210.0 - 260.0 * t;
+                let throat = (0..6).map(|k| sine(f * (k + 1) as f32, t) / (k + 1) as f32).sum::<f32>();
+                lp.apply(throat + noise.next() * 0.2) * env(t, 0.03, 0.1)
+            })
+        }
+        // A machine setting off: what turns over in it, quickening.
+        Cue::Off(engine) => {
+            let (low, high, cut) = match engine {
+                Engine::Tracks => (28.0, 46.0, 420.0),
+                Engine::Wheels => (38.0, 70.0, 600.0),
+                Engine::Bike => (60.0, 150.0, 1_200.0),
+                Engine::Rotor => (11.0, 14.0, 500.0),
+                Engine::Jet => (90.0, 240.0, 1_800.0),
+            };
+            let mut lp = Lowpass::new(cut);
+            render(1.4, |t, _| {
+                let beat = 0.5 + 0.5 * sine_sweep(low, high, 0.9, t);
+                lp.apply(noise.next()) * beat * (t / 0.25).min(1.0) * ((1.4 - t) / 0.7).clamp(0.0, 1.0)
+            })
+        }
+        // A vehicle lost: a crunch, then debris.
         Cue::Kill { building: false } => {
             let (mut lp, mut debris_lp) = (Lowpass::new(1_200.0), Lowpass::new(2_500.0));
             render(0.7, |t, _| {

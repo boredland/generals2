@@ -566,12 +566,10 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         ("Generals", Act::OpenGenerals),
         ("Options", Act::OpenOptions),
         ("Controls", Act::ShowControls),
-        // Only a page takes them in, and it is left by closing it.
-        ("Sound sources", Act::OwnSounds),
+        // A page is left by closing it.
         ("Exit", Act::QuitGame),
     ];
     let here = |a: &Act| match a {
-        Act::OwnSounds => crate::platform::WEB,
         Act::QuitGame => !crate::platform::WEB,
         Act::OpenGenerals => !g2_rules::rules().generals.is_empty(),
         _ => true,

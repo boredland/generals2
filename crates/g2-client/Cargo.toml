@@ -19,13 +19,24 @@ lewton = { version = "0.10", default-features = false }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, features = ["webgl2", "web"] }
 js-sys = "0.3"
+send_wrapper = "0.6"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BaseAudioContext",
     "BinaryType",
     "CloseEvent",
+    "GainNode",
     "History",
     "Location",
     "MessageEvent",
+    "StereoPannerNode",
     "Storage",
     "UrlSearchParams",
     "WebSocket",

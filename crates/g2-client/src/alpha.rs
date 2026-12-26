@@ -408,8 +408,10 @@ fn line(folder: &str, unit: &str, r: Response) -> String {
 /// The alpha's sound for each of our cues, by asset path; `None` keeps ours.
 fn effect_for(cue: Cue) -> Option<&'static str> {
     Some(match cue {
-        Cue::Shot(Gun::Rifle | Gun::Machine) => "sound/sfx/eu/eu_riflesoldier/waves/eu_riflesoldier_wpnfire",
-        Cue::Shot(Gun::Cannon) => "sound/sfx/eu/eu_mediumcannontank/waves/eu_mediumcannontank_wpnfire",
+        Cue::Shot(Gun::Rifle | Gun::Machine | Gun::Gatling | Gun::Sniper) => {
+            "sound/sfx/eu/eu_riflesoldier/waves/eu_riflesoldier_wpnfire"
+        }
+        Cue::Shot(Gun::Cannon | Gun::Heavy) => "sound/sfx/eu/eu_mediumcannontank/waves/eu_mediumcannontank_wpnfire",
         Cue::Launch => "sound/sfx/apa/au_heavycannonartillery/waves/au_heavycannonartillery_wpnfire",
         Cue::Blast => "sound/sfx/neutral/weapon_impacts/waves/shell_dirt_impact",
         Cue::Kill { building: false } => "sound/sfx/eu/eu_mediumcannontank/waves/eu_mediumcannontank_death",
@@ -421,7 +423,16 @@ fn effect_for(cue: Cue) -> Option<&'static str> {
         Cue::Refused => "sound/sfx/neutral/ui/waves/ui_error",
         Cue::Promoted => "sound/sfx/neutral/ui/waves/ui_upgrade_unlocked",
         Cue::Alert => "sound/sfx/neutral/ui/waves/ui_minimap_ping",
-        Cue::Shot(_) | Cue::Burst | Cue::Ping | Cue::Strike | Cue::Crush | Cue::Rails | Cue::Horn | Cue::News => {
+        Cue::Shot(_)
+        | Cue::Burst
+        | Cue::Ping
+        | Cue::Strike
+        | Cue::Crush
+        | Cue::Fall
+        | Cue::Off(_)
+        | Cue::Rails
+        | Cue::Horn
+        | Cue::News => {
             return None;
         }
     })

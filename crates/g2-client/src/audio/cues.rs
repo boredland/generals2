@@ -1,8 +1,9 @@
 //! What there is to hear: the kinds of sound, how each takes its place among the others, and
 //! what the sim's events call for.
 
-use g2_sim::Armour;
+use g2_sim::defs::DamageKind;
 use g2_sim::world::Event;
+use g2_sim::{Armour, Def};
 
 use super::mixer::Mix;
 use crate::fx::Look;
@@ -14,12 +15,20 @@ pub enum Gun {
     Rifle,
     /// Heavier rounds, one after the other.
     Machine,
+    /// Barrels in a ring: a tearing burst.
+    Gatling,
+    /// One aimed round and its echo.
+    Sniper,
     Cannon,
+    /// The biggest tank guns.
+    Heavy,
     Rocket,
     Flame,
     /// A hose of poison.
     Spray,
     Laser,
+    /// A railgun's slug.
+    Rail,
     /// What stops a machine without harming it.
     Pulse,
 }
@@ -29,13 +38,54 @@ impl Gun {
         match look {
             Look::Bullets { heavy: false } | Look::Mob => Gun::Rifle,
             Look::Bullets { heavy: true } => Gun::Machine,
+            Look::Cannon { heavy: true } => Gun::Heavy,
             Look::Cannon { .. } | Look::Shell { .. } | Look::Strike { .. } => Gun::Cannon,
             Look::Rocket { .. } | Look::Bomb => Gun::Rocket,
             Look::Flame => Gun::Flame,
             Look::Toxin | Look::Hose => Gun::Spray,
-            Look::Beam { .. } => Gun::Laser,
+            Look::Beam { rail: false } => Gun::Laser,
+            Look::Beam { rail: true } => Gun::Rail,
             Look::Ray { .. } => Gun::Pulse,
         }
+    }
+
+    /// What `shooter` has just hit something with at once.
+    fn of_hit(world: &g2_sim::World, shooter: &g2_sim::Entity) -> Gun {
+        let (look, def) = (Look::of_hit(world, shooter), world.rules.def(shooter.def));
+        let deployed = shooter.deploy == g2_sim::entity::DeployState::Deployed;
+        match (look, def.weapon_for(deployed).map(|w| w.kind)) {
+            _ if crate::fx::hits_from_top(def) => Gun::of(look),
+            (Look::Bullets { .. }, Some(DamageKind::Gatling)) => Gun::Gatling,
+            (Look::Bullets { .. } | Look::Cannon { .. }, Some(DamageKind::Sniper)) => Gun::Sniper,
+            _ => Gun::of(look),
+        }
+    }
+}
+
+/// What a machine runs on, by the sound of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub enum Engine {
+    Tracks,
+    Wheels,
+    Bike,
+    Rotor,
+    Jet,
+}
+
+impl Engine {
+    /// What `def` runs on; `None` for who walks and what stands.
+    pub fn of(def: &Def) -> Option<Engine> {
+        if !def.is_unit() {
+            return None;
+        }
+        Some(match def.armour {
+            _ if def.jet.is_some() || def.is_support_jet() => Engine::Jet,
+            _ if def.flies() => Engine::Rotor,
+            Armour::Heavy => Engine::Tracks,
+            Armour::Light if def.name.contains("Cycle") => Engine::Bike,
+            Armour::Light => Engine::Wheels,
+            _ => return None,
+        })
     }
 }
 
@@ -59,10 +109,14 @@ pub enum Cue {
     /// The wheels of a train on a joint of the rails, and what it says to those in its way.
     Rails,
     Horn,
-    /// A unit or building destroyed.
+    /// A soldier killed.
+    Fall,
+    /// A vehicle, an aircraft or a building destroyed.
     Kill {
         building: bool,
     },
+    /// A machine setting off.
+    Off(Engine),
     /// One of our units rolled out, or one of our researches finished.
     Ready,
     /// One of our buildings finished.
@@ -82,14 +136,18 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 26] = [
+    pub const ALL: [Cue; 36] = [
         Cue::Shot(Gun::Rifle),
         Cue::Shot(Gun::Machine),
+        Cue::Shot(Gun::Gatling),
+        Cue::Shot(Gun::Sniper),
         Cue::Shot(Gun::Cannon),
+        Cue::Shot(Gun::Heavy),
         Cue::Shot(Gun::Rocket),
         Cue::Shot(Gun::Flame),
         Cue::Shot(Gun::Spray),
         Cue::Shot(Gun::Laser),
+        Cue::Shot(Gun::Rail),
         Cue::Shot(Gun::Pulse),
         Cue::Launch,
         Cue::Burst,
@@ -97,8 +155,14 @@ impl Cue {
         Cue::Blast,
         Cue::Strike,
         Cue::Crush,
+        Cue::Fall,
         Cue::Kill { building: false },
         Cue::Kill { building: true },
+        Cue::Off(Engine::Tracks),
+        Cue::Off(Engine::Wheels),
+        Cue::Off(Engine::Bike),
+        Cue::Off(Engine::Rotor),
+        Cue::Off(Engine::Jet),
         Cue::Ready,
         Cue::Built,
         Cue::Cash,
@@ -116,24 +180,32 @@ impl Cue {
     pub fn mix(self) -> Mix {
         let (level, priority, limit, gap) = match self {
             Cue::Shot(Gun::Rifle) => (0.22, 1, 6, 0.045),
-            Cue::Shot(Gun::Machine) => (0.24, 1, 5, 0.05),
+            Cue::Shot(Gun::Machine) => (0.24, 1, 5, 0.06),
+            Cue::Shot(Gun::Gatling) => (0.24, 1, 5, 0.09),
+            Cue::Shot(Gun::Sniper) => (0.34, 2, 3, 0.1),
             Cue::Shot(Gun::Cannon) => (0.35, 2, 5, 0.05),
+            Cue::Shot(Gun::Heavy) => (0.42, 3, 5, 0.06),
             Cue::Shot(Gun::Rocket) => (0.32, 2, 5, 0.06),
             // These fire many times a second: their sounds overlap into one stream.
-            Cue::Shot(Gun::Flame) => (0.22, 1, 4, 0.14),
-            Cue::Shot(Gun::Spray) => (0.16, 1, 4, 0.14),
+            Cue::Shot(Gun::Flame) => (0.22, 1, 4, 0.2),
+            Cue::Shot(Gun::Spray) => (0.16, 1, 4, 0.2),
             Cue::Shot(Gun::Laser) => (0.26, 2, 4, 0.06),
+            Cue::Shot(Gun::Rail) => (0.36, 2, 4, 0.06),
             Cue::Shot(Gun::Pulse) => (0.18, 1, 3, 0.2),
             Cue::Launch => (0.4, 3, 4, 0.06),
             Cue::Burst => (0.34, 2, 5, 0.06),
             Cue::Ping => (0.12, 0, 3, 0.12),
-            Cue::Blast => (0.55, 3, 6, 0.05),
-            Cue::Strike => (0.85, 5, 4, 0.08),
+            Cue::Blast => (0.45, 3, 6, 0.05),
+            Cue::Strike => (0.6, 5, 4, 0.08),
             Cue::Crush => (0.4, 3, 3, 0.08),
             Cue::Rails => (0.34, 2, 3, 0.09),
             Cue::Horn => (0.5, 6, 1, 2.5),
+            Cue::Fall => (0.26, 3, 3, 0.15),
             Cue::Kill { building: false } => (0.45, 4, 5, 0.05),
-            Cue::Kill { building: true } => (0.7, 5, 3, 0.1),
+            Cue::Kill { building: true } => (0.5, 5, 3, 0.1),
+            // A column setting off is a few engines, not one each.
+            Cue::Off(Engine::Jet) => (0.3, 2, 2, 0.5),
+            Cue::Off(_) => (0.24, 2, 3, 0.3),
             Cue::Cash => (0.15, 6, 2, 0.08),
             Cue::Ready | Cue::Built | Cue::Promoted => (0.45, 7, 1, 0.4),
             Cue::Click => (0.3, 8, 2, 0.03),
@@ -145,26 +217,46 @@ impl Cue {
         Mix { level, priority, limit, gap }
     }
 
-    /// Its name among a player's own sounds (`EFFECTS` in `web/sounds.js`); `None` keeps ours.
-    pub fn key(self) -> Option<&'static str> {
-        Some(match self {
+    /// Its name in the pack of recordings (`sound/sounds.toml`), which may lack it.
+    pub fn key(self) -> &'static str {
+        match self {
             Cue::Shot(Gun::Rifle) => "rifle",
             Cue::Shot(Gun::Machine) => "machine",
+            Cue::Shot(Gun::Gatling) => "gatling",
+            Cue::Shot(Gun::Sniper) => "sniper",
             Cue::Shot(Gun::Cannon) => "cannon",
+            Cue::Shot(Gun::Heavy) => "heavy",
             Cue::Shot(Gun::Rocket) => "rocket",
+            Cue::Shot(Gun::Flame) => "flame",
+            Cue::Shot(Gun::Spray) => "spray",
+            Cue::Shot(Gun::Laser) => "laser",
+            Cue::Shot(Gun::Rail) => "rail",
+            Cue::Shot(Gun::Pulse) => "pulse",
             Cue::Launch => "launch",
             Cue::Burst => "burst",
             Cue::Ping => "ping",
             Cue::Blast => "blast",
             Cue::Strike => "strike",
+            Cue::Crush => "crush",
+            Cue::Fall => "fall",
             Cue::Kill { building: true } => "building",
             Cue::Kill { building: false } => "unit",
+            Cue::Off(Engine::Tracks) => "off-tracks",
+            Cue::Off(Engine::Wheels) => "off-wheels",
+            Cue::Off(Engine::Bike) => "off-bike",
+            Cue::Off(Engine::Rotor) => "off-rotor",
+            Cue::Off(Engine::Jet) => "off-jet",
+            Cue::Ready => "ready",
+            Cue::Built => "built",
             Cue::Cash => "cash",
             Cue::Click => "click",
             Cue::Refused => "refused",
             Cue::Promoted => "promoted",
-            _ => return None,
-        })
+            Cue::Alert => "alert",
+            Cue::News => "news",
+            Cue::Rails => "rails",
+            Cue::Horn => "horn",
+        }
     }
 
     /// Whether it is part of a fight, for the music.
@@ -178,13 +270,14 @@ impl Cue {
                 | Cue::Blast
                 | Cue::Strike
                 | Cue::Crush
+                | Cue::Fall
                 | Cue::Kill { .. }
         )
     }
 
     /// Heard over and over, so it is played at a few pitches in turn.
     pub fn varies(self) -> bool {
-        self.is_fight() || self == Cue::Rails
+        self.is_fight() || matches!(self, Cue::Off(_) | Cue::Rails)
     }
 }
 
@@ -207,12 +300,12 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                 }
                 if !splash {
                     // It sounds as it looks (`fx::Look`).
-                    let gun = shooter.map_or(Gun::Rifle, |s| Gun::of(Look::of_hit(world, s)));
+                    let gun = shooter.map_or(Gun::Rifle, |s| Gun::of_hit(world, s));
                     out.push((Cue::Shot(gun), Some(from)));
                     // One bullet in four rings off a vehicle.
                     let hard = matches!(world.rules.def(target_def).armour, Armour::Light | Armour::Heavy);
                     if hard
-                        && matches!(gun, Gun::Rifle | Gun::Machine)
+                        && matches!(gun, Gun::Rifle | Gun::Machine | Gun::Gatling)
                         && (world.tick() / 3 + target.index).is_multiple_of(4)
                     {
                         out.push((Cue::Ping, Some(at)));
@@ -224,7 +317,12 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                     // One that burns first is heard to go up when it does (`view::burn`).
                     let d = world.rules.def(target_def);
                     let burns = d.is_unit() && !crushed && crate::fx::burns(d, target).is_some();
-                    out.push((if burns { Cue::Burst } else { Cue::Kill { building: d.is_building() } }, Some(at)));
+                    let cue = match d.armour {
+                        _ if burns => Cue::Burst,
+                        Armour::Infantry => Cue::Fall,
+                        _ => Cue::Kill { building: d.is_building() },
+                    };
+                    out.push((cue, Some(at)));
                 }
             }
             Event::Loosed { def, from, at, .. } if seen(from) || seen(at) => {

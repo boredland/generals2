@@ -1,7 +1,8 @@
 //! What the announcers and the units say: `voice/lines.toml`, spoken by text-to-speech models
 //! and packed by `scripts/make-voices.py` (which describes the file). A browser fetches the
 //! pack once the game runs, so the start doesn't wait for it; until then, or without it,
-//! warnings are tones and units are silent. A line is decoded when it is said.
+//! warnings are tones and units are silent. A line is decoded when it is said. The recorded
+//! effects (`audio.rs`) come in a pack of the same kind.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -95,8 +96,13 @@ impl Lines {
         (at == data.len()).then_some(Lines { ident, setup, rate, lines, data })
     }
 
+    /// How many lines there are under `key`.
+    pub fn count(&self, key: &str) -> usize {
+        self.lines.get(key).map_or(0, Vec::len)
+    }
+
     /// The line under `key`, the `turn`th of those there are.
-    fn say(&self, key: &str, turn: usize) -> Option<Sound> {
+    pub fn say(&self, key: &str, turn: usize) -> Option<Sound> {
         let lines = self.lines.get(key)?;
         let line = &lines[turn % lines.len()];
         let mut window = PreviousWindowRight::new();
@@ -130,19 +136,13 @@ pub fn side_key(side: Faction) -> &'static str {
     }
 }
 
-/// The player's own sound for `key`, which is named like the lines here (`web/sounds.js`).
-pub fn own(key: &str, turn: usize) -> Option<Sound> {
-    let bytes = crate::platform::own_sound(key, turn)?;
-    crate::alpha::read_wav(&bytes).map_err(|e| warn!("{key}: {e}")).ok().map(crate::alpha::Wav::into_sound)
-}
-
 /// The pack on its way.
 #[derive(Resource)]
 pub struct Coming(Mutex<Receiver<Vec<u8>>>);
 
 pub fn fetch(mut commands: Commands) {
     let (tx, rx) = channel();
-    crate::platform::voices(move |bytes| {
+    crate::platform::pack(crate::platform::Pack::Voices, move |bytes| {
         let _ = tx.send(bytes);
     });
     commands.insert_resource(Coming(Mutex::new(rx)));

@@ -11,6 +11,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Whether this build runs in a browser.
 pub const WEB: bool = cfg!(target_arch = "wasm32");
 
+/// The packs of sounds that come with the game.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pack {
+    /// What units and announcers say (`voice/lines.pack`).
+    Voices,
+    /// Guns, blasts, engines and the rest (`sound/effects.pack`).
+    Effects,
+}
+
 /// Runs `work` on a thread of its own; in a browser right here, before this returns.
 pub fn background(work: impl FnOnce() + Send + 'static) {
     if WEB {
@@ -38,17 +47,6 @@ mod imp {
 
     pub fn invite(_code: &str) {}
 
-    pub fn sounds_panel() {}
-
-    /// Only a page keeps a player's own sounds (`web/sounds.js`).
-    pub fn own_sound(_key: &str, _turn: usize) -> Option<Vec<u8>> {
-        None
-    }
-
-    pub fn own_sounds(_key: &str) -> usize {
-        0
-    }
-
     pub fn page_music(_side: &str, _volume: f32) -> bool {
         false
     }
@@ -57,9 +55,12 @@ mod imp {
         None
     }
 
-    /// Hands over the spoken lines (`voice.rs`).
-    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
-        got(include_bytes!("../voice/lines.pack").to_vec());
+    /// Hands over a pack of sounds (`voice.rs`).
+    pub fn pack(which: Pack, got: impl FnOnce(Vec<u8>) + Send + 'static) {
+        got(match which {
+            Pack::Voices => include_bytes!("../voice/lines.pack").to_vec(),
+            Pack::Effects => include_bytes!("../sound/effects.pack").to_vec(),
+        });
     }
 
     pub fn now() -> SystemTime {
@@ -125,32 +126,9 @@ mod imp {
         page("invite", code);
     }
 
-    /// The page's panel for the player's own sounds: only it can ask for files.
-    pub fn sounds_panel() {
-        page("soundsPanel", "");
-    }
-
-    /// The `turn`th of the player's own WAVs for `key`, if they brought any (`web/sounds.js`).
-    pub fn own_sound(key: &str, turn: usize) -> Option<Vec<u8>> {
-        let w = web_sys::window()?;
-        let f = js_sys::Reflect::get(&w, &"ownSound".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-        let bytes = f.call2(&w, &key.into(), &(turn as f64).into()).ok()?;
-        Some(bytes.dyn_into::<js_sys::Uint8Array>().ok()?.to_vec())
-    }
-
-    /// How many of them there are.
-    pub fn own_sounds(key: &str) -> usize {
-        let count = || {
-            let w = web_sys::window()?;
-            let f = js_sys::Reflect::get(&w, &"ownSounds".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-            f.call1(&w, &key.into()).ok()?.as_f64()
-        };
-        count().map_or(0, |n| n as usize)
-    }
-
     /// Has the page play the soundtrack from YouTube at `volume` (0: silence), the pieces of
-    /// `side` (`voice::side_key`; "" in the menus); false when the player hasn't turned it on or it isn't
-    /// there yet, and ours plays.
+    /// `side` (`voice::side_key`; "" in the menus); false while it isn't there yet, failed or was
+    /// closed, and ours plays.
     pub fn page_music(side: &str, volume: f32) -> bool {
         let play = || {
             let w = web_sys::window()?;
@@ -182,11 +160,16 @@ mod imp {
         Some(code)
     }
 
-    /// Fetches the spoken lines (`voice.rs`), beside the page; if they don't come, nobody speaks.
-    pub fn voices(got: impl FnOnce(Vec<u8>) + Send + 'static) {
+    /// Fetches a pack of sounds (`voice.rs`), beside the page; if the voices don't come, nobody
+    /// speaks, and without the effects what is synthesized stays.
+    pub fn pack(which: Pack, got: impl FnOnce(Vec<u8>) + Send + 'static) {
         let ask = || -> Result<(), wasm_bindgen::JsValue> {
             let request = web_sys::XmlHttpRequest::new()?;
-            request.open_with_async("GET", "lines.pack", true)?;
+            let name = match which {
+                Pack::Voices => "lines.pack",
+                Pack::Effects => "effects.pack",
+            };
+            request.open_with_async("GET", name, true)?;
             request.set_response_type(web_sys::XmlHttpRequestResponseType::Arraybuffer);
             let r = request.clone();
             // Fires once, for an answer and a failure alike, and frees itself.
