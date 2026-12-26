@@ -18,7 +18,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
 
-use super::{Layout, ROAD_HALF_WIDTH, fbm, hash, mip_chain};
+use super::roads::Surface;
+use super::{Layout, fbm, hash, mip_chain};
 
 /// Texels per world unit: a tyre line is a little over one texel wide.
 const PER_UNIT: f32 = 3.0;
@@ -41,6 +42,10 @@ pub(super) struct GroundMarks {
     #[texture(101)]
     #[sampler(102)]
     texture: Handle<Image>,
+    /// Roads and patches laid over an imported map's ground (`roads::Paint`).
+    #[texture(103)]
+    #[sampler(104)]
+    paint: Handle<Image>,
 }
 
 pub(super) const SHADER: &str = "embedded://g2_client/terrain/ground.wesl";
@@ -58,11 +63,16 @@ fn luma(c: Color) -> f32 {
 }
 
 impl GroundMarks {
-    pub fn new(layout: &Layout, texture: Handle<Image>) -> GroundMarks {
+    pub fn new(layout: &Layout, texture: Handle<Image>, paint: Handle<Image>) -> GroundMarks {
         // Tracks turn the ochre grass (`Layout::color`) into the pale dirt of the roads'
         // shoulders: the dirt colour over the grass's luminance.
         let grass = Color::srgb(0.53, 0.40, 0.21);
-        let dirt = Color::srgb(0.64, 0.50, 0.32).to_linear();
+        // On an imported map they are churned earth, a little darker than whatever they cross.
+        let (grass, dirt) = match layout.source {
+            None => (grass, Color::srgb(0.64, 0.50, 0.32)),
+            Some(_) => (Color::srgb(0.53, 0.53, 0.53), Color::srgb(0.51, 0.46, 0.39)),
+        };
+        let dirt = dirt.to_linear();
         let k = 1.0 / luma(grass);
         GroundMarks {
             area: Vec4::new(0.0, 0.0, layout.width, layout.height),
@@ -72,6 +82,7 @@ impl GroundMarks {
             // grade deepens shadows further.
             scorch: Vec4::new(0.06, 0.05, 0.05, 1.0),
             texture,
+            paint,
         }
     }
 }
@@ -200,9 +211,15 @@ pub(super) fn paint(layout: &Layout, wrecks: &[Vec2]) -> Marks {
     // Ruts: two lanes of wheel lines down each road, each line wandering a little and worn
     // away in places, plus fainter strays between them.
     for (k, road) in layout.roads.iter().enumerate() {
+        if road.kind.surface != Surface::Dirt || road.kind.half < 1.0 {
+            continue;
+        }
         let len = road.length();
         let steps = (len / 1.5).ceil().max(1.0) as usize;
+        // A narrow road is one lane, and its ruts are shallower.
+        let narrow = road.kind.half < AXLE * 2.0;
         let lanes = [-AXLE * 1.6, -AXLE * 0.6, AXLE * 0.6, AXLE * 1.6, -0.2, 0.9];
+        let lanes = if narrow { &[-AXLE / 2.0, AXLE / 2.0][..] } else { &lanes[..] };
         for (l, &offset) in lanes.iter().enumerate() {
             let s = seed.wrapping_add(k as u32 * 17 + l as u32 * 3);
             let stray = l >= 4;
@@ -218,7 +235,7 @@ pub(super) fn paint(layout: &Layout, wrecks: &[Vec2]) -> Marks {
                     (p, strength)
                 })
                 .collect();
-            m.path(&points, 0.36, Channel::Shade(0.62));
+            m.path(&points, 0.36, Channel::Shade(if narrow { 0.78 } else { 0.62 }));
         }
     }
     // Tracks: pairs of pale lines, as left by vehicles driving cross-country. From each base
@@ -255,8 +272,7 @@ pub(super) fn paint(layout: &Layout, wrecks: &[Vec2]) -> Marks {
                     // Faint at both ends, and gone on roads (worn in already), slopes and water.
                     let fade = (t * 6.0).min((1.0 - t) * 6.0).min(1.0);
                     let wear = (fbm(t * len * 0.03, 5.0, 2, s + 1) * 1.8 - 0.2).clamp(0.0, 1.0);
-                    let open =
-                        layout.road(p) > ROAD_HALF_WIDTH && layout.slope(p) < 0.4 && layout.water_depth(p).is_none();
+                    let open = layout.road(p) > 0.0 && layout.slope(p) < 0.4 && layout.water_depth(p).is_none();
                     (p, if open { fade * wear } else { 0.0 })
                 })
                 .collect();
@@ -264,8 +280,9 @@ pub(super) fn paint(layout: &Layout, wrecks: &[Vec2]) -> Marks {
         }
     }
     // Scorched patches: about one per 70×70 units of open field, kept off the base areas (the
-    // fighting hasn't reached them yet), and one under every wreck.
-    let count = (layout.width * layout.height / 4900.0) as i32;
+    // fighting hasn't reached them yet), and one under every wreck. An imported map's own ground
+    // is whole: only the wrecks there.
+    let count = if layout.source.is_some() { 0 } else { (layout.width * layout.height / 4900.0) as i32 };
     for k in 0..count {
         let r = |q: u32| hash(k, 7, seed.wrapping_add(3400 + q));
         let p = Vec2::new(r(0) * layout.width, r(1) * layout.height);

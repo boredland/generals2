@@ -23,6 +23,11 @@ Reference footage (local-only):
 
 ## Terrain (`terrain.rs`)
 
+What follows is the built-in savanna. An imported map keeps its own climate instead:
+
+- **Ground of imported maps** (`terrain/tones.rs`): every one of the original's terrain types has a tone from a palette of ours, picked near the average colour of its texture, so grass is green in the Alps and straw in the desert. A type may have frost, fallen leaves or dry grass in patches over it. The tones are toned down a little, as the grade adds colour. The outer ridge and steep faces take the map's commonest rock.
+- **Roads of imported maps** (`terrain/roads.rs`): each type is drawn as what it is (asphalt with its lines, dirt, gravel, cobbles, pavement, railway) and as wide as it was, into a texture of 4 texels a unit (fewer on the biggest maps). Painted markings, cracks and parking lines are left out. The open field has no scorch marks there.
+
 - Dry savanna in warm brown-ochre (the footage's open ground measures about sRGB 135/103/62), with olive only in scattered patches, bleached straw and denser darker grass 10-30 units across, bare dirt, dark speckle and noise at several scales. A tiling procedural detail texture adds dark tuft clumps, lit blades and grit, so the ground is busy at every zoom.
 - Light worn **dirt roads** link the bases, supply piles and oil wells, so the economy routes are readable at a glance. Each carries two lanes of **tyre ruts**, wandering and worn away in places, about 15% darker than the road as in the footage.
 - **Ground marks** (`terrain/marks.rs`): a map-wide texture (3 texels per unit) the ground's shader applies before lighting, for what the 2-3-unit ground grid can't hold: the ruts, pale paired **vehicle tracks** across the grass from the bases out and to their resources, and ragged near-black **scorch** patches (the footage's sRGB 30/15/2 on 102/75/23) in the open field and under every wreck. Bases and resource sites stay unscorched.
