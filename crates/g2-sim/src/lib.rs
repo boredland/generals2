@@ -35,6 +35,7 @@ pub mod rng;
 pub mod sea;
 mod sent;
 pub mod sight;
+pub mod train;
 pub mod world;
 
 pub use command::{Command, CommandKind, Reject};

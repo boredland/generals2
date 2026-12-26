@@ -77,6 +77,7 @@ mod tooltip;
 mod touch;
 mod town;
 mod training;
+mod trains;
 mod utfwin;
 mod view;
 mod voice;

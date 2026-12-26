@@ -430,9 +430,11 @@ fn effect_for(cue: Cue) -> Option<&'static str> {
         | Cue::Crush
         | Cue::Fall
         | Cue::Off(_)
-        | Cue::News
         | Cue::Dive
-        | Cue::Static => {
+        | Cue::Static
+        | Cue::Rails
+        | Cue::Horn
+        | Cue::News => {
             return None;
         }
     })

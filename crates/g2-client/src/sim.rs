@@ -662,6 +662,26 @@ pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
                 hits.0.push(Shot::line(from, at, crate::fx::Look::Beam { rail: false }, None))
             }
             g2_sim::world::Event::RunOver { man, at, .. } => hits.0.push(Shot::RunOver { man, at }),
+            g2_sim::world::Event::HitByTrain { target, def, at, .. } => {
+                let man = world.rules.def(def).armour == g2_sim::Armour::Infantry;
+                if man && world.rules.def(def).is_unit() {
+                    hits.0.push(Shot::RunOver { man: target, at });
+                }
+                hits.0.push(Shot::Hit {
+                    from: at,
+                    at,
+                    killed: true,
+                    tracer: false,
+                    target: Some(def),
+                    look: None,
+                    air: (0.0, 0.0),
+                    gun: None,
+                    on: Some(target),
+                    nth: 0,
+                    hull: 0.0,
+                    crushed: true,
+                });
+            }
             g2_sim::world::Event::Transformed { at, .. } => hits.0.push(Shot::DigIn { at }),
             g2_sim::world::Event::FieldLanded { at, radius, hostile, .. } => {
                 hits.0.push(Shot::Field { at, radius, hostile })

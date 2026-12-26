@@ -462,14 +462,14 @@ impl Plugin for ViewPlugin {
         app.init_resource::<Mirror>().init_resource::<FarView>().add_systems(
             Update,
             (
-                (setup_scene, spawn_landmarks).chain().run_if(crate::menu::scene_start),
+                (setup_scene, spawn_landmarks, crate::trains::spawn).chain().run_if(crate::menu::scene_start),
                 crate::look::reflect,
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 (crate::procanim::leave_bodies, leave_hulks).chain(),
                 stock,
                 (sync_entities, leave_planks).chain(),
                 crate::site::build,
-                interpolate,
+                (interpolate, crate::trains::drive),
                 choose_detail,
                 crate::procanim::drive,
                 crate::procanim::pose_parts,
@@ -698,7 +698,7 @@ fn part_bundle(
 /// Spawns `parts` (`part_bundle`). Parts that move (`procanim.rs`) follow the pose of `owner`,
 /// the sim entity's root; without one they stand still.
 #[allow(clippy::too_many_arguments)]
-fn spawn_parts(
+pub(crate) fn spawn_parts(
     parent: &mut ChildSpawnerCommands,
     assets: &Assets3d,
     owner: Option<Entity>,

@@ -144,6 +144,23 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 give * 1.8 + sine_sweep(95.0, 42.0, 0.2, t) * env(t, 0.003, 0.1) * 0.8
             })
         }
+        // Two axles over a joint, and the weight behind them rolling on until the next.
+        Cue::Rails => {
+            let (mut lp, mut low) = (Lowpass::new(1_500.0), Lowpass::new(170.0));
+            render(0.95, |t, _| {
+                let knock = |t: f32| if t < 0.0 { 0.0 } else { env(t, 0.002, 0.028) };
+                let n = lp.apply(noise.next());
+                let iron = |t: f32| (n * 1.3 + sine(210.0, t) * 0.5 + sine(94.0, t) * 0.7) * knock(t);
+                let swell = (t / 0.25).min(1.0) * ((0.95 - t) / 0.45).clamp(0.0, 1.0);
+                iron(t) + iron(t - 0.085) * 0.8 + low.apply(noise.next()) * swell * 2.6
+            })
+        }
+        // A diesel's horn: a chord of three reeds that swells, holds and stops.
+        Cue::Horn => render(1.5, |t, _| {
+            let reed = |f: f32| sine(f, t) + sine(2.0 * f, t) * 0.55 + sine(3.0 * f, t) * 0.3;
+            let breath = (t / 0.07).min(1.0) * ((1.5 - t) / 0.18).clamp(0.0, 1.0);
+            (reed(277.0) + reed(330.0) * 0.9 + reed(415.0) * 0.7) * breath * (0.94 + 0.06 * sine(5.0, t)) * 0.4
+        }),
         // A grunt: a falling buzz, as through a mouth.
         Cue::Fall => {
             let mut lp = Lowpass::new(900.0);
