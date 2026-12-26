@@ -1,6 +1,7 @@
 //! Pictures of each def's own model for the framed HUD's portrait and build tray (docs/STYLE.md,
 //! HUD): the procedural model as the battlefield draws it, in its owner's team colour, stood in
-//! a studio of its own (a fixed key light, a three-quarter view, a transparent background) and
+//! a studio of its own (a fixed key light, a three-quarter view),
+//! in a small scene of its side's country painted behind it, and
 //! rendered once into a small image, cached by def, faction and team colour. The studios sit on
 //! a render layer of their own, so the battlefield's cameras never see them, and go once their
 //! picture is taken. The HUD shows a class silhouette until then.
@@ -22,9 +23,10 @@ use crate::sim::Sim;
 
 /// The first studio's render layer; the battlefield's cameras draw layer 0 only.
 const FIRST_LAYER: usize = 1;
-/// Pixels a side: the portrait shows a picture 68 px wide at 720p (102 at 1080p), a build
-/// button 42 (63).
-const SIDE: u32 = 128;
+/// A picture's pixels: a build button shows it 104 px wide at 720p (156 at 1080p).
+const SIZE: UVec2 = UVec2::new(256, 160);
+/// Its width over its height, which the build buttons and the portrait share.
+pub(crate) const ASPECT: f32 = SIZE.x as f32 / SIZE.y as f32;
 /// Studios open at once. Each is a camera with its own passes and per-view buffers, drawn
 /// every frame until its picture is taken: about 10 MB of peak memory a studio. Four take a
 /// faction's 14 to 17 pictures in five frames, as twelve did.
@@ -199,11 +201,13 @@ const FILL: f32 = 14_000.0;
 
 /// Takes the pictures asked for: opens a studio for each while there are free ones, and closes
 /// a studio once its picture is complete.
+#[allow(clippy::too_many_arguments)]
 fn shoot(
     mut commands: Commands,
     sim: Res<Sim>,
     assets: Option<Res<crate::view::Assets3d>>,
     images: Option<ResMut<Assets<Image>>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     sky: Option<Res<crate::sky::Sky>>,
     frames: Res<Frames>,
     mut thumbs: ResMut<Thumbs>,
@@ -238,7 +242,14 @@ fn shoot(
         }
         let Some(slot) = busy.iter().position(|b| !b) else { break };
         busy[slot] = true;
-        let (centre, side) = frame(&parts, view);
+        let (centre, size) = frame(&parts, view);
+        let flies = matches!(sim.world.rules.def(key.def).class, g2_sim::Class::Unit { flies: true, .. });
+        let scene = materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(backdrop(&parts, view, centre, size, key, flies))),
+            unlit: true,
+            ..default()
+        });
+        let sheet = meshes.add(Rectangle::from_size(size * 1.01));
         // Below the ground, out of the way of anything on the battlefield's layer.
         let origin = Vec3::new(0.0, -REACH, 0.0);
         let image = t.image.get_or_insert_with(|| images.add(target())).clone();
@@ -248,6 +259,9 @@ fn shoot(
                 for part in parts {
                     s.spawn((part, studio(slot)));
                 }
+                // Behind the model as the camera sees it, square to the view.
+                let far = Transform::from_translation(view * centre.extend(-0.9 * REACH)).with_rotation(view);
+                s.spawn((Mesh3d(sheet), MeshMaterial3d(scene), far, studio(slot)));
             })
             .id();
         let camera = commands
@@ -259,7 +273,7 @@ fn shoot(
                 Camera { order: -1, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
                 RenderTarget::from(image),
                 Projection::Orthographic(OrthographicProjection {
-                    scaling_mode: ScalingMode::Fixed { width: side, height: side },
+                    scaling_mode: ScalingMode::Fixed { width: size.x, height: size.y },
                     near: 0.0,
                     far: 2.0 * REACH,
                     ..OrthographicProjection::default_3d()
@@ -304,14 +318,14 @@ fn shoot(
 
 /// A picture's render target: the GPU keeps the only copy, as nothing reads it back.
 fn target() -> Image {
-    let mut image = Image::new_target_texture(SIDE, SIDE, TextureFormat::Rgba8UnormSrgb, None);
+    let mut image = Image::new_target_texture(SIZE.x, SIZE.y, TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     image
 }
 
-/// The square of the view that holds every part with a margin: its centre in view space and
-/// its side. Box corners bound cylinders and spheres too.
-fn frame(parts: &[(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)], view: Quat) -> (Vec2, f32) {
+/// The part of the view that holds every part with a margin, in a picture's shape: its centre in
+/// view space and its size. Box corners bound cylinders and spheres too.
+fn frame(parts: &[(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)], view: Quat) -> (Vec2, Vec2) {
     let to_view = view.inverse();
     let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
     for (.., tf) in parts {
@@ -326,9 +340,116 @@ fn frame(parts: &[(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)], view: 
         }
     }
     if lo.x > hi.x {
-        return (Vec2::ZERO, 1.0);
+        return (Vec2::ZERO, Vec2::new(ASPECT, 1.0));
     }
-    ((lo + hi) / 2.0, (hi - lo).max_element() * MARGIN)
+    let tall = (hi.y - lo.y).max((hi.x - lo.x) / ASPECT) * MARGIN;
+    ((lo + hi) / 2.0, Vec2::new(tall * ASPECT, tall))
+}
+
+/// Smooth noise in 0..1, a feature a unit.
+fn noise(p: Vec2, seed: f32) -> f32 {
+    let hash = |c: Vec2| ((c.x * 127.1 + c.y * 311.7 + seed * 74.7).sin() * 43_758.547).rem_euclid(1.0);
+    let (cell, f) = (p.floor(), p - p.floor());
+    let s = f * f * (Vec2::splat(3.0) - 2.0 * f);
+    let row = |y: f32| hash(cell + Vec2::new(0.0, y)).lerp(hash(cell + Vec2::new(1.0, y)), s.x);
+    row(0.0).lerp(row(1.0), s.y)
+}
+
+/// The scene behind a model: open ground of its side's country with the model's shadow on it,
+/// ridges in the haze and the sky over them; for what flies, sky and cloud alone. No two defs
+/// have the same.
+fn backdrop(
+    parts: &[(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)],
+    view: Quat,
+    centre: Vec2,
+    size: Vec2,
+    key: &Key,
+    flies: bool,
+) -> Image {
+    let rgb = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
+    // Ground, haze at the horizon, the sky overhead.
+    let (ground, haze, high) = match key.faction {
+        Some(Faction::Eu) => (rgb(0.17, 0.23, 0.10), rgb(0.62, 0.72, 0.80), rgb(0.13, 0.28, 0.50)),
+        Some(Faction::Apa) => (rgb(0.30, 0.22, 0.13), rgb(0.88, 0.62, 0.40), rgb(0.30, 0.26, 0.42)),
+        Some(Faction::Gla) => (rgb(0.46, 0.33, 0.18), rgb(0.90, 0.78, 0.55), rgb(0.28, 0.42, 0.52)),
+        None => (rgb(0.24, 0.25, 0.20), rgb(0.70, 0.74, 0.76), rgb(0.24, 0.34, 0.46)),
+    };
+    let seed = f32::from(key.def.0);
+    let (mut lo, mut hi, mut top) = (Vec2::MAX, Vec2::MIN, 0.0f32);
+    for (.., tf) in parts {
+        for c in 0..8 {
+            let half = |bit: i32| if c & bit == 0 { -0.5 } else { 0.5 };
+            let p = tf.transform_point(Vec3::new(half(1), half(2), half(4)));
+            (lo, hi, top) = (lo.min(p.xz()), hi.max(p.xz()), top.max(p.y));
+        }
+    }
+    // Where the ground behind the model ends in the view, never lower than the model's far corner.
+    let to_view = view.inverse();
+    let back = [lo, hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y)]
+        .map(|c| (to_view * Vec3::new(c.x, 0.0, c.y)).y)
+        .into_iter()
+        .fold(f32::MIN, f32::max);
+    let horizon = (centre.y + 0.16 * size.y).max(back + 0.03 * size.y);
+    // The key light comes over the viewer's left shoulder: shadows fall right and away.
+    let cast = view * Vec3::new(0.9, -1.1, -0.8);
+    let fall = cast.xz() / -cast.y * (top * 0.5).min(0.2 * size.y);
+    let mut data = Vec::with_capacity((SIZE.x * SIZE.y * 4) as usize);
+    for j in 0..SIZE.y {
+        for i in 0..SIZE.x {
+            let uv = (Vec2::new(i as f32, j as f32) + 0.5) / SIZE.as_vec2();
+            let p = centre + (uv - 0.5) * size * Vec2::new(1.0, -1.0);
+            let up = (p.y - horizon) / size.y;
+            let cloud = noise(uv * Vec2::new(3.0, 7.0), seed) * 0.6 + noise(uv * Vec2::new(8.0, 17.0), seed) * 0.4;
+            let mut color = if flies {
+                haze.lerp(high, 1.0 - uv.y * 0.9).lerp(Vec3::splat(0.92), ((cloud - 0.5) * 2.2).clamp(0.0, 0.65))
+            } else if up > 0.0 {
+                let sky = haze.lerp(high, (up * 2.2).min(1.0));
+                let sky = sky.lerp(Vec3::splat(0.92), ((cloud - 0.55) * 1.6).clamp(0.0, 0.4));
+                // Two ridges, the further one paler.
+                let ridge = |wide: f32, tall: f32, n: f32| {
+                    tall * (0.35
+                        + noise(Vec2::new(uv.x * wide, n), seed)
+                        + 0.25 * noise(Vec2::new(uv.x * 19.0, n), seed))
+                };
+                if up < ridge(4.0, 0.05, 3.0) {
+                    haze.lerp(ground, 0.55)
+                } else if up < ridge(3.0, 0.11, 9.0) {
+                    haze.lerp(ground, 0.25)
+                } else {
+                    sky
+                }
+            } else {
+                // The point of the ground this pixel looks at.
+                let ahead = view * Vec3::NEG_Z;
+                let from = view * p.extend(0.0);
+                let at = (from - ahead * (from.y / ahead.y)).xz();
+                let grain = noise(at * 40.0 / size.x, seed) * 0.5 + noise(at * 11.0 / size.x, seed) * 0.5;
+                let bare = ground * (0.72 + 0.6 * grain);
+                let far = (1.0 + up / 0.35).clamp(0.0, 1.0);
+                let mut c = bare.lerp(haze, 0.4 * far * far);
+                // Dark close under the model, softer where its shadow falls.
+                let reach = |by: Vec2| {
+                    let (mid, half) = ((lo + hi) / 2.0 + by, (hi - lo) / 2.0);
+                    ((at - mid).abs() - half * 0.9).max(Vec2::ZERO).length() / (0.10 * size.y)
+                };
+                c *= 0.45 + 0.55 * reach(Vec2::ZERO).min(1.0);
+                c *= 0.55 + 0.45 * reach(fall).min(1.0);
+                c
+            };
+            // Darker toward the corners.
+            color *= 1.0 - 0.7 * (uv - 0.5).length_squared();
+            data.extend(color.to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+            data.push(255);
+        }
+    }
+    let extent = bevy::render::render_resource::Extent3d { width: SIZE.x, height: SIZE.y, depth_or_array_layers: 1 };
+    Image::new(
+        extent,
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 #[cfg(test)]

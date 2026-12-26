@@ -1450,10 +1450,13 @@ fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     for (k, &def) in own.iter().enumerate() {
         let x = left + 8.0 + k as f32 * 118.0;
         let team = general.faction as usize;
-        let node = Node { border_radius: kit.round(ROUND_SMALL), ..rect(x, 120.0, x + 110.0, 230.0) };
+        let node = Node {
+            border_radius: kit.round(ROUND_SMALL),
+            ..rect(x, 140.0, x + 110.0, 140.0 + 110.0 / crate::thumbs::ASPECT)
+        };
         c.spawn((node, BackgroundColor(veil(0.09)), Picture(Key { def, faction: Some(general.faction), team })));
         let name = rules.def(def).name.split_once(' ').map_or("", |n| n.1);
-        label(c, kit, name, rect(x - 4.0, 231.0, x + 114.0, 252.0), 12.0, MUTED, true);
+        label(c, kit, name, rect(x - 4.0, 212.0, x + 114.0, 233.0), 12.0, MUTED, true);
     }
     strong(c, kit, general.name, rect(552.0, 118.0, left, 152.0), 26.0, TEXT);
     prose(

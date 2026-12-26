@@ -266,6 +266,7 @@ impl World {
             FlightPhase::Taxi { .. } => {}
             FlightPhase::Aloft { idle } => {
                 let done = order == Order::Idle;
+                // Since when, 0 being never: on a match's first tick that is one tick ahead.
                 let idle = if !done {
                     0
                 } else if idle == 0 {
