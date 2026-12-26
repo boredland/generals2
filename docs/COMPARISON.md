@@ -123,9 +123,9 @@ at half speed all game. Time a GLA building in the original before copying the r
 ## 4. Map textures and artifacts
 
 **Since fixed** (for all official maps): ground colours by terrain type, asphalt and the other road types at
-their real widths, the railway, frosted grass and fallen leaves, and the scorch blotches. The table below
-is what was seen before. Still open: rock texture on cliffs, a detail texture for each kind of ground, freight yard and
-town buildings, tree size, the skirt outside the map, the edge of sight.
+their real widths, the railway, frosted grass and fallen leaves, the scorch blotches, and rock with cracks and
+ledges on cliffs. The table below is what was seen before. Still open: a detail texture for each kind of ground,
+freight yard and town buildings, tree size, the skirt outside the map, the edge of sight.
 
 All on Alpine Assault. Places are given on our map view, with the EU base at the top.
 
@@ -164,7 +164,7 @@ footage. That suits desert maps. The fault is that it is laid over alpine, winte
 
 1. Railway drawn as road, and frosted grass drawn as snow: two small name-matching fixes.
 2. A ground palette by the map's climate (green, desert, winter, city), and asphalt as its own road type.
-3. A rock texture for cliffs, then one detail texture for each kind of ground.
+3. A rock texture for cliffs (done), then one detail texture for each kind of ground.
 4. Half-speed building before the first power plant, once the GLA's case has been timed in the original.
 5. Each unit's own sight from 1.04.
 6. Repeat the income measurement at equal distance, then give the collector acceleration if it holds up.
