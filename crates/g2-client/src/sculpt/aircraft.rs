@@ -178,6 +178,7 @@ pub(super) fn eu_fighter(c: &mut Clay) -> Finish {
         for (x, z) in [(1.15, -0.95), (1.62, -1.35)] {
             gunmetal(c).cuboid(v(x, 0.9, z + 0.35), v(0.06, 0.1, 0.5));
             slung(c, v(x, 0.78, z - 0.3), 1.35, 0.075, orange());
+            c.tube(v(x, 0.78, z + 1.05));
             c.bevel = 0.05;
         }
         leg(c, v(0.72, 0.8, -0.9), 0.24, pale());
@@ -294,6 +295,7 @@ pub(super) fn eu_stealth(c: &mut Clay) -> Finish {
         c.paint(rgb(0.03, 0.03, 0.035));
         c.set(v(0.4, 1.66, 0.06), turn(0.5, 0.2, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.22, 0.18, 0.05)));
         // A bay door in each flank under a stub that sheds rain and radar alike.
+        c.tube(v(0.7, 0.8, 0.83));
         c.paint(skin * 1.35);
         wing(c, (0.5, 1.02, 0.75, -0.55), (1.35, 0.86, 0.1, -0.5), 0.14);
         c.paint(orange());
@@ -386,6 +388,7 @@ pub(super) fn longbow(c: &mut Clay) -> Finish {
         gunmetal(c).cuboid(v(1.75, 1.2, 0.15), v(0.5, 0.08, 0.7));
         for x in [1.58, 1.92] {
             slung(c, v(x, 1.03, -0.45), 1.35, 0.1, orange());
+            c.tube(v(x, 1.03, 0.9));
         }
         c.bevel = 0.05;
         c.paint(slate());
@@ -431,6 +434,7 @@ pub(super) fn longbow(c: &mut Clay) -> Finish {
     c.paint(slate()).turned(ring + Vec3::Y * 0.06, Vec3::NEG_Y, &[(0.0, 0.26), (0.14, 0.26), (0.24, 0.16)], 14);
     gunmetal(c);
     c.cuboid(ring + v(0.0, -0.17, 0.1), v(0.2, 0.18, 0.5));
+    c.muzzle(ring + v(0.0, -0.17, 1.25));
     for s in [-0.05, 0.05] {
         c.rod(ring + v(s, -0.17, 0.3), ring + v(s, -0.17, 1.25), 0.035, 7);
     }
@@ -500,6 +504,7 @@ pub(super) fn apa_fighter(c: &mut Clay) -> Finish {
         // One big missile a side.
         gunmetal(c).cuboid(v(1.2, 0.86, -0.45), v(0.08, 0.14, 0.7));
         slung(c, v(1.2, 0.68, -1.15), 1.95, 0.125, red());
+        c.tube(v(1.2, 0.68, 0.8));
         c.bevel = 0.05;
         leg(c, v(0.68, 0.9, -0.55), 0.26, deep());
         c.paint(deep()).rod(v(0.68, 0.7, -0.55), v(0.4, 0.8, -0.3), 0.04, 6);
@@ -624,6 +629,7 @@ pub(super) fn apa_transport(c: &mut Clay) -> Finish {
     c.paint(deep()).turned(ring + Vec3::Y * 0.05, Vec3::NEG_Y, &[(0.0, 0.42), (0.16, 0.42), (0.34, 0.24)], 16);
     gunmetal(c).cuboid(ring + v(0.0, -0.2, 0.2), v(0.42, 0.26, 0.7));
     for s in [-0.12, 0.12] {
+        c.muzzle(ring + v(s, -0.2, 1.82));
         c.rod(ring + v(s, -0.2, 0.5), ring + v(s, -0.2, 1.75), 0.055, 8);
         c.turned(ring + v(s, -0.2, 1.6), Vec3::Z, &[(0.0, 0.08), (0.22, 0.08)], 8);
     }

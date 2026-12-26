@@ -33,7 +33,7 @@ fn stats_agree_with_the_match() {
         let owner_of: std::collections::BTreeMap<g2_sim::EntityId, PlayerId> =
             w.entities().filter_map(|e| Some((e.id, e.owner?))).collect();
         let mut owner_of = owner_of;
-        let mut sold = vec![0i64; n];
+        let (mut sold, mut stolen) = (vec![0i64; n], vec![0i64; n]);
         let (mut earned, mut kills, mut lost, mut gone) = (vec![0i64; n], vec![0u32; n], vec![0u32; n], vec![None; n]);
         // Units inside a building or vehicle as of the last tick; and losses that are no kill:
         // those that died with it, and those of a side's own doing.
@@ -41,19 +41,33 @@ fn stats_agree_with_the_match() {
         let mut seen_units = vec![0u32; n];
         let mut seen: std::collections::BTreeSet<g2_sim::EntityId> = w.entities().map(|e| e.id).collect();
         while w.winner().is_none() && w.tick() < 30 * 60 * 30 {
+            let before: Vec<i64> = w.players().iter().map(|p| p.credits).collect();
             w.step();
             for e in w.events() {
                 match *e {
                     Event::Delivered { player, credits, .. } => earned[player.0 as usize] += credits,
+                    Event::PowerUsed { player, slot, at, .. } => {
+                        // What a hacker takes is the thief's earnings, but nothing the victim spent.
+                        if let g2_sim::defs::PowerKind::CashHack { credits } = w.power_in(player, slot).unwrap().kind {
+                            let near = w.entities().filter(|e| e.owner.is_some_and(|o| o != player));
+                            let victim = near.min_by_key(|e| e.pos.distance(at)).unwrap().owner.unwrap();
+                            stolen[victim.0 as usize] += credits.min(before[victim.0 as usize]);
+                        }
+                    }
                     Event::Sold { player, credits, .. } => sold[player.0 as usize] += credits,
-                    Event::Hit { shooter, target, killed: true, by, victim, .. } => {
+                    Event::Hit { shooter, target, killed: true, target_def, by, victim, .. } => {
+                        // One that rolled out into its death was never there between two ticks.
+                        let d = rules().def(target_def);
+                        if seen.insert(target) && d.is_unit() && !d.is_support_jet() {
+                            seen_units[victim.unwrap().0 as usize] += 1;
+                        }
                         // One caught in a blast of its own side's is no one's kill.
                         let own = victim == Some(by);
                         no_kill += own as u32;
                         if let Some(&by) = owner_of.get(&shooter).filter(|_| !own) {
                             kills[by.0 as usize] += 1;
                         }
-                        lost[owner_of[&target].0 as usize] += 1;
+                        lost[victim.unwrap().0 as usize] += 1;
                         for &(_, o) in inside.iter().filter(|&&(c, _)| c == target) {
                             lost[o] += 1;
                             no_kill += 1;
@@ -95,7 +109,7 @@ fn stats_agree_with_the_match() {
             );
             assert_eq!(
                 w.player(id).credits,
-                10_000 + s.earned + sold[p] - s.spent,
+                10_000 + s.earned + sold[p] - stolen[p] - s.spent,
                 "{name} p{p}: credits don't balance"
             );
             assert_eq!(s.units_built, seen_units[p], "{name} p{p}: units built");

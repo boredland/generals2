@@ -1,6 +1,7 @@
 //! What there is to hear: the kinds of sound, how each takes its place among the others, and
 //! what the sim's events call for.
 
+use g2_sim::Armour;
 use g2_sim::world::Event;
 
 use super::mixer::Mix;
@@ -29,7 +30,7 @@ impl Gun {
             Look::Bullets { heavy: false } | Look::Mob => Gun::Rifle,
             Look::Bullets { heavy: true } => Gun::Machine,
             Look::Cannon { .. } | Look::Shell { .. } | Look::Strike { .. } => Gun::Cannon,
-            Look::Rocket => Gun::Rocket,
+            Look::Rocket { .. } | Look::Bomb => Gun::Rocket,
             Look::Flame => Gun::Flame,
             Look::Toxin | Look::Hose => Gun::Spray,
             Look::Beam { .. } => Gun::Laser,
@@ -45,10 +46,16 @@ pub enum Cue {
     Shot(Gun),
     /// An artillery shell leaving the barrel.
     Launch,
+    /// A tank's shell or a rocket going off.
+    Burst,
+    /// A bullet off armour.
+    Ping,
     /// A shell landing.
     Blast,
     /// What a power sent coming down, or a charge going off.
     Strike,
+    /// Someone under a tank's tracks.
+    Crush,
     /// A unit or building destroyed.
     Kill { building: bool },
     /// One of our units rolled out, or one of our researches finished.
@@ -70,7 +77,7 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 21] = [
+    pub const ALL: [Cue; 24] = [
         Cue::Shot(Gun::Rifle),
         Cue::Shot(Gun::Machine),
         Cue::Shot(Gun::Cannon),
@@ -80,8 +87,11 @@ impl Cue {
         Cue::Shot(Gun::Laser),
         Cue::Shot(Gun::Pulse),
         Cue::Launch,
+        Cue::Burst,
+        Cue::Ping,
         Cue::Blast,
         Cue::Strike,
+        Cue::Crush,
         Cue::Kill { building: false },
         Cue::Kill { building: true },
         Cue::Ready,
@@ -108,8 +118,11 @@ impl Cue {
             Cue::Shot(Gun::Laser) => (0.26, 2, 4, 0.06),
             Cue::Shot(Gun::Pulse) => (0.18, 1, 3, 0.2),
             Cue::Launch => (0.4, 3, 4, 0.06),
+            Cue::Burst => (0.34, 2, 5, 0.06),
+            Cue::Ping => (0.12, 0, 3, 0.12),
             Cue::Blast => (0.55, 3, 6, 0.05),
             Cue::Strike => (0.85, 5, 4, 0.08),
+            Cue::Crush => (0.4, 3, 3, 0.08),
             Cue::Kill { building: false } => (0.45, 4, 5, 0.05),
             Cue::Kill { building: true } => (0.7, 5, 3, 0.1),
             Cue::Cash => (0.15, 6, 2, 0.08),
@@ -131,6 +144,8 @@ impl Cue {
             Cue::Shot(Gun::Cannon) => "cannon",
             Cue::Shot(Gun::Rocket) => "rocket",
             Cue::Launch => "launch",
+            Cue::Burst => "burst",
+            Cue::Ping => "ping",
             Cue::Blast => "blast",
             Cue::Strike => "strike",
             Cue::Kill { building: true } => "building",
@@ -145,7 +160,17 @@ impl Cue {
 
     /// Whether it is part of a fight, for the music.
     pub fn is_fight(self) -> bool {
-        matches!(self, Cue::Shot(_) | Cue::Launch | Cue::Blast | Cue::Strike | Cue::Kill { .. })
+        matches!(
+            self,
+            Cue::Shot(_)
+                | Cue::Launch
+                | Cue::Burst
+                | Cue::Ping
+                | Cue::Blast
+                | Cue::Strike
+                | Cue::Crush
+                | Cue::Kill { .. }
+        )
     }
 
     /// Heard over and over, so it is played at a few pitches in turn.
@@ -165,7 +190,7 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
     let mut out = Vec::new();
     for e in world.events() {
         match *e {
-            Event::Hit { shooter, at, killed, splash, target_def, .. } => {
+            Event::Hit { shooter, target, at, killed, splash, target_def, .. } => {
                 let shooter = world.entity(shooter);
                 let from = shooter.map_or(at, |s| s.pos);
                 if !seen(at) && !seen(from) {
@@ -175,11 +200,29 @@ pub fn sim_cues(sim: &Sim) -> Vec<(Cue, Option<g2_sim::Vec2>)> {
                     // It sounds as it looks (`fx::Look`).
                     let gun = shooter.map_or(Gun::Rifle, |s| Gun::of(Look::of_unit(world, s)));
                     out.push((Cue::Shot(gun), Some(from)));
+                    // One bullet in four rings off a vehicle.
+                    let hard = matches!(world.rules.def(target_def).armour, Armour::Light | Armour::Heavy);
+                    if hard
+                        && matches!(gun, Gun::Rifle | Gun::Machine)
+                        && (world.tick() / 3 + target.index).is_multiple_of(4)
+                    {
+                        out.push((Cue::Ping, Some(at)));
+                    }
                 }
-                if killed {
-                    out.push((Cue::Kill { building: world.rules.def(target_def).is_building() }, Some(at)));
+                // A man run over is heard as that (below); a vehicle goes up as well, and at once.
+                let crushed = world.events().iter().any(|e| matches!(e, Event::RunOver { man, .. } if *man == target));
+                if killed && !(crushed && world.rules.def(target_def).armour == Armour::Infantry) {
+                    // One that burns first is heard to go up when it does (`view::burn`).
+                    let d = world.rules.def(target_def);
+                    let burns = d.is_unit() && !crushed && crate::fx::burns(d, target).is_some();
+                    out.push((if burns { Cue::Burst } else { Cue::Kill { building: d.is_building() } }, Some(at)));
                 }
             }
+            Event::Loosed { def, from, at, .. } if seen(from) || seen(at) => {
+                out.push((Cue::Shot(Gun::of(Look::of_bolt(world.rules.def(def)))), Some(from)));
+            }
+            Event::RunOver { at, .. } if seen(at) => out.push((Cue::Crush, Some(at))),
+            Event::Struck { at, .. } if seen(at) => out.push((Cue::Burst, Some(at))),
             Event::Fired { from, .. } if seen(from) => out.push((Cue::Launch, Some(from))),
             Event::Landed { at, source, .. } if seen(at) => {
                 let strike = matches!(Look::of_shell(world, source), Look::Strike { .. });

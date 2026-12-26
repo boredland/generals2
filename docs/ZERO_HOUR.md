@@ -31,11 +31,16 @@ In the order they were built.
    armour classes with a bonus; inner and outer blast radius; clips and reloads; gatling guns that spin up;
    minimum ranges;
    veterancy as Zero Hour's (health 120, 130, 150%, damage 110, 120, 130%, rate of fire 120, 140, 160%);
-   shells that scatter, more so at infantry; the wait before a shot; and blasts that hurt their own side,
-   save those that Zero Hour lets off (`spares`).
+   shells that scatter, more so at infantry; the wait before a shot; shells and rockets that take their time
+   to arrive and do their damage only then (bullets and beams hit at once), rockets gathering speed on the way;
+   turrets, and the hulls of what has none, that turn at their own rates and must be on the target to fire; and blasts that hurt their own side,
+   save those that Zero Hour lets off (`spares`). Vehicles run over enemy infantry (`CrusherLevel` over
+   `CrushableLevel`): all but the lightest do, and only the APA Heavy Tank runs over heroes, and over any
+   enemy vehicle but another Heavy Tank.
 2. **Economy and tech tree (done).** What a building or unit needs before it can be built; power as
    one grid a side: short of it, building and training slow to the share supplied (50 to 80%) and
-   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them;
+   turrets stop; supplies in 75-credit boxes, one collector at a dock at a time and no cap on them,
+   driving a road of their own with a lane out and a lane back;
    a supply center brings its first collector; $10,000, a command center and one constructor to
    start; nine queue slots; Red Guards in pairs; income from drop zones and black markets; selling
    at 50%. Only the EU's (the USA's) buildings mend themselves, 0.3% a second.
@@ -143,8 +148,8 @@ moves another against it. The figures:
 
 The last three came with the battle plans: at full strength they had the EU win 76% of its games at Hard.
 
-A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1.5 s to
-load makes its income fit. The roster below keeps Zero Hour's figures.
+A GLA Worker's time at a dock had to be ours from the start (it walks into Zero Hour's); 1 s to
+load, after the walk up to the pile, makes its income fit. The roster below keeps Zero Hour's figures.
 
 The generals, Hard against each side without one, from both starts of eight maps (48 matches each,
 won-lost, the rest undecided; a share may be off by 14 points either way):

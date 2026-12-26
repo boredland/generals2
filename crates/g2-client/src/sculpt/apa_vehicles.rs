@@ -430,6 +430,9 @@ pub(super) fn heavy_tank(c: &mut Clay) -> Finish {
     c.paint(deep());
     c.tapered(y + 0.08, [-0.85, 0.85, z + 1.6, z + 2.55], y + 0.84, [-0.75, 0.75, z + 1.6, z + 2.35]);
     c.both(|c| {
+        // Each on a trunnion of its own side, so that it runs back alone.
+        let side = c.frame.transform_vector3(Vec3::X * 0.42);
+        c.moving(Motion::Barrel { pivot: ring, trunnion: trunnion + side });
         c.paint(steel());
         let gun = [
             (0.0, 0.26),
@@ -445,6 +448,7 @@ pub(super) fn heavy_tank(c: &mut Clay) -> Finish {
             (3.05, 0.11),
             (2.9, 0.1),
         ];
+        c.muzzle(v(0.42, y + 0.46, z + 5.5));
         c.turned(v(0.42, y + 0.46, z + 2.45), Vec3::Z, &gun, 14);
         c.paint(red());
         c.turned(v(0.42, y + 0.46, z + 4.7), Vec3::Z, &[(0.0, 0.172), (0.12, 0.171)], 14);
@@ -542,6 +546,7 @@ pub(super) fn dragon(c: &mut Clay) -> Finish {
     c.paint(deep());
     c.cuboid(ring + v(0.0, 0.32, 0.95), v(1.05, 0.42, 0.55));
     c.both(|c| {
+        c.muzzle(ring + v(0.3, 0.32, 2.83));
         // A slotted shroud over each projector, burnt at the lip.
         c.paint(red());
         c.turned(ring + v(0.3, 0.32, 1.2), Vec3::Z, &[(0.0, 0.17), (0.3, 0.17), (0.32, 0.14), (0.9, 0.14)], 12);
@@ -603,11 +608,14 @@ pub(super) fn gatling(c: &mut Clay) -> Finish {
         c.cuboid(at + v(0.0, 0.0, 0.1), v(0.42, 0.5, 0.9));
         c.turned(at + Vec3::Z * 0.5, Vec3::Z, &[(0.0, 0.24), (0.2, 0.24), (0.22, 0.2)], 14);
         c.metal(rgb(0.24, 0.24, 0.25));
-        for k in 0..6 {
-            let a = k as f32 * TAU / 6.0;
-            let o = v(a.cos(), a.sin(), 0.0) * 0.13;
-            c.rod(at + o + Vec3::Z * 0.7, at + o + Vec3::Z * 2.35, 0.042, 6);
-        }
+        c.rotary(at, Some((ring, trunnion)), |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.cos(), a.sin(), 0.0) * 0.13;
+                c.rod(at + o + Vec3::Z * 0.7, at + o + Vec3::Z * 2.35, 0.042, 6);
+            }
+        });
+        c.muzzle(at + Vec3::Z * 2.35);
         c.paint(red());
         for z in [1.35, 2.1] {
             c.turned(at + Vec3::Z * z, Vec3::Z, &[(0.0, 0.2), (0.1, 0.2)], 14);

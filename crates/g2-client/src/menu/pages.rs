@@ -797,6 +797,7 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
         ("Sound volume", Opt::Sound),
         ("Music volume", Opt::Music),
         ("Battlefield camera", Opt::Camera),
+        ("Shake the view at blasts", Opt::Shake),
     ];
     let mouse = [
         ("Control scheme", Opt::Scheme),
@@ -852,9 +853,9 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
         .map(str::to_owned)
         .to_vec();
     }
-    strong(c, kit, "With these settings", rect(88.0, 446.0, 608.0, 474.0), 16.0, TEXT);
+    strong(c, kit, "With these settings", rect(88.0, 484.0, 608.0, 512.0), 16.0, TEXT);
     let lines: Vec<_> = lines.iter().map(|l| (l.as_str(), 15.0, MUTED, false)).collect();
-    prose(c, kit, rect(88.0, 480.0, 608.0, 622.0), &lines);
+    prose(c, kit, rect(88.0, 516.0, 608.0, 626.0), &lines);
     rows(c, "Display and sound", &screen, 88.0);
     rows(c, "Mouse", &mouse, 672.0);
     button(c, kit, "Keys", Act::OpenKeys, Look::Button, action(2), 18.0);

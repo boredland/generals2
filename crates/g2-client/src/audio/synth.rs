@@ -71,6 +71,21 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 sine_sweep(70.0, 35.0, 0.4, t) * env(t, 0.003, 0.2) + lp.apply(noise.next()) * env(t, 0.002, 0.12) * 1.4
             })
         }
+        // A round going off on what it hit: a sharp slap, a short thud under it and metal shaken.
+        Cue::Burst => {
+            let mut lp = Lowpass::new(3_000.0);
+            render(0.6, |t, _| {
+                lp.set(3_000.0 * (-t * 9.0).exp() + 250.0);
+                let slap = lp.apply(noise.next()) * env(t, 0.001, 0.12) * 2.0;
+                let plate = (sine(410.0, t) + sine(655.0, t) * 0.6) * env(t, 0.002, 0.06) * 0.2;
+                slap + plate + sine_sweep(105.0, 48.0, 0.2, t) * env(t, 0.002, 0.11) * 0.8
+            })
+        }
+        // A tick, then the whine of a bullet glancing off, falling as it goes.
+        Cue::Ping => render(0.3, |t, _| {
+            let whine = sine_sweep(3_100.0, 1_700.0, 0.28, t) * env(t, 0.004, 0.08);
+            whine * 0.6 + noise.next() * env(t, 0.0005, 0.006)
+        }),
         // A shell landing: rumbling noise that closes down from bright to dark.
         Cue::Blast => {
             let mut lp = Lowpass::new(2_500.0);
@@ -87,6 +102,14 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 let crack = lp.apply(noise.next()) * env(t, 0.003, 0.4) * 2.2;
                 let tail = roll.apply(noise.next()) * env(t, 0.25, 0.8) * (1.0 + 0.4 * sine(3.0, t)) * 2.5;
                 crack + tail + sine_sweep(60.0, 24.0, 0.9, t) * env(t, 0.004, 0.55) * 1.2
+            })
+        }
+        // Under the tracks: a dull thud and kit giving way.
+        Cue::Crush => {
+            let mut lp = Lowpass::new(700.0);
+            render(0.4, |t, _| {
+                let give = lp.apply(noise.next()) * (env(t, 0.002, 0.05) + env((t - 0.09).max(0.0), 0.004, 0.07));
+                give * 1.8 + sine_sweep(95.0, 42.0, 0.2, t) * env(t, 0.003, 0.1) * 0.8
             })
         }
         // A vehicle or squad lost: a crunch, then debris.

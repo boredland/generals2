@@ -163,8 +163,11 @@ pub(super) fn eu_gunship(c: &mut Clay) -> Finish {
         leg(c, v(1.15, 0.6, 0.2), 0.36, dark());
         c.paint(grey()).cuboid(v(1.03, 1.68, 3.7), v(0.08, 0.5, 0.7));
     });
-    // The guns, all on its left, the side it turns towards what it circles.
-    c.set(v(1.0, 1.7, 0.0), FLAT, |c| {
+    // The guns, all on the side it turns towards what it circles (`-X`: it flies clockwise as seen
+    // from above).
+    c.within(Affine3A::from_scale_rotation_translation(v(-1.0, 1.0, 1.0), FLAT, v(-1.0, 1.7, 0.0)), |c| {
+        c.mouth(v(1.25, -0.2, 2.4), Arm::Gun, Mount::Hull);
+        c.mouth(v(2.41, -0.42, -1.6), Arm::Shell, Mount::Hull);
         c.paint(dark());
         for (z, w) in [(2.4, 1.0), (0.6, 0.9), (-1.6, 1.3)] {
             c.cuboid(v(0.05, 0.0, z), v(0.14, 1.0, w));

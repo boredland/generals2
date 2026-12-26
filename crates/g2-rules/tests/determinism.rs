@@ -159,12 +159,14 @@ fn mirror_matches_build_mirrored_bases() {
 /// Every faction pairing, played AI against AI, ends with exactly one winner within 30 minutes,
 /// and the recorded match reproduces exactly: combat (targeting, hits, deaths, the AI's
 /// waves and rebuilding) is deterministic end to end. Easy against Easy at its slower pace
-/// ends between 12:32 and 25:13 (measured; APA against GLA the longest).
+/// ends between 12:04 and 15:24 (measured; the EU against itself the longest).
 #[test]
 fn ai_matches_end_with_a_winner_and_replay_exactly() {
     for f0 in Faction::ALL {
         for f1 in Faction::ALL {
-            let s = setup(1, [true, true], [f0, f1]);
+            // Little to start with: a side with much of it can sit behind its big guns for good.
+            let mut s = setup(1, [true, true], [f0, f1]);
+            s.players.iter_mut().for_each(|p| p.starting_credits = 5_000);
             let mut w = World::new(&s, rules());
             while w.winner().is_none() && w.tick() < 30 * 60 * 30 {
                 w.step();

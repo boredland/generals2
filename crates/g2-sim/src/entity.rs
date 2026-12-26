@@ -1,5 +1,5 @@
 use crate::defs::{DefId, StatusEffect, StatusKind, UpgradeId};
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EntityId {
@@ -110,6 +110,15 @@ impl Order {
         }
     }
 
+    /// What it is to get right up to, or into.
+    pub(crate) fn goes_for(self) -> Option<EntityId> {
+        match self {
+            Order::Garrison { container } => Some(container),
+            Order::Cast { aim: crate::command::Aim::Unit(target), .. } => Some(target),
+            _ => self.target(),
+        }
+    }
+
     /// Whether it goes on until another order comes, so one queued behind it needn't wait.
     pub fn endless(self) -> bool {
         matches!(self, Order::Idle | Order::Hold { .. } | Order::Guard { .. } | Order::Gather { .. })
@@ -174,6 +183,13 @@ pub struct Entity {
     pub cooldown: u32,
     /// What it is taking aim at and the tick it fires (`Weapon::aim_ticks`).
     pub aim: Option<(EntityId, u32)>,
+    /// Which way it faces.
+    pub hull: Angle,
+    /// Which way its turret points from there, and when that last had a target (`Def::turret`).
+    pub turret: Angle,
+    pub laid: u32,
+    /// The target its gun is still being turned onto.
+    pub laying: Option<EntityId>,
     /// Shots fired from the current clip (`Weapon::clip`).
     pub clip_spent: u32,
     /// Shots fired in a row (`Weapon::spin`), and the tick they are forgotten.
@@ -511,6 +527,10 @@ mod tests {
             statuses: Vec::new(),
             subdued: 0,
             guard_at: 0,
+            hull: Angle(0),
+            turret: Angle(0),
+            laid: 0,
+            laying: None,
             busy_until: 0,
             second_at: 0,
             flight: None,

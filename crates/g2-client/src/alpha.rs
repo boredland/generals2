@@ -421,7 +421,7 @@ fn effect_for(cue: Cue) -> Option<&'static str> {
         Cue::Refused => "sound/sfx/neutral/ui/waves/ui_error",
         Cue::Promoted => "sound/sfx/neutral/ui/waves/ui_upgrade_unlocked",
         Cue::Alert => "sound/sfx/neutral/ui/waves/ui_minimap_ping",
-        Cue::Shot(_) | Cue::Strike | Cue::News => return None,
+        Cue::Shot(_) | Cue::Burst | Cue::Ping | Cue::Strike | Cue::Crush | Cue::News => return None,
     })
 }
 

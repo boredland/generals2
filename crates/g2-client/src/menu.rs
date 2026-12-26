@@ -214,6 +214,7 @@ pub enum Opt {
     ZoomModifier,
     Fullscreen,
     HudSize,
+    Shake,
     Sound,
     Music,
 }
@@ -1217,6 +1218,7 @@ fn option_choices(s: &Settings, opt: Opt) -> (Vec<String>, usize) {
         Opt::AlternatePan => on(s.alternate_pan),
         Opt::EdgePan => on(s.edge_pan),
         Opt::LockMouse => on(s.lock_mouse),
+        Opt::Shake => on(s.shake),
         Opt::PanSpeed => ticks(&PAN_SPEEDS, s.pan_speed),
         Opt::ZoomSpeed => ticks(&ZOOM_SPEEDS, s.zoom_speed),
         Opt::ZoomModifier => of(&Modifier::ALL, s.zoom_modifier, |m| match m {
@@ -1248,6 +1250,7 @@ fn set_option(s: &mut Settings, opt: Opt, i: usize) {
         Opt::AlternatePan => s.alternate_pan = i == 1,
         Opt::EdgePan => s.edge_pan = i == 1,
         Opt::LockMouse => s.lock_mouse = i == 1,
+        Opt::Shake => s.shake = i == 1,
         Opt::PanSpeed => pick(&PAN_SPEEDS, i, &mut s.pan_speed),
         Opt::ZoomSpeed => pick(&ZOOM_SPEEDS, i, &mut s.zoom_speed),
         Opt::ZoomModifier => pick(&Modifier::ALL, i, &mut s.zoom_modifier),

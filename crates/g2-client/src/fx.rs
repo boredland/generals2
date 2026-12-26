@@ -10,6 +10,7 @@
 //! damage, rate, what it can hit) and, for the few weapons the numbers can't tell apart
 //! (flames, toxins, lasers, railguns), from the def's name as the archived cards describe it.
 
+use crate::sculpt::{Arm, Mount, Muzzle};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use g2_sim::Vec2 as SimVec2;
@@ -22,12 +23,16 @@ use crate::sim::{Shot, Sim};
 pub enum Look {
     /// Rifles and machine guns: short fast streaks, a small flash, dust puffs where they land.
     Bullets { heavy: bool },
-    /// A tank or cannon round: a bright slug, a big flash with a smoke puff, a spark burst.
+    /// A tank or cannon round: a glowing shell that flies there, a big flash with smoke, a burst of
+    /// fire where it lands.
     Cannon { heavy: bool },
     /// What a mob has: pistols, stones and bottles of fire.
     Mob,
-    /// A rocket or missile fired straight: a glowing body with a smoke trail.
-    Rocket,
+    /// A rocket or missile fired straight: a body with a glowing tail that draws a thin bright line
+    /// through the air; `big` for those of aircraft and defences.
+    Rocket { big: bool },
+    /// A bomb that falls from the plane that brought it.
+    Bomb,
     /// A flamethrower: a cone of fire licking toward the target.
     Flame,
     /// Toxin: a green stream, green bursts and clouds.
@@ -63,6 +68,9 @@ impl Look {
         if w.mark.is_some() || w.kind.subdues() {
             return Look::Ray { jam: w.mark.is_none() };
         }
+        if w.speed.is_some() {
+            return Look::of_bolt(d);
+        }
         if w.shell.is_some() {
             return Look::Shell { toxic: has("Toxin"), napalm: has("Napalm") };
         }
@@ -78,17 +86,29 @@ impl Look {
         if has("Laser") || has("Assault APC") {
             return Look::Beam { rail: false };
         }
-        // Rockets: anything that can fire at aircraft and hits hard per shot, or a rocket unit.
-        if has("Rocket") || has("RPG") || has("Hunter") || has("Longbow") || has("Valkyrie") {
-            return Look::Rocket;
-        }
         // Machine guns fire often for little; guns fire seldom for a lot.
         let per_shot = w.damage / g2_sim::defs::HP_SCALE;
-        if per_shot >= 35 {
+        if per_shot >= 35 && w.kind != g2_sim::defs::DamageKind::Gatling {
             Look::Cannon { heavy: per_shot >= 80 }
         } else {
             Look::Bullets { heavy: per_shot >= 20 || matches!(d.class, g2_sim::Class::Building { .. }) }
         }
+    }
+
+    /// The look of what `d` fires that takes its time (`Weapon::speed`).
+    pub fn of_bolt(d: &g2_sim::Def) -> Look {
+        let Some(w) = bolt_weapon(d) else { return Look::Cannon { heavy: false } };
+        if w.is_missile() {
+            return Look::Rocket { big: d.is_building() || d.flies() };
+        }
+        if d.flies() {
+            return Look::Bomb;
+        }
+        // Zero Hour has a big muzzle flash for the Crusader, the Paladin, the Marauder and the
+        // Overlord, and a small one for the Battlemaster and the Scorpion.
+        let per_shot = w.damage / g2_sim::defs::HP_SCALE;
+        let line_tank = d.faction == Some(g2_sim::Faction::Apa) && per_shot < 80;
+        Look::Cannon { heavy: per_shot >= 60 && !line_tank }
     }
 
     /// A shell's look from what sent it.
@@ -120,6 +140,95 @@ impl Look {
             }
         }
     }
+}
+
+/// The one of `d`'s weapons whose shots take their time.
+fn bolt_weapon(d: &g2_sim::Def) -> Option<g2_sim::defs::Weapon> {
+    [d.weapon(), d.second, d.other, d.assist].into_iter().flatten().find(|w| w.speed.is_some())
+}
+
+/// The curve a gun's shell flies, if its weapon says.
+pub fn arc(world: &g2_sim::World, source: ShellSource) -> Option<g2_sim::defs::Arc> {
+    let ShellSource::Gun { def, deployed } = source else { return None };
+    world.rules.def(def).weapon_for(deployed)?.shell?.arc
+}
+
+/// The kind of unit whose gun fired a shell from `source`.
+pub fn gun_of(source: ShellSource) -> Option<g2_sim::DefId> {
+    if let ShellSource::Gun { def, .. } = source { Some(def) } else { None }
+}
+
+/// How far ahead of a model's middle and how high the end of its gun is with the gun laid `angle`
+/// above level; `None` for one without a barrel.
+fn laid_muzzle(def: g2_sim::DefId, angle: f32) -> Option<(f32, f32)> {
+    let trunnion = crate::models::parts_for(g2_rules::rules().def(def)).into_iter().find_map(|p| match p.motion {
+        crate::models::Motion::Barrel { trunnion, .. } => Some(trunnion),
+        _ => None,
+    })?;
+    let long = muzzle_of(def).0 - trunnion.z;
+    Some((trunnion.z + long * angle.cos(), trunnion.y + long * angle.sin()))
+}
+
+/// Where shot `nth` of a fight leaves a model that has several barrels or tubes, in its frame with
+/// the gun turned to the front: those for an `arm` fire in turn.
+pub fn muzzle(def: g2_sim::DefId, nth: u32, arm: Arm) -> Muzzle {
+    let all = muzzles(def).iter().filter(|m| m.arm == arm);
+    let n = all.clone().count().max(1);
+    all.copied().nth(nth as usize % n).unwrap_or_else(|| {
+        let (reach, up) = muzzle_of(def);
+        in_the_middle(up, reach)
+    })
+}
+
+/// A muzzle `up` above the ground and `reach` ahead of the middle.
+fn in_the_middle(up: f32, reach: f32) -> Muzzle {
+    Muzzle { at: Vec3::new(0.0, up, reach), arm: Arm::Gun, mount: Mount::Middle }
+}
+
+/// Where muzzle `m` of a model that stands at `a` and faces `hull` is when it fires at `b`.
+fn mouth(m: Muzzle, a: Vec3, b: Vec3, hull: f32) -> Vec3 {
+    let to = (b - a).with_y(0.0);
+    let aim = Quat::from_rotation_y(to.x.atan2(to.z));
+    let hull = Quat::from_rotation_y(hull);
+    a + match m.mount {
+        Mount::Middle => aim * m.at.with_z(m.at.z.min(to.length() * 0.5)),
+        Mount::About(p) => hull * p + aim * (m.at - p),
+        Mount::Hull => hull * m.at,
+    }
+}
+
+/// Whether a model has a gun on either side, which fire in turn.
+pub fn twin(def: g2_sim::DefId) -> bool {
+    let has = |side: f32| muzzles(def).iter().any(|m| m.arm == Arm::Gun && m.at.x * side > 0.0);
+    has(1.0) && has(-1.0)
+}
+
+fn muzzles(def: g2_sim::DefId) -> &'static [Muzzle] {
+    static ALL: std::sync::OnceLock<Vec<Vec<Muzzle>>> = std::sync::OnceLock::new();
+    let find = |d: &g2_sim::Def| crate::sculpt::muzzles(d.name, d.radius.to_f32());
+    let all = ALL.get_or_init(|| g2_rules::rules().defs.iter().map(find).collect());
+    all.get(def.0 as usize).map_or(&[], |m| m)
+}
+
+/// Where the middle of a model's gun ends: how far in front of its own middle and how high.
+fn muzzle_of(def: g2_sim::DefId) -> (f32, f32) {
+    static ALL: std::sync::OnceLock<Vec<(f32, f32)>> = std::sync::OnceLock::new();
+    let find = |d: &g2_sim::Def| {
+        let r = d.radius.to_f32();
+        let guns = crate::models::parts_for(d).into_iter().filter_map(|p| match p.motion {
+            crate::models::Motion::Barrel { .. } => Some((p.at.z + p.size.z / 2.0, p.at.y)),
+            _ => None,
+        });
+        let front = guns.max_by(|a, b| a.0.total_cmp(&b.0));
+        front.unwrap_or(match d.armour {
+            g2_sim::Armour::Infantry => (0.7, 1.4),
+            _ if d.is_building() => (r * 0.4, r * 0.7),
+            _ if d.flies() => (r * 0.6, 0.0),
+            _ => (r * 0.5, TRACER_MUZZLE + 0.6),
+        })
+    };
+    let all = ALL.get_or_init(|| g2_rules::rules().defs.iter().map(find).collect());
+    all.get(def.0 as usize).copied().unwrap_or((0.0, TRACER_MUZZLE))
 }
 
 /// A short-lived visual: it moves, slows, falls, grows and fades over `life` seconds, then goes.
@@ -155,11 +264,10 @@ pub fn gust(t: f32) -> f32 {
     (0.5 + 0.32 * (t * 0.23).sin() + 0.22 * (t * 0.61 + 1.3).sin()).clamp(0.0, 1.0)
 }
 
-/// Downward pull of the shells' drawn arcs, world units per second squared. The sim flies a
-/// shell at its weapon's speed across the ground (`Shell::speed`), so a longer shot is longer
-/// in the air and, under a constant pull, climbs higher and leaves the barrel steeper, as a
-/// gun's does. Ours, picked so the Thunderfist's longest shot (65 away) leaves at 50 degrees
-/// and peaks 20 high, about as high as the arcs drawn before (a third of the range).
+/// Downward pull of the drawn arcs of shells whose weapon names no `arc`, world units per second
+/// squared. The sim flies a shell at its weapon's speed across the ground (`Shell::speed`), so a
+/// longer shot is longer in the air and, under a constant pull, climbs higher and leaves the
+/// barrel steeper, as a gun's does. Ours.
 pub const SHELL_GRAVITY: f32 = 60.0;
 
 /// How high a shell `secs` in the air rises over the straight line between its ends.
@@ -196,7 +304,7 @@ impl Particle {
         let ease = 1.0 - (1.0 - t) * (1.0 - t);
         tf.scale = self.size.0.lerp(self.size.1, ease);
         // Debris tumbles; puffs roll in `face_camera` instead.
-        if self.fade == Fade::Debris {
+        if matches!(self.fade, Fade::Debris | Fade::Brass) {
             if self.spin != 0.0 {
                 tf.rotate_local_y(self.spin * dt);
             }
@@ -225,6 +333,10 @@ pub enum Fade {
     Plasma,
     /// Additive muzzle/tracer yellow, brief.
     Spark,
+    /// The glare round a big muzzle flash or a blast: it swells, then dies away.
+    Glare,
+    /// The thin bright line a rocket leaves in the air.
+    Contrail,
     /// Alpha-blended smoke: dark grey thinning out.
     Smoke,
     /// Alpha-blended pale dust thrown up by impacts.
@@ -233,6 +345,8 @@ pub enum Fade {
     Fumes,
     /// Opaque dark debris: never fades, falls under gravity.
     Debris,
+    /// Spent cases, as debris falls.
+    Brass,
     /// Alpha-blended thick black smoke of things burning (damaged buildings, wrecks).
     Soot,
     /// Alpha-blended pale grey steam from stacks; also powder thrown up on snow.
@@ -262,25 +376,79 @@ pub struct Flare {
     pub peak: f32,
 }
 
-/// A projectile flying from `from` to `to` over `life` seconds, `peak` high at mid-flight (0
-/// for a straight shot). It leaves smoke behind every `trail` seconds (0: none).
-#[derive(Component)]
+/// What a round in flight leaves behind it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Wake {
+    None,
+    /// A thin bright line, this wide.
+    Line(f32),
+    /// Puffs `size` wide at first, one every `every` seconds.
+    Puffs {
+        fade: Fade,
+        size: f32,
+        every: f32,
+    },
+    /// Tongues of flame, then their smoke.
+    Fire,
+}
+
+/// A round flying from `from` to `to` over `life` seconds. It leaves its `wake` behind.
+#[derive(Component, Clone, Copy)]
 pub struct Flight {
     pub age: f32,
     pub life: f32,
     pub from: Vec3,
     pub to: Vec3,
-    pub peak: f32,
-    pub trail: f32,
-    pub since_puff: f32,
-    pub smoke: Fade,
-    pub puff: f32,
+    /// The two inner points of its curve: what share of the way along, and how high above the
+    /// higher end. Without them it flies straight.
+    pub bend: Option<[(f32, f32); 2]>,
+    /// For what gets faster: its speed at the start as a share of its top speed, and how much of
+    /// its time it takes to that.
+    pub gains: Option<(f32, f32)>,
+    /// What it follows, and how high above that it hits.
+    pub chase: Option<(g2_sim::EntityId, f32)>,
+    pub wake: Wake,
+    /// Seconds since it last left something, and where that was.
+    pub since: f32,
+    pub last: Vec3,
 }
 
 impl Flight {
-    fn at(&self, t: f32) -> Vec3 {
-        self.from.lerp(self.to, t) + Vec3::Y * self.peak * 4.0 * t * (1.0 - t)
+    /// How much of its way is behind it `t` of its time in.
+    fn gone(&self, t: f32) -> f32 {
+        let Some((start, all)) = self.gains.filter(|g| g.1 > 0.0) else { return t };
+        let way = |t: f32| {
+            let u = t.min(all);
+            start * u + (1.0 - start) * u * u / (2.0 * all) + (t - u)
+        };
+        way(t) / way(1.0)
     }
+
+    /// Where it is `t` of its time in.
+    pub fn at(&self, t: f32) -> Vec3 {
+        let t = self.gone(t);
+        let Some(bend) = self.bend else { return self.from.lerp(self.to, t) };
+        let top = self.from.y.max(self.to.y);
+        let [b, c] = bend.map(|(share, lift)| self.from.lerp(self.to, share).with_y(top + lift));
+        let u = 1.0 - t;
+        self.from * u * u * u + b * 3.0 * u * u * t + c * 3.0 * u * t * t + self.to * t * t * t
+    }
+
+    /// Which way it points at `t`.
+    fn heading(&self, t: f32) -> Quat {
+        let ahead = self.at((t + 0.02).min(1.0)) - self.at((t - 0.02).max(0.0));
+        Quat::from_rotation_arc(Vec3::Z, ahead.normalize_or(Vec3::Z))
+    }
+}
+
+/// The bend of a parabola that climbs `peak` over the line between its ends.
+fn lob(peak: f32) -> Option<[(f32, f32); 2]> {
+    Some([1.0, 2.0].map(|k| (k / 3.0, peak * 4.0 / 3.0)))
+}
+
+/// `arc` as a flight's bend.
+fn bend(arc: g2_sim::defs::Arc) -> [(f32, f32); 2] {
+    [0, 1].map(|k| (arc.percent[k] as f32 / 100.0, arc.heights[k].to_f32()))
 }
 
 /// Number of material stages per fade track.
@@ -293,12 +461,16 @@ pub struct Palette {
     pub card: Handle<Mesh>,
     pub cube: Handle<Mesh>,
     pub ring: Handle<Mesh>,
+    /// A slim body pointing along +Z, one long and one wide: a shell, a rocket.
+    slug: Handle<Mesh>,
+    /// Bare metal, for a rocket's body.
+    casing: Handle<StandardMaterial>,
     /// A flat unit square lying on the ground, and the soft charred mark it carries: what a
     /// kill leaves (`view.rs` wrecks). Blast craters and tread marks fade through their own
     /// tracks on the same square (`Fade::Scar`, `Fade::Tread`).
     pub decal: Handle<Mesh>,
     pub scorch: Handle<StandardMaterial>,
-    tracks: [(Fade, [Handle<StandardMaterial>; STAGES]); 15],
+    tracks: [(Fade, [Handle<StandardMaterial>; STAGES]); 18],
 }
 
 impl Palette {
@@ -443,6 +615,21 @@ pub fn setup(
         ],
         &|c| glow(c, 2.5),
     );
+    let glare = track(
+        [
+            Color::srgb(0.5, 0.36, 0.2),
+            Color::srgb(0.8, 0.55, 0.28),
+            Color::srgb(0.6, 0.36, 0.15),
+            Color::srgb(0.34, 0.18, 0.07),
+            Color::srgb(0.16, 0.08, 0.03),
+            Color::srgb(0.05, 0.02, 0.01),
+        ],
+        &|c| glow(c, 1.0),
+    );
+    // Without the sprite, whose soft rim would leave a thin box nothing but clear.
+    let contrail = track([0.6, 0.46, 0.33, 0.21, 0.12, 0.05].map(|k| Color::srgb(k, k * 0.95, k * 0.88)), &|c| {
+        StandardMaterial { base_color_texture: None, emissive_texture: None, ..glow(c, 0.0) }
+    });
     let flame = track(
         [
             Color::srgb(0.9, 0.5, 0.12),
@@ -561,6 +748,12 @@ pub fn setup(
         ..default()
     });
     let debris = std::array::from_fn(|_| debris_mat.clone());
+    let brass_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.85, 0.62, 0.25),
+        perceptual_roughness: 0.4,
+        ..default()
+    });
+    let brass = std::array::from_fn(|_| brass_mat.clone());
     let scorch = materials.add(StandardMaterial {
         base_color: Color::srgba(0.06, 0.05, 0.04, 0.85),
         base_color_texture: Some(sprite.clone()),
@@ -573,6 +766,20 @@ pub fn setup(
         card: meshes.add(Rectangle::new(1.0, 1.0)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         ring: meshes.add(Torus::new(0.85, 1.0)),
+        slug: meshes.add(
+            Capsule3d::new(0.5, 1.0)
+                .mesh()
+                .longitudes(8)
+                .latitudes(4)
+                .build()
+                .rotated_by(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+                .scaled_by(Vec3::new(1.0, 1.0, 0.5)),
+        ),
+        casing: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.62, 0.61, 0.57),
+            perceptual_roughness: 0.5,
+            ..default()
+        }),
         decal: meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(0.5))),
         scorch,
         tracks: [
@@ -581,10 +788,13 @@ pub fn setup(
             (Fade::Toxic, toxic),
             (Fade::Plasma, plasma),
             (Fade::Spark, spark),
+            (Fade::Glare, glare),
+            (Fade::Contrail, contrail),
             (Fade::Smoke, smoke),
             (Fade::Dust, dust),
             (Fade::Fumes, fumes),
             (Fade::Debris, debris),
+            (Fade::Brass, brass),
             (Fade::Soot, soot),
             (Fade::Steam, steam),
             (Fade::Earth, earth),
@@ -734,29 +944,32 @@ impl Spawner<'_, '_, '_> {
         self.particle(&self.p.cube.clone(), mid, rot, p);
     }
 
-    /// A round in flight: a short glowing dash, `width` thick, travelling from `a` to `b` in
-    /// `secs`. Its length is a fixed part of the line, so long shots read as long streaks.
-    fn tracer(&mut self, a: Vec3, b: Vec3, width: f32, secs: f32) {
-        let len = a.distance(b);
-        if len < 0.05 || secs <= 0.0 {
+    /// A tracer: a thin bright dash that flies from `a` to `b`, `speed` a second; `from` how far
+    /// along it already is.
+    fn tracer(&mut self, a: Vec3, b: Vec3, speed: f32, from: f32) {
+        const DASH: f32 = 2.6;
+        const WIDTH: f32 = 0.1;
+        let len = a.distance(b) - DASH;
+        if len <= 0.0 {
             return;
         }
-        let dash = (len * 0.18).clamp(1.2, 5.0);
-        let dir = (b - a) / len;
-        let start = a + dir * dash / 2.0;
-        let rot = Transform::from_translation(start).looking_at(b, Vec3::Y).rotation;
-        let p = Particle {
+        let dir = (b - a).normalize();
+        let start = a + dir * (DASH / 2.0 + len * from);
+        let rot = Quat::from_rotation_arc(Vec3::Z, dir);
+        let size = Vec3::new(WIDTH, WIDTH, DASH);
+        let life = len * (1.0 - from) / speed;
+        let still = Particle {
             age: 0.0,
-            life: secs,
-            vel: dir * (len - dash) / secs,
+            life,
+            vel: dir * speed,
             drag: 0.0,
             gravity: 0.0,
-            size: (Vec3::new(width, width, dash), Vec3::new(width, width, dash)),
+            size: (size, size),
             fade: Fade::Spark,
             spin: 0.0,
             ground: 0.0,
         };
-        self.particle(&self.p.cube.clone(), start, rot, p);
+        self.particle(&self.p.cube.clone(), start, rot, still);
     }
 
     fn flare(&mut self, at: Vec3, color: Color, peak: f32, range: f32, life: f32) {
@@ -768,11 +981,160 @@ impl Spawner<'_, '_, '_> {
         ));
     }
 
-    /// A muzzle flash at `at`, facing `dir`: a hot core, a wider halo, a forward tongue.
+    /// A small arm's muzzle flash at `at`, facing `dir`: a glow for a few frames.
     fn muzzle(&mut self, at: Vec3, dir: Vec3, size: f32, fade: Fade) {
-        self.puff(at, Vec3::ZERO, 0.07, (size * 0.9, size * 1.4), fade, 0.0);
-        self.puff(at, Vec3::ZERO, 0.11, (size * 1.8, size * 2.6), Fade::Spark, 0.0);
-        self.streak(at, at + dir * size * 2.2, size * 0.55, 0.06, fade);
+        self.puff(at, Vec3::ZERO, 0.1, (size * 1.1, size * 1.6), fade, 0.0);
+        self.streak(at, at + dir * size * 1.4, size * 0.3, 0.05, fade);
+    }
+
+    /// The empty case a gun at `at` firing along `dir` throws out to its right, which falls to
+    /// the ground a man's or a turret's height below (Zero Hour's `FallingShells`).
+    fn case(&mut self, at: Vec3, dir: Vec3, heavy: bool, rng: &mut Rng) {
+        let right = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let k = if heavy { 1.5 } else { 1.0 };
+        let size = Vec3::new(0.07, 0.07, 0.2) * k;
+        let p = Particle {
+            age: 0.0,
+            life: rng.range(0.9, 1.4),
+            vel: right * rng.range(2.0, 3.5) + Vec3::Y * rng.range(2.5, 4.5) - dir * rng.range(0.0, 1.0),
+            drag: 0.2,
+            gravity: 26.0,
+            size: (size, size),
+            fade: Fade::Brass,
+            spin: rng.range(-20.0, 20.0),
+            ground: at.y - 1.5,
+        };
+        let turned = Quat::from_rotation_y(rng.range(0.0, 6.3));
+        self.particle(&self.p.cube.clone(), at - dir * 1.1 * k, turned, p);
+    }
+
+    /// A gun's muzzle flash at `at`, facing `dir`, over ground at `ground`: a glare that swells
+    /// and dies, a tongue of flame shot out ahead that stops short, smoke that hangs on after,
+    /// and with a `heavy` gun a ring of dust pressed out along the ground.
+    ///
+    /// src: the shape and the times, not the look, of Zero Hour's `WeaponFX_GenericTankGunNoTracer`
+    /// and its `Small` version.
+    fn gun_flash(&mut self, at: Vec3, dir: Vec3, heavy: bool, ground: f32, rng: &mut Rng) {
+        let k = if heavy { 1.0 } else { 0.65 };
+        self.puff(at + dir * k, Vec3::ZERO, 0.42, (3.0 * k, 9.0 * k), Fade::Glare, 0.0);
+        self.puff(at + dir * 0.6 * k, Vec3::ZERO, 0.12, (1.6 * k, 2.8 * k), Fade::Spark, 0.0);
+        for n in 0..if heavy { 7 } else { 3 } {
+            let p = Particle {
+                age: 0.0,
+                life: rng.range(0.3, 0.6),
+                vel: (dir + rng.dir(0.6) * 0.16) * (9.0 + 6.0 * n as f32) * k,
+                drag: 7.0,
+                gravity: -0.8,
+                size: (Vec3::splat(0.5 * k), Vec3::splat(rng.range(2.4, 3.4) * k)),
+                fade: Fade::Fire,
+                spin: rng.range(-1.5, 1.5),
+                ground: 0.0,
+            };
+            self.card(at, p, 0.0);
+        }
+        for _ in 0..if heavy { 2 } else { 1 } {
+            let vel = dir * rng.range(5.0, 9.0) * k + Vec3::Y * 0.6;
+            self.puff(at + dir * k, vel, rng.range(1.1, 1.7), (1.0 * k, 3.6 * k), Fade::Smoke, -0.6);
+        }
+        if heavy {
+            self.ring(at.with_y(ground + 0.15), (0.8, 6.5), 0.35);
+        }
+        self.flare(at + dir * k + Vec3::Y, Color::srgb(1.0, 0.7, 0.35), 2.2e6 * k, 15.0 * k, 0.35);
+    }
+
+    /// The blast behind a rocket that leaves its tube at `at` along `dir`.
+    fn backblast(&mut self, at: Vec3, dir: Vec3, big: bool, rng: &mut Rng) {
+        let k = if big { 1.4 } else { 0.8 };
+        self.puff(at, Vec3::ZERO, 0.33, (1.6 * k, 4.6 * k), Fade::Glare, 0.0);
+        self.puff(at, Vec3::ZERO, 0.1, (1.0 * k, 1.8 * k), Fade::Fire, 0.0);
+        for _ in 0..3 {
+            let vel = (rng.dir(0.5) * 0.25 - dir) * rng.range(5.0, 11.0) * k;
+            self.puff(at - dir * 0.6, vel, rng.range(0.7, 1.2), (0.5 * k, 2.4 * k), Fade::Dust, -0.5);
+        }
+    }
+
+    /// A flat ring on the ground that spreads from the first radius to the second in `life`.
+    fn ring(&mut self, at: Vec3, r: (f32, f32), life: f32) {
+        let p = Particle {
+            age: 0.0,
+            life,
+            vel: Vec3::ZERO,
+            drag: 0.0,
+            gravity: 0.0,
+            size: (Vec3::new(r.0, r.0 * 0.4, r.0), Vec3::new(r.1, r.1 * 0.03, r.1)),
+            fade: Fade::Dust,
+            spin: 0.0,
+            ground: 0.0,
+        };
+        self.particle(&self.p.ring.clone(), at, Quat::IDENTITY, p);
+    }
+
+    /// A shell or rocket going off at `at`: a ball of fire that rolls outward and cools, and
+    /// grey smoke that stays for seconds; a rocket's (`glare`) flares up besides.
+    fn detonation(&mut self, at: Vec3, size: f32, glare: bool, rng: &mut Rng) {
+        self.puff(at, Vec3::ZERO, 0.1, (size, size * 2.0), Fade::Spark, 0.0);
+        if glare {
+            self.puff(at, Vec3::ZERO, 0.55, (size * 1.5, size * 5.0), Fade::Glare, 0.0);
+        }
+        for _ in 0..4 {
+            let vel = rng.dir(0.9) * rng.range(5.0, 11.0) * size;
+            self.puff(at, vel, rng.range(0.5, 0.85), (size * 0.9, size * 2.4), Fade::Fire, -1.5);
+        }
+        for _ in 0..2 {
+            let vel = rng.dir(0.9) * rng.range(2.0, 4.0) * size;
+            self.puff(at, vel, rng.range(1.8, 2.8), (size * 1.2, size * 3.6), Fade::Smoke, -1.0);
+        }
+        self.flare(at + Vec3::Y * size, Color::srgb(1.0, 0.65, 0.3), 1.2e6 * size, 11.0 * size, 0.3);
+    }
+
+    /// Armour struck at `at` from `dir`: sparks off the plate, chips that fall, and with a `heavy`
+    /// hit a glare and long wisps of smoke.
+    fn ricochet(&mut self, at: Vec3, dir: Vec3, heavy: bool, rng: &mut Rng) {
+        for _ in 0..3 {
+            let d = (rng.dir(0.9) - dir * 0.6).normalize_or(Vec3::Y);
+            let len = if heavy { 2.2 } else { 0.9 };
+            self.streak(at, at + d * len, if heavy { 0.12 } else { 0.07 }, rng.range(0.1, 0.18), Fade::Spark);
+        }
+        if !heavy {
+            self.puff(at, Vec3::Y * 1.2, 0.5, (0.3, 1.1), Fade::Smoke, -0.5);
+            return;
+        }
+        self.puff(at, Vec3::ZERO, 0.5, (0.8, 6.0), Fade::Glare, 0.0);
+        for _ in 0..2 {
+            let d = rng.dir(1.0);
+            let s = rng.range(0.16, 0.3);
+            let p = Particle {
+                age: 0.0,
+                life: rng.range(0.8, 1.3),
+                vel: d * rng.range(5.0, 9.0) + Vec3::Y * 5.0,
+                drag: 0.3,
+                gravity: 30.0,
+                size: (Vec3::new(s, s * 0.6, s * 1.2), Vec3::new(s, s * 0.6, s * 1.2)),
+                fade: Fade::Debris,
+                spin: rng.range(-12.0, 12.0),
+                ground: at.y - 1.2,
+            };
+            self.particle(&self.p.cube.clone(), at, Quat::from_rotation_y(rng.range(0.0, 6.3)), p);
+        }
+        for _ in 0..2 {
+            let vel = rng.dir(0.9) * rng.range(3.0, 6.0);
+            self.puff(at, vel, rng.range(1.4, 2.2), (0.5, 3.2), Fade::Dust, -0.4);
+        }
+    }
+
+    /// Sends off a round's body, `size` wide and long, with a glow `glow` across on its tail.
+    #[allow(clippy::too_many_arguments)]
+    fn launch(&mut self, f: Flight, metal: bool, size: Vec2, glow: (Fade, f32)) {
+        let t = f.age / f.life;
+        let at = f.at(t);
+        let body = if metal { self.p.casing.clone() } else { self.p.stage(Fade::Spark, 0.0) };
+        let shape = Transform { translation: at, rotation: f.heading(t), scale: Vec3::new(size.x, size.x, size.y) };
+        let plain = || (crate::menu::MatchEntity, NotShadowCaster, NotShadowReceiver);
+        self.c.spawn((plain(), Mesh3d(self.p.slug.clone()), MeshMaterial3d(body), shape, f));
+        let halo = Flight { wake: Wake::None, ..f };
+        let shape = Transform::from_translation(at).with_scale(Vec3::splat(glow.1));
+        let card = (Mesh3d(self.p.card.clone()), MeshMaterial3d(self.p.stage(glow.0, 0.2)));
+        self.c.spawn((plain(), card, shape, halo, Billboard(0.0)));
     }
 
     /// Dust and sparks where a round lands.
@@ -836,6 +1198,21 @@ impl Spawner<'_, '_, '_> {
                 -r * 0.25,
             );
         }
+        // Two slower rings after it, and pale dust rolling out under the smoke.
+        self.ring(at + Vec3::Y * 0.2, (r * 0.4, r * 1.3), 0.7);
+        self.ring(at + Vec3::Y * 0.4, (r * 0.2, r * 2.6), 0.9);
+        self.puff(at + Vec3::Y * r * 0.5, Vec3::ZERO, 0.7, (r * 1.4, r * 4.5), Fade::Glare, 0.0);
+        for _ in 0..(2.0 + r * 0.6).min(6.0) as usize {
+            let d = rng.dir(0.25);
+            self.puff(
+                at + d * r * 0.5,
+                d * r * rng.range(2.2, 3.6),
+                rng.range(1.6, 2.6),
+                (r * 0.5, r * 1.9),
+                Fade::Dust,
+                -0.4,
+            );
+        }
         // Dust ring: a flat torus racing outward along the ground, to about twice the blast.
         let ring = Particle {
             age: 0.0,
@@ -884,7 +1261,36 @@ enum Blast {
 /// Seconds a flying shell or rocket takes per sim tick of flight.
 const TICK_SECS: f32 = 1.0 / g2_sim::TICKS_PER_SECOND as f32;
 
-/// Draws every shot gathered since the last frame. Under fog, only what has an end the local
+/// For how long after a hit something shows no other, ticks: Zero Hour's `DamageFX` throttle.
+const STRUCK_TICKS: u32 = 3;
+
+/// How long a `def` burns before it goes up, seconds, if the one with this `id` does: half of the
+/// EU's tanks, which otherwise lose their turrets at once, and all of some others.
+///
+/// src: Zero Hour's `SlowDeathBehavior`s that begin with `FX_CrusaderCatchFire`: their
+/// `DestructionDelay`, its variance and their `ProbabilityModifier`.
+pub fn burns(def: &g2_sim::Def, id: g2_sim::EntityId) -> Option<f32> {
+    let (secs, vary, all) = match def.name {
+        "EU Aegis Tank" | "EU Heavy Assault Laser" | "EU Assault APC" => (2.0, 0.3, false),
+        "APA Thunderfist" | "GLA Scorpion Tank" | "GLA Toxin Tank" | "GLA Rocket Artillery" => (2.0, 0.3, true),
+        "GLA Shrapnel Tank" => (1.0, 0.3, true),
+        "EU Bulldozer" | "APA Crane" => (1.5, 0.6, true),
+        _ => return None,
+    };
+    let mut rng = Rng(id.index.wrapping_mul(0x9e37_79b1) ^ id.generation ^ 0xb0_12);
+    (all || rng.next() < 0.5).then(|| secs + rng.range(-vary, vary))
+}
+
+/// What a shot that hits at once shows where it lands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strike {
+    Plate,
+    Ground,
+    /// Another hit there has just been shown.
+    None,
+}
+
+/// Draws every shot gathered since the last frame. `still`: for a frame that nothing moves in. Under fog, only what has an end the local
 /// player sees. Kill fireballs and the wrecks they leave come back as `(at, target)` for
 /// `view.rs`, which owns wrecks; blasts leave their craters in `living`'s pool.
 pub fn spawn_shots(
@@ -893,23 +1299,136 @@ pub fn spawn_shots(
     sim: &Sim,
     living: &mut Living,
     shots: impl Iterator<Item = Shot>,
+    still: bool,
 ) -> Vec<(SimVec2, g2_sim::DefId)> {
     let vision = sim.world.vision(sim.local);
     let seen = |at: SimVec2| !sim.fog || vision.is_visible(at);
     let mut s = Spawner { c, p };
     let mut kills = Vec::new();
-    let height =
-        |at: SimVec2, air: bool| sim.to_world(at) + Vec3::Y * if air { crate::view::FLIGHT_HEIGHT } else { 0.0 };
+    let height = |at: SimVec2, up: f32| sim.to_world(at) + Vec3::Y * up;
+    // From the muzzle of the gun that stands at `from`, and to where the shot goes.
+    let line = |muzzle: Muzzle, from: SimVec2, at: SimVec2, air: (f32, f32), hull: f32| {
+        let (a, b) = (height(from, air.0), height(at, air.1) + Vec3::Y * TRACER_HIT);
+        (mouth(muzzle, a, b, hull), b)
+    };
+    let tick = sim.world.tick();
+    living.struck.retain(|_, t| *t + STRUCK_TICKS > tick);
+    // Where nothing takes them (headless), they don't pile up.
+    living.jolts.truncate(64);
     for (k, shot) in shots.enumerate() {
         match shot {
-            Shot::Hit { from, at, killed, tracer, target, look, air } => {
+            Shot::Loosed { gun, from, at, target, ticks, done, flash, air, nth } => {
+                if !seen(from) && !seen(at) {
+                    continue;
+                }
+                let mut rng = Rng::at(from, k as u32 ^ tick);
+                let look = Look::of_bolt(sim.world.rules.def(gun));
+                let arm = if matches!(look, Look::Rocket { .. }) { Arm::Rocket } else { Arm::Gun };
+                // Only buildings have several men with rockets, and those face the front.
+                let (a, b) = line(muzzle(gun, nth, arm), from, at, air, 0.0);
+                let dir = (b - a).normalize_or(Vec3::Z);
+                let life = ticks as f32 * TICK_SECS;
+                let f = Flight {
+                    age: life * done,
+                    life,
+                    from: a,
+                    to: b,
+                    bend: None,
+                    gains: bolt_weapon(sim.world.rules.def(gun)).and_then(|w| {
+                        let ((start, gain), top) = (w.thrust?, w.speed?);
+                        Some((start.to_f32() / top.to_f32(), ((top - start) / gain).to_f32() / ticks as f32))
+                    }),
+                    chase: target.map(|t| (t, TRACER_HIT)),
+                    wake: Wake::None,
+                    since: 0.0,
+                    last: a,
+                };
+                match look {
+                    Look::Rocket { big } => {
+                        if flash {
+                            s.backblast(a, dir, big, &mut rng);
+                        }
+                        let (size, glow) = if big { (Vec2::new(0.42, 2.4), 3.2) } else { (Vec2::new(0.28, 1.4), 1.9) };
+                        // What a still shows of the line it has drawn so far.
+                        if done > 0.0 {
+                            s.streak(f.at((done - 0.6).max(0.0)), f.at(done), 0.1, 0.8, Fade::Contrail);
+                        }
+                        let f = Flight { last: f.at(done), wake: Wake::Line(if big { 0.17 } else { 0.11 }), ..f };
+                        s.launch(f, true, size, (Fade::Spark, glow));
+                    }
+                    Look::Bomb => s.launch(f, true, Vec2::new(0.9, 3.0), (Fade::Contrail, 0.1)),
+                    look => {
+                        let heavy = look == Look::Cannon { heavy: true };
+                        if flash {
+                            s.gun_flash(a, dir, heavy, sim.to_world(from).y, &mut rng);
+                            if heavy {
+                                living.jolt(a, 0);
+                            }
+                        }
+                        // Zero Hour's shells lift a little on the way (its `TankShell`s' curves).
+                        let f = Flight { bend: Some([(0.5, 1.2), (0.9, 1.2)]), ..f };
+                        let size = if heavy { Vec2::new(0.4, 2.6) } else { Vec2::new(0.32, 2.0) };
+                        s.launch(f, false, size, (Fade::Spark, size.x * 3.0));
+                    }
+                }
+            }
+            Shot::Struck { gun, at, target } => {
+                if !seen(at) {
+                    continue;
+                }
+                let mut rng = Rng::at(at, k as u32 ^ tick ^ 0x57);
+                let d = sim.world.rules.def(gun);
+                let hit = target.and_then(|t| sim.world.entity(t));
+                let b = height(at, hit.map_or(0.0, |t| crate::sim::height_of(&sim.world, t))) + Vec3::Y * TRACER_HIT;
+                if Look::of_bolt(d) == Look::Bomb {
+                    let r = bolt_weapon(d).map_or(5.0, |w| w.splash.to_f32());
+                    s.explosion(b - Vec3::Y * 0.8, r.clamp(5.0, 14.0), &mut rng, Blast::Fire);
+                    crater(&mut s, living, sim.to_world(at), r, 0.0, &mut rng);
+                    living.jolt(b, 1);
+                    continue;
+                }
+                let rocket = matches!(Look::of_bolt(d), Look::Rocket { .. });
+                s.detonation(
+                    b,
+                    if Look::of_bolt(d) == (Look::Cannon { heavy: false }) { 0.8 } else { 1.0 },
+                    rocket,
+                    &mut rng,
+                );
+                match hit.map(|t| (t.id, sim.world.rules.def(t.def))) {
+                    Some((id, t)) if t.armour != g2_sim::Armour::Infantry => {
+                        if living.struck.insert(id, tick).is_none() {
+                            s.ricochet(b, Vec3::NEG_Y, true, &mut rng);
+                        }
+                    }
+                    _ => s.impact(b - Vec3::Y * 0.9, 0.9, &mut rng, 0, Fade::Spark),
+                }
+            }
+            Shot::Hit { from, at, killed, tracer, target, look, air, gun, on, nth, hull, crushed } => {
                 if !seen(from) && !seen(at) {
                     continue;
                 }
                 let mut rng = Rng::at(at, k as u32 ^ sim.world.tick());
-                let (a, b) = (height(from, air.0) + Vec3::Y * TRACER_MUZZLE, height(at, air.1) + Vec3::Y * TRACER_HIT);
+                let muzzle = match (gun, look) {
+                    (None, _) => in_the_middle(TRACER_MUZZLE, 0.0),
+                    // A beam that marks or jams comes out of the middle.
+                    (Some(gun), Some(Look::Ray { .. })) => {
+                        let (reach, up) = muzzle_of(gun);
+                        in_the_middle(up, reach)
+                    }
+                    (Some(gun), _) => muzzle(gun, nth, Arm::Gun),
+                };
+                let (a, b) = line(muzzle, from, at, air, hull);
                 if tracer && let Some(look) = look {
-                    direct_fire(&mut s, a, b, look, &mut rng);
+                    let hit = on.and_then(|t| sim.world.entity(t)).map(|t| (t.id, sim.world.rules.def(t.def)));
+                    let plate = hit.filter(|(_, d)| d.armour != g2_sim::Armour::Infantry);
+                    // Zero Hour shows only so many of the hits something takes.
+                    let shown = plate.is_none_or(|(id, _)| living.struck.insert(id, tick).is_none());
+                    let mark = match (plate, shown) {
+                        (_, false) => Strike::None,
+                        (Some(_), _) => Strike::Plate,
+                        _ => Strike::Ground,
+                    };
+                    direct_fire(&mut s, a, b, look, mark, still, &mut rng);
                 }
                 if killed
                     && seen(at)
@@ -917,9 +1436,27 @@ pub fn spawn_shots(
                 {
                     kills.push((at, def));
                     let d = sim.world.rules.def(def);
-                    let r = 1.0 + d.radius.to_f32() * if d.is_building() { 0.8 } else { 0.6 };
+                    let r = 1.0 + d.radius.to_f32() * 0.8;
                     // What dies burns, whatever killed it; green is a toxin shell's own blast.
-                    s.explosion(b - Vec3::Y * 0.8, r, &mut rng, Blast::Fire);
+                    let infantry = d.armour == g2_sim::Armour::Infantry;
+                    if infantry {
+                        // A squad goes down in a puff of dust; only what has fuel aboard goes up.
+                        s.impact(b - Vec3::Y * 0.6, 0.8, &mut rng, 2, Fade::Spark);
+                    } else if let Some(secs) = on.filter(|_| !crushed).and_then(|id| burns(d, id)) {
+                        // It catches fire, and goes up when that reaches what it carries.
+                        s.detonation(b, r * 0.35, true, &mut rng);
+                        living.jolt(b, 0);
+                        living.fires.push((secs, b - Vec3::Y * 0.8, r));
+                    } else {
+                        s.explosion(b - Vec3::Y * 0.8, r, &mut rng, Blast::Fire);
+                        living.jolt(b, 1);
+                        // What is left inside goes up after it, once or twice.
+                        for _ in 0..if d.is_building() { 4 } else { 1 + (rng.next() < 0.5) as usize } {
+                            let off =
+                                Vec3::new(rng.range(-1.0, 1.0), rng.range(0.0, 0.5), rng.range(-1.0, 1.0)) * r * 0.6;
+                            living.later.push((rng.range(0.17, 0.67), b + off, r * 0.5));
+                        }
+                    }
                     if d.is_building() {
                         // A building burns on: a second, later wave of fire and a tall plume.
                         for _ in 0..4 {
@@ -936,11 +1473,11 @@ pub fn spawn_shots(
                     }
                 }
             }
-            Shot::Shell { from, at, flight, done, look } => {
+            Shot::Shell { from, at, flight, done, look, arc, gun, stand } => {
                 if !seen(from) && !seen(at) {
                     continue;
                 }
-                shell(&mut s, sim, from, at, flight, done, look);
+                shell(&mut s, sim, from, at, flight, done, look, arc, gun, stand);
             }
             Shot::Blast { at, radius, look } => {
                 if !seen(at) {
@@ -955,6 +1492,7 @@ pub fn spawn_shots(
                 let r = radius.to_f32() * if matches!(look, Look::Strike { .. }) { 0.85 } else { 0.7 };
                 s.explosion(sim.to_world(at) + Vec3::Y * 0.4, r, &mut rng, kind);
                 crater(&mut s, living, sim.to_world(at), radius.to_f32(), 0.0, &mut rng);
+                living.jolt(sim.to_world(at), if radius.to_f32() >= 10.0 { 2 } else { 1 });
                 if let Look::Shell { napalm: true, .. } = look {
                     // Napalm leaves fire on the ground for a few seconds.
                     for _ in 0..6 {
@@ -1011,6 +1549,26 @@ pub fn spawn_shots(
                     s.flare(base + Vec3::Y * 4.0, Color::srgb(0.6, 0.8, 1.0), 4.0e6, r * 2.0, 0.6);
                 }
             }
+            Shot::RunOver { at, .. } => {
+                if !seen(at) {
+                    continue;
+                }
+                // Dust pressed out low on all sides from under the hull.
+                let mut rng = Rng::at(at, 0xc4a5 ^ sim.world.tick());
+                let base = sim.to_world(at) + Vec3::Y * 0.3;
+                for k in 0..7 {
+                    let a = k as f32 / 7.0 * std::f32::consts::TAU + rng.range(-0.3, 0.3);
+                    let out = Vec3::new(a.cos(), 0.0, a.sin());
+                    s.puff(
+                        base + out * 0.6,
+                        out * 5.0 + Vec3::Y * 0.6,
+                        rng.range(0.5, 0.9),
+                        (0.6, 1.8),
+                        Fade::Dust,
+                        -0.2,
+                    );
+                }
+            }
             Shot::DigIn { at } => {
                 if !seen(at) {
                     continue;
@@ -1029,21 +1587,24 @@ pub fn spawn_shots(
     kills
 }
 
-/// One direct-fire shot from `a` to `b`.
-fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
+/// One direct-fire shot from `a` to `b`, and its `mark` there.
+fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, mark: Strike, still: bool, rng: &mut Rng) {
     let dir = (b - a).normalize_or_zero();
+    // A frozen frame shows what flies somewhere on its way.
+    let along = |rng: &mut Rng| if still { rng.next() } else { 0.0 };
     match look {
         Look::Mob => {
             // From somewhere in the crowd, at somewhere on the target.
             let off = Vec3::new(rng.range(-1.6, 1.6), 0.0, rng.range(-1.6, 1.6));
             let (from, kind) = (a + off, rng.next());
             if kind < 0.6 {
-                return direct_fire(s, from, b, Look::Bullets { heavy: false }, rng);
+                return direct_fire(s, from, b, Look::Bullets { heavy: false }, mark, still, rng);
             }
             let fire = kind > 0.8;
             let to = b + off * 0.4 - Vec3::Y * 0.6;
             let life = (a.distance(b) / 24.0).clamp(0.3, 0.9);
             let (card, size) = if fire { (Fade::Flame, 0.5) } else { (Fade::Dust, 0.32) };
+            let smoke = Wake::Puffs { fade: Fade::Smoke, size: 0.25, every: 0.05 };
             s.c.spawn((
                 crate::menu::MatchEntity,
                 Mesh3d(s.p.card.clone()),
@@ -1055,11 +1616,12 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
                     life,
                     from,
                     to,
-                    peak: 1.5 + a.distance(b) * 0.12,
-                    trail: if fire { 0.05 } else { 0.0 },
-                    since_puff: 0.0,
-                    smoke: Fade::Smoke,
-                    puff: 0.25,
+                    bend: lob(1.5 + a.distance(b) * 0.12),
+                    gains: None,
+                    chase: None,
+                    wake: if fire { smoke } else { Wake::None },
+                    since: 0.0,
+                    last: from,
                 },
                 NotShadowCaster,
                 NotShadowReceiver,
@@ -1075,83 +1637,79 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
             }
         }
         Look::Bullets { heavy } => {
-            s.muzzle(a, dir, if heavy { 1.0 } else { 0.7 }, Fade::Spark);
-            // A burst: each round a short glowing dash flying down the line, staggered so the
-            // burst reads as a stream rather than one bar.
-            let len = a.distance(b);
-            for k in 0..if heavy { 3 } else { 2 } {
-                let lead = k as f32 * 0.08 + rng.range(0.0, 0.04);
-                let start = a - dir * len * lead;
-                s.tracer(start, b, if heavy { 0.3 } else { 0.22 }, (len / 160.0).clamp(0.05, 0.16) * (1.0 + lead));
+            s.muzzle(a, dir, if heavy { 1.1 } else { 0.8 }, Fade::Spark);
+            s.case(a, dir, heavy, rng);
+            // Not every round is a tracer, and one is a thin dash that takes its time.
+            // src: Zero Hour's `TracerFX`: half a rifle's rounds at 600 a second, seven in ten of
+            // a gatling's at 1200.
+            let (share, speed) = if heavy { (0.7, 300.0) } else { (0.5, 150.0) };
+            if rng.next() < share {
+                let from = along(rng);
+                s.tracer(a, b, speed, from);
             }
-            s.impact(b, if heavy { 0.7 } else { 0.5 }, rng, if heavy { 3 } else { 2 }, Fade::Spark);
+            let at = b + Vec3::new(rng.range(-0.6, 0.6), rng.range(-0.3, 0.3), rng.range(-0.6, 0.6));
+            match mark {
+                Strike::Plate => s.ricochet(at, dir, false, rng),
+                Strike::Ground => {
+                    s.puff(at.with_y(b.y - TRACER_HIT + 0.2), Vec3::Y * 1.4, 0.55, (0.25, 1.1), Fade::Dust, -0.3)
+                }
+                Strike::None => {}
+            }
         }
-        Look::Cannon { heavy } => {
-            let size = if heavy { 1.7 } else { 1.3 };
-            s.muzzle(a, dir, size, Fade::Fire);
-            // Barrel smoke drifting off the muzzle.
-            s.puff(a + dir * size, dir * 2.0 + Vec3::Y * 1.5, 1.2, (size * 0.6, size * 2.2), Fade::Smoke, -1.0);
-            // The round itself: a brief hot slug along the whole line.
-            s.streak(a, b, if heavy { 0.4 } else { 0.32 }, 0.06, Fade::Spark);
-            s.impact(b, if heavy { 1.2 } else { 0.9 }, rng, 5, Fade::Fire);
-            s.puff(b, Vec3::ZERO, 0.15, (size * 0.8, size * 1.6), Fade::Fire, 0.0);
-        }
-        Look::Rocket => {
-            s.muzzle(a, dir, 0.9, Fade::Fire);
-            s.puff(a - dir * 0.8, -dir * 3.0 + Vec3::Y, 1.0, (0.8, 2.4), Fade::Smoke, -1.0);
-            // Rockets fly visibly: a glowing body along a straight line, with a smoke trail.
-            let len = a.distance(b);
-            let life = (len / 90.0).clamp(0.12, 0.45);
-            s.c.spawn((
-                crate::menu::MatchEntity,
-                Mesh3d(s.p.card.clone()),
-                MeshMaterial3d(s.p.stage(Fade::Spark, 0.0)),
-                Transform::from_translation(a).with_scale(Vec3::splat(0.55)),
-                Billboard(0.0),
-                Flight {
-                    age: 0.0,
-                    life,
-                    from: a,
-                    to: b,
-                    peak: 0.0,
-                    trail: 0.02,
-                    since_puff: 0.0,
-                    smoke: Fade::Smoke,
-                    puff: 0.5,
-                },
-                NotShadowCaster,
-                NotShadowReceiver,
-            ));
-            s.impact(b, 0.9, rng, 4, Fade::Fire);
-            s.puff(b, Vec3::ZERO, 0.18, (1.4, 2.6), Fade::Fire, 0.0);
+        // Only what hits at once, on a bridge: the rest flies (`Shot::Loosed`).
+        Look::Cannon { .. } | Look::Rocket { .. } | Look::Bomb => {
+            s.gun_flash(a, dir, look == Look::Cannon { heavy: true }, a.y - TRACER_MUZZLE, rng);
+            s.streak(a, b, 0.2, 0.08, Fade::Spark);
+            s.detonation(b, 1.0, false, rng);
         }
         Look::Flame => {
-            // A cone of fire: overlapping hot puffs streaming from the nozzle, widening and
-            // reddening to a burst on the target, with smoke curling off the far end.
-            let len = a.distance(b);
-            let n = (len / 0.8).clamp(10.0, 26.0) as usize;
-            for k in 0..n {
-                let t = (k as f32 + rng.next()) / n as f32;
-                let spread = 0.3 + t * 1.6;
-                let p =
-                    a.lerp(b, t) + Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.2, 0.6), rng.range(-1.0, 1.0)) * spread;
-                let size = 1.3 + t * 2.8;
-                s.puff(p, dir * 5.0 + Vec3::Y * 1.5, rng.range(0.45, 0.7), (size, size * 1.7), Fade::Flame, -2.0);
+            // Fire that leaves the nozzle and runs to the target, faster as it goes, widening:
+            // shot after shot makes the stream.
+            // src: Zero Hour's `FlamethrowerStreamProjectile`, from 120 to 300 a second.
+            let life = a.distance(b) / 48.0;
+            for _ in 0..3 {
+                let vel = (dir + rng.dir(0.8) * 0.07) * 48.0;
+                let p = Particle {
+                    age: 0.0,
+                    life: life * rng.range(0.9, 1.25),
+                    vel,
+                    drag: 0.0,
+                    gravity: 0.0,
+                    size: (Vec3::splat(0.7), Vec3::splat(rng.range(3.0, 4.4))),
+                    fade: Fade::Flame,
+                    spin: rng.range(-2.0, 2.0),
+                    ground: 0.0,
+                };
+                let age = along(rng).max(rng.next() * 0.08) * p.life;
+                s.card(a, p, age);
             }
-            s.muzzle(a, dir, 1.2, Fade::Fire);
-            s.puff(b, Vec3::Y * 1.0, 0.6, (2.0, 3.6), Fade::Flame, -1.5);
-            s.puff(b + Vec3::Y, Vec3::Y * 2.5, 1.8, (1.2, 3.4), Fade::Smoke, -1.0);
+            if rng.next() < 0.5 {
+                s.puff(b, Vec3::Y * 2.0, 0.6, (1.6, 3.2), Fade::Flame, -1.5);
+            }
+            if rng.next() < 0.2 {
+                s.puff(b + Vec3::Y, Vec3::Y * 2.5, 1.8, (1.2, 3.4), Fade::Smoke, -1.0);
+            }
         }
         Look::Toxin => {
-            let len = a.distance(b);
-            let n = (len / 3.0).clamp(3.0, 8.0) as usize;
-            for k in 0..n {
-                let t = (k as f32 + rng.next()) / n as f32;
-                let p = a.lerp(b, t);
-                s.puff(p, dir * 4.0, rng.range(0.25, 0.4), (0.4, 0.9 + t), Fade::Toxic, 0.0);
+            let life = a.distance(b) / 48.0;
+            for _ in 0..2 {
+                let p = Particle {
+                    age: 0.0,
+                    life,
+                    vel: (dir + rng.dir(0.8) * 0.04) * 48.0,
+                    drag: 0.0,
+                    gravity: 0.0,
+                    size: (Vec3::splat(0.35), Vec3::splat(1.8)),
+                    fade: Fade::Toxic,
+                    spin: 0.0,
+                    ground: 0.0,
+                };
+                let age = along(rng).max(rng.next() * 0.08) * life;
+                s.card(a, p, age);
             }
-            s.puff(b, Vec3::Y * 1.0, 1.6, (1.2, 3.4), Fade::Fumes, -0.4);
-            s.puff(b, Vec3::ZERO, 0.2, (1.0, 2.0), Fade::Toxic, 0.0);
+            if rng.next() < 0.3 {
+                s.puff(b, Vec3::Y * 1.0, 1.6, (1.2, 3.4), Fade::Fumes, -0.4);
+            }
         }
         Look::Hose => {
             let n = (a.distance(b) / 1.2).clamp(5.0, 14.0) as usize;
@@ -1193,54 +1751,98 @@ fn direct_fire(s: &mut Spawner, a: Vec3, b: Vec3, look: Look, rng: &mut Rng) {
 }
 
 /// A shell, bomb or missile in flight from `from` to `at`, with `flight` ticks left and `done`
-/// of its whole flight behind it (a screenshot of one fired earlier starts partway).
-fn shell(s: &mut Spawner, sim: &Sim, from: SimVec2, at: SimVec2, flight: u32, done: f32, look: Look) {
+/// of its whole flight behind it (a screenshot of one fired earlier starts partway), along its
+/// weapon's `arc`.
+#[allow(clippy::too_many_arguments)]
+fn shell(
+    s: &mut Spawner,
+    sim: &Sim,
+    from: SimVec2,
+    at: SimVec2,
+    flight: u32,
+    done: f32,
+    look: Look,
+    arc: Option<g2_sim::defs::Arc>,
+    gun: Option<g2_sim::DefId>,
+    (up, hull): (f32, f32),
+) {
     let (mut a, b) = (sim.to_world(from) + Vec3::Y * SHELL_MUZZLE, sim.to_world(at) + Vec3::Y * SHELL_LAND);
+    // An aircraft's goes straight down at the target.
+    let above = gun.filter(|_| up > 0.0);
+    if let Some(gun) = above {
+        a = mouth(muzzle(gun, 0, Arm::Shell), sim.to_world(from) + Vec3::Y * up, b, hull);
+    }
     let whole = flight as f32 * TICK_SECS / (1.0 - done).max(0.05);
-    // A gun's shell climbs by its whole time in the air, as the gun that fired it is laid for
-    // (`procanim::elevation`); `flight` counts from the firing tick, so `whole` is that time.
-    let arc = shell_peak(whole);
-    let (peak, size, trail, fade, puff) = match look {
+    // One without a curve of its own climbs by its whole time in the air, as the gun that fired it
+    // is laid for (`procanim::elevation`); `flight` counts from the firing tick, so `whole` is that
+    // time.
+    let curve = arc.map(bend).or_else(|| lob(shell_peak(whole)).filter(|_| above.is_none()));
+    let smoke = |fade, size, every| Wake::Puffs { fade, size, every };
+    let (path, metal, size, wake) = match look {
         // A power's bombs and barrage shells fall from high above where each lands (a barrage's
         // outer shells start at its aim point in the sim, but come in from the sky): steep,
         // fast, a thin wisp of trail.
         Look::Strike { missile: false, .. } => {
             a = b + Vec3::new(-6.0, 70.0, 6.0);
-            (0.0, 1.0, 0.05, Fade::Dust, 0.4)
+            (None, true, Vec2::new(0.6, 2.4), smoke(Fade::Dust, 0.4, 0.05))
         }
+        // Missiles leave orange fire that turns to smoke behind them.
         Look::Strike { missile: true, toxic, .. } => {
-            let peak = (a.distance(b) * 0.3).max(40.0);
-            (peak, 1.4, 0.015, if toxic { Fade::Fumes } else { Fade::Smoke }, 1.4)
+            let trail = if toxic { smoke(Fade::Fumes, 1.4, 0.015) } else { Wake::Fire };
+            (lob((a.distance(b) * 0.3).max(40.0)), true, Vec2::new(1.0, 9.0), trail)
         }
-        Look::Shell { toxic, .. } => (arc, 0.75, 0.035, if toxic { Fade::Fumes } else { Fade::Smoke }, 0.55),
-        _ => (arc, 0.75, 0.035, Fade::Smoke, 0.55),
+        // The Howitzer has the Tomahawk's curve and trail, but fires from a gun barrel.
+        Look::Shell { .. } if gun.is_some_and(|g| sim.world.rules.def(g).name.contains("Howitzer")) => {
+            (curve, false, Vec2::new(0.5, 2.6), Wake::Fire)
+        }
+        Look::Shell { toxic, .. } if arc.is_some_and(|a| a.heights[0].to_f32() > 30.0) => {
+            let trail = if toxic { smoke(Fade::Fumes, 1.0, 0.02) } else { Wake::Fire };
+            (curve, true, Vec2::new(0.75, 6.0), trail)
+        }
+        Look::Shell { toxic: true, .. } => (curve, false, Vec2::new(0.45, 1.6), smoke(Fade::Fumes, 0.55, 0.035)),
+        Look::Shell { napalm: true, .. } => (curve, false, Vec2::new(0.6, 1.4), Wake::Fire),
+        _ => (curve, false, Vec2::new(0.45, 1.8), smoke(Fade::Smoke, 0.45, 0.04)),
     };
     let glow = match look {
         Look::Shell { toxic: true, .. } | Look::Strike { toxic: true, .. } => Fade::Toxic,
         Look::Strike { nuke: true, .. } => Fade::Plasma,
         _ => Fade::Spark,
     };
-    let f = Flight { age: whole * done, life: whole, from: a, to: b, peak, trail, since_puff: 0.0, smoke: fade, puff };
-    let start = f.at(done);
-    if done == 0.0 && !matches!(look, Look::Strike { .. }) {
-        let dir = (b - a).normalize_or_zero() + Vec3::Y;
-        s.muzzle(a, dir.normalize_or_zero(), 1.6, Fade::Fire);
-        s.puff(a, Vec3::Y * 2.0, 1.6, (1.2, 3.6), Fade::Smoke, -1.0);
+    let mut f = Flight {
+        age: whole * done,
+        life: whole,
+        from: a,
+        to: b,
+        bend: path,
+        gains: None,
+        chase: None,
+        wake,
+        since: 0.0,
+        last: a,
+    };
+    // It leaves the end of the barrel, laid the way it goes.
+    let ahead = f.at(0.02) - a;
+    let laid = ahead.y.atan2(ahead.with_y(0.0).length()).clamp(0.0, crate::procanim::MAX_ELEVATION);
+    if let Some((reach, up)) = gun.filter(|_| above.is_none()).and_then(|g| laid_muzzle(g, laid)) {
+        a += ahead.with_y(0.0).normalize_or_zero() * reach + Vec3::Y * (up - SHELL_MUZZLE);
+        f.from = a;
     }
-    s.c.spawn((
-        crate::menu::MatchEntity,
-        Mesh3d(s.p.card.clone()),
-        MeshMaterial3d(s.p.stage(glow, 0.0)),
-        Transform::from_translation(start).with_scale(Vec3::splat(size)),
-        f,
-        Billboard(0.0),
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
+    f.last = f.at(done);
+    if done == 0.0 && !matches!(look, Look::Strike { .. }) {
+        let dir = (f.at(0.05) - a).normalize_or(Vec3::Y);
+        if metal {
+            s.backblast(a, dir, true, &mut Rng::at(from, flight));
+            s.puff(a, Vec3::Y * 2.0, 1.6, (1.2, 4.6), Fade::Smoke, -1.0);
+        } else {
+            s.gun_flash(a + dir, dir, above.is_none(), sim.to_world(from).y, &mut Rng::at(from, flight));
+        }
+    }
+    s.launch(f, metal, size, (glow, size.x * 3.0));
 }
 
 /// Moves particles, swaps their material as they age, and removes them at the end of life.
 /// Frozen in screenshot mode, so a captured frame shows each effect as it was spawned.
+#[allow(clippy::too_many_arguments)]
 pub fn age(
     mut commands: Commands,
     time: Res<Time>,
@@ -1250,7 +1852,10 @@ pub fn age(
         (Entity, &mut Particle, &mut Transform, &mut MeshMaterial3d<StandardMaterial>),
         Without<Flight>,
     >,
-    mut flights: Query<(Entity, &mut Flight, &mut Transform), Without<Particle>>,
+    mut flights: Query<(Entity, &mut Flight, &mut Transform, Has<Billboard>), Without<Particle>>,
+    sim: Option<Res<Sim>>,
+    mirror: Option<Res<crate::view::Mirror>>,
+    roots: Query<&GlobalTransform, With<crate::view::SimRef>>,
     mut flares: Query<(Entity, &mut Flare, &mut PointLight)>,
 ) {
     let Some(palette) = palette else { return };
@@ -1267,37 +1872,65 @@ pub fn age(
         }
         let t = p.age / p.life;
         p.advance(&mut tf, dt);
-        if (t * STAGES as f32) as usize != stage_before && p.fade != Fade::Debris {
+        if (t * STAGES as f32) as usize != stage_before && !matches!(p.fade, Fade::Debris | Fade::Brass) {
             mat.0 = palette.stage(p.fade, t);
         }
     }
-    let mut puffs = Vec::new();
-    for (id, mut f, mut tf) in &mut flights {
-        f.age += dt;
+    let mut s = Spawner { c: &mut commands, p: &palette };
+    // What flies keeps the sim's time: it stands still while that does, and runs when it runs.
+    let pace = sim.map_or(1.0, |s| s.speed as f32);
+    for (id, mut f, mut tf, card) in &mut flights {
+        f.age += dt * pace;
         if f.age >= f.life {
-            commands.entity(id).despawn();
+            s.c.entity(id).despawn();
             continue;
+        }
+        if let Some((target, up)) = f.chase
+            && let Some(root) = mirror.as_ref().and_then(|m| roots.get(*m.0.get(&target)?).ok())
+        {
+            f.to = root.translation() + Vec3::Y * up;
         }
         let t = f.age / f.life;
         let at = f.at(t);
-        if f.trail > 0.0 {
-            f.since_puff += dt;
-            while f.since_puff >= f.trail {
-                f.since_puff -= f.trail;
-                puffs.push((at, f.smoke, f.puff));
+        tf.translation = at;
+        if !card {
+            tf.rotation = f.heading(t);
+        }
+        if pace == 0.0 {
+            continue;
+        }
+        f.since += dt * pace;
+        match f.wake {
+            Wake::None => {}
+            Wake::Line(width) => {
+                if f.since >= 0.025 {
+                    f.since = 0.0;
+                    s.streak(f.last, at, width, 1.1, Fade::Contrail);
+                    f.last = at;
+                }
+            }
+            Wake::Puffs { fade, size, every } => {
+                while f.since >= every {
+                    f.since -= every;
+                    // Evenly along what it flew since the last frame.
+                    let p = f.at(((f.age - f.since) / f.life).max(0.0));
+                    s.puff(p, Vec3::Y * 0.6, 0.9, (size, size * 2.4), fade, -0.3);
+                }
+            }
+            Wake::Fire => {
+                while f.since >= 0.02 {
+                    f.since -= 0.02;
+                    let p = f.at(((f.age - f.since) / f.life).max(0.0));
+                    s.puff(p, Vec3::ZERO, 0.28, (0.9, 1.5), Fade::Flame, 0.0);
+                    s.puff(p, Vec3::Y * 0.4, 1.9, (0.7, 3.0), Fade::Steam, -0.2);
+                }
             }
         }
-        tf.translation = at;
-    }
-    let mut s = Spawner { c: &mut commands, p: &palette };
-    for (at, fade, size) in puffs {
-        s.puff(at, Vec3::Y * 0.6, 0.9, (size, size * 2.4), fade, -0.3);
-        s.puff(at, Vec3::ZERO, 0.08, (size * 0.8, size * 0.4), Fade::Spark, 0.0);
     }
     for (id, mut f, mut light) in &mut flares {
         f.age += dt;
         if f.age >= f.life {
-            commands.entity(id).despawn();
+            s.c.entity(id).despawn();
             continue;
         }
         let t = f.age / f.life;
@@ -1571,6 +2204,14 @@ pub struct Living {
     /// (`site.rs`).
     pub welds: Vec<(g2_sim::EntityId, Vec3)>,
     pub finished: Vec<(Vec3, f32)>,
+    /// Blasts still to come: in how many seconds, where and how big.
+    pub later: Vec<(f32, Vec3, f32)>,
+    /// What burns and is yet to go up: the same.
+    fires: Vec<(f32, Vec3, f32)>,
+    /// What shakes the view (`camera::shake`): where and how hard.
+    pub jolts: Vec<(Vec3, f32)>,
+    /// When something last showed a hit.
+    struck: std::collections::BTreeMap<g2_sim::EntityId, u32>,
     frame: u32,
     /// The match tick the scene was last primed for (see `prime`).
     primed: Option<u32>,
@@ -1579,6 +2220,11 @@ pub struct Living {
 }
 
 impl Living {
+    /// A blast at `at` as strong as the `k`th of `camera::SHAKE` shakes the view.
+    fn jolt(&mut self, at: Vec3, k: usize) {
+        self.jolts.push((at, crate::camera::SHAKE[k]));
+    }
+
     /// A kill's wreck at `at`, radius `r`, `age` seconds old, starts smouldering for `life`
     /// seconds (as long as `view.rs` keeps the wreck itself).
     pub fn wreck(&mut self, at: Vec3, r: f32, building: bool, age: f32, life: f32) {
@@ -1909,6 +2555,41 @@ pub fn live(
     }
     if frozen || dt <= 0.0 {
         return;
+    }
+    for l in &mut living.later {
+        l.0 -= dt;
+    }
+    for (_, at, r) in living.later.extract_if(.., |l| l.0 <= 0.0) {
+        s.explosion(at, r, &mut Rng(tick ^ at.x.to_bits()), Blast::Fire);
+    }
+    let mut out = Vec::new();
+    for (k, (left, at, r)) in living.fires.iter_mut().enumerate() {
+        let mut rng = Rng(tick.wrapping_mul(0x9e37_79b1) ^ frame ^ k as u32);
+        // Tongues of flame off the deck, a couple a frame at sixty of those, and their smoke.
+        for _ in 0..(dt * 150.0 + rng.next()) as usize {
+            let off = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * *r * 0.4;
+            s.puff(
+                *at + off + Vec3::Y * 0.9,
+                Vec3::Y * 3.0,
+                rng.range(0.4, 0.8),
+                (*r * 0.5, *r * 0.9),
+                Fade::Flame,
+                -3.0,
+            );
+        }
+        if rng.next() < dt * 14.0 {
+            s.puff(*at + Vec3::Y * 1.8, Vec3::Y * 3.5, rng.range(1.4, 2.2), (*r * 0.4, *r * 1.5), Fade::Soot, -1.0);
+        }
+        *left -= dt;
+        if *left <= 0.0 {
+            s.explosion(*at, *r, &mut rng, Blast::Fire);
+            out.push((*at, *r));
+        }
+    }
+    living.fires.retain(|f| f.0 > 0.0);
+    for (at, r) in out {
+        living.jolt(at, 1);
+        living.later.push((0.3, at + Vec3::Y, r * 0.5));
     }
     let mut budget = AMBIENT_PUFFS.saturating_sub(ambient);
     for src in sources(sim, alpha) {
@@ -2517,5 +3198,42 @@ mod tests {
         let got = world.get::<Transform>(primed).unwrap();
         assert!(got.translation.distance(tf.translation) < 1e-3, "{} vs {}", got.translation, tf.translation);
         assert!((world.get::<Particle>(primed).unwrap().age - 2.0).abs() < 1e-4);
+    }
+
+    /// A round's curve starts at the muzzle, ends on the target and lifts between; what it follows
+    /// may move meanwhile.
+    #[test]
+    fn a_flight_runs_from_the_muzzle_to_the_target() {
+        let (from, to) = (Vec3::new(0.0, 2.0, 0.0), Vec3::new(40.0, 1.0, 0.0));
+        let straight = Flight {
+            age: 0.0,
+            life: 1.0,
+            from,
+            to,
+            bend: None,
+            gains: None,
+            chase: None,
+            wake: Wake::None,
+            since: 0.0,
+            last: from,
+        };
+        for f in [straight, Flight { bend: lob(10.0), ..straight }] {
+            assert!(f.at(0.0).distance(from) < 1e-4 && f.at(1.0).distance(to) < 1e-4);
+        }
+        assert!((Flight { bend: lob(10.0), ..straight }.at(0.5).y - 11.75).abs() < 0.5);
+        let up = Flight { bend: lob(10.0), ..straight };
+        assert!((up.heading(0.05) * Vec3::Z).y > 0.3 && (up.heading(0.95) * Vec3::Z).y < -0.3, "nose first");
+    }
+
+    /// Tanks fire shells, rocket units rockets, and what fires bullets besides is not drawn as if
+    /// those were rockets.
+    #[test]
+    fn looks_follow_the_weapon() {
+        assert_eq!(Look::of_def(def("EU Longbow"), false), Look::Bullets { heavy: false });
+        assert_eq!(Look::of_bolt(def("EU Longbow")), Look::Rocket { big: true });
+        assert_eq!(Look::of_bolt(def("GLA RPG Trooper")), Look::Rocket { big: false });
+        assert_eq!(Look::of_bolt(def("EU Aegis Tank")), Look::Cannon { heavy: true });
+        assert_eq!(Look::of_bolt(def("GLA Scorpion Tank")), Look::Cannon { heavy: false });
+        assert_eq!(Look::of_bolt(def("EU Bomber")), Look::Bomb);
     }
 }

@@ -4,7 +4,7 @@ use crate::defs::{BuildingRole, Class, DefId, Effect, Faction, PowerKind, Rules,
 use crate::entity::{
     DeployState, Entities, Entity, EntityId, GatherPhase, Order, PlayerId, Product, Production, Route,
 };
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 use crate::flight::JET_ARRIVES;
 use crate::map::{AiLevel, MapDef, MatchSetup};
 use crate::rng::Pcg32;
@@ -122,7 +122,8 @@ pub enum Event {
         credits: i64,
     },
     /// `shooter` hit `target` (standing at `at`) for `damage`; `killed` when that destroyed
-    /// it; `splash` when the damage came from a shell's blast rather than direct fire. `by` is
+    /// it; `splash` when the damage came from a blast or from what was fired earlier (`Loosed`)
+    /// rather than from a shot that hits at once. `by` is
     /// the shooter's player (a power's too), `victim` the target's owner. Output only, like
     /// `Delivered`.
     Hit {
@@ -145,6 +146,28 @@ pub enum Event {
         at: Vec2,
         lands: u32,
         source: ShellSource,
+    },
+    /// A tank's shell or a rocket left `shooter`, a `def`, at `from`, to hit `target` (none: it
+    /// goes astray) or the spot `at` on tick `lands`. Output only.
+    Loosed {
+        shooter: EntityId,
+        def: DefId,
+        target: Option<EntityId>,
+        from: Vec2,
+        at: Vec2,
+        lands: u32,
+    },
+    /// What a `def` had loosed went off at `at`: on `target`, or on the ground. Output only.
+    Struck {
+        def: DefId,
+        target: Option<EntityId>,
+        at: Vec2,
+    },
+    /// `by` ran over `man` at `at`; the `Hit` follows. Output only.
+    RunOver {
+        by: EntityId,
+        man: EntityId,
+        at: Vec2,
     },
     /// A shell landed at `at` with blast `radius`; each unit it damaged is a `Hit`. Output only.
     Landed {
@@ -345,6 +368,26 @@ impl ShellInFlight {
     }
 }
 
+/// A tank's shell or a rocket on its way (`Weapon::speed`). It follows its target and hits it
+/// when it gets there; if that is gone by then it goes off where it last was. Part of the state
+/// hash.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bolt {
+    pub shooter: EntityId,
+    pub owner: PlayerId,
+    /// What the shooter was; it may be gone when this lands.
+    pub def: DefId,
+    pub target: Option<EntityId>,
+    /// The weapon as it was fired, with every bonus.
+    pub weapon: crate::defs::Weapon,
+    pub from: Vec2,
+    /// Where its target is, or was last.
+    pub at: Vec2,
+    /// Tick it was fired on, and the tick on which it hits.
+    pub fired: u32,
+    pub lands: u32,
+}
+
 /// A lingering cloud of poison, fire or radiation. Part of the state hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cloud {
@@ -406,7 +449,9 @@ pub struct World {
     /// state (static entities and the map), so it needs no hash of its own.
     pub(crate) nav: crate::nav::Grid,
     /// Hash of the statics the grid was built from; when it changes, every unit replans.
-    nav_key: u64,
+    pub(crate) nav_key: u64,
+    /// The collectors' roads (`lanes.rs`), derived like the grid.
+    pub(crate) roads: std::collections::BTreeMap<crate::lanes::RoadId, crate::lanes::Road>,
     /// `(shooter, shooter's owner, target, damage, splash)` fired this tick, applied together
     /// by `resolve_shots`. The owner travels with the shot because a shell's gun may be gone
     /// by the time it lands. Empty between ticks, so it needs no hash.
@@ -417,6 +462,8 @@ pub struct World {
     pub(crate) acts: Vec<(EntityId, EntityId, crate::defs::Act)>,
     /// Shells in flight, in firing order.
     pub(crate) shells: Vec<ShellInFlight>,
+    /// Tank shells and rockets in the air, in firing order.
+    pub(crate) bolts: Vec<Bolt>,
     /// Toxin clouds, in order of creation.
     pub(crate) clouds: Vec<Cloud>,
     /// Area powers still to take effect, in order of use.
@@ -472,6 +519,9 @@ struct Body {
     pos: Vec2,
     vel: Vec2,
     radius: Fx,
+    owner: Option<PlayerId>,
+    /// `Def::crushable`.
+    crushable: u8,
 }
 
 impl World {
@@ -534,10 +584,12 @@ impl World {
             log: Vec::new(),
             nav: crate::nav::Grid::default(),
             nav_key: u64::MAX,
+            roads: Default::default(),
             shots: Vec::new(),
             touches: Vec::new(),
             acts: Vec::new(),
             shells: Vec::new(),
+            bolts: Vec::new(),
             clouds: Vec::new(),
             fields: Vec::new(),
             blasts: Vec::new(),
@@ -645,6 +697,10 @@ impl World {
             statuses: Vec::new(),
             subdued: 0,
             guard_at: 0,
+            hull: Angle(0),
+            turret: Angle(0),
+            laid: 0,
+            laying: None,
             busy_until: 0,
             second_at: 0,
             flight: None,
@@ -738,6 +794,11 @@ impl World {
     /// Artillery shells in the air, in firing order.
     pub fn shells(&self) -> &[ShellInFlight] {
         &self.shells
+    }
+
+    /// Tank shells and rockets in the air, in firing order.
+    pub fn bolts(&self) -> &[Bolt] {
+        &self.bolts
     }
 
     /// Toxin clouds, active and still to come.
@@ -1054,7 +1115,7 @@ impl World {
     }
 
     /// The nearest finished supply center of `player`.
-    fn find_depot(&self, player: PlayerId, near: Vec2) -> Option<EntityId> {
+    pub(crate) fn find_depot(&self, player: PlayerId, near: Vec2) -> Option<EntityId> {
         self.nearest(near, |e| {
             e.owner == Some(player)
                 && e.is_complete()
@@ -1114,6 +1175,7 @@ impl World {
         self.update_plans();
         self.update_power();
         self.refresh_nav();
+        self.refresh_roads();
         self.spawn_onslaught_waves();
         // Everyone steers around where the others stood as the tick began, so the order units
         // update in doesn't decide who gives way.
@@ -1123,8 +1185,15 @@ impl World {
             let d = self.rules.def(e.def);
             if d.is_unit() {
                 let (from, steers) = (e.pos, steers(d));
+                let before = self.entities.get(id).unwrap().pos;
                 self.update_unit(id);
-                if steers && let Some(e) = self.entities.get_mut(id) {
+                if d.collector().is_some() {
+                    self.bump(id, before);
+                }
+                self.turn(id, before);
+                if (steers || d.collector().is_some() && !d.flies())
+                    && let Some(e) = self.entities.get_mut(id)
+                {
                     e.vel = if e.inside.is_none() { e.pos - from } else { Vec2::ZERO };
                 }
             } else if d.weapon().or(d.other).is_some() {
@@ -1135,6 +1204,7 @@ impl World {
         // damage joins the same simultaneous resolution.
         self.land_bridge_shells();
         self.land_shells();
+        self.land_bolts();
         self.trip_mines();
         self.land_drops();
         self.update_beams();
@@ -1144,6 +1214,7 @@ impl World {
         self.spring_mines();
         self.radiate();
         self.hurt_crews();
+        self.run_over();
         self.resolve_shots();
         self.resolve_touches();
         self.resolve_acts();
@@ -1152,6 +1223,7 @@ impl World {
         self.update_repairs();
         self.update_ordered_repairs();
         self.update_bridge_repairs();
+        self.part_hulls();
         self.separate_units();
         // After separation, so a transport pushed aside carries its passengers along.
         self.carry_occupants();
@@ -1839,6 +1911,13 @@ impl World {
         let n = units.len() as i64;
         let spacing = units.iter().map(|&u| self.radius_of(u)).max().unwrap_or(SLACK) * Fx::from_int(2) + SLACK;
         let side = ceil_sqrt(n);
+        // Rows leave room for the longest hull, which faces the way it came, and columns for the
+        // widest.
+        let body = |k: usize| {
+            let half = |&u: &EntityId| self.rules.def(self.entities.get(u).unwrap().def).body.map(|b| b[k]);
+            units.iter().filter_map(half).max().unwrap_or(Fx::ZERO) * Fx::from_int(2) + SLACK
+        };
+        let (between, spacing) = (spacing.max(body(1)), spacing.max(body(0)));
         let pos = |u: EntityId| self.entities.get(u).unwrap().pos;
         let centre = units.iter().fold(Vec2::ZERO, |s, &u| s + pos(u));
         let centre = Vec2::new(centre.x / Fx::from_int(n), centre.y / Fx::from_int(n));
@@ -1860,7 +1939,7 @@ impl World {
         let open: Vec<Vec2> = (0..n)
             .map(|i| {
                 let (row, col) = (i / side, i % side);
-                let back = spacing * Fx::from_int(row) - spacing * Fx::from_ratio(side - 1, 2);
+                let back = between * Fx::from_int(row) - between * Fx::from_ratio(side - 1, 2);
                 let across = spacing * Fx::from_ratio(side - 1, 2) - spacing * Fx::from_int(col);
                 self.map.clamp(target - fwd.scale(back) + left.scale(across))
             })
@@ -1951,7 +2030,7 @@ impl World {
                 continue;
             }
             let (d, t) = (self.rules.def(e.def), self.entities.get(target).unwrap());
-            if e.pos.distance(t.pos) > d.radius + self.rules.def(t.def).radius + SLACK {
+            if e.pos.distance(t.pos) > self.touch(id, target) + SLACK {
                 continue;
             }
             let (whom, percent) = if d.is_constructor() && t.hp < self.max_hp(t) {
@@ -2115,6 +2194,7 @@ impl World {
                 let spawn_at = self.map.clamp(front + Vec2::new(across, Fx::ZERO));
                 let unit = self.spawn_owned(def, owner, spawn_at);
                 let spawn_at = self.stand_on(unit, id).unwrap_or(spawn_at);
+                self.entities.get_mut(unit).unwrap().hull = (front - pos).bearing();
                 self.promote(unit, ud.veteran as u8 + self.trained(owner, def) as u8);
                 self.stats[owner.0 as usize].units_built += 1;
                 self.events.push(Event::Produced { player: owner, def, at: spawn_at });
@@ -2236,9 +2316,8 @@ impl World {
         for site in self.entities.ids() {
             let s = self.entities.get(site).unwrap();
             let Some(progress) = s.construction else { continue };
-            let reach = self.rules.def(s.def).radius + SLACK;
             let working = self.entities.iter().any(|b| {
-                b.order == Order::Construct { site } && b.pos.distance(s.pos) <= reach + self.rules.def(b.def).radius
+                b.order == Order::Construct { site } && b.pos.distance(s.pos) <= self.touch(b.id, site) + SLACK
             });
             if !working {
                 continue;
@@ -2310,13 +2389,14 @@ impl World {
     /// Rebuilds the blocked-cell grid when the set of statics (buildings, foundations, piles,
     /// wells) changed since the last build. Units notice through `Route::key`.
     fn refresh_nav(&mut self) {
-        let statics: Vec<(Vec2, Fx)> = self
+        let statics: Vec<(Vec2, Fx, [Fx; 2])> = self
             .entities
             .iter()
-            .filter(|e| !self.rules.def(e.def).is_unit())
-            .map(|e| (e.pos, self.rules.def(e.def).radius))
+            .map(|e| (e.pos, self.rules.def(e.def)))
+            .filter(|(_, d)| !d.is_unit())
+            .map(|(at, d)| (at, d.radius, footprint(d)))
             .collect();
-        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, &(p, r)| {
+        let key = statics.iter().fold(0xcbf2_9ce4_8422_2325_u64 ^ self.bridges_key(), |h, &(p, r, _)| {
             [p.x.0, p.y.0, r.0].iter().fold(h, |h, &v| (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3))
         });
         if key != self.nav_key {
@@ -2375,10 +2455,15 @@ impl World {
         // A turn the unit is already close to counts as taken once the next leg is clear:
         // two units routed through the same turn push each other off it, and neither would
         // ever reach it exactly.
-        let route = &self.entities.get(id).unwrap().route.waypoints;
-        let skip = route.len() >= 2
-            && pos.distance(route[route.len() - 1]) <= radius + SLACK
-            && self.straight_is_free(pos, route[route.len() - 2]);
+        // The last one before `stop` counts as well, as a building beside it may keep a wide unit
+        // off it.
+        let route = &self.entities.get(id).unwrap().route;
+        let close = |w: Vec2| pos.distance(w) <= radius + SLACK;
+        let skip = match route.waypoints[..] {
+            [.., next, turn] => close(turn) && self.straight_is_free(pos, next),
+            [last] => !route.partial && close(last),
+            [] => false,
+        };
         let u = self.entities.get_mut(id).unwrap();
         if skip {
             u.route.waypoints.pop();
@@ -2423,8 +2508,8 @@ impl World {
     /// front of idle ones). Contacts past the point where a unit walking straight at `stop`
     /// arrives don't count, nor do units standing on `stop` (arriving pushes them, as before)
     /// or units already inside this one and not getting deeper (separation sorts those out).
-    /// Collectors and aircraft neither steer nor are steered around: collectors pass through
-    /// each other and everything else, aircraft fly over.
+    /// Collectors and aircraft neither steer nor are steered around: collectors keep to their roads
+    /// (`lanes.rs`), aircraft fly over.
     fn steer(&self, id: EntityId, pos: Vec2, p: Vec2, stop: Vec2, straight: bool) -> Vec2 {
         let e = self.entities.get(id).unwrap();
         let d = self.rules.def(e.def);
@@ -2440,7 +2525,11 @@ impl World {
         let hi = self.bodies.partition_point(|b| b.pos.x <= pos.x + reach);
         let near = || {
             self.bodies[lo..hi].iter().filter(move |b| {
-                b.id != id && (b.pos.y - pos.y).abs() <= reach && b.pos.distance(stop) >= b.radius + radius
+                b.id != id
+                    && (b.pos.y - pos.y).abs() <= reach
+                    && b.pos.distance(stop) >= b.radius + radius
+                    // Straight over those it runs over.
+                    && !(b.crushable < d.crushes && self.at_odds(e.owner, b.owner))
             })
         };
         let horizon = Fx::from_int(STEER_HORIZON);
@@ -2477,7 +2566,7 @@ impl World {
     }
 
     /// Whether `p` lies in a blocked cell, one a unit may not walk into.
-    fn nav_blocked_at(&self, p: Vec2) -> bool {
+    pub(crate) fn nav_blocked_at(&self, p: Vec2) -> bool {
         let (cx, cy) = self.nav.cell(p);
         self.nav.blocked(cx, cy)
     }
@@ -2491,7 +2580,8 @@ impl World {
         for e in self.entities.iter() {
             let d = self.rules.def(e.def);
             if steers(d) && e.inside.is_none() {
-                bodies.push(Body { id: e.id, pos: e.pos, vel: e.vel, radius: d.radius });
+                let crushable = d.crushable;
+                bodies.push(Body { id: e.id, pos: e.pos, vel: e.vel, radius: d.radius, owner: e.owner, crushable });
                 reach = reach.max(d.radius + d.speed() * Fx::from_int(STEER_HORIZON));
             }
         }
@@ -2501,20 +2591,21 @@ impl World {
     }
 
     /// Whether unit `id`, now at `p`, is within three of its radii of the spot it walks to and
-    /// another ground unit already stands on that spot. Its move is then done where it is:
+    /// another unit, on the ground or in the air as it is, already stands on that spot. Its move is then done where it is:
     /// pushed off the spot every tick by the unit on it (often one of a later wave sent to the
     /// same place), it would otherwise keep the order, and the AI treats a unit with an order
     /// as busy, for good (measured: three quarters of the units held up 5 s or more on a move).
     fn slot_taken(&self, id: EntityId, p: Vec2, spot: Vec2) -> bool {
         let d = self.rules.def(self.entities.get(id).unwrap().def);
-        if d.flies() || p.distance(spot) > d.radius * Fx::from_int(3) {
+        if d.jet.is_some() || p.distance(spot) > d.radius * Fx::from_int(3) {
             return false;
         }
         self.entities.iter().any(|o| {
             let od = self.rules.def(o.def);
             o.id != id
                 && od.is_unit()
-                && !od.flies()
+                && od.flies() == d.flies()
+                && od.jet.is_none()
                 && o.inside.is_none()
                 && o.pos.distance(spot) < od.radius + d.radius
         })
@@ -2727,22 +2818,22 @@ impl World {
             Order::Construct { site } => match self.entities.get(site).filter(|s| s.construction.is_some()) {
                 None => (pos, Order::Idle),
                 Some(s) => {
-                    let (site_pos, site_r) = (s.pos, self.rules.def(s.def).radius);
-                    let (p, _) = self.approach(id, site_pos, site_r + radius, speed);
+                    let site_pos = s.pos;
+                    let (p, _) = self.approach(id, site_pos, self.touch(id, site), speed);
                     (p, order)
                 }
             },
             Order::Repair { target } => {
                 if self.repairs_at(id, target) {
                     let at = self.entities.get(target).unwrap().pos;
-                    let (p, _) = self.approach(id, at, self.radius_of(target) + radius, speed);
+                    let (p, _) = self.approach(id, at, self.touch(id, target), speed);
                     (p, order)
                 } else {
                     (pos, Order::Idle)
                 }
             }
             Order::Cast { slot, aim } => self.cast_step(id, slot, aim, pos, speed),
-            Order::Gather { pile, phase } => self.gather_step(id, pile, phase, pos, speed, radius, owner),
+            Order::Gather { pile, phase } => self.gather_step(id, pile, phase, pos, speed, owner),
             // A target that slips back into stealth (no detector, no recent shot) is lost; one
             // that only walks into the fog is still chased.
             Order::Attack { target } => match (
@@ -2964,7 +3055,9 @@ impl World {
             w.range += d.radius;
             w.air_range = w.air_range.map(|r| r + d.radius);
             (w.damage, w.air_damage) = (w.damage * standing / men, w.air_damage.map(|a| a * standing / men));
-            if let Some(t) = self.enemy_in_band(owner, e.pos, w, Fx::ZERO) {
+            // It finishes turning onto one target before it looks at another.
+            let on = e.laying.filter(|&t| self.in_reach(owner, t, e.pos, w, Fx::ZERO));
+            if let Some(t) = on.or_else(|| self.enemy_in_band(owner, e.pos, w, Fx::ZERO)) {
                 self.engage(id, t, w, Fx::ZERO);
                 if d.assist.is_some() {
                     self.at_work(id, t);
@@ -2987,8 +3080,16 @@ impl World {
     }
 
     fn pack(&mut self, id: EntityId) {
-        let ticks = self.rules.def(self.entities.get(id).unwrap().def).deploy.map_or(0, |d| d.ticks);
+        let tick = self.tick;
         let e = self.entities.get_mut(id).unwrap();
+        let d = self.rules.def(e.def);
+        // Its gun goes back to the front first (Zero Hour's `TurretsMustCenterBeforePacking`).
+        if let Some(t) = d.turret.filter(|_| e.turret != Angle(0)) {
+            e.turret = e.turret.toward(Angle(0), Angle(t.rate.0 / 2));
+            e.laid = tick;
+            return;
+        }
+        let ticks = d.deploy.map_or(0, |d| d.ticks);
         e.deploy = if ticks == 0 { DeployState::Packed } else { DeployState::Packing(ticks) };
     }
 
@@ -3082,6 +3183,8 @@ impl World {
         let clears = w.clears.filter(|_| self.holed_up(target).is_some());
         let w = crate::defs::Weapon { range: clears.unwrap_or(w.range), ..w };
         let Some(range) = w.range_vs(flying) else { return pos };
+        // A turret comes round while its vehicle is still on its way.
+        let laid = self.lay(id, tpos);
         let gap = pos.distance(tpos) - tr;
         if gap > range {
             if deployed {
@@ -3107,7 +3210,9 @@ impl World {
             }
         }
         self.entities.get_mut(id).unwrap().route = Route::default();
-        if !ready || !in_band(w, gap, flying) {
+        let laid = laid || self.face(id, tpos) || w.suicidal;
+        self.entities.get_mut(id).unwrap().laying = (!laid).then_some(target);
+        if !ready || !laid || !in_band(w, gap, flying) {
             return pos;
         }
         let tick = self.tick;
@@ -3173,7 +3278,7 @@ impl World {
             });
             return pos;
         }
-        if w.shell.is_none() && w.is_missile() && self.intercepted(owner, tpos) {
+        if w.shell.is_none() && w.speed.is_none() && w.is_missile() && self.intercepted(owner, tpos) {
             return pos;
         }
         let infantry = tdef.armour == crate::defs::Armour::Infantry;
@@ -3182,31 +3287,22 @@ impl World {
         let spot = if strays { self.stray(id, tpos, scatter) } else { tpos };
         match w.shell {
             None => {
-                if w.jolt > 0 {
-                    self.touches.push((target, Touch::Jolt(owner, w.jolt)));
-                    if w.jolt_radius > Fx::ZERO {
-                        let near = self.entities.iter().filter(|e| {
-                            let r = self.rules.def(e.def).radius;
-                            e.id != target
-                                && self.hostile(owner, e.owner)
-                                && e.inside.is_none()
-                                && self.aloft(e) == flying
-                                && e.pos.distance(tpos) - r <= w.jolt_radius
-                        });
-                        let near: Vec<_> = near.map(|e| (e.id, Touch::Jolt(owner, w.jolt))).collect();
-                        self.touches.extend(near);
-                    }
-                }
-                if let Some(r) = w.residue.filter(|_| !flying) {
-                    self.clouds.push(Cloud {
+                let (def, hit) = (self.entities.get(id).unwrap().def, (!strays).then_some(target));
+                if let Some(speed) = w.speed {
+                    let lands = tick + w.bolt_ticks(speed, pos.distance(spot));
+                    self.bolts.push(Bolt {
+                        shooter: id,
                         owner,
+                        def,
+                        target: hit,
+                        weapon: w,
+                        from: pos,
                         at: spot,
-                        radius: r.radius,
-                        damage: r.damage,
-                        kind: r.kind,
-                        from: tick,
-                        until: tick + r.ticks,
+                        fired: tick,
+                        lands,
                     });
+                    self.events.push(Event::Loosed { shooter: id, def, target: hit, from: pos, at: spot, lands });
+                    return pos;
                 }
                 if strays {
                     // Where the shot goes, to be drawn; its blast does the harm.
@@ -3225,19 +3321,11 @@ impl World {
                         by: owner,
                         victim,
                     });
-                } else {
-                    self.shots.push((id, owner, target, w.damage_at(tdef, flying), false));
-                    if let Some(c) = tdef.crew {
-                        self.crew_hits.push((target, crate::defs::resisted(w.damage, w.kind, c.resists).min(c.hp)));
-                    }
                 }
-                if w.splash > Fx::ZERO || w.outer.is_some() {
-                    let def = Some(self.entities.get(id).unwrap().def);
-                    self.burst(id, owner, def, spot, w.burst(), [Some(id), (!strays).then_some(target)]);
-                }
+                self.strike(id, owner, def, hit, w, spot, false);
             }
             Some(s) => {
-                let flight = (pos.distance(spot) / s.speed).floor_int().max(1) as u32;
+                let flight = w.shell_ticks(s, pos.distance(spot));
                 let lands = self.tick + flight;
                 let source = ShellSource::Gun { def: self.entities.get(id).unwrap().def, deployed };
                 self.shells.push(ShellInFlight {
@@ -3258,6 +3346,132 @@ impl World {
             }
         }
         pos
+    }
+
+    /// Turns the turret of `id` toward `to`, if it has one that works now, and says whether the
+    /// gun needs no more turning. A plane's points ahead, and those inside something fire out of
+    /// it whichever way it stands.
+    pub(crate) fn lay(&mut self, id: EntityId, to: Vec2) -> bool {
+        let tick = self.tick;
+        let e = self.entities.get_mut(id).unwrap();
+        let d = self.rules.def(e.def);
+        if e.inside.is_some() || e.flight.is_some() || (d.turret.is_none() && !d.is_unit()) {
+            return true;
+        }
+        let Some(t) = d.turret.filter(|_| d.deploy.is_none() || e.deploy == DeployState::Deployed) else {
+            return false;
+        };
+        let want = (to - e.pos).bearing().minus(e.hull);
+        e.turret = e.turret.toward(want, t.rate);
+        e.laid = tick;
+        e.turret.off(want).abs() <= d.within.0 as i32
+    }
+
+    /// Turns `id`, which stands, toward `to` if it has no turret, and says whether it faces it.
+    pub(crate) fn face(&mut self, id: EntityId, to: Vec2) -> bool {
+        let e = self.entities.get_mut(id).unwrap();
+        let d = self.rules.def(e.def);
+        if d.turret.is_some() {
+            return false;
+        }
+        let want = (to - e.pos).bearing();
+        // Within what it may be off by it fires, and turns on while it does.
+        e.hull = e.hull.toward(want, d.turns);
+        e.hull.off(want).abs() <= d.within.0 as i32
+    }
+
+    /// Unit `id`, which stood at `before`, has had its tick: it turns the way it went, and a
+    /// turret long without a target goes back to the front. Nothing waits for a vehicle to come
+    /// round before it drives, so on the move it does so three times as fast as standing, or it
+    /// would slide sideways for too long.
+    fn turn(&mut self, id: EntityId, before: Vec2) {
+        let tick = self.tick;
+        let Some(e) = self.entities.get_mut(id) else { return };
+        let d = self.rules.def(e.def);
+        let went = e.pos - before;
+        // A drone fires as it circles.
+        let aims = d.turret.is_none() && e.laying.is_some();
+        if went != Vec2::ZERO && e.inside.is_none() && !aims {
+            let step =
+                if d.jet.is_some() || d.is_support_jet() { i16::MAX as u16 } else { d.turns.0.saturating_mul(3) };
+            e.hull = e.hull.toward(went.bearing(), Angle(step));
+        }
+        if let Some(t) = d.turret.filter(|t| e.turret.0 != 0 && e.laid + t.rests < tick) {
+            e.turret = e.turret.toward(Angle(0), Angle(t.rate.0 / 2));
+        }
+    }
+
+    /// What `shooter`, a `def` of `owner`'s, fired with `w` goes off at `at`: on `target`, which
+    /// stands there, or on the ground. `flown`: it was fired on an earlier tick.
+    #[allow(clippy::too_many_arguments)]
+    fn strike(
+        &mut self,
+        shooter: EntityId,
+        owner: PlayerId,
+        def: DefId,
+        target: Option<EntityId>,
+        w: crate::defs::Weapon,
+        at: Vec2,
+        flown: bool,
+    ) {
+        let hit = target.and_then(|t| self.entities.get(t)).map(|t| (t.id, self.rules.def(t.def), self.aloft(t)));
+        let flying = hit.is_some_and(|(.., aloft)| aloft);
+        if let Some((target, tdef, _)) = hit {
+            if w.jolt > 0 {
+                self.touches.push((target, Touch::Jolt(owner, w.jolt)));
+            }
+            self.shots.push((shooter, owner, target, w.damage_at(tdef, flying), flown));
+            if let Some(c) = tdef.crew {
+                self.crew_hits.push((target, crate::defs::resisted(w.damage, w.kind, c.resists).min(c.hp)));
+            }
+        }
+        if w.jolt > 0 && w.jolt_radius > Fx::ZERO {
+            let near = self.entities.iter().filter(|e| {
+                let r = self.rules.def(e.def).radius;
+                Some(e.id) != target
+                    && self.hostile(owner, e.owner)
+                    && e.inside.is_none()
+                    && self.aloft(e) == flying
+                    && e.pos.distance(at) - r <= w.jolt_radius
+            });
+            let near: Vec<_> = near.map(|e| (e.id, Touch::Jolt(owner, w.jolt))).collect();
+            self.touches.extend(near);
+        }
+        if let Some(r) = w.residue.filter(|_| !flying) {
+            self.clouds.push(Cloud {
+                owner,
+                at,
+                radius: r.radius,
+                damage: r.damage,
+                kind: r.kind,
+                from: self.tick,
+                until: self.tick + r.ticks,
+            });
+        }
+        if w.splash > Fx::ZERO || w.outer.is_some() {
+            self.burst(shooter, owner, Some(def), at, w.burst(), [Some(shooter), target]);
+        }
+    }
+
+    /// Tank shells and rockets follow their targets, and those due this tick hit them. One whose
+    /// target is gone, or out of reach inside something, goes off where that last was.
+    fn land_bolts(&mut self) {
+        let tick = self.tick;
+        let mut bolts = core::mem::take(&mut self.bolts);
+        for b in &mut bolts {
+            let live = b.target.and_then(|t| self.entities.get(t)).filter(|t| t.hp > 0 && t.inside.is_none());
+            b.target = live.map(|t| t.id);
+            b.at = live.map_or(b.at, |t| t.pos);
+        }
+        let (due, flying): (Vec<_>, Vec<_>) = bolts.into_iter().partition(|b| b.lands <= tick);
+        self.bolts = flying;
+        for b in due {
+            if b.weapon.is_missile() && self.intercepted(b.owner, b.at) {
+                continue;
+            }
+            self.events.push(Event::Struck { def: b.def, target: b.target, at: b.at });
+            self.strike(b.shooter, b.owner, b.def, b.target, b.weapon, b.at, true);
+        }
     }
 
     /// Where a shot of `id`'s at `at` goes that may be up to `r` off: any distance and any
@@ -3726,6 +3940,81 @@ impl World {
         }
     }
 
+    fn at_odds(&self, a: Option<PlayerId>, b: Option<PlayerId>) -> bool {
+        a.is_some_and(|a| b.is_some() && self.hostile(a, b))
+    }
+
+    /// Whether vehicle `id` runs `man` over if it gets to him: an enemy on the ground, a man or
+    /// another vehicle, not too tough for its weight, unless he is on his way into that vehicle or up
+    /// to it with a trick of his own.
+    fn can_crush(&self, id: EntityId, man: EntityId) -> bool {
+        let (Some(e), Some(m)) = (self.entities.get(id), self.entities.get(man)) else { return false };
+        let (d, md) = (self.rules.def(e.def), self.rules.def(m.def));
+        md.is_unit()
+            && !md.flies()
+            && !d.flies()
+            && d.crushes > md.crushable
+            && self.at_odds(e.owner, m.owner)
+            && !(matches!(m.order, Order::Garrison { .. } | Order::Cast { .. }) && m.order.goes_for() == Some(id))
+    }
+
+    /// Vehicles kill the enemies they drive over: whoever stands under the hull, ahead of its
+    /// middle. Of a crowd it takes one after the other. Another vehicle goes once the hull is over
+    /// its middle, or halfway from there to its front or back.
+    ///
+    /// src: Zero Hour's `SquishCollide`, and `PhysicsBehavior`'s three points of a vehicle: the one
+    /// on top has to be moving towards them, and they are dead whatever their hit points.
+    fn run_over(&mut self) {
+        const MOB: u32 = 8;
+        let (mut heavy, mut men) = (Vec::new(), Vec::new());
+        for e in self.entities.iter().filter(|e| e.hp > 0 && e.inside.is_none()) {
+            let d = self.rules.def(e.def);
+            if d.crushes > 0 && d.is_unit() && !d.flies() && e.vel != Vec2::ZERO {
+                heavy.push(e.id);
+            }
+            if d.is_unit() && !d.flies() {
+                men.push((e.id, e.pos));
+                if let Some([_, half]) = d.body {
+                    let off = e.hull.ahead().scale(half / Fx::from_int(2));
+                    men.extend([(e.id, e.pos + off), (e.id, e.pos - off)]);
+                }
+            }
+        }
+        for id in heavy {
+            let e = self.entities.get(id).unwrap();
+            let hull = self.hull_at(e, e.pos);
+            let long = hull.half[0] + hull.half[1];
+            let mut under_it = None;
+            for &(man, spot) in &men {
+                let to = spot - e.pos;
+                if man == id
+                    || under_it == Some(man)
+                    || to.x.abs() > long
+                    || to.y.abs() > long
+                    || dot(to, e.vel) <= Fx::ZERO
+                {
+                    continue;
+                }
+                let m = self.entities.get(man).unwrap();
+                let crowd = self.rules.def(m.def).crowd;
+                // A crowd fills more ground than a man.
+                let room = if crowd > 0 { footprint(self.rules.def(m.def))[0] } else { Fx::ZERO };
+                let under = dot(to, hull.right()).abs() <= hull.half[0] + room
+                    && dot(to, hull.ahead).abs() <= hull.half[1] + room;
+                if !under || !self.can_crush(id, man) || crowd > 0 && !self.tick.is_multiple_of(MOB) {
+                    continue;
+                }
+                let max = self.max_hp(m);
+                // Twice over, so that nothing that softens a hit saves him.
+                let damage = if crowd > 0 { max / crowd as i32 } else { max.saturating_mul(2) };
+                self.shots.push((id, e.owner.unwrap(), man, damage, true));
+                self.events.push(Event::RunOver { by: id, man, at: m.pos });
+                // Once is enough, whatever else of it is under the hull.
+                under_it = Some(man);
+            }
+        }
+    }
+
     /// Applies this tick's shots together, so every unit alive at the start of the tick fires
     /// and the outcome does not depend on entity order: two units that shoot each other both
     /// land their hit. `killed` is reported once, by the shot that took the target to zero.
@@ -3802,29 +4091,36 @@ impl World {
         phase: GatherPhase,
         pos: Vec2,
         speed: Fx,
-        radius: Fx,
         owner: PlayerId,
     ) -> (Vec2, Order) {
         let spec = self.rules.def(self.entities.get(id).unwrap().def).collector().unwrap();
-        let live_pile = |w: &World, p: EntityId| {
-            w.entities.get(p).filter(|e| e.resource > 0).map(|e| (e.pos, w.rules.def(e.def).radius))
-        };
+        let live_pile = |w: &World, p: EntityId| w.entities.get(p).filter(|e| e.resource > 0).map(|e| e.pos);
         let live_depot = |w: &World, d: EntityId| {
-            w.entities
-                .get(d)
-                .filter(|e| e.owner == Some(owner) && e.is_complete())
-                .map(|e| (e.pos, w.rules.def(e.def).radius))
+            w.entities.get(d).filter(|e| e.owner == Some(owner) && e.is_complete()).map(|e| e.pos)
         };
+        // Whoever is at a dock drives right up to it.
+        let docked = match phase {
+            GatherPhase::Loading { .. } => {
+                Some((live_pile(self, pile).and_then(|at| self.find_depot(owner, at)), false))
+            }
+            GatherPhase::Unloading { depot, .. } => Some((Some(depot), true)),
+            _ => None,
+        };
+        let pos = docked.map_or(pos, |(depot, home)| self.roll_up(id, depot, pile, home, speed));
         match phase {
             GatherPhase::ToPile => {
-                let (pile, (ppos, prad)) = match live_pile(self, pile) {
+                let (pile, ppos) = match live_pile(self, pile) {
                     Some(info) => (pile, info),
                     None => match self.nearest_pile(pos) {
                         Some(next) => (next, live_pile(self, next).unwrap()),
                         None => return (pos, Order::Idle),
                     },
                 };
-                let (p, arrived) = self.approach(id, ppos, prad + radius, speed);
+                let lane = self.find_depot(owner, ppos).and_then(|depot| self.haul(id, depot, pile, false, speed));
+                let (p, arrived) = match lane {
+                    Some(there) => there,
+                    None => self.approach(id, ppos, self.touch(id, pile), speed),
+                };
                 let phase =
                     if arrived { GatherPhase::Loading { ticks_left: spec.load_ticks } } else { GatherPhase::ToPile };
                 (p, Order::Gather { pile, phase })
@@ -3864,8 +4160,11 @@ impl World {
                     }
                     None => (pos, Order::Idle),
                 },
-                Some((dpos, drad)) => {
-                    let (p, arrived) = self.approach(id, dpos, drad + radius, speed);
+                Some(dpos) => {
+                    let (p, arrived) = match self.haul(id, depot, pile, true, speed) {
+                        Some(there) => there,
+                        None => self.approach(id, dpos, self.touch(id, depot), speed),
+                    };
                     let phase = if arrived {
                         GatherPhase::Unloading { depot, ticks_left: spec.unload_ticks }
                     } else {
@@ -3893,12 +4192,258 @@ impl World {
         }
     }
 
+    /// How far apart the middles of `id` and `target` are when the one drives up to the other head-on
+    /// and touches it: at a building's corner that is further than at its side. Never less than
+    /// their circles allow.
+    fn touch(&self, id: EntityId, target: EntityId) -> Fx {
+        let (Some(e), Some(t)) = (self.entities.get(id), self.entities.get(target)) else { return Fx::ZERO };
+        self.touch_at(e.def, t.pos, e.pos, target)
+    }
+
+    /// `touch` for a `def` that comes to `target`, standing at `at`, from `from`.
+    pub(crate) fn touch_at(&self, def: DefId, at: Vec2, from: Vec2, target: EntityId) -> Fx {
+        let Some(t) = self.entities.get(target) else { return Fx::ZERO };
+        let id = target;
+        let (d, td) = (self.rules.def(def), self.rules.def(t.def));
+        let circles = d.radius + td.radius;
+        let to = at - from;
+        let far = to.length();
+        if d.flies() || td.is_unit() || far < Fx::ONE {
+            return circles;
+        }
+        let ahead = to.scale(Fx::ONE / far);
+        let hull = |pos, ahead, half| Hull { id, pos, ahead, half, layer: 0, course: Course::Fixed, step: Fx::ZERO };
+        let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), footprint(td)));
+        // Apart along any one of these is apart.
+        let along = [ahead, wall.right(), wall.ahead].into_iter().filter_map(|n| {
+            let slope = dot(ahead, n).abs();
+            (slope > Fx::from_ratio(1, 10)).then(|| (mine.reach(n) + wall.reach(n)) / slope)
+        });
+        circles.max(along.min().unwrap_or(circles))
+    }
+
+    /// Eases vehicles, aircraft and infantry out of each other and out of buildings, by the boxes
+    /// they are drawn in (`footprint`), which reach further than the circles `separate_units`
+    /// keeps apart. It takes some ticks, so nothing jumps:
+    ///
+    /// - Two hulls that overlap move apart the shortest way, each half of it.
+    /// - Infantry gets out of a vehicle's way, which doesn't budge.
+    /// - An enemy a vehicle can run over isn't moved out of its way.
+    /// - A collector on its way gives way to other vehicles to the side alone, to the right of what
+    ///   comes straight at it, and never stops or turns back, or a narrow place would stop it for
+    ///   good. Other collectors get out of the way of one on its road (`lanes.rs`).
+    /// - One at a pile or a depot, whether its turn or waiting for it, moves along the edge.
+    /// - A vehicle that stands in a building moves out of it, on its way only to the side. A move
+    ///   that was to end there is over.
+    ///
+    /// What a unit attacks, enters or uses an ability on doesn't push it away, or it might never
+    /// get near enough. Support planes fly above all this. Everything moves by where all stood
+    /// before, so the order makes no difference.
+    fn part_hulls(&mut self) {
+        let mut hulls: Vec<Hull> = Vec::new();
+        let mut walls: Vec<Hull> = Vec::new();
+        for e in self.entities.iter() {
+            let d = self.rules.def(e.def);
+            if e.hp <= 0 || e.inside.is_some() || e.flight.is_some_and(|f| !f.aloft()) || d.is_support_jet() {
+                continue;
+            }
+            let mut hull = Hull {
+                id: e.id,
+                pos: e.pos,
+                ahead: e.hull.ahead(),
+                half: footprint(d),
+                layer: 0,
+                course: Course::Fixed,
+                step: Fx::ZERO,
+            };
+            if !d.is_unit() {
+                walls.push(hull);
+                continue;
+            }
+            hull.course = match e.order {
+                Order::Gather { pile, phase } => {
+                    let dock = match phase {
+                        GatherPhase::Loading { .. } => Some(pile),
+                        GatherPhase::Unloading { depot, .. } => Some(depot),
+                        _ => None,
+                    };
+                    match dock.and_then(|at| self.entities.get(at)) {
+                        Some(at) => Course::Docked(at.pos, self.touch(e.id, at.id)),
+                        None => Course::Passing,
+                    }
+                }
+                Order::Idle => Course::Free,
+                _ if d.collector().is_some() => Course::Passing,
+                _ => Course::Free,
+            };
+            // The EU's collector flies above the vehicles and below the rest.
+            hull.layer = match d.flies() {
+                false => 0,
+                true if d.collector().is_some() => 1,
+                true => 2,
+            };
+            // Infantry jumps aside faster than it walks.
+            let haste = if d.body.is_none() { Fx::from_int(2) } else { Fx::from_ratio(3, 5) };
+            hull.step = (d.speed() * haste).max(Fx::from_ratio(1, 20));
+            hulls.push(hull);
+        }
+        hulls.sort_unstable_by_key(|h| (h.pos.x, h.id));
+        walls.sort_unstable_by_key(|h| (h.pos.x, h.id));
+        let longest = |all: &[Hull]| all.iter().map(|h| h.half[0].max(h.half[1])).max().unwrap_or(Fx::ZERO);
+        // A box reaches at most one and a half times its longer side's half (its corner).
+        let corner = Fx::from_ratio(3, 2);
+        let reach = longest(&hulls) * corner * Fx::from_int(2) + PASSING;
+        let wall_reach = (longest(&hulls) + longest(&walls)) * corner;
+        let on_foot: Vec<bool> =
+            hulls.iter().map(|h| self.rules.def(self.entities.get(h.id).unwrap().def).body.is_none()).collect();
+        let after: Vec<Option<EntityId>> =
+            hulls.iter().map(|h| self.entities.get(h.id).unwrap().order.goes_for()).collect();
+        // Collectors: whether they drive on a road.
+        let drives: Vec<Option<bool>> = hulls
+            .iter()
+            .map(|h| {
+                let collects = self.rules.def(self.entities.get(h.id).unwrap().def).collector().is_some();
+                collects.then(|| self.road_of(h.id).is_some())
+            })
+            .collect();
+        // An enemy isn't moved out of the way of what can run it over (`run_over`).
+        let under = |k: usize, l: usize| self.can_crush(hulls[k].id, hulls[l].id);
+        let mut moves = vec![Vec2::ZERO; hulls.len()];
+        for i in 0..hulls.len() {
+            let a = hulls[i];
+            for (j, &b) in hulls.iter().enumerate().skip(i + 1) {
+                if b.pos.x - a.pos.x > reach {
+                    break;
+                }
+                // Infantry among itself is `separate_units`' alone.
+                if a.layer != b.layer
+                    || (b.pos.y - a.pos.y).abs() > reach
+                    || on_foot[i] && on_foot[j] && (drives[i].is_none() || drives[j].is_none())
+                {
+                    continue;
+                }
+                if after[i] == Some(b.id) || after[j] == Some(a.id) || under(i, j) || under(j, i) {
+                    continue;
+                }
+                let apart = a.overlap(&b);
+                let share = |k: usize, l: usize| match (on_foot[k], on_foot[l]) {
+                    (true, false) => Fx::ONE,
+                    (false, true) => Fx::ZERO,
+                    _ => Fx::from_ratio(1, 2),
+                };
+                for (k, l, away) in [(i, j, apart.map(|v| Vec2::ZERO - v)), (j, i, apart)] {
+                    let push = match hulls[k].course {
+                        // Their road and `bump` keep those driving on one apart; the others get out of
+                        // their way, and each other's.
+                        _ if drives[k] == Some(true) && drives[l].is_some() => Vec2::ZERO,
+                        _ if drives[k] == Some(false) && drives[l] == Some(true) => away.unwrap_or(Vec2::ZERO),
+                        _ if drives[k] == Some(false) && drives[l] == Some(false) => {
+                            away.map_or(Vec2::ZERO, |v| v.scale(Fx::from_ratio(1, 2)))
+                        }
+                        Course::Passing if !on_foot[l] => hulls[k].sidestep(&hulls[l]),
+                        _ => away.map_or(Vec2::ZERO, |v| v.scale(share(k, l))),
+                    };
+                    moves[k] = moves[k] + push;
+                }
+            }
+        }
+        for (k, h) in hulls.iter().enumerate() {
+            let mut now = *h;
+            // On its way it is turned aside but not held up, or a narrow place would stop it for good.
+            let went = self.entities.get(h.id).unwrap().vel;
+            let aside = |by: Vec2| {
+                if went == Vec2::ZERO || by == Vec2::ZERO {
+                    return by;
+                }
+                let on = went.scale(Fx::ONE / went.length().max(Fx::from_ratio(1, 100)));
+                by - on.scale(dot(by, on).min(Fx::ZERO))
+            };
+            if on_foot[k] {
+                moves[k] = aside(moves[k]);
+            }
+            if moves[k] != Vec2::ZERO {
+                let mut to = h.pos + Vec2::ZERO.step_toward(moves[k], h.step);
+                if let Course::Docked(at, edge) = h.course {
+                    let off = to - at;
+                    let dist = off.length();
+                    let near = dist.max(edge).min(edge + h.half[1] * Fx::from_int(2));
+                    if dist > Fx::ZERO {
+                        to = at + off.scale(near / dist);
+                    }
+                }
+                let to = self.map.clamp(to);
+                if h.layer > 0 || !self.nav_blocked_at(to) || self.nav_blocked_at(h.pos) {
+                    now.pos = to;
+                }
+            }
+            let mut out = Vec2::ZERO;
+            let mut pressing: Vec<Hull> = Vec::new();
+            if h.layer == 0 && !on_foot[k] {
+                let first = walls.partition_point(|w| w.pos.x < now.pos.x - wall_reach);
+                for w in walls[first..].iter().take_while(|w| w.pos.x <= now.pos.x + wall_reach) {
+                    if (w.pos.y - now.pos.y).abs() <= wall_reach
+                        && after[k] != Some(w.id)
+                        && let Some(v) = w.overlap(&now)
+                    {
+                        out = out + v;
+                        pressing.push(*w);
+                    }
+                }
+            }
+            out = aside(out);
+            if out != Vec2::ZERO {
+                let to = self.map.clamp(now.pos + Vec2::ZERO.step_toward(out, h.step));
+                // Not out of one building into the next, or into a yard with no way out.
+                if !self.nav_blocked_at(to) || self.nav_blocked_at(now.pos) {
+                    now.pos = to;
+                }
+            }
+            // Wedged between buildings it turns where it stands, to lie along the gap.
+            if pressing.len() > 1 {
+                let deep = |ahead| {
+                    let turned = Hull { ahead, ..now };
+                    let each = pressing.iter().filter_map(|w| w.overlap(&turned)).map(|v| v.length());
+                    each.fold(Fx::ZERO, |sum, d| sum + d)
+                };
+                let e = self.entities.get(h.id).unwrap();
+                let ways = (0..16).map(|n| Angle(n * 4_096)).map(|a| (deep(a.ahead()), e.hull.off(a).abs(), a.0));
+                let (least, _, way) = ways.min().unwrap();
+                if e.vel == Vec2::ZERO && least + Fx::from_ratio(1, 4) < deep(h.ahead) {
+                    let turns = self.rules.def(e.def).turns;
+                    let e = self.entities.get_mut(h.id).unwrap();
+                    e.hull = e.hull.toward(Angle(way), turns);
+                }
+            }
+            if now.pos == h.pos {
+                continue;
+            }
+            let near = h.half[1] * Fx::from_int(2);
+            let e = self.entities.get_mut(h.id).unwrap();
+            e.pos = now.pos;
+            let over = match e.order {
+                Order::Move { target: to, .. } | Order::AttackMove { dest: to, engaged: None, .. } => {
+                    to.distance(now.pos) <= near
+                }
+                _ => false,
+            };
+            if out != Vec2::ZERO && over {
+                e.order = Order::Idle;
+            }
+        }
+    }
+
+    /// The hull of `e` if it stood at `pos`.
+    pub(crate) fn hull_at(&self, e: &Entity, pos: Vec2) -> Hull {
+        let half = footprint(self.rules.def(e.def));
+        Hull { id: e.id, pos, ahead: e.hull.ahead(), half, layer: 0, course: Course::Fixed, step: Fx::ZERO }
+    }
+
     /// Pushes overlapping units apart and out of structures. Pairwise in index order.
     ///
-    /// Collectors are exempt from unit-unit pushing: they shuttle the same narrow lanes between
-    /// a pile and a depot in both directions, and two of them meeting head-on in a gap between
-    /// buildings would otherwise block each other for good. Aircraft push only each other and
-    /// never against structures: they fly over them.
+    /// Collectors are exempt from unit-unit pushing (`part_hulls` has them step aside): they
+    /// shuttle the same narrow lanes between a pile and a depot in both directions, and two of
+    /// them meeting head-on in a gap between buildings would otherwise block each other for good. Aircraft push only each other and
+    /// never against structures: they fly over them. Support planes fly above other aircraft.
     fn separate_units(&mut self) {
         let ids = self.entities.ids();
         // Units inside something sit at its centre and take no part.
@@ -3921,7 +4466,10 @@ impl World {
         // Positions and radii copied out so the pair loop touches no entity: pairs still run
         // in index order and each push is seen by the pairs after it.
         let pushed: Vec<usize> = (0..units.len())
-            .filter(|&i| self.rules.def(self.entities.get(units[i]).unwrap().def).collector().is_none())
+            .filter(|&i| {
+                let d = self.rules.def(self.entities.get(units[i]).unwrap().def);
+                d.collector().is_none() && !d.is_support_jet()
+            })
             .collect();
         let mut pos: Vec<Vec2> = pushed.iter().map(|&i| self.entities.get(units[i]).unwrap().pos).collect();
         let rad: Vec<Fx> =
@@ -3940,7 +4488,10 @@ impl World {
                     continue;
                 }
                 let dist = delta.length();
-                if dist >= min {
+                if dist >= min
+                    || self.can_crush(units[pushed[i]], units[pushed[j]])
+                    || self.can_crush(units[pushed[j]], units[pushed[i]])
+                {
                     continue;
                 }
                 let dir = if dist == Fx::ZERO { Vec2::new(Fx::ONE, Fx::ZERO) } else { delta.scale(Fx::ONE / dist) };
@@ -4204,8 +4755,111 @@ pub(crate) fn edge_point(map: &crate::map::MapDef, from: Vec2, dir: Vec2, far: F
     }
 }
 
+/// How far ahead a collector on its way sees what it has to step aside for.
+const PASSING: Fx = Fx::from_int(8);
+
+/// How a hull makes room (`World::part_hulls`).
+#[derive(Clone, Copy)]
+enum Course {
+    /// Not at all: a building.
+    Fixed,
+    Free,
+    /// A collector between pile and depot.
+    Passing,
+    /// A collector at the pile or depot there, whose edge it touches from this far.
+    Docked(Vec2, Fx),
+}
+
+/// Half the width and half the length of the box a `d` fills on the ground. Those without a `body`:
+/// a building is as good as square and just inside its circle, a man takes up little room.
+pub(crate) fn footprint(d: &crate::defs::Def) -> [Fx; 2] {
+    d.body.unwrap_or_else(|| {
+        if !d.is_unit() {
+            [d.radius * Fx::from_ratio(9, 10); 2]
+        } else if d.crowd > 0 {
+            [d.radius * Fx::from_ratio(7, 10); 2]
+        } else {
+            [Fx::from_ratio(3, 5); 2]
+        }
+    })
+}
+
+/// The box a unit or building fills on the ground.
+#[derive(Clone, Copy)]
+pub(crate) struct Hull {
+    id: EntityId,
+    pos: Vec2,
+    /// The way it faces, a unit vector.
+    ahead: Vec2,
+    /// Half its width and half its length.
+    half: [Fx; 2],
+    /// What it can run into: on the ground, low above it, or in the air.
+    layer: u8,
+    course: Course,
+    /// The furthest it makes room in a tick.
+    step: Fx,
+}
+
+impl Hull {
+    fn right(&self) -> Vec2 {
+        Vec2::new(self.ahead.y, Fx::ZERO - self.ahead.x)
+    }
+
+    /// Of this size and facing that way instead.
+    pub(crate) fn fit(&mut self, half: [Fx; 2], ahead: Vec2) {
+        (self.half, self.ahead) = (half, ahead);
+    }
+
+    pub(crate) fn face(&mut self, ahead: Vec2) {
+        self.ahead = ahead;
+    }
+
+    /// How far it reaches from its middle along the unit vector `n`.
+    fn reach(&self, n: Vec2) -> Fx {
+        self.half[0] * dot(self.right(), n).abs() + self.half[1] * dot(self.ahead, n).abs()
+    }
+
+    /// The shortest way for `other` out of this one, if they overlap (separating axes).
+    pub(crate) fn overlap(&self, other: &Hull) -> Option<Vec2> {
+        let to = other.pos - self.pos;
+        let mut best: Option<(Fx, Vec2)> = None;
+        for n in [self.right(), self.ahead, other.right(), other.ahead] {
+            let off = dot(to, n);
+            let deep = self.reach(n) + other.reach(n) - off.abs();
+            if deep <= Fx::ZERO {
+                return None;
+            }
+            if best.is_none_or(|(d, _)| deep < d) {
+                best = Some((deep, if off < Fx::ZERO { Vec2::ZERO - n } else { n }));
+            }
+        }
+        best.map(|(deep, n)| n.scale(deep))
+    }
+
+    /// The step to the side that takes it past `other`, if that is in its way: next to it, or
+    /// ahead and not going the same way.
+    fn sidestep(&self, other: &Hull) -> Vec2 {
+        let (to, right) = (other.pos - self.pos, self.right());
+        let (along, across) = (dot(to, self.ahead), dot(to, right));
+        let same = dot(self.ahead, other.ahead) > Fx::from_ratio(1, 2);
+        let sees = if same { Fx::ZERO } else { PASSING };
+        let long = self.half[1] + other.reach(self.ahead);
+        let wide = self.half[0] + other.reach(right) - across.abs();
+        if along < Fx::ZERO - long || along > long + sees || wide <= Fx::ZERO {
+            return Vec2::ZERO;
+        }
+        // Dead ahead or nearly: both keep right.
+        let left = across > if same { Fx::ZERO } else { self.half[0] };
+        right.scale((if left { Fx::ZERO - wide } else { wide }).max(Fx::ZERO - self.step).min(self.step))
+    }
+}
+
+pub(crate) fn dot(a: Vec2, b: Vec2) -> Fx {
+    a.x * b.x + a.y * b.y
+}
+
 /// Whether units of `d` steer around each other (`World::steer`): ground units other than
-/// collectors, which pass through everything.
+/// collectors, which have their roads (`lanes.rs`).
 fn steers(d: &crate::defs::Def) -> bool {
     d.is_unit() && !d.flies() && d.collector().is_none()
 }

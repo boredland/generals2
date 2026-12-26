@@ -25,8 +25,8 @@ flowchart LR
 3. Production queues advance (half speed when unpowered).
 4. Foundations with a constructor in contact advance.
 5. Power is recomputed: each consumer takes capacity from the first in-range source of its owner, in index order.
-6. Units move or run their order state machine (gather: to pile → load → to depot → unload).
-7. Units are pushed apart pairwise and out of structures.
+6. Units move or run their order state machine (gather: to pile → load → to depot → unload). Collectors drive the roads of `lanes.rs`: for each depot, pile and kind of collector a loop driven one way round, one lane out and one lane back, or a ring round a pile too near its depot for two lanes. On it each waits for the one ahead alone, only as many drive as leave a gap (the others wait on spots beside it), and in a gap one lane wide they take turns. Roads follow from the nav grid and the state, so they aren't in the state hash. Off the roads collectors turn aside for each other or wait (`World::bump`).
+7. Vehicles and aircraft are eased out of each other's hulls (`Def::body`), collectors under way stepping aside only (one on its road is left to it, and other collectors make way), vehicles out of buildings (their `body`, or a square of nine tenths of their circle), and infantry out of the vehicles' way. A unit on the move is only turned aside, never pushed back, so narrow places don't stop it; support planes fly above it all and take no part. An enemy that a vehicle is heavy enough for (`Def::crushes`, `crushable`), a man or for the heaviest tank another vehicle, isn't moved aside: once the hull is over a man, or over the middle of a vehicle or halfway from there to its front or back, and drives on, it is dead (`World::run_over`, applied with the tick's shots). Then units are pushed apart pairwise and out of structures.
 8. Oil derricks pay out once per second until their well is dry.
 9. Depleted piles and defeated players' assets are removed; defeat is checked.
 

@@ -12,6 +12,14 @@
 # `spares`: whom of its own side a blast leaves alone, units like the one that fired it (`kin`) or
 # everyone (`side`); without it, nobody.
 
+# `speed`: what it fires flies this far in a second, follows its target and hits when it gets
+# there; without it (and without a `shell`, which lands where it was aimed) a shot hits at once.
+# A rocket gets faster as it goes: `{ from, to, gain }`, its speed at the start, at most, and how
+# much of it it gains in a second.
+# src: Zero Hour's WeaponSpeed; for rockets InitialVelocity and their locomotors' Speed and Acceleration.
+# A shell's `arc`: its two inner points on the way, their `heights` above the higher end and how
+# many `percent` of the way along; `slow`: its speed at the shortest range.
+
 # The EU's and the GLA's rifles: bursts of three.
 [burst_rifle]
 damage = 5
@@ -29,6 +37,7 @@ scatter_infantry = 10
 range = 175
 cooldown = 1
 targets = "both"
+speed = { from = 150, to = 225, gain = 675 }
 
 # The main battle tanks' gun.
 [tank_gun]
@@ -38,3 +47,4 @@ splash = 5
 scatter_infantry = 10
 range = 150
 cooldown = 2
+speed = 400

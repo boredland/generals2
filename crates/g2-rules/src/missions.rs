@@ -269,7 +269,7 @@ pub static MISSIONS: [Mission; 8] = [
                    the south every few minutes. Break them, then destroy their headquarters and every \
                    building around it. If our command center falls, the operation is over.",
         sides: &[
-            Side { faction: Eu, credits: 10_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 17_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Apa,
                 credits: 2_000,
@@ -672,7 +672,7 @@ pub static MISSIONS: [Mission; 8] = [
                    the GLA tires of waiting, they will come for us too. Hold the north-west, keep the \
                    command center standing, and leave neither of them a building.",
         sides: &[
-            Side { faction: Eu, credits: 21_000, ai: Some(Easy), general: None, builds: None },
+            Side { faction: Eu, credits: 29_000, ai: Some(Easy), general: None, builds: None },
             Side {
                 faction: Apa,
                 credits: 3_000,

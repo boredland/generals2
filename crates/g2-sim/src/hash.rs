@@ -207,6 +207,15 @@ impl World {
                 h.u64(0x6169_6d00_0000_0000 | at as u64);
                 id(&mut h, target);
             }
+            // Only once it has turned.
+            if (e.hull.0, e.turret.0, e.laid) != (0, 0, 0) {
+                h.u64(0x7475_0000_0000_0000 | (e.hull.0 as u64) << 16 | e.turret.0 as u64);
+                h.u64(e.laid as u64);
+            }
+            if let Some(t) = e.laying {
+                h.u64(0x6c61_7969);
+                id(&mut h, t);
+            }
             // Only what is so, so matches without any of it hash as before.
             for (tag, what) in [
                 (1, e.switched.then_some(1)),
@@ -283,6 +292,20 @@ impl World {
                 h.i64(o.damage as i64);
                 h.i64(o.radius.0 << o.fades as u32);
             }
+        }
+        // Only while one is in the air, so matches without them hash as before.
+        for b in &self.bolts {
+            id(&mut h, b.shooter);
+            h.u64(0x626f_6c74 | (b.owner.0 as u64) << 32);
+            h.u64(b.def.0 as u64);
+            match b.target {
+                Some(t) => id(&mut h, t),
+                None => h.u64(u64::MAX),
+            }
+            h.i64(b.at.x.0);
+            h.i64(b.at.y.0);
+            h.u64((b.fired as u64) << 32 | b.lands as u64);
+            h.i64(b.weapon.damage as i64);
         }
         // Only once there are clouds, so matches without them hash as before.
         for c in &self.clouds {

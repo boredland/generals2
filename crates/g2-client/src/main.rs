@@ -644,17 +644,19 @@ mod headless {
         // they leave (`fx::Aftermath`). Alerts are gathered throughout, as in play, so the frame
         // shows the ones still on screen.
         let mut hits = crate::sim::Hits::default();
+        let mut fire = crate::sim::Fire::default();
         let mut alerts = crate::alerts::Alerts::default();
         let mut aftermath = crate::fx::Aftermath::default();
         let reach = (crate::fx::AFTERMATH_SECS * g2_sim::TICKS_PER_SECOND as f32) as u32;
         for t in 0..ticks {
             sim.world.step();
             alerts.observe(&sim.world, sim.local);
+            fire.observe(&sim.world);
             if t + 4 >= ticks {
-                crate::sim::collect_shots(&sim.world, &mut hits);
+                crate::sim::collect_shots(&sim.world, &fire, &mut hits);
             } else if t + reach >= ticks {
                 let mut past = crate::sim::Hits::default();
-                crate::sim::collect_shots(&sim.world, &mut past);
+                crate::sim::collect_shots(&sim.world, &fire, &mut past);
                 let age = (ticks - t) as f32 / g2_sim::TICKS_PER_SECOND as f32;
                 aftermath.0.extend(past.0.into_iter().filter_map(|s| match s {
                     crate::sim::Shot::Blast { .. } | crate::sim::Shot::Hit { killed: true, .. } => Some((s, age)),
@@ -662,14 +664,20 @@ mod headless {
                 }));
             }
         }
-        hits.0.retain(|s| !matches!(s, crate::sim::Shot::Shell { .. }));
+        hits.0.retain(|s| !matches!(s, crate::sim::Shot::Shell { .. } | crate::sim::Shot::Loosed { .. }));
+        hits.0.extend(sim.world.bolts().iter().map(|b| crate::sim::Shot::bolt(&sim.world, b, b.fired)));
         let now = sim.world.tick();
         for s in sim.world.shells() {
             let whole = (s.lands - s.fired).max(1);
             let left = s.lands.saturating_sub(now) + 1;
             let done = (now - s.fired) as f32 / whole as f32;
             let look = crate::fx::Look::of_shell(&sim.world, s.source);
-            hits.0.push(crate::sim::Shot::Shell { from: s.from, at: s.at, flight: left, done: done.min(0.95), look });
+            let arc = crate::fx::arc(&sim.world, s.source);
+            let done = done.min(0.95);
+            let gun = crate::fx::gun_of(s.source);
+            let stand = crate::sim::stand(&sim.world, s.shooter);
+            let (from, at) = (s.from, s.at);
+            hits.0.push(crate::sim::Shot::Shell { from, at, flight: left, done, look, arc, gun, stand });
         }
         // Midpoint of the last few ticks' shots (shooter to target), for `View::Battle`, so both
         // sides of the fight are in frame.
@@ -677,9 +685,13 @@ mod headless {
             .0
             .iter()
             .map(|s| match *s {
-                crate::sim::Shot::Hit { from, at, .. } | crate::sim::Shot::Shell { from, at, .. } => (from, at),
+                crate::sim::Shot::Hit { from, at, .. }
+                | crate::sim::Shot::Shell { from, at, .. }
+                | crate::sim::Shot::Loosed { from, at, .. } => (from, at),
                 crate::sim::Shot::Blast { at, .. }
+                | crate::sim::Shot::Struck { at, .. }
                 | crate::sim::Shot::DigIn { at }
+                | crate::sim::Shot::RunOver { at, .. }
                 | crate::sim::Shot::Field { at, .. } => (at, at),
             })
             .collect();

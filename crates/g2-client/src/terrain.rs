@@ -1445,7 +1445,7 @@ mod tests {
         let order = |app: &mut App, target| {
             app.world_mut().resource_mut::<Sim>().order(g2_sim::CommandKind::Move { units: vec![dozer], target });
         };
-        let near = cc_pos - g2_sim::Vec2::from_int(14, 14);
+        let near = cc_pos - g2_sim::Vec2::from_int(21, 0);
         order(&mut app, near);
         step_until(&mut app, &|s| s.remembers(cc), "scouted");
         order(&mut app, home);

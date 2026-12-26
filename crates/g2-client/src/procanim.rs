@@ -48,7 +48,86 @@ pub struct Drive {
     phase: f32,
     last: Option<Vec3>,
     seen: Option<f32>,
+    /// How the hull rocks on its springs, and the shot that last rocked it.
+    pub rock: Rock,
+    shot: u32,
+    /// Its speed over the last step, as a share of its top speed.
+    pace: f32,
+    /// When each of its twin cannon last fired, in sim seconds, the one on the `+X` side first.
+    sides: [f32; 2],
+    /// How fast its rotary guns turn, radians a second.
+    spin: f32,
     pub pose: Pose,
+}
+
+/// A vehicle's springs: how far its hull tips at most, how hard it is pulled back level and how
+/// much of its swing each frame of a thirtieth takes away, fore and aft and sideways.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Springs {
+    limit: f32,
+    pitch: (f32, f32),
+    roll: (f32, f32),
+}
+
+/// The springs of `def`'s hull; none for what walks, flies or stands.
+///
+/// src: Zero Hour's locomotors: `AccelerationPitchLimit`, `PitchStiffness`, `PitchDamping`,
+/// `RollStiffness` and `RollDamping`, of each unit's own or of the kind it is of.
+fn springs(def: &g2_sim::Def) -> Option<Springs> {
+    let gait = crate::fx::Gait::of(def);
+    let has = |s: &str| def.name.contains(s);
+    let of = |limit: f32, pitch, roll| Some(Springs { limit: limit.to_radians(), pitch, roll });
+    match gait {
+        _ if !def.is_unit() || has("Fox") || has("Drone") => None,
+        _ if has("Heavy Tank") || has("Colossus") => of(2.0, (0.05, 0.8), (0.05, 0.3)),
+        _ if has("Gun Truck") => of(3.0, (0.1, 0.85), (0.1, 0.85)),
+        _ if has("Technical") => of(6.0, (0.5, 0.5), (0.5, 0.5)),
+        _ if has("Buggy") => of(5.0, (0.1, 0.1), (0.05, 0.1)),
+        crate::fx::Gait::Tracked => of(5.0, (0.05, 0.8), (0.025, 0.3)),
+        crate::fx::Gait::Wheeled => of(5.0, (0.1, 0.5), (0.1, 0.5)),
+        _ => None,
+    }
+}
+
+/// How a hull stands on its springs: nose up and right side up, radians, how fast each changes a
+/// frame of a thirtieth, and where it stood a frame before.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Rock {
+    at: Vec2,
+    rate: Vec2,
+    was: Vec2,
+}
+
+impl Rock {
+    fn step(&mut self, s: &Springs) {
+        self.was = self.at;
+        let pull = Vec2::new(s.pitch.0, s.roll.0) * self.at + Vec2::new(s.pitch.1, s.roll.1) * self.rate;
+        self.rate -= pull;
+        self.at = (self.at + self.rate).clamp(Vec2::splat(-s.limit), Vec2::splat(s.limit));
+        if self.at.abs().max_element() < 1e-4 && self.rate.abs().max_element() < 1e-4 {
+            (self.at, self.rate) = (Vec2::ZERO, Vec2::ZERO);
+        }
+    }
+
+    /// The hull's lean `share` of the way from the last frame to this one.
+    pub fn lean(&self, share: f32) -> Quat {
+        let at = self.was.lerp(self.at, share);
+        Quat::from_rotation_x(-at.x) * Quat::from_rotation_z(at.y)
+    }
+}
+
+/// What firing `w` pushes a hull with, radians a frame: tanks' guns and howitzers do.
+///
+/// src: Zero Hour's `WeaponRecoil`: 5 degrees, the Marauder's 10.
+fn recoil(def: &g2_sim::Def, w: g2_sim::defs::Weapon) -> f32 {
+    let gun = (w.speed.is_some() || w.shell.is_some()) && !w.is_missile() && !def.flies();
+    if !gun {
+        0.0
+    } else if def.name.contains("Shrapnel") {
+        10f32.to_radians()
+    } else {
+        5f32.to_radians()
+    }
 }
 
 impl Drive {
@@ -56,7 +135,18 @@ impl Drive {
     /// a cycle, so squads side by side don't step in time.
     pub fn new(id: EntityId) -> Drive {
         let pose = Pose { fired: f32::INFINITY, ..Pose::default() };
-        Drive { phase: (id.index as f32 * 0.618_034).fract() * 30.0, last: None, seen: None, pose }
+        let phase = (id.index as f32 * 0.618_034).fract() * 30.0;
+        Drive {
+            phase,
+            last: None,
+            seen: None,
+            rock: Rock::default(),
+            shot: 0,
+            pace: 0.0,
+            sides: [-1e3; 2],
+            spin: 0.0,
+            pose,
+        }
     }
 }
 
@@ -67,16 +157,20 @@ pub struct Pose {
     pub t: f32,
     /// Metres a second the unit walks; 0 standing.
     pub pace: f32,
-    /// A soldier stands to fire, gun up, facing `aim`.
+    /// A soldier stands to fire, gun up.
     pub aiming: bool,
-    /// Bearing of what the unit attacks, from its front.
-    pub aim: f32,
-    /// The turret's bearing from the front; it turns toward `aim` at `TURRET_SPEED`.
+    /// The turret's bearing from the front.
     pub turret: f32,
     /// Radians the gun is laid above level; it moves toward its shot's at `ELEVATE_SPEED`.
     pub elevation: f32,
     /// Seconds since the gun last fired; large when it hasn't lately.
     pub fired: f32,
+    /// Whether that is a tank's gun or a howitzer, whose barrel runs far back and slowly out again.
+    pub cannon: bool,
+    /// Of twin cannon: seconds since each last fired, the one on the `+X` side first.
+    pub twin: Option<[f32; 2]>,
+    /// How far its rotary guns have turned, radians.
+    pub spun: f32,
     /// Metres the vehicle has driven forward (backing up runs it back).
     pub travel: f32,
     /// A unit, whose rotors and fans always turn.
@@ -104,8 +198,9 @@ fn fallen(hp: i32, max: i32) -> u8 {
     CROWD - ((hp * CROWD as i64 + max - 1) / max).clamp(1, CROWD as i64) as u8
 }
 
-/// Radians a second a turret turns at most, as the alpha's (`rig.rs`).
-const TURRET_SPEED: f32 = 2.0;
+/// Radians a second at most of what turns to a target without a turret in the rules, which have
+/// their own rates for those (`g2_sim::defs::Turret`): the men on a roof, a gunship's guns.
+const TURRET_SPEED: f32 = std::f32::consts::PI;
 /// Radians a second a gun lays up or down: our own, so a howitzer reaches its longest shot's
 /// 50 degrees in about a second, before its first shell (which takes its 2-6.5 s cooldown).
 const ELEVATE_SPEED: f32 = 0.9;
@@ -123,6 +218,19 @@ const LYING: f32 = 1.45;
 /// Metres a gun kicks back when it fires, and seconds it takes to run out again.
 const KICK: f32 = 0.35;
 const KICK_SECS: f32 = 0.3;
+/// Metres a tank's barrel runs back and seconds it takes to run out again.
+///
+/// src: Zero Hour's default `RecoilDamping`, `MaxRecoilDistance` (3 of its units) and
+/// `RecoilSettleSpeed` (0.065 a frame).
+const RECOIL: f32 = 0.75;
+const RECOIL_SECS: f32 = 1.5;
+/// Radians a second rotary barrels turn while they fire, and how fast they run up to that and down
+/// again, `SPIN_HOLD` seconds after the last shot. Slow enough that six barrels are seen to turn
+/// the way they do.
+const SPIN: f32 = 14.0;
+const SPIN_UP: f32 = 20.0;
+const SPIN_DOWN: f32 = 7.0;
+const SPIN_HOLD: f32 = 0.5;
 /// A fallen soldier tips this far, over `FALL_SECS`.
 const FALL: f32 = 1.45;
 const FALL_SECS: f32 = 0.6;
@@ -145,9 +253,9 @@ pub fn drive(
         let Some(e) = world.entity(r.0).filter(|e| sim.sees(e) || e.disguise.is_some()) else { continue };
         let def = world.rules.def(e.def);
         let shot = fire.as_ref().and_then(|f| f.0.get(&r.0)).copied();
-        let fired = shot.map_or(1e3, |(tick, _)| now - tick as f32 * tick_secs);
+        let fired = shot.map_or(1e3, |(tick, ..)| now - tick as f32 * tick_secs);
         let aimed = aim_target(&sim, r.0);
-        let target = aimed.map(|(at, _)| at).or_else(|| shot.map(|(_, at)| to_world(at)));
+        let target = aimed.map(|(at, _)| at).or_else(|| shot.map(|(_, at, _)| to_world(at)));
         let aim = target.map(|at| {
             let local = tf.rotation.inverse() * (at - tf.translation);
             local.x.atan2(local.z)
@@ -160,7 +268,7 @@ pub fn drive(
                 let (here, there) = (tf.translation.with_y(0.0), at.with_y(0.0));
                 let ground = |p: Vec3| sim.ground_y(p.x, p.z);
                 let air = aimed.map_or(0.0, |(_, h)| h);
-                elevation(here.distance(there), ground(there) + air - ground(here), w.shell.map(|s| s.speed.to_f32()))
+                elevation(here.distance(there), ground(there) + air - ground(here), w)
             }
             _ => 0.0,
         };
@@ -177,7 +285,7 @@ pub fn drive(
             None => (want, lift),
             Some(then) => {
                 let secs = (now - then).max(0.0);
-                let step = TURRET_SPEED * secs;
+                let step = secs * TURRET_SPEED;
                 let delta = (want - d.pose.turret + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
                 let lay = ELEVATE_SPEED * secs;
                 (
@@ -186,6 +294,54 @@ pub fn drive(
                 )
             }
         };
+        // One the rules turn is where they have it; a vehicle without one has turned as a whole.
+        let alpha = if sim.speed == 0 { 1.0 } else { fixed.overstep_fraction() };
+        let turret = match (&prev, def.turret) {
+            (Some(p), Some(_)) => p.bearings(e, alpha)[1],
+            (None, Some(_)) => crate::sim::Previous::default().bearings(e, 1.0)[1],
+            (_, None) if def.is_unit() && e.flight.is_none() => 0.0,
+            _ => turret,
+        };
+        // The hull rocks by the frames that went by: back from a shot, and as it starts and stops.
+        let frame = |t: f32| (t / tick_secs + 1e-3).floor();
+        let frames = d.seen.map_or(0.0, |then| frame(now) - frame(then)).clamp(0.0, 10.0) as u32;
+        if let (Some(s), true) = (springs(def), frames > 0) {
+            let turned = |bearing: f32| Vec2::new(bearing.cos(), bearing.sin());
+            if let (Some((tick, at, _)), Some(w)) = (shot, weapon)
+                && tick != d.shot
+            {
+                d.shot = tick;
+                let local = tf.rotation.inverse() * (to_world(at) - tf.translation);
+                d.rock.rate += turned(local.x.atan2(local.z)) * recoil(def, w);
+            }
+            // A start or stop tips it as far as it goes; a little slower or faster, not at all.
+            let top = def.speed().to_f32();
+            let went =
+                prev.as_ref().and_then(|p| p.0.get(&r.0)).map_or(0.0, |&b| (to_world(e.pos) - to_world(b)).length());
+            let pace = went / (sim.speed.max(1) as f32 * top.max(1e-3));
+            let jump = (pace - d.pace).clamp(-1.0, 1.0);
+            if jump.abs() > 0.3 {
+                d.rock.rate.x += jump * s.limit;
+            }
+            d.pace = pace;
+            for _ in 0..frames {
+                d.rock.step(&s);
+            }
+        }
+        // Of twin cannon each runs back by itself.
+        let cannon = weapon.is_some_and(|w| recoil(def, w) > 0.0);
+        let mut twin = None;
+        if cannon && crate::fx::twin(e.def) {
+            if let Some((_, _, nth)) = shot {
+                d.sides[(crate::fx::muzzle(e.def, nth, crate::sculpt::Arm::Gun).at.x < 0.0) as usize] = now - fired;
+            }
+            twin = Some(d.sides.map(|at| now - at));
+        }
+        // Rotary guns are quick to run up and slow to run down.
+        let secs = d.seen.map_or(0.0, |then| (now - then).clamp(0.0, 0.5));
+        let (want, by) = if fired < SPIN_HOLD { (SPIN, SPIN_UP) } else { (0.0, SPIN_DOWN) };
+        d.spin += (want - d.spin).clamp(-by * secs, by * secs);
+        let spun = (d.pose.spun + d.spin * secs).rem_euclid(TAU);
         d.seen = Some(now);
         let (pace, aiming) = if def.is_unit() {
             let moved = prev.as_ref().and_then(|p| p.0.get(&r.0)).map(|&b| (to_world(e.pos) - to_world(b)).length());
@@ -209,10 +365,12 @@ pub fn drive(
             t: now + d.phase,
             pace,
             aiming,
-            aim: want,
             turret,
             elevation,
             fired,
+            cannon,
+            twin,
+            spun,
             travel: d.pose.travel + travel,
             unit: def.is_unit(),
             working,
@@ -231,21 +389,28 @@ fn aim_target(sim: &Sim, id: EntityId) -> Option<(Vec3, f32)> {
     Some((to_world(t.pos), crate::view::flight_height(sim, t)))
 }
 
-/// Radians above level a gun lays to hit a point `run` away across the ground and `rise` above
-/// its own ground: for a shell flying `speed` a tick across the ground, the angle it leaves on
-/// the arc `fx.rs` draws for its flight time (as the sim counts it, `World::fire`), so the
-/// barrel points along the shell's first stretch; for direct fire, the line from muzzle to
+/// Radians above level a gun of weapon `w` lays to hit a point `run` away across the ground and
+/// `rise` above its own ground: for a shell, the angle it leaves at on the curve `fx.rs` draws, so
+/// the barrel points along the shell's first stretch; for direct fire, the line from muzzle to
 /// target, as the tracer runs. Never below level nor past `MAX_ELEVATION`.
-pub fn elevation(run: f32, rise: f32, speed: Option<f32>) -> f32 {
-    let slope = match speed {
-        Some(v) => {
-            // The sim lands a shell after `floor(run / speed)` ticks, at least one; the view
-            // draws it from the tick it was fired, one more.
-            let ticks = (run / v.max(1e-3)).floor().max(1.0) + 1.0;
-            let secs = ticks / g2_sim::TICKS_PER_SECOND as f32;
-            crate::fx::launch_slope(run, secs, rise + crate::fx::SHELL_LAND - crate::fx::SHELL_MUZZLE)
+pub fn elevation(run: f32, rise: f32, w: g2_sim::defs::Weapon) -> f32 {
+    use crate::fx::{SHELL_LAND, SHELL_MUZZLE, TRACER_HIT, TRACER_MUZZLE};
+    let slope = match w.shell {
+        Some(s) => {
+            let land = rise + SHELL_LAND - SHELL_MUZZLE;
+            match s.arc {
+                Some(a) => {
+                    let share = a.percent[0] as f32 / 100.0;
+                    (land.max(0.0) + a.heights[0].to_f32()) / (share * run).max(1.0)
+                }
+                None => {
+                    // The view draws a shell from the tick it was fired, one more than it flies.
+                    let ticks = w.shell_ticks(s, g2_sim::Fx::from_ratio((run * 256.0) as i64, 256)) + 1;
+                    crate::fx::launch_slope(run, ticks as f32 / g2_sim::TICKS_PER_SECOND as f32, land)
+                }
+            }
         }
-        None => (rise + crate::fx::TRACER_HIT - crate::fx::TRACER_MUZZLE) / run.max(1.0),
+        None => (rise + TRACER_HIT - TRACER_MUZZLE) / run.max(1.0),
     };
     slope.atan().clamp(0.0, MAX_ELEVATION)
 }
@@ -291,9 +456,16 @@ pub fn place(motion: Motion, rest: &Transform, p: &Pose) -> Transform {
         Motion::Turret(pivot) => turn(rest, pivot, Quat::from_rotation_y(p.turret)),
         Motion::Barrel { pivot, trunnion } => {
             // Back along the bore, then laid about the trunnion, then turned with the turret.
-            let back = Transform { translation: rest.translation - Vec3::Z * KICK * kick(p.fired), ..*rest };
+            let back = Transform { translation: rest.translation - Vec3::Z * run_back(p, trunnion.x), ..*rest };
             let laid = turn(&back, trunnion, Quat::from_rotation_x(-p.elevation));
             turn(&laid, pivot, Quat::from_rotation_y(p.turret))
+        }
+        Motion::Rotary { hub, mount } => {
+            let spun = turn(rest, hub, Quat::from_rotation_z(p.spun));
+            match mount {
+                Some((pivot, trunnion)) => place(Motion::Barrel { pivot, trunnion }, &spun, p),
+                None => spun,
+            }
         }
         Motion::Flag { pole, k, len } => flag(rest, pole, k, len, p),
         Motion::Wheel(radius) => {
@@ -327,6 +499,41 @@ fn flag(rest: &Transform, pole: Vec3, k: u8, len: f32, p: &Pose) -> Transform {
     let start = (0..k).fold(pole, |at, j| at + joint(j) * Vec3::X * len);
     let q = joint(k);
     Transform { translation: start + q * Vec3::X * (len / 2.0), rotation: q * rest.rotation, scale: rest.scale }
+}
+
+/// How far back a barrel is whose trunnion is `x` to the side.
+fn run_back(p: &Pose, x: f32) -> f32 {
+    let fired = match p.twin {
+        // What twin cannon share stays where it is.
+        Some(_) if x == 0.0 => return 0.0,
+        Some(sides) => sides[(x < 0.0) as usize],
+        None => p.fired,
+    };
+    if !p.cannon {
+        KICK * kick(fired)
+    } else if fired < 0.0 {
+        0.0
+    } else {
+        RECOIL * (1.0 - fired / RECOIL_SECS).max(0.0)
+    }
+}
+
+/// Leans every hull as its springs have it.
+pub fn rock_hulls(
+    fixed: Res<Time<Fixed>>,
+    roots: Query<(&Drive, &Children)>,
+    mut hulls: Query<&mut Transform, With<crate::view::Body>>,
+) {
+    for (d, children) in &roots {
+        for &c in children {
+            if let Ok(mut tf) = hulls.get_mut(c) {
+                let lean = d.rock.lean(fixed.overstep_fraction());
+                if tf.rotation != lean {
+                    tf.rotation = lean;
+                }
+            }
+        }
+    }
 }
 
 /// How far back a gun is, as a share of `KICK`, `s` seconds after it fired: all the way at
@@ -397,7 +604,6 @@ fn soldier(rest: &Transform, k: u8, feet: Vec3, hip: f32, limb: Limb, p: &Pose) 
         if let Some(up) = gun {
             tf.translation += up - Vec3::Z * 0.4 * KICK * kick(p.fired);
         }
-        tf = turn(&tf, feet, Quat::from_rotation_y(p.aim));
     }
     tf
 }
@@ -411,7 +617,13 @@ pub struct Fallen {
     rest: Transform,
     feet: Vec3,
     axis: Vec3,
+    /// Run over: down at once, and flatter than he was.
+    crushed: bool,
 }
+
+/// How long one run over takes to fall, and how thick he still is.
+const CRUSH_SECS: f32 = 0.12;
+const CRUSHED: f32 = 0.35;
 
 /// Leaves the parts of each soldier who went out of the sim in plain sight (a soldier leaves
 /// it by dying, or when his side is out) where he stood, taken off the root `view.rs` is about
@@ -421,6 +633,7 @@ pub fn leave_bodies(
     mut commands: Commands,
     sim: Res<Sim>,
     fixed: Res<Time<Fixed>>,
+    hits: Res<crate::sim::Hits>,
     parts: Query<(Entity, &Moving, &Transform, &GlobalTransform, &InheritedVisibility)>,
     roots: Query<(&SimRef, &Drive)>,
 ) {
@@ -431,6 +644,7 @@ pub fn leave_bodies(
         if sim.world.entity(r.0).is_some() || sim.remembers(r.0) || !visible.get() {
             continue;
         }
+        let crushed = hits.0.iter().any(|s| matches!(s, crate::sim::Shot::RunOver { man, .. } if *man == r.0));
         // The model's frame in the world: the part's global placement without its own.
         let model = global.affine() * local.compute_affine().inverse();
         // Each falls his own way, mostly backwards, by his place in the squad and his squad's
@@ -445,6 +659,7 @@ pub fn leave_bodies(
                 rest: global.compute_transform(),
                 feet: model.transform_point3(feet),
                 axis: Vec3::Y.cross(away),
+                crushed,
             },
         ));
     }
@@ -465,8 +680,13 @@ pub fn lay_bodies(
             commands.entity(e).despawn();
             continue;
         }
-        let fall = FALL * (age / FALL_SECS).clamp(0.0, 1.0).powi(2);
-        let mut at = turn(&f.rest, f.feet, Quat::from_axis_angle(f.axis, fall));
+        let secs = if f.crushed { CRUSH_SECS } else { FALL_SECS };
+        let fallen = (age / secs).clamp(0.0, 1.0).powi(2);
+        let mut at = turn(&f.rest, f.feet, Quat::from_axis_angle(f.axis, FALL * fallen));
+        if f.crushed {
+            // What was his front to his back is up and down now.
+            at.scale.z *= 1.0 - (1.0 - CRUSHED) * fallen;
+        }
         let sunk = ((age - (crate::rig::BODY_SECS - crate::rig::SINK_SECS)) / crate::rig::SINK_SECS).clamp(0.0, 1.0);
         at.translation.y -= sunk * 1.2;
         tf.set_if_neq(at);
@@ -560,38 +780,58 @@ mod tests {
         assert!(back.z < -0.99, "rolled back: {back:?}");
     }
 
-    /// A shell's gun lays higher the further its shot, from about level close in up to the
-    /// steepest it can go, and never past it; a direct-fire gun lays along the line to its
-    /// target, about level on flat ground. Every artillery def's longest shot is laid steeper
-    /// than its shortest, and a howitzer's longest is the steep lob the footage shows.
+    /// A shell's gun points the way its shell leaves, whatever the range, and never past the
+    /// steepest it can go; a direct-fire gun lays along the line to its target, about level on
+    /// flat ground.
     #[test]
-    fn barrel_elevation_rises_with_range_within_limits() {
+    fn a_gun_points_where_its_shell_goes() {
         let rules = g2_rules::rules();
         let mut guns = 0;
         for def in rules.defs.iter() {
-            let Some(shell) = def.weapon_for(true).and_then(|w| w.shell.map(|s| (w, s))) else { continue };
-            let (w, s) = shell;
-            let v = Some(s.speed.to_f32());
-            let mut last = 0.0;
+            let Some(w) = def.weapon_for(true).filter(|w| w.shell.is_some_and(|s| s.arc.is_some())) else { continue };
+            let arc = w.shell.unwrap().arc.unwrap();
             let near = w.min_range.to_f32().max(4.0);
             for k in 0..=10 {
                 let run = near + (w.range.to_f32() - near) * k as f32 / 10.0;
-                let e = elevation(run, 0.0, v);
-                assert!((0.0..=MAX_ELEVATION).contains(&e), "{}: {e} at {run}", def.name);
-                assert!(e >= last - 0.02, "{}: {e} at {run} below {last}", def.name);
-                last = e;
+                let e = elevation(run, 0.0, w);
+                let first = arc.heights[0].to_f32() / (run * arc.percent[0] as f32 / 100.0);
+                assert!((0.3..=MAX_ELEVATION).contains(&e), "{}: {e} at {run}", def.name);
+                assert!((e - first.atan().min(MAX_ELEVATION)).abs() < 0.01, "{}: {e} at {run}", def.name);
             }
-            assert!(elevation(w.range.to_f32(), 0.0, v) > elevation(near, 0.0, v) + 0.2, "{}", def.name);
             guns += 1;
         }
         assert!(guns >= 4, "the howitzer, Thunderfist, Sunstorm and rocket artillery: {guns}");
-        let howitzer = rules.def(rules.find("EU Howitzer").unwrap()).weapon().unwrap();
-        let lob = elevation(howitzer.range.to_f32(), 0.0, howitzer.shell.map(|s| s.speed.to_f32()));
-        assert!((0.6..=MAX_ELEVATION).contains(&lob), "a howitzer lobs its longest shot: {lob}");
-        assert!(elevation(1e4, 0.0, Some(0.5)) <= MAX_ELEVATION, "capped");
-        assert!(elevation(40.0, 0.0, None) < 0.05, "a tank's gun about level");
-        assert!(elevation(20.0, 16.5, None) > 0.6, "raised at a helicopter overhead");
-        assert_eq!(elevation(30.0, -20.0, None), 0.0, "never below level");
+        let tank = rules.def(rules.find("EU Aegis Tank").unwrap()).weapon().unwrap();
+        assert!(elevation(40.0, 0.0, tank) < 0.05, "a tank's gun about level");
+        assert!(elevation(20.0, 16.5, tank) > 0.6, "raised at a helicopter overhead");
+        assert_eq!(elevation(30.0, -20.0, tank), 0.0, "never below level");
+    }
+
+    /// A tank's shot rocks its hull back off the target, nose up when it fires ahead, never past
+    /// its springs' limit, and it comes to rest level again; so does every vehicle's.
+    #[test]
+    fn a_shot_rocks_the_hull_and_it_settles() {
+        let mut rocked = 0;
+        for def in g2_rules::rules().defs {
+            let Some(s) = springs(def) else { continue };
+            for push in [Vec2::X, Vec2::Y, -Vec2::X] {
+                let mut r = Rock { rate: push * 5f32.to_radians(), ..Rock::default() };
+                r.step(&s);
+                let tip = r.at.dot(push);
+                assert!(tip > 0.01 && tip <= s.limit + 1e-6, "{}: {tip}", def.name);
+                for _ in 0..600 {
+                    r.step(&s);
+                    assert!(r.at.abs().max_element() <= s.limit + 1e-6, "{}", def.name);
+                }
+                assert_eq!(r.at, Vec2::ZERO, "{} never settles", def.name);
+            }
+            rocked += 1;
+        }
+        assert!(rocked >= 15, "{rocked}");
+        let ahead = Rock { at: Vec2::X * 0.05, was: Vec2::X * 0.05, ..Rock::default() };
+        assert!((ahead.lean(1.0) * Vec3::Z).y > 0.0, "nose up");
+        let right = Rock { at: Vec2::Y * 0.05, was: Vec2::Y * 0.05, ..Rock::default() };
+        assert!((right.lean(1.0) * Vec3::X).y > 0.0, "the side it fires to comes up");
     }
 
     /// A laid barrel pitches up about its breech, its muzzle rising by its length times the
@@ -611,6 +851,35 @@ mod tests {
         let fired = place(motion, &rest, &Pose { fired: 0.0, ..laid });
         let back = at.translation - fired.translation;
         assert!((back.length() - KICK).abs() < 1e-3 && back.y > 0.0, "kicked back along the bore: {back}");
+        let run = |fired: f32| {
+            place(motion, &rest, &Pose { fired, cannon: true, ..laid }).translation.distance(at.translation)
+        };
+        assert!(
+            (run(0.0) - RECOIL).abs() < 1e-3 && run(0.7) > 0.3 && run(RECOIL_SECS) < 1e-3,
+            "a cannon's runs out slowly"
+        );
+    }
+
+    /// Of twin cannon only the one that fired runs back, and rotary barrels turn about their own
+    /// middle, wherever the gun points.
+    #[test]
+    fn twin_guns_move_by_themselves() {
+        let pivot = Vec3::new(0.0, 1.5, 0.0);
+        let rest = |x: f32| Transform::from_xyz(x, 2.0, 2.0);
+        let p = Pose { cannon: true, twin: Some([0.0, 1e3]), ..Pose::default() };
+        let back = |x: f32| {
+            let motion = Motion::Barrel { pivot, trunnion: Vec3::new(x, 2.0, 0.5) };
+            rest(x).translation.distance(place(motion, &rest(x), &p).translation)
+        };
+        assert!((back(0.4) - RECOIL).abs() < 1e-3 && back(-0.4) == 0.0 && back(0.0) == 0.0);
+        let hub = Vec3::new(1.0, 2.0, 0.0);
+        let motion = Motion::Rotary { hub, mount: Some((pivot, Vec3::new(0.0, 2.0, 0.5))) };
+        let p = Pose { turret: 1.0, elevation: 0.3, spun: 0.0, fired: 1e3, ..Pose::default() };
+        let still = place(motion, &rest(1.0), &p);
+        let spun = place(motion, &rest(1.0), &Pose { spun: 2.0, ..p });
+        assert!(still.translation.distance(spun.translation) < 1e-3);
+        assert!((still.rotation * Vec3::Z).distance(spun.rotation * Vec3::Z) < 1e-3);
+        assert!((still.rotation * Vec3::X).angle_between(spun.rotation * Vec3::X) > 1.9);
     }
 
     /// A sculpted gun turns about a point in its rear half, so that laying it
@@ -619,7 +888,11 @@ mod tests {
     fn a_sculpted_gun_pivots_near_its_breech() {
         let mut guns: Vec<(crate::models::Prim, Vec3, f32, f32)> = Vec::new();
         for p in crate::sculpt::all_parts() {
-            let Motion::Barrel { trunnion, .. } = p.motion else { continue };
+            let (Motion::Barrel { trunnion, .. } | Motion::Rotary { mount: Some((_, trunnion)), .. }) = p.motion else {
+                continue;
+            };
+            // Twin cannon and what they share lie on one axis.
+            let trunnion = trunnion.with_x(0.0);
             let (back, front) = (p.at.z - p.size.z / 2.0, p.at.z + p.size.z / 2.0);
             match guns.last_mut().filter(|g| g.1 == trunnion) {
                 Some(g) => (g.2, g.3) = (g.2.min(back), g.3.max(front)),

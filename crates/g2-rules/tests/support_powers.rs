@@ -323,6 +323,14 @@ fn a_gunship_circles_and_fires() {
             w.submit(P0, CommandKind::Power { slot: slot(&w, "Gunship"), at: Vec2::from_int(230, 200) });
             first = Some(w.tick());
         }
+        // The side its guns are drawn on is turned to what it circles.
+        if let Some(e) = w.entity(ship)
+            && let Order::Orbit { at, until: 1.., .. } = e.order
+            && first.is_some_and(|t| w.tick() > t + S)
+        {
+            let (ahead, to) = (e.hull.ahead(), at - e.pos);
+            assert!(ahead.x * to.y - ahead.y * to.x > Fx::ZERO, "its back to {at:?} at {:?}", e.pos);
+        }
         on += w.events().iter().filter(|e| matches!(e, Event::Hit { target, .. } if *target == stash)).count();
     }
     assert!(first.is_some(), "never got there");
