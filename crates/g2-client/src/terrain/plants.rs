@@ -3,7 +3,8 @@
 //! mass with a ragged, leafy edge. Each shape is one vertex-coloured mesh in a few variants.
 //!
 //! Imported maps name the species of every tree they plant; `Prop::of_template` gives each the
-//! nearest of ours. Heights are the game's: a full-grown tree stands about 5-7 units.
+//! nearest of ours, as tall and as broad as the original's (`plants.txt`). On our own map a
+//! full-grown tree stands about 5-7 units.
 
 use std::f32::consts::{PI, TAU};
 
@@ -18,6 +19,8 @@ use super::shapes::{Prims, Shape, at, lin};
 pub(super) struct Prop {
     pub kind: Kind,
     pub snow: bool,
+    /// How much taller it is for its breadth than its shape is.
+    pub stretch: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -58,6 +61,25 @@ impl Kind {
         }
     }
 
+    /// How tall its shapes are and how far they spread to a side, on average.
+    fn size(self) -> Vec2 {
+        let (tall, wide) = match self {
+            Kind::Acacia => (5.73, 3.51),
+            Kind::Broadleaf => (5.26, 2.36),
+            Kind::Autumn => (5.28, 2.32),
+            Kind::Blossom => (5.13, 2.36),
+            Kind::Birch => (6.01, 1.39),
+            Kind::Willow => (5.78, 2.57),
+            Kind::Conifer => (6.32, 2.07),
+            Kind::Bamboo => (5.88, 1.82),
+            Kind::Palm => (7.84, 2.73),
+            Kind::Stump => (0.56, 0.79),
+            Kind::Bush => (1.34, 1.22),
+            Kind::Rock => (1.56, 2.03),
+        };
+        Vec2::new(tall, wide)
+    }
+
     /// How far it reaches; a building this near hides it.
     pub fn reach(self) -> f32 {
         match self {
@@ -73,11 +95,11 @@ impl Kind {
 
 impl Prop {
     pub const fn new(kind: Kind) -> Prop {
-        Prop { kind, snow: false }
+        Prop { kind, snow: false, stretch: 1.0 }
     }
 
-    /// What stands for a retail map object, by template name (lower case), and how big it is
-    /// beside the usual.
+    /// What stands for a retail map object, by template name (lower case), and its scale: as
+    /// broad and, within what its shape bears, as tall as the original's.
     pub fn of_template(t: &str) -> Option<(Prop, f32)> {
         let has = |keys: &[&str]| keys.iter().any(|k| t.contains(k));
         let tree = t.starts_with("tree") || t.starts_with("cinetree") || t == "generictree";
@@ -119,7 +141,14 @@ impl Prop {
         } else {
             return None;
         };
-        Some((Prop { kind, snow: t.contains("snow") }, size))
+        let snow = t.contains("snow");
+        let Some(original) = original_size(t) else { return Some((Prop { kind, snow, stretch: 1.0 }, size)) };
+        let by = original / kind.size();
+        // A shape keeps its look only if it isn't drawn out too far; past that it grows or shrinks
+        // whole, halfway between the two.
+        let stretch = (by.x / by.y).clamp(0.6, 1.7);
+        let scale = (by.x / stretch * by.y).sqrt();
+        Some((Prop { kind, snow, stretch }, scale))
     }
 
     pub fn mesh(self, prims: &Prims, variant: u32) -> Mesh {
@@ -141,6 +170,19 @@ impl Prop {
         }
         g.s.mesh()
     }
+}
+
+/// How tall one of the original's plants or rocks is and how far it spreads to a side, in world
+/// units.
+fn original_size(template: &str) -> Option<Vec2> {
+    let lines = include_str!("plants.txt").lines().filter(|l| !l.starts_with('#'));
+    let sizes = lines.map(|l| {
+        let mut w = l.split(' ');
+        let name = w.next().unwrap();
+        let mut sage = || w.next().and_then(|v| v.parse::<f32>().ok()).expect("a size");
+        (name, Vec2::new(sage(), sage()) / g2_maps::SAGE_PER_WORLD as f32)
+    });
+    sizes.into_iter().find(|s| s.0 == template).map(|s| s.1)
 }
 
 /// Leaves in the light, leaves in the shade, and the dark inside of the crown, in sRGB.
@@ -590,5 +632,68 @@ pub(super) fn reeds(s: &mut Shape, prims: &Prims, place: Affine3A, seed: u32) {
             s.rod(prims, place, mid, head, 0.02, end);
             s.rod(prims, place, head - Vec3::Y * 0.3, head, 0.065, lin(0.30, 0.18, 0.10));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KINDS: [Kind; 12] = [
+        Kind::Acacia,
+        Kind::Broadleaf,
+        Kind::Autumn,
+        Kind::Blossom,
+        Kind::Birch,
+        Kind::Willow,
+        Kind::Conifer,
+        Kind::Bamboo,
+        Kind::Palm,
+        Kind::Stump,
+        Kind::Bush,
+        Kind::Rock,
+    ];
+
+    /// `Kind::size` is what the shapes measure, so that the original's sizes come out right.
+    #[test]
+    fn shapes_are_as_big_as_stated() {
+        let prims = Prims::new();
+        for kind in KINDS {
+            let n = kind.variants();
+            let mut mean = Vec2::ZERO;
+            for v in 0..n {
+                let mesh = Prop::new(kind).mesh(&prims, v);
+                let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("no positions")
+                };
+                let (lo, hi) = at.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
+                    let p = Vec3::from_array(*p);
+                    (l.min(p), h.max(p))
+                });
+                mean += Vec2::new(hi.y, (hi.x - lo.x + hi.z - lo.z) / 4.0) / n as f32;
+            }
+            println!("SIZE {kind:?} {mean:.2}");
+            assert!((mean / kind.size() - 1.0).abs().max_element() < 0.05, "{kind:?} is {mean}");
+        }
+    }
+
+    /// Every plant of the original's in the list has one of our shapes, about as large as it.
+    #[test]
+    fn plants_are_as_large_as_the_originals() {
+        let names = include_str!("plants.txt").lines().filter(|l| !l.starts_with('#'));
+        // The cactus is a bush here, which can't be as slim.
+        let names = names.map(|l| l.split(' ').next().unwrap()).filter(|&n| n != "desertshrub10");
+        for name in names {
+            let (prop, scale) = Prop::of_template(name).unwrap_or_else(|| panic!("nothing stands for {name}"));
+            let ours = prop.kind.size() * scale * Vec2::new(prop.stretch, 1.0);
+            let off = ours / original_size(name).unwrap();
+            assert!(off.min_element() > 0.6 && off.max_element() < 1.7, "{name}: {ours} is {off} of it");
+        }
+        let tall = |name: &str| {
+            let (prop, scale) = Prop::of_template(name).unwrap();
+            prop.kind.size().x * scale * prop.stretch
+        };
+        assert!(tall("treepalm1") > 9.5 && tall("treeoakfall1") > 5.8 && tall("bush03") < 1.2);
     }
 }

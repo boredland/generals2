@@ -808,7 +808,7 @@ fn imported_scenery(layout: &Layout, file: &MapFile) -> Vec<(Prop, Vec2, f32, f3
             && layout.water_depth(p).is_none();
         if clear {
             let r = |n: u32| hash(k as i32, 0, 950 + n);
-            out.push((kind, p, (0.75 + r(0) * 0.6) * size, -o.angle));
+            out.push((kind, p, (0.9 + r(0) * 0.2) * size, -o.angle));
         }
     }
     out
@@ -911,7 +911,7 @@ fn spawn_terrain(
             MeshMaterial3d(foliage.clone()),
             Transform::from_xyz(p.x, layout.height(p), p.y)
                 .with_rotation(Quat::from_rotation_y(yaw))
-                .with_scale(Vec3::splat(scale)),
+                .with_scale(Vec3::new(1.0, prop.stretch, 1.0) * scale),
         ));
     }
     // Broken rock along the map's edges: heaps with gaps between them, big ones up the slope,
@@ -941,7 +941,7 @@ fn spawn_terrain(
         let tip = Quat::from_euler(EulerRot::YXZ, r(4) * std::f32::consts::TAU, (r(5) - 0.5) * 0.7, (r(6) - 0.5) * 0.7);
         commands.spawn((
             crate::menu::MatchEntity,
-            Mesh3d(shapes(Prop { kind: Kind::Rock, snow }, r(7))),
+            Mesh3d(shapes(Prop { snow, ..Prop::new(Kind::Rock) }, r(7))),
             MeshMaterial3d(foliage.clone()),
             Transform::from_xyz(p.x, layout.height(p) - s * 0.25, p.y).with_rotation(tip).with_scale(Vec3::splat(s)),
         ));
@@ -1519,7 +1519,7 @@ mod tests {
         ];
         for kind in kinds {
             for (v, snow) in (0..kind.variants()).flat_map(|v| [(v, false), (v, true)]) {
-                let mesh = Prop { kind, snow }.mesh(&prims, v);
+                let mesh = Prop { snow, ..Prop::new(kind) }.mesh(&prims, v);
                 let n = mesh.indices().unwrap().len() / 3;
                 if v == 0 && !snow {
                     println!("{kind:?}: {n} triangles");
