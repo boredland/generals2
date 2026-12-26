@@ -31,8 +31,6 @@ var marks_texture: texture_2d<f32>;
 var marks_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
 var paint_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(104)
-var paint_sampler: sampler;
 
 @fragment
 fn fragment(
@@ -46,7 +44,7 @@ fn fragment(
     let uv = (in.world_position.xz - marks.area.xy) / marks.area.zw;
     let m = textureSample(marks_texture, marks_sampler, uv);
     let inside = select(0.0, 1.0, all(uv >= vec2(0.0)) && all(uv <= vec2(1.0)));
-    let paint = textureSample(paint_texture, paint_sampler, uv) * inside;
+    let paint = textureSample(paint_texture, marks_sampler, uv) * inside;
     var c = pbr_input.material.base_color.rgb;
     // Roads and patches (`roads.rs`): sRGB times cover. They keep a little of the ground's grain,
     // which is what the detail texture made of the vertex colour.

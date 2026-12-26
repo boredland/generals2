@@ -44,7 +44,6 @@ pub(super) struct GroundMarks {
     texture: Handle<Image>,
     /// Roads and patches laid over an imported map's ground (`roads::Paint`).
     #[texture(103)]
-    #[sampler(104)]
     paint: Handle<Image>,
 }
 
