@@ -288,7 +288,8 @@ fn general_portrait(faction: Faction) -> &'static str {
     match faction {
         Faction::Eu => "UserPortraits/EG_Basic_01_UP",
         Faction::Apa => "UserPortraits/AG_Basic_01_UP",
-        Faction::Gla => "UserPortraits/GG_Basic_01_UP",
+        // The alpha has no fourth side; the insurgent's is the nearest it has.
+        Faction::Gla | Faction::Aoc => "UserPortraits/GG_Basic_01_UP",
     }
 }
 
@@ -537,7 +538,12 @@ mod tests {
             let has = crate::alpha::model_for(def.name).is_some();
             assert_eq!(icon_for(def.name).is_some(), has, "{}: model and icon go together", def.name);
         }
-        for u in g2_rules::rules().upgrades {
+        // The alpha knows nothing of the fourth side.
+        let r = g2_rules::rules();
+        let ours = |u: usize| {
+            r.defs.iter().any(|d| d.faction == Some(Faction::Aoc) && d.researches.iter().any(|x| x.0 as usize == u))
+        };
+        for (_, u) in r.upgrades.iter().enumerate().filter(|(i, _)| !ours(*i)) {
             assert!(upgrade_icon(u.name).is_some(), "{} has no alpha icon", u.name);
         }
         let r = g2_rules::rules();
@@ -574,7 +580,7 @@ mod tests {
             let icon = power_icon(p.name).unwrap_or_else(|| panic!("{} has no alpha icon", p.name));
             assert!(exists(icon), "{}: {icon}", p.name);
         }
-        for f in [Faction::Eu, Faction::Apa, Faction::Gla] {
+        for f in Faction::ALL {
             assert!(exists(general_portrait(f)), "{f:?}");
         }
     }

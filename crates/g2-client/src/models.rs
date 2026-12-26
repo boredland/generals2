@@ -253,8 +253,8 @@ pub fn scaffold(w: f32, height: f32) -> Vec<Part> {
     p
 }
 
-/// Team colours, in the order players claim them: the three factions' own (EU teal, APA red,
-/// GLA sand) first, then colours that read apart from those on the ground and under fog.
+/// Team colours, in the order players claim them: the factions' own (EU teal, APA red, GLA
+/// sand, AOC green) first, then colours that read apart from those on the ground and under fog.
 pub const TEAM_PALETTE: [Color; 8] = [
     Color::srgb(0.10, 0.62, 0.78),
     Color::srgb(0.80, 0.14, 0.10),
@@ -293,11 +293,13 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
             Faction::Eu => Color::srgb(0.60, 0.60, 0.58),
             Faction::Apa => Color::srgb(0.32, 0.33, 0.34),
             Faction::Gla => Color::srgb(0.46, 0.37, 0.27),
+            Faction::Aoc => Color::srgb(0.40, 0.42, 0.31),
         },
         Slot::Panel => match f {
             Faction::Eu => Color::srgb(0.44, 0.45, 0.45),
             Faction::Apa => Color::srgb(0.21, 0.22, 0.23),
             Faction::Gla => Color::srgb(0.36, 0.30, 0.23),
+            Faction::Aoc => Color::srgb(0.30, 0.32, 0.23),
         },
         // The footage's EU roofs are darker than their walls: grating and deck plates measure
         // about 96-103 sRGB luminance in [dtl2Q_tUDDQ] at 270 s, against 124 on the lit wall tops.
@@ -305,6 +307,7 @@ pub fn color(faction: Option<Faction>, slot: Slot) -> Color {
             Faction::Eu => Color::srgb(0.31, 0.31, 0.32),
             Faction::Apa => Color::srgb(0.17, 0.18, 0.19),
             Faction::Gla => Color::srgb(0.30, 0.25, 0.19),
+            Faction::Aoc => Color::srgb(0.24, 0.24, 0.18),
         },
         Slot::Dark | Slot::Tread => Color::srgb(0.11, 0.11, 0.12),
         Slot::Team => TEAM_PALETTE[f as usize],

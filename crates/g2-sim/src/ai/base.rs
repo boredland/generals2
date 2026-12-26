@@ -193,6 +193,13 @@ pub(super) fn earning(world: &World, player: crate::entity::PlayerId, mine: &[&E
     })
 }
 
+/// Whether it makes nothing that stays on the ground.
+fn airfield(rules: &Rules, b: DefId) -> bool {
+    let d = rules.def(b);
+    let mut makes = d.produces.iter().map(|&u| rules.def(u)).peekable();
+    d.hangar.is_some() || d.role() == Some(BuildingRole::Factory) && makes.peek().is_some() && makes.all(|u| u.flies())
+}
+
 fn is_supply(d: &Def) -> bool {
     d.role() == Some(BuildingRole::SupplyCenter)
 }
@@ -221,7 +228,7 @@ impl Ai {
         let trained = mine.iter().flat_map(|e| &e.queue).filter_map(|p| p.unit());
         let fighters: Vec<&Def> = mine
             .iter()
-            .filter(|e| !matches!(e.order, Order::Escort { .. }))
+            .filter(|e| !matches!(e.order, Order::Escort { .. } | Order::Strike { .. }))
             .map(|e| e.def)
             .chain(trained)
             .map(|d| world.rules.def(d))
@@ -410,9 +417,9 @@ impl Ai {
 
         let mut factories: Vec<DefId> =
             offers.iter().copied().filter(|&b| rules.def(b).role() == Some(BuildingRole::Factory)).collect();
-        factories.sort_by_key(|&b| (rules.def(b).hangar.is_some(), rules.def(b).cost.credits));
-        let airfield = factories.iter().copied().find(|&b| rules.def(b).hangar.is_some());
-        let ground: Vec<DefId> = factories.iter().copied().filter(|&b| Some(b) != airfield).collect();
+        factories.sort_by_key(|&b| (airfield(rules, b), rules.def(b).cost.credits));
+        let field = factories.iter().copied().find(|&b| airfield(rules, b));
+        let ground: Vec<DefId> = factories.iter().copied().filter(|&b| Some(b) != field).collect();
         // A tech building is one that others wait for; the rest of the labs bring money.
         let needed = |b: DefId| offers.iter().any(|&o| rules.def(o).needs.iter().any(|g| rules.names(g, b)));
         let labs = |money: bool| {
@@ -440,7 +447,7 @@ impl Ai {
             goals.extend([
                 (gun(true), 1, 5),
                 (labs(false), 1, 7),
-                (airfield, 1, 9),
+                (field, 1, 9),
                 (labs(true), 1, 11),
                 (find(&role(BuildingRole::Superweapon)), 1, 13),
                 (gun(true), 3, 15),
@@ -738,7 +745,7 @@ impl Ai {
         let best = look
             .mine
             .iter()
-            .filter(|e| e.is_complete() && rules.def(e.def).hangar.is_none())
+            .filter(|e| e.is_complete() && !airfield(rules, e.def))
             .flat_map(|e| world.offers_of(me, e.def))
             .filter(|&u| {
                 rules.def(u).is_unit() && world.unlocked(me, u) && world.has_needs(me, u) && !rules.def(u).unique
@@ -805,7 +812,7 @@ impl Ai {
                     .map(|b| b.1.0)
             };
             let pick = special.or_else(|| {
-                let room = army_price < limit && (fd.hangar.is_none() || planes * 3 <= army);
+                let room = army_price < limit && (!airfield(rules, f.def) || planes * 3 <= army);
                 room.then(fights).flatten()
             });
             let Some(unit) = pick else { continue };

@@ -22,7 +22,7 @@ fn normal_ais_play_a_two_on_two_to_the_end() {
                 team: [1, 1, 2, 2][i],
             })
             .collect();
-        let s = MatchSetup { map: map.clone(), seed: 1, players };
+        let s = MatchSetup { map: map.clone(), seed: 1, players, outages: true };
         // To the end and no further: the winners go on building, and that takes long to play.
         let mut w = World::new(&s, rules());
         while w.winner().is_none() && w.tick() < 30 * 60 * 40 {

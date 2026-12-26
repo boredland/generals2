@@ -1,6 +1,6 @@
 //! Half Past Zero, the client.
 //!
-//!   g2-client [--map NAME] [--faction eu|apa|gla] [--enemy eu|apa|gla] [--general NAME]
+//!   g2-client [--map NAME] [--faction eu|apa|gla|aoc] [--enemy eu|apa|gla|aoc] [--general NAME]
 //!             [--enemy-general NAME] [--seed N] [--spectate] [--reveal] [--record FILE]
 //!   g2-client [match flags] --teams 1122                    a team game: a team digit (0-4) per player
 //!   g2-client --screenshot out.png [--ticks N] [--view base|map|battle|selected|at:X,Z] [--camera closest|close|medium|far] [--select DEF] [--hover-slot N] [--place DEF] [--movie-frame N] [--frames N] [--no-hud] [--points] [...]
@@ -185,7 +185,8 @@ fn parse_args() -> Result<Args, String> {
         Some("eu") => Ok(Faction::Eu),
         Some("apa") => Ok(Faction::Apa),
         Some("gla") => Ok(Faction::Gla),
-        other => Err(format!("expected eu|apa|gla, got {other:?}")),
+        Some("aoc") => Ok(Faction::Aoc),
+        other => Err(format!("expected eu|apa|gla|aoc, got {other:?}")),
     };
     while let Some(flag) = it.next() {
         a.direct |= matches!(
@@ -495,7 +496,8 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
             return Err(format!("{} has {} starts for {} players", args.map, map.spawns.len(), teams.len()));
         }
         for i in 2..teams.len() {
-            let faction = g2_sim::Faction::ALL[(args.factions[1] as usize + i - 1) % g2_sim::Faction::ALL.len()];
+            let faction =
+                g2_sim::Faction::OFFERED[(args.factions[1] as usize + i - 1) % g2_sim::Faction::OFFERED.len()];
             players.push(PlayerSetup {
                 faction,
                 starting_credits: g2_sim::defs::START_CREDITS,

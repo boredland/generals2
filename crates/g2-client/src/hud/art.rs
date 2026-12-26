@@ -12,13 +12,14 @@ use crate::theme::{ACCENT, veil};
 
 const ICON: u32 = 64;
 
-/// A local player's own colour: EU teal, APA red and GLA sand, as the team palette (`models.rs`),
+/// A local player's own colour: EU teal, APA red, GLA sand and AOC sunflower, as the team palette (`models.rs`),
 /// lifted to read on a dark surface.
 pub(crate) fn trim(f: Faction) -> Color {
     match f {
         Faction::Eu => super::TEAL,
         Faction::Apa => Color::srgb(0.90, 0.26, 0.18),
         Faction::Gla => Color::srgb(0.90, 0.72, 0.34),
+        Faction::Aoc => Color::srgb(0.98, 0.80, 0.16),
     }
 }
 

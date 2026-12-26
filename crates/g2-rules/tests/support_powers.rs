@@ -663,7 +663,7 @@ fn a_replay_with_powers_holds() {
     let players = [Faction::Apa, Faction::Eu]
         .map(|faction| PlayerSetup { faction, starting_credits: 50_000, ai: None, general: None, team: 0 })
         .to_vec();
-    let setup = MatchSetup { map: crater_ridge(), seed: 7, players };
+    let setup = MatchSetup { map: crater_ridge(), seed: 7, players, outages: true };
     let mut w = World::new(&setup, r);
     let at = w.start(P0).unwrap() + Vec2::from_int(30, 0);
     let id = |n: &str| r.find_science(n).unwrap();

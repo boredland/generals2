@@ -345,7 +345,7 @@ impl Mission {
                 }
             })
             .collect();
-        MatchSetup { map, seed, players }
+        MatchSetup { map, seed, players, outages: true }
     }
 
     /// Whether `setup` seats this mission's sides: one player per side, of its faction.

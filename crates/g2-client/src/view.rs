@@ -511,7 +511,7 @@ pub(crate) fn setup_scene(
     ]
     .into_iter()
     .chain((0..5).map(Slot::Crate));
-    let factions = [None, Some(Faction::Eu), Some(Faction::Apa), Some(Faction::Gla)];
+    let factions = [None].into_iter().chain(Faction::ALL.map(Some));
     // The procedural look's parts get the surface maps of `surface.rs`; with an imported alpha
     // the few parts still drawn (scaffolds, defs it has no model for) keep plain colours, so
     // that look is exactly what it was.
@@ -554,7 +554,7 @@ pub(crate) fn setup_scene(
         }
     };
     for slot in all_slots.filter(|&s| s != Slot::Team) {
-        for f in factions {
+        for f in factions.clone() {
             let color = models::color(f, slot);
             table.insert((f, SlotKey::from(slot)), materials.add(material(color, f, slot, false)));
             if SlotKey::vehicle(slot) != SlotKey::from(slot) {
@@ -1038,6 +1038,10 @@ pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     match e.flight {
         _ if !def.flies() => 0.0,
         _ if def.collector().is_some() => lift(sim, e),
+        // Something sent comes down on what it was sent at.
+        _ if let g2_sim::Order::Strike { at, .. } = e.order => {
+            cruise(def, e.id).min(1.0 + e.pos.distance(at).to_f32() * 0.5)
+        }
         _ if def.is_support_jet() => cruise(def, e.id),
         Some(f) if !f.aloft() => STAND_HEIGHT,
         Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {

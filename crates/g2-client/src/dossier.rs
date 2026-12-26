@@ -155,6 +155,7 @@ fn does(effect: g2_sim::defs::Effect) -> String {
         Effect::Evade { percent } => format!("flares draw off {percent}% of missiles"),
         Effect::Mend { hp } => format!("mends itself, {} a second", hp / HP_SCALE),
         Effect::Load { credits } => format!("+${credits} a load"),
+        Effect::Wired => "flown by wire: jamming and lost links don't touch it".into(),
         Effect::Weapon(_) => "a better weapon".into(),
         Effect::Second { .. } => "one more weapon".into(),
         Effect::Leaves(_) => "leaves poison where it hits".into(),

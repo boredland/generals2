@@ -10,6 +10,7 @@
 //! hides an attack. Client-side only: read from the sim every step in `sim::step_sim`.
 
 use bevy::prelude::*;
+use g2_sim::link::Signal;
 use g2_sim::world::Event;
 use g2_sim::{BuildingRole, PlayerId, TICKS_PER_SECOND, World};
 
@@ -21,6 +22,10 @@ use crate::sim::Sim;
 pub enum Kind {
     /// An enemy's superweapon was fired.
     Launch,
+    /// The AntiOrcCoalition's drones are about to lose their link.
+    Outage,
+    /// They have it back.
+    Restored,
     Base,
     Collector,
     /// An enemy's superweapon stands.
@@ -35,8 +40,10 @@ pub enum Kind {
 
 impl Kind {
     /// The more urgent first.
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Launch,
+        Kind::Outage,
+        Kind::Restored,
         Kind::Base,
         Kind::Collector,
         Kind::Threat,
@@ -60,7 +67,7 @@ impl Kind {
             Kind::Base | Kind::Collector => 30,
             Kind::Unit | Kind::Money => 10,
             Kind::Power => 60,
-            Kind::Launch | Kind::Threat | Kind::Armed | Kind::Rank => 1,
+            Kind::Launch | Kind::Outage | Kind::Restored | Kind::Threat | Kind::Armed | Kind::Rank => 1,
         };
         secs * TICKS_PER_SECOND
     }
@@ -69,6 +76,8 @@ impl Kind {
     pub fn key(self) -> &'static str {
         match self {
             Kind::Launch => "launch",
+            Kind::Outage => "outage",
+            Kind::Restored => "restored",
             Kind::Base => "base",
             Kind::Collector => "collector",
             Kind::Threat => "threat",
@@ -83,6 +92,8 @@ impl Kind {
     pub fn text(self) -> &'static str {
         match self {
             Kind::Launch => "Enemy superweapon launched",
+            Kind::Outage => "Skylink is about to go down",
+            Kind::Restored => "Skylink is back",
             Kind::Base => "Our base is under attack",
             Kind::Collector => "Our collector is under attack",
             Kind::Threat => "The enemy has built a superweapon",
@@ -95,7 +106,12 @@ impl Kind {
     }
 
     fn good(self) -> bool {
-        matches!(self, Kind::Armed | Kind::Rank)
+        matches!(self, Kind::Armed | Kind::Rank | Kind::Restored)
+    }
+
+    /// News of the drones' link, which everybody reads and only its own side hears.
+    pub fn of_the_link(self) -> bool {
+        matches!(self, Kind::Outage | Kind::Restored)
     }
 
     /// The order was already refused with a buzz of its own.
@@ -195,6 +211,8 @@ impl Alerts {
                     self.notice(Kind::Money, None, tick);
                 }
                 Event::Ranked { player, .. } if player == me => self.notice(Kind::Rank, None, tick),
+                Event::Link(Signal::Warning) => self.notice(Kind::Outage, None, tick),
+                Event::Link(Signal::Restored) => self.notice(Kind::Restored, None, tick),
                 _ => {}
             }
         }
@@ -259,6 +277,16 @@ fn jump(keys: crate::keys::Pressed, sim: Res<Sim>, alerts: Res<Alerts>, mut cam:
     }
 }
 
+/// What the line says from an outage's announcement to its end.
+fn countdown(o: g2_sim::link::Outage, now: u32) -> String {
+    let secs = |until: u32| (until - now).div_ceil(TICKS_PER_SECOND);
+    if now < o.from {
+        format!("Skylink goes down in {}", secs(o.from))
+    } else {
+        format!("Skylink is down: drones wait, {} s", secs(o.until))
+    }
+}
+
 /// Turns fresh notices into the line, a ping and a cue, ages them (not while effects are
 /// frozen for a screenshot), and redraws them: the line under the match bar, fading over its
 /// last second, and each ping as a red ring on the minimap.
@@ -293,7 +321,9 @@ fn show(
         alerts.said = new;
     }
     // A tone where there is no voice to say it.
-    let tone = if voices.is_some() { None } else { new.and_then(Kind::cue) };
+    let ours = sim.world.player(sim.local).faction == g2_sim::Faction::Aoc;
+    let silent = |k: &Kind| voices.is_none() || k.of_the_link() && !ours;
+    let tone = new.filter(silent).and_then(Kind::cue);
     if let (Some(mut heard), Some(cue)) = (heard, tone) {
         heard.0.push((cue, None));
     }
@@ -307,15 +337,19 @@ fn show(
     }
     alerts.pings.retain(|&(_, age)| age < PING_SECS);
 
-    if let Some((kind, age)) = alerts.line {
+    // An outage counts down in a row of its own for as long as it lasts.
+    let link = sim.world.outage().map(|o| (Kind::Outage, countdown(o, now), 0.0));
+    let line = alerts.line.filter(|l| link.is_none() || l.0 != Kind::Outage);
+    let line = line.map(|(kind, age)| (kind, kind.text().to_owned(), age));
+    let k = scale.map_or(1.0, |s| s.over());
+    for (i, (kind, text, age)) in link.into_iter().chain(line).enumerate() {
         let alpha = (TEXT_SECS - age).clamp(0.0, 1.0);
-        let k = scale.map_or(1.0, |s| s.over());
         let (panel, edge) = if kind.good() {
             (Color::srgb(0.05, 0.12, 0.05), crate::theme::GOOD)
         } else {
             (Color::srgb(0.24, 0.03, 0.03), crate::theme::BAD)
         };
-        let mut row = crate::hud::abs(percent(50), auto(), px(92.0 * k), auto());
+        let mut row = crate::hud::abs(percent(50), auto(), px((92.0 + 38.0 * i as f32) * k), auto());
         row.margin = UiRect::left(px(-200.0 * k));
         row.width = px(400.0 * k);
         row.justify_content = JustifyContent::Center;
@@ -331,7 +365,7 @@ fn show(
                 BackgroundColor(panel.with_alpha(0.9 * alpha)),
                 BorderColor::all(edge.with_alpha(0.7 * alpha)),
             ))
-            .with_child(crate::hud::text(kind.text(), 17.0 * k, crate::theme::TEXT.with_alpha(alpha)));
+            .with_child(crate::hud::text(&text, 17.0 * k, crate::theme::TEXT.with_alpha(alpha)));
         });
     }
     let Ok((map_node, computed, node)) = minimap.single() else { return };

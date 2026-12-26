@@ -11,7 +11,7 @@ use crate::map::{AiLevel, PlayerSetup};
 const MAGIC: &[u8; 4] = b"G2RP";
 /// Only this version decodes: a replay plays by the rules it was recorded with, and those of
 /// the versions before 23 are gone.
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 /// Encodes "no general" .
 const NO_GENERAL: u16 = u16::MAX;
 /// Encodes "no mission" .
@@ -28,6 +28,8 @@ pub struct Replay {
     pub map_fingerprint: u64,
     pub seed: u64,
     pub players: Vec<PlayerSetup>,
+    /// `MatchSetup::outages`.
+    pub outages: bool,
     pub length_ticks: u32,
     pub commands: Vec<Command>,
     /// `(tick, hash)` taken before stepping `tick`, every `HASH_INTERVAL` ticks.
@@ -66,6 +68,7 @@ impl Replay {
             w.u16(p.general.map_or(NO_GENERAL, |g| g.0));
             w.u8(p.team);
         }
+        w.u8(self.outages as u8);
         w.u16(self.mission.map_or(NO_MISSION, |(m, _)| m.0));
         if let Some((_, d)) = self.mission {
             w.u8(d as u8);
@@ -112,6 +115,7 @@ impl Replay {
             let general = Some(r.u16()?).filter(|&g| g != NO_GENERAL).map(crate::defs::GeneralId);
             players.push(PlayerSetup { faction, starting_credits, ai, general, team: r.u8()? });
         }
+        let outages = r.u8()? != 0;
         let mission = match r.u16()? {
             NO_MISSION => None,
             id => {
@@ -134,7 +138,7 @@ impl Replay {
         if r.at != bytes.len() {
             return Err(DecodeError::Truncated);
         }
-        Ok(Replay { map, map_fingerprint, seed, players, length_ticks, commands, hashes, mission })
+        Ok(Replay { map, map_fingerprint, seed, players, outages, length_ticks, commands, hashes, mission })
     }
 }
 
@@ -405,6 +409,7 @@ impl Reader<'_> {
             0 => Ok(Faction::Eu),
             1 => Ok(Faction::Apa),
             2 => Ok(Faction::Gla),
+            3 => Ok(Faction::Aoc),
             t => Err(DecodeError::BadTag(t)),
         }
     }

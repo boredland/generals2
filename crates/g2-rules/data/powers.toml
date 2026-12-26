@@ -729,6 +729,82 @@ spread = 120
 blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 }, cloud = { radius = 140, damage = 30, kind = "poison", duration = 45 } }
 better = [{ upgrade = "anthrax_beta", kind = "shelling", shells = 9, delay = 3, every = 0.5, speed = 300, spread = 120, blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 200, radius = 200 }, cloud = { radius = 140, damage = 37.5, kind = "poison", duration = 45 } } }]
 
+# ---- AOC (AntiOrcCoalition, docs/AOC.md) ---------------------------------------------------
+
+[[science]]
+id = "aoc_basic_training"
+name = "Basic Training"
+text = "Volunteers and Can Openers start as veterans"
+faction = "aoc"
+rank = 1
+trains = ["aoc_volunteer", "aoc_can_opener"]
+
+[[science]]
+id = "aoc_swarm_practice"
+name = "Swarm Practice"
+text = "Gamers start as veterans"
+faction = "aoc"
+rank = 1
+trains = ["aoc_gamer"]
+
+[[science]]
+id = "aoc_loaner"
+name = "The Loaner"
+text = "Lets the Garage build the Loaner"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_loot_1"
+name = "Loot Points 1"
+text = "5% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+bounty = 5
+
+[[science]]
+id = "aoc_loot_2"
+name = "Loot Points 2"
+text = "10% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+after = "aoc_loot_1"
+bounty = 10
+
+[[science]]
+id = "aoc_loot_3"
+name = "Loot Points 3"
+text = "20% of the cost of all you destroy"
+faction = "aoc"
+rank = 3
+after = "aoc_loot_2"
+bounty = 20
+
+[[support]]
+faction = "aoc"
+name = "Emergency Repair"
+science = "repair_1"
+requires = "aoc_cc"
+recharge = 240
+kind = "field"
+radius = 100
+hp = 100
+vehicles = true
+
+[[support.levels]]
+science = "repair_2"
+kind = "field"
+radius = 100
+hp = 200
+vehicles = true
+
+[[support.levels]]
+science = "repair_3"
+kind = "field"
+radius = 100
+hp = 300
+vehicles = true
+
 # ---- Every side's -----------------------------------------------------------------------
 
 [[science]]

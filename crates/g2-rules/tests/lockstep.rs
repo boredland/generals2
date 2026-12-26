@@ -18,7 +18,7 @@ const JOINER: PlayerId = PlayerId(1);
 fn setup(n: usize) -> MatchSetup {
     let players = (0..n)
         .map(|i| PlayerSetup {
-            faction: Faction::ALL[i % 3],
+            faction: Faction::ALL[i % Faction::ALL.len()],
             starting_credits: 10_000,
             ai: None,
             general: None,
@@ -34,7 +34,7 @@ fn setup(n: usize) -> MatchSetup {
         Vec2::new(a.x, (a.y + b.y) / g2_sim::Fx::from_int(2)),
     ]);
     map.spawns.truncate(n.max(2));
-    MatchSetup { map, seed: 7, players }
+    MatchSetup { map, seed: 7, players, outages: true }
 }
 
 fn new_world(n: usize) -> World {

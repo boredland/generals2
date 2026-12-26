@@ -337,11 +337,14 @@ mod tests {
         let generals = r.generals.iter().zip(0..).map(|(g, i)| (g.faction, Some(g2_sim::defs::GeneralId(i))));
         for (faction, general) in Faction::ALL.map(|f| (f, None)).into_iter().chain(generals) {
             let p = PlayerSetup { faction, starting_credits: 0, ai: None, general, team: 0 };
-            let setup = MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: vec![p.clone(), p] };
+            let setup =
+                MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: vec![p.clone(), p], outages: true };
             let w = World::new(&setup, r);
             let who = general.map_or(faction.name(), |g| r.general(g).name);
             let all = chains(&w, PlayerId(0));
-            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 3, 5], "{who}");
+            // The fourth side has nothing for a general's last rank yet (docs/AOC.md, step 3).
+            let ranks: &[_] = if faction == Faction::Aoc { &[1, 3] } else { &[1, 3, 5] };
+            assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), ranks, "{who}");
             let mut listed: Vec<_> = all.iter().flat_map(|c| c.1.iter().flatten().copied()).collect();
             listed.sort();
             let ours: Vec<_> = (0..r.sciences.len() as u16).map(ScienceId).collect();

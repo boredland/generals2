@@ -123,7 +123,8 @@ pub fn parse(files: Files) -> Res<Rules> {
         generals: index(&general_list, GeneralId),
     };
     for (key, v) in named(weapons, d_weapons) {
-        ids.weapons.insert(key, weapon_table(v.table()?)?);
+        let w = weapon_table(v.table()?, &ids)?;
+        ids.weapons.insert(key, w);
     }
     for (key, v) in named(abilities, d_abilities) {
         ids.abilities.insert(key, ability(v.table()?, &ids)?);
@@ -359,7 +360,7 @@ impl<'a> Val<'a> {
     }
 
     fn faction(&self) -> Res<Faction> {
-        self.pick(&[("eu", Faction::Eu), ("apa", Faction::Apa), ("gla", Faction::Gla)])
+        self.pick(&[("eu", Faction::Eu), ("apa", Faction::Apa), ("gla", Faction::Gla), ("aoc", Faction::Aoc)])
     }
 
     fn armour(&self) -> Res<Armour> {
@@ -634,11 +635,11 @@ const NO_KEYS: [(&str, ()); 0] = [];
 fn weapon(v: &Val, ids: &Ids) -> Res<Weapon> {
     match v.v.get_ref() {
         DeValue::String(_) => v.lookup(&ids.weapons, "weapon"),
-        _ => weapon_table(v.table()?),
+        _ => weapon_table(v.table()?, ids),
     }
 }
 
-fn weapon_table(mut t: Entry) -> Res<Weapon> {
+fn weapon_table(mut t: Entry, ids: &Ids) -> Res<Weapon> {
     let flown = t.get("speed", flown)?;
     let w = Weapon {
         damage: t.need("damage", Val::points)?,
@@ -686,6 +687,7 @@ fn weapon_table(mut t: Entry) -> Res<Weapon> {
         clears: t.get("clears", Val::dist)?,
         jolt_radius: t.or("jolt_radius", Fx::ZERO, Val::dist)?,
         neutron: t.or("neutron", Fx::ZERO, Val::dist)?,
+        sends: t.get("sends", |v| v.def(ids))?,
     };
     t.done()?;
     Ok(w)
@@ -1252,7 +1254,11 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         aura: t.get("aura", aura)?,
         guard: t.get("guard", |v| {
             let mut g = v.table()?;
-            let guard = Guard { range: g.need("range", Val::dist)?, ticks: g.need("every", Val::time)? };
+            let guard = Guard {
+                range: g.need("range", Val::dist)?,
+                ticks: g.need("every", Val::time)?,
+                jams: g.or("jams", false, Val::bool)?,
+            };
             g.done()?;
             Ok(guard)
         })?,
@@ -1369,6 +1375,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         mends: t.or("mends", 0, Val::points)?,
         guns: [t.get("top_gun", |v| weapon(v, ids))?, t.get("top_gun_air", |v| weapon(v, ids))?],
         fitted: t.or("fitted", false, Val::bool)?,
+        linked: t.or("linked", false, Val::bool)?,
     };
     t.done()?;
     Ok(d)
@@ -1418,6 +1425,7 @@ fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
                 ("aura", 14),
                 ("safe", 15),
                 ("busts", 16),
+                ("wired", 17),
             ])
         })?;
         let kept = |w: Weapon| -> &'static Weapon { Box::leak(Box::new(w)) };
@@ -1441,6 +1449,7 @@ fn effects(v: &Val, ids: &Ids) -> Res<&'static [(DefId, Effect)]> {
             13 => Effect::Leaves(t.need("cloud", residue)?),
             14 => Effect::Aura { share: t.need("share", Val::int)?, rate: t.need("rate", Val::int)? },
             15 => Effect::Safe,
+            17 => Effect::Wired,
             _ => Effect::Busts { damage: t.need("damage", Val::points)? },
         };
         t.done()?;

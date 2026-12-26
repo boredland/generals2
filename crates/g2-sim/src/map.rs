@@ -199,4 +199,7 @@ pub struct MatchSetup {
     pub map: MapDef,
     pub seed: u64,
     pub players: Vec<PlayerSetup>,
+    /// Whether the satellite link goes now and then (`crate::link`), which only the
+    /// AntiOrcCoalition feels; without one of them in the match it makes no difference.
+    pub outages: bool,
 }

@@ -614,7 +614,7 @@ enum Who {
 
 impl Game {
     fn add(&mut self, who: Who) {
-        let side = Pick::plain(Faction::ALL[self.rows.len() % Faction::ALL.len()]);
+        let side = Pick::plain(Faction::OFFERED[self.rows.len() % Faction::OFFERED.len()]);
         self.rows.push(Place { who, side, team: 0 });
     }
 
@@ -845,6 +845,7 @@ impl Host {
             commands: Vec::new(),
             hashes: Vec::new(),
             mission: None,
+            outages: true,
         }
     }
 

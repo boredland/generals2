@@ -212,7 +212,7 @@ impl Ai {
             .filter(|e| rules.def(e.def).is_unit() && rules.def(e.def).weapon().is_some() && e.inside.is_none())
             .filter(|e| !world.scripted(e.id))
             .filter(|e| rules.def(e.def).jet.is_none() && !busy.contains(&e.id))
-            .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. }))
+            .filter(|e| !matches!(e.order, Order::Cast { .. } | Order::Escort { .. } | Order::Strike { .. }))
             .collect();
         let placed = self.place_guns(world, &army, home, out);
         let army: Vec<_> = army.into_iter().filter(|e| !placed.contains(&e.id)).collect();

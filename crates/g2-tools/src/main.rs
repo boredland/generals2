@@ -3,7 +3,7 @@
 //!   g2-tools verify <file.g2rp>                       re-simulate a replay, report the first divergence
 //!   g2-tools record <out.g2rp> [--ticks N] [--seed S] [--factions eu,gla] [--ai L] [--map NAME]   AI match → replay
 //!   g2-tools bench [--ticks N] [--ai L] [--map NAME]  ticks per second for an AI-vs-AI match
-//!   g2-tools survey A B [--seeds N] [--map NAME]      AI level A against B: every faction pairing, both starts (B may be onslaught)
+//!   g2-tools survey A B [--side F] [--seeds N] [--map NAME]   AI level A against B: every faction pairing, both starts (B may be onslaught)
 //!   g2-tools artillery LEVEL [--map NAME]             where LEVEL's artillery stands in its fights, against Easy
 //!   g2-tools movement [scenes | play [--map NAME]...] how units get along on the move: staged scenes, Normal-vs-Normal play
 //!   g2-tools summary <file.g2rp>                      print the final economy of a replay
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--seeds N] [--map NAME] | generals [--general NAME] [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
+const USAGE: &str = "usage: g2-tools <verify FILE | record OUT [--ticks N] [--seed S] [--factions A,B] [--ai L] [--map NAME] | bench [--ticks N] [--ai L] [--map NAME] | survey A B [--side F] [--seeds N] [--map NAME] | generals [--general NAME] [--map NAME]... | artillery LEVEL [--map NAME] | movement [scenes | play [--map NAME]...] | summary FILE | maps | map-index | alpha DIR [import [OUT] [--wanted] | dump SUBSTRING]>";
 
 fn level(s: &str) -> Result<AiLevel, String> {
     match s.to_ascii_lowercase().as_str() {
@@ -79,7 +79,8 @@ fn faction(s: &str) -> Result<Faction, String> {
         "eu" => Ok(Faction::Eu),
         "apa" => Ok(Faction::Apa),
         "gla" => Ok(Faction::Gla),
-        _ => Err(format!("unknown faction {s:?} (eu, apa, gla)")),
+        "aoc" => Ok(Faction::Aoc),
+        _ => Err(format!("unknown faction {s:?} (eu, apa, gla, aoc)")),
     }
 }
 
@@ -108,7 +109,7 @@ fn ai_setup(args: &[String]) -> Result<MatchSetup, String> {
     if map.spawns.len() < players.len() {
         return Err(format!("{} has {} player starts, need {}", map.name, map.spawns.len(), players.len()));
     }
-    Ok(MatchSetup { map, seed: flag(args, "--seed", 1u64)?, players })
+    Ok(MatchSetup { map, seed: flag(args, "--seed", 1u64)?, players, outages: true })
 }
 
 /// Level `a` against level `b` on one map: all nine faction pairings, each from both starts,
@@ -132,10 +133,19 @@ fn survey(args: &[String]) -> Result<(), String> {
     let swaps: &[bool] = if onslaught { &[false] } else { &[false, true] };
     let map = resolve(&flag(args, "--map", "Crater Ridge".to_owned())?)?;
     let seeds: u64 = flag(args, "--seeds", 1u64)?;
+    let side =
+        args.iter().any(|a| a == "--side").then(|| faction(&flag(args, "--side", String::new())?)).transpose()?;
+    // Without `--side`, the sides that can be picked.
+    let sides: Vec<Faction> =
+        Faction::ALL.into_iter().filter(|f| Faction::OFFERED.contains(f) || side.is_some()).collect();
     let (mut wins, mut undecided, mut lengths) = ([0u32; 2], Vec::new(), Vec::new());
+    let mut pairs = std::collections::BTreeMap::new();
     for seed in 1..=seeds {
-        for fa in Faction::ALL {
-            for fb in Faction::ALL {
+        for &fa in &sides {
+            if side.is_some_and(|s| s != fa) {
+                continue;
+            }
+            for &fb in &sides {
                 for &swap in swaps {
                     let slots = if swap { [(fb, b), (fa, a)] } else { [(fa, a), (fb, b)] };
                     let players = slots
@@ -147,7 +157,7 @@ fn survey(args: &[String]) -> Result<(), String> {
                             team: 0,
                         })
                         .to_vec();
-                    let setup = MatchSetup { map: map.clone(), seed, players };
+                    let setup = MatchSetup { map: map.clone(), seed, players, outages: true };
                     let mut w = World::new(&setup, rules());
                     while w.winner().is_none() && w.tick() < cap {
                         w.step();
@@ -155,7 +165,9 @@ fn survey(args: &[String]) -> Result<(), String> {
                     match w.winner() {
                         // Slot 0 is `a` unless swapped.
                         Some(p) => {
-                            wins[usize::from((p.0 == 0) == swap)] += 1;
+                            let lost = usize::from((p.0 == 0) == swap);
+                            wins[lost] += 1;
+                            pairs.entry((fa as u8, fb as u8)).or_insert([0u32; 2])[lost] += 1;
                             lengths.push(w.tick() / TICKS_PER_SECOND);
                         }
                         None => undecided
@@ -178,6 +190,9 @@ fn survey(args: &[String]) -> Result<(), String> {
         lengths.first().unwrap_or(&0),
         lengths.last().unwrap_or(&0)
     );
+    for ((fa, fb), [won, lost]) in pairs {
+        println!("  {:?} v {:?}: {won}-{lost}", Faction::ALL[fa as usize], Faction::ALL[fb as usize]);
+    }
     Ok(())
 }
 
@@ -203,7 +218,7 @@ fn generals(args: &[String]) -> Result<(), String> {
     let play = |i: usize, g: &g2_sim::General| {
         let mut score = [0; 3];
         for map in maps {
-            for enemy in Faction::ALL {
+            for enemy in Faction::OFFERED {
                 for swap in [false, true] {
                     let player = |faction, general| PlayerSetup {
                         faction,
@@ -217,7 +232,7 @@ fn generals(args: &[String]) -> Result<(), String> {
                     if swap {
                         players.swap(0, 1);
                     }
-                    let mut w = World::new(&MatchSetup { map: map.clone(), seed: 1, players }, rules());
+                    let mut w = World::new(&MatchSetup { map: map.clone(), seed: 1, players, outages: true }, rules());
                     while w.winner().is_none() && w.tick() < 30 * 60 * TICKS_PER_SECOND {
                         w.step();
                     }
@@ -487,8 +502,8 @@ fn artillery(args: &[String]) -> Result<(), String> {
         d.weapon_for(d.deploy.is_some()).is_some_and(|w| w.shell.is_some())
     };
     let (mut behind, mut samples, mut built, mut left, mut lost, mut wins) = (Vec::new(), 0u32, 0, 0, 0, 0);
-    for fa in Faction::ALL {
-        for fb in Faction::ALL {
+    for fa in Faction::OFFERED {
+        for fb in Faction::OFFERED {
             for seat in 0..2u8 {
                 let me = PlayerId(seat);
                 let mut players = vec![
@@ -510,7 +525,7 @@ fn artillery(args: &[String]) -> Result<(), String> {
                 if seat == 1 {
                     players.swap(0, 1);
                 }
-                let setup = MatchSetup { map: map.clone(), seed: 1, players };
+                let setup = MatchSetup { map: map.clone(), seed: 1, players, outages: true };
                 let mut w = World::new(&setup, r);
                 let (mut guns, mut out) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
                 while w.winner().is_none() && w.tick() < 20 * 60 * TICKS_PER_SECOND {
@@ -592,7 +607,7 @@ fn summary(args: &[String]) -> Result<(), String> {
     let replay = load(args.first())?;
     let map = resolve(&replay.map)?;
     replay.check(&map, rules())?;
-    let setup = MatchSetup { map, seed: replay.seed, players: replay.players.clone() };
+    let setup = MatchSetup { map, seed: replay.seed, players: replay.players.clone(), outages: replay.outages };
     let mut world = World::begin(&setup, rules(), replay.mission);
     for c in &replay.commands {
         world.schedule(c.clone());
@@ -931,8 +946,8 @@ fn movement_play(names: &[String]) -> Result<(), String> {
 fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
     let r = rules();
     let mut out = [0u64; 6];
-    for fa in Faction::ALL {
-        for fb in Faction::ALL {
+    for fa in Faction::OFFERED {
+        for fb in Faction::OFFERED {
             for swap in [false, true] {
                 let player = |faction| PlayerSetup {
                     faction,
@@ -945,7 +960,7 @@ fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
                 if swap {
                     players.swap(0, 1);
                 }
-                let mut w = World::new(&MatchSetup { map: map.clone(), seed: 1, players }, r);
+                let mut w = World::new(&MatchSetup { map: map.clone(), seed: 1, players, outages: true }, r);
                 // Per unit: its last six one-second samples and whether it is in a stuck spell
                 // (on a move, on an attack-move).
                 let mut seen: std::collections::BTreeMap<g2_sim::EntityId, (Vec<Sample>, bool, bool)> =

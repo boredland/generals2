@@ -1254,6 +1254,7 @@ mod tests {
                 players: [Faction::Eu, Faction::Gla]
                     .map(|faction| PlayerSetup { faction, starting_credits: 10_000, ai: None, general: None, team: 0 })
                     .to_vec(),
+                outages: true,
             };
             World::new(&setup, g2_rules::rules())
         };
@@ -1290,6 +1291,7 @@ mod tests {
                     team: 0,
                 })
                 .to_vec(),
+            outages: true,
         };
         let (world, replay) = record(World::new(&setup, g2_rules::rules()), &setup, 3_000, |_| {});
         let decoded = Replay::decode(&replay.encode()).unwrap();

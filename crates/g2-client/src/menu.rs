@@ -338,7 +338,7 @@ impl SkirmishConfig {
     }
 
     fn add_slot(&mut self) {
-        let faction = Faction::ALL[self.slots.len() % Faction::ALL.len()];
+        let faction = Faction::OFFERED[self.slots.len() % Faction::OFFERED.len()];
         self.slots.push(Slot { faction, general: None, ai: Some(AiLevel::Normal), team: 0 });
     }
 }
@@ -1161,7 +1161,7 @@ const SEEDS: u64 = 10;
 fn side_choices(now: (Faction, Option<GeneralId>), act: impl Fn(Faction, Option<GeneralId>) -> Act) -> Vec<Choice> {
     let rules = g2_rules::rules();
     let mut out = Vec::new();
-    for f in Faction::ALL {
+    for f in Faction::OFFERED {
         out.push((faction_name(f).to_owned(), act(f, None), now == (f, None)));
         for (i, g) in rules.generals.iter().enumerate().filter(|(_, g)| g.faction == f) {
             let id = GeneralId(i as u16);
@@ -1304,6 +1304,7 @@ fn faction_name(f: Faction) -> &'static str {
         Faction::Eu => "European Union",
         Faction::Apa => "Asia-Pacific Alliance",
         Faction::Gla => "Global Liberation Army",
+        Faction::Aoc => "AntiOrcCoalition",
     }
 }
 
@@ -1312,6 +1313,7 @@ fn faction_tag(f: Faction) -> &'static str {
         Faction::Eu => "EU",
         Faction::Apa => "APA",
         Faction::Gla => "GLA",
+        Faction::Aoc => "AOC",
     }
 }
 
@@ -1465,7 +1467,7 @@ mod tests {
             }
             assert_eq!(*on, (f, g) == (Faction::Apa, None), "{label}");
         }
-        assert_eq!(list.len(), Faction::ALL.len() + rules.generals.len());
+        assert_eq!(list.len(), Faction::OFFERED.len() + rules.generals.len());
     }
 
     /// A many-start map takes more players through its Open seats, the last one closes again

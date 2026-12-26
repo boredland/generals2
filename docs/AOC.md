@@ -1,8 +1,7 @@
 # The AntiOrcCoalition: plan
 
-The fourth side, **not built yet** but for its 29 models (`sculpt/aoc*.rs`). Checked against the
-balance work (`5b8a993`), which must be merged first: it changes the figures, the units' sizes, the
-upgrades and the AI this stands on.
+The fourth side. **Built so far:** steps 0 to 2 of section 8, and the voices. It plays whole matches, but isn't in the
+menus: `g2-client --faction aoc`.
 
 Every figure is that of the Zero Hour unit named beside it, under our names (`ZERO_HOUR.md`). **Ours**
 marks what has no such source; those are first guesses for the prototype to settle.
@@ -200,10 +199,9 @@ Found by holding the approved list against what the other three sides can do.
   own style (`sculpt/site.rs`). All 29 have to be held against the sizes of the balance work: vehicles are now drawn to their `hull`.
 - *Voices:* 15 units with four occasions each, and an announcer (`voice/lines.toml`); a test fails for any unit without. **Every
   AOC voice, the announcer's too, speaks English with a Ukrainian accent**, each unit in a voice of its own. The accent is how they
-  sound, never the joke: lines are written in good English. Kokoro, which speaks today's lines, has no Ukrainian voice.
-  Chosen by ear from samples: VoxCPM2, continuing from a clip of genuine Ukrainian speech (Piper's `uk_UA-ukrainian_tts-medium`, CC0
-  recordings). Not from VoxCPM2's own Ukrainian, which a speech recogniser takes for Russian. Still to solve: some words come out wrong
-  (several takes a line, checked by the recogniser; reword what stays unclear), and Piper has three speakers for 15 units and an announcer.
+  sound, never the joke: lines are written in good English. **Done**, all 157 lines (`voice/lines.toml`). Chosen by ear from samples: VoxCPM2, continuing from a clip of genuine Ukrainian speech (Piper's `uk_UA-ukrainian_tts-medium`, CC0
+  recordings, three speakers whose voices Chatterbox then turned into sixteen). Not from VoxCPM2's own Ukrainian, which a speech
+  recogniser takes for Russian.
 - *Client:* wherever the three sides are listed: names, colour and emblem, portrait, materials and roofs, music, lobby, menu,
   command line. About 20 files; the compiler finds most, not the lists.
 - *Effects and sound:* propellers, a drone's dive, jamming, the outage, the laser, the volley.
@@ -231,7 +229,8 @@ Most of it works from the figures: a weapon that `sends` has damage and range, s
 
 1. **EU early.** It has nothing cheap and mobile that fires fast at aircraft: Rocket Troopers, the Rocket Turret, later the Assault APC. If it can't cope,
    the AOC's drones get weaker, slower or fewer, not the EU stronger.
-2. **Numbers.** 30 Gamers and a few trucks put up to a hundred more entities in the air. Measure a tick with 200 before going on.
+2. **Numbers.** 30 Gamers and a few trucks put up to a hundred more entities in the air. Measured: a tick with 200 up takes
+   0.6 ms at worst, of the 33 there are.
 3. **Fun of outages.** 12 s of helplessness is long if it comes mid-attack. Length and gap are the first figures to turn.
 4. **Balance runs** double: six pairings instead of three.
 5. The Zero Hour rule bends in few places, each marked *ours* above.
@@ -240,12 +239,15 @@ Most of it works from the figures: a weapon that `sends` has damage and range, s
 
 Each step ends with all tests green and something to play.
 
-0. Balance merged; this branch brought up to it; models checked against the new sizes; `shade.bin` baked.
-1. **The side exists:** fourth faction in simulation, replay, network and client; section 3 and the units that are data alone, with
-   placeholder voices. Hidden from the menus until step 4.
-2. **Prototype:** things sent, Gamer, jamming, Fibre Optics, outages. Tests: a drone shot down does nothing; a jammed one falls, a fibre one doesn't;
+0. **Done.** Balance merged; this branch brought up to it; models checked against the new sizes; `shade.bin` baked.
+1. **Done. The side exists:** fourth faction in simulation, replay, network and client; section 3 and the units that are data alone.
+   Hidden from the menus until step 4 (`Faction::OFFERED`).
+2. **Built. Prototype:** things sent, Gamer, jamming, Fibre Optics, outages. Tests: a drone shot down does nothing; a jammed one falls, a fibre one doesn't;
    an outage repeats exactly from a replay. Then AI matches against all three sides. **Stop here and decide whether it is fun.**
+   First matches, 36 Hard against Hard on three maps (`ai_balance.rs`, `drones`): 8 won, 27 lost, 1 open. Four drones in
+   five arrive and do about a third of the side's harm; at most 16 are up at once. Seven units, the superweapon, the last rank's powers and
+   an AI that knows the side are still missing.
 3. The rest of sections 1 to 4.
 4. AI for both ends, balance over six pairings, then into the menus.
-5. Voices, effects, music, texts.
+5. Effects, music, texts.
 6. Boats, Torpedo Run, the harbour mission; after that the three generals.

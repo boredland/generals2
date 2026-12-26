@@ -309,6 +309,9 @@ pub enum Event {
         player: PlayerId,
         rank: u8,
     },
+    /// The satellite link will be gone in a moment (`crate::link::WARNING`), is, or is back.
+    /// Output only.
+    Link(crate::link::Signal),
     /// `player` was paid `credits` for what they destroyed at `at`. Output only.
     Bounty {
         player: PlayerId,
@@ -505,6 +508,8 @@ pub struct World {
     /// horizon. Rebuilt every tick from hashed state, so they need no hash.
     bodies: Vec<Body>,
     body_reach: Fx,
+    /// The satellite link's next outage, or the one that is on (`crate::link`).
+    pub(crate) outage: Option<crate::link::Outage>,
 }
 
 /// The largest vehicle a helicopter lifts.
@@ -516,8 +521,8 @@ const NO_REACH: Fx = Fx::from_int(-1_000);
 /// What a weapon does to its target other than harm it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Touch {
-    /// This much interference (`World::subdue`).
-    Subdue(i32),
+    /// This much interference (`World::subdue`), by this shooter of this player's.
+    Subdue(i32, EntityId, PlayerId),
     Mark(crate::defs::StatusEffect),
     /// A pulse of this player's, for so many ticks (`Weapon::jolt`).
     Jolt(PlayerId, u32),
@@ -621,6 +626,7 @@ impl World {
             mission: None,
             bodies: Vec::new(),
             body_reach: Fx::ZERO,
+            outage: None,
         };
         for &(pos, amount) in &setup.map.supply_piles {
             world.spawn_neutral(rules.supply_pile(), pos, amount);
@@ -673,6 +679,7 @@ impl World {
         if let Some((id, difficulty)) = mission {
             world.start_mission(id, difficulty);
         }
+        world.plan_outages(setup.outages);
         world.update_power();
         world.update_power_sites();
         world.update_vision();
@@ -734,6 +741,7 @@ impl World {
             fitted: false,
             gun_at: 0,
             trap: None,
+            sent: None,
         }
     }
 
@@ -845,6 +853,7 @@ impl World {
             map_fingerprint: self.map.fingerprint(),
             seed: setup.seed,
             players: setup.players.clone(),
+            outages: setup.outages,
             length_ticks: self.tick,
             commands: self.log.clone(),
             hashes: self.checkpoints.clone(),
@@ -1202,6 +1211,7 @@ impl World {
             self.checkpoints.push((self.tick, self.state_hash()));
         }
         self.events.clear();
+        self.update_link();
         self.think_ai();
         self.apply_due_commands();
         self.update_production();
@@ -2743,6 +2753,18 @@ impl World {
             self.escort(id, leader);
             return;
         }
+        if let Order::Strike { target, at, by } = e.order {
+            self.fly_strike(id, target, at, by);
+            return;
+        }
+        let cut_off = self.cut_off(e);
+        // Without its link a drone hangs where it is, for anyone to shoot.
+        if cut_off && self.rules.def(e.def).flies() {
+            let e = self.entities.get_mut(id).unwrap();
+            e.route = Route::default();
+            e.cooldown = e.cooldown.saturating_sub(1);
+            return;
+        }
         if !e.stunned() && !self.fly(id) {
             return;
         }
@@ -3058,8 +3080,8 @@ impl World {
             },
             Order::AttackBridge { bridge } => self.attack_bridge_step(id, bridge, weapon, speed),
             Order::RepairBridge { bridge } => self.repair_bridge_step(id, bridge, speed),
-            Order::Sortie { .. } | Order::Orbit { .. } | Order::Escort { .. } => {
-                unreachable!("flown by fly_sortie and circle")
+            Order::Sortie { .. } | Order::Orbit { .. } | Order::Escort { .. } | Order::Strike { .. } => {
+                unreachable!("flown by fly_sortie, circle and their like")
             }
         };
         // The computer drives at whoever it can run over, firing as it goes (Zero Hour's
@@ -3368,6 +3390,10 @@ impl World {
             if gap > reach || gap < near || !w.harms_at(d, aloft) || !self.sees(owner, e) {
                 continue;
             }
+            // Nothing to jam on a fibre.
+            if w.kind.subdues() && e.sent.as_ref().is_some_and(|s| s.wired) {
+                continue;
+            }
             // What already doesn't work can wait.
             let idle = w.kind.subdues() && e.stunned();
             let key = (idle || !d.is_unit(), gap, e.id);
@@ -3410,6 +3436,17 @@ impl World {
         let inside = self.entities.get(id).unwrap().inside.is_some();
         if !inside && self.terrain_blocks(sd, pos, tdef, tpos, w.shell.is_some()) {
             return if deployed { pos } else { self.approach(id, tpos, tr, speed).0 };
+        }
+        // What is sent needs somebody to see where it goes, and its operator the link.
+        if w.sends.is_some() {
+            let e = self.entities.get(id).unwrap();
+            if !self.sees(owner, self.entities.get(target).unwrap()) {
+                return if deployed || inside { pos } else { self.approach(id, tpos, tr, speed).0 };
+            }
+            let most = w.clip.map_or(1, |c| c.shots) as usize;
+            if self.cut_off(e) || self.sent_by(id) >= most {
+                return pos;
+            }
         }
         // A plane fires at what is ahead of it. Past its target it flies on until there is room
         // to turn, then comes round for another pass.
@@ -3467,9 +3504,13 @@ impl World {
             self.shots.push((id, owner, man, all, false));
             return pos;
         }
+        if let Some(def) = w.sends {
+            self.send(id, owner, def, target, w);
+            return pos;
+        }
         let touch = match (w.mark, w.kind) {
             (Some(mark), _) => Some(Touch::Mark(mark)),
-            (_, k) if k.subdues() => Some(Touch::Subdue(w.damage_to(tdef))),
+            (_, k) if k.subdues() => Some(Touch::Subdue(w.damage_to(tdef), id, owner)),
             _ => None,
         };
         if let Some(touch) = touch {
@@ -3490,7 +3531,7 @@ impl World {
             });
             return pos;
         }
-        if w.shell.is_none() && w.speed.is_none() && w.is_missile() && self.intercepted(owner, tpos) {
+        if w.shell.is_none() && w.speed.is_none() && w.is_missile() && self.intercepted(owner, tpos, false) {
             return pos;
         }
         // A bolt meets them where it hits (`land_bolts`).
@@ -3629,7 +3670,7 @@ impl World {
     /// What `shooter`, a `def` of `owner`'s, fired with `w` goes off at `at`: on `target`, which
     /// stands there, or on the ground. `flown`: it was fired on an earlier tick.
     #[allow(clippy::too_many_arguments)]
-    fn strike(
+    pub(crate) fn strike(
         &mut self,
         shooter: EntityId,
         owner: PlayerId,
@@ -3699,7 +3740,7 @@ impl World {
         let (due, flying): (Vec<_>, Vec<_>) = bolts.into_iter().partition(|b| b.lands <= tick);
         self.bolts = flying;
         for b in due {
-            if b.weapon.is_missile() && self.intercepted(b.owner, b.at) {
+            if b.weapon.is_missile() && self.intercepted(b.owner, b.at, false) {
                 continue;
             }
             if let Some(by) = b.target.filter(|&t| b.weapon.is_missile() && self.evades(t, b.shooter)) {
@@ -3786,7 +3827,7 @@ impl World {
             core::mem::take(&mut self.shells).into_iter().partition(|s| s.lands <= tick);
         self.shells = flying;
         for s in due {
-            if s.missile && self.intercepted(s.owner, s.at) {
+            if s.missile && self.intercepted(s.owner, s.at, false) {
                 continue;
             }
             if let Some(r) = s.residue {
@@ -3809,11 +3850,11 @@ impl World {
     }
 
     /// Whether an enemy of `owner` with a point defence near `at` shoots down their missile
-    /// about to hit there; its lasers then recharge.
-    fn intercepted(&mut self, owner: PlayerId, at: Vec2) -> bool {
+    /// about to hit there; its lasers then recharge. Jamming does nothing to one that is `wired`.
+    pub(crate) fn intercepted(&mut self, owner: PlayerId, at: Vec2, wired: bool) -> bool {
         let tick = self.tick;
         let guard = self.entities.iter().find_map(|e| {
-            let g = self.rules.def(e.def).guard?;
+            let g = self.rules.def(e.def).guard.filter(|g| !(wired && g.jams))?;
             let able = e.hp > 0 && e.inside.is_none() && !e.stunned();
             let ready = able && e.guard_at <= tick && self.hostile(owner, e.owner);
             (ready && e.pos.distance(at) <= g.range).then_some((e.id, e.pos, g.ticks))
@@ -3883,6 +3924,11 @@ impl World {
                 }
                 continue;
             }
+            if let Touch::Subdue(amount, by, owner) = touch
+                && self.jammed(id, amount, by, owner)
+            {
+                continue;
+            }
             let Some(e) = self.entities.get(id).filter(|e| e.hp > 0) else { continue };
             let (max, building) = (self.max_hp(e), self.rules.def(e.def).is_building());
             let cap = if building { max.saturating_add(200 * scale) } else { max.saturating_mul(2) };
@@ -3890,7 +3936,7 @@ impl World {
             match touch {
                 Touch::Mark(mark) => e.add_status(mark, tick),
                 Touch::Jolt(..) | Touch::Unman | Touch::Bust(..) => unreachable!("done above"),
-                Touch::Subdue(amount) => {
+                Touch::Subdue(amount, ..) => {
                     e.subdued = e.subdued.saturating_add(amount).min(cap);
                     if e.subdued >= max {
                         let ticks = ((e.subdued - max) / rate(building)) as u32 * WEAR + WEAR;
@@ -3948,7 +3994,7 @@ impl World {
                 if e.hp <= 0 || e.inside.is_some() || e.pos.distance(p.at) - d.radius > f.radius {
                     continue;
                 }
-                if f.emp && self.hostile(owner, e.owner) && !d.is_support_jet() {
+                if f.emp && self.hostile(owner, e.owner) && (!d.is_support_jet() || e.sent.is_some()) {
                     self.pulse(id, owner, f.ticks);
                     continue;
                 }
@@ -4281,6 +4327,8 @@ impl World {
                 t.last_hit = Some(tick);
             }
             let killed = was_alive && t.hp <= 0;
+            // What a weapon has sent is no unit: nobody has built, lost or beaten one.
+            let counts = t.sent.is_none();
             let at = t.pos;
             let rank = rank_for(self.rules.def(t.def).veterancy, t.experience);
             let (victim, def, finished) = (t.owner, t.def, t.is_complete());
@@ -4293,7 +4341,7 @@ impl World {
                 self.players[v.0 as usize].hit_by_stealth = true;
             }
             self.events.push(Event::Hit { shooter, target, at, damage, killed, splash, target_def: def, by, victim });
-            if killed {
+            if killed && counts {
                 // What it does to its own side earns nothing.
                 self.stats[by.0 as usize].kills += hostile as u32;
                 if let Some(v) = victim {

@@ -1,4 +1,4 @@
-//! The rules of the three factions (the data files in `data/`, read by `data`), the campaign
+//! The rules of the four factions (the data files in `data/`, read by `data`), the campaign
 //! and the built-in map.
 use std::sync::OnceLock;
 
@@ -135,6 +135,35 @@ pub mod ids {
         APA_HEAVY_TANK_GATLING = 109,
         APA_HEAVY_TANK_SPEAKER = 110,
         APA_HEAVY_TANK_BUNKER = 111,
+        AOC_CC = 112,
+        AOC_POWER = 113,
+        AOC_SUPPLY = 114,
+        AOC_BARRACKS = 115,
+        AOC_FACTORY = 116,
+        AOC_AIRFIELD = 117,
+        AOC_TECH_LAB = 118,
+        AOC_CROWDFUNDER = 119,
+        AOC_PITCHFORK = 120,
+        AOC_EAVESDROPPER = 121,
+        AOC_POND = 122,
+        AOC_TRACTOR = 123,
+        AOC_COMBINE = 124,
+        AOC_VOLUNTEER = 125,
+        AOC_CAN_OPENER = 126,
+        AOC_GAMER = 127,
+        AOC_FPV = 128,
+        AOC_HAND_ME_DOWN = 129,
+        AOC_DOORSTOP = 130,
+        AOC_TORPEDO = 131,
+        AOC_LOANER = 132,
+        AOC_BABUSHKA = 133,
+        AOC_NEIGHBOUR = 134,
+        AOC_BEEKEEPER = 135,
+        AOC_DELIVERY = 136,
+        AOC_BUDGET_CRUISE = 137,
+        AOC_SWATTER = 138,
+        AOC_FLAMBOYANT = 139,
+        AOC_ATTACK_EMS = 140,
     });
 }
 
@@ -283,7 +312,9 @@ mod tests {
     fn generals_change_only_their_own_side() {
         let r = rules();
         for f in Faction::ALL {
-            assert_eq!(r.generals.iter().filter(|g| g.faction == f).count(), 3, "{f:?}");
+            // The fourth side's come last (docs/AOC.md).
+            let own = if f == Faction::Aoc { 0 } else { 3 };
+            assert_eq!(r.generals.iter().filter(|g| g.faction == f).count(), own, "{f:?}");
         }
         let mut versions = 0;
         for (i, g) in r.generals.iter().enumerate() {

@@ -20,6 +20,7 @@ fn setup(seed: u64, ai: [bool; 2], factions: [Faction; 2]) -> MatchSetup {
                 team: 0,
             })
             .collect(),
+        outages: true,
     }
 }
 

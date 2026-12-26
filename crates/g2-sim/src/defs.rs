@@ -5,10 +5,14 @@ pub enum Faction {
     Eu,
     Apa,
     Gla,
+    Aoc,
 }
 
 impl Faction {
-    pub const ALL: [Faction; 3] = [Faction::Eu, Faction::Apa, Faction::Gla];
+    pub const ALL: [Faction; 4] = [Faction::Eu, Faction::Apa, Faction::Gla, Faction::Aoc];
+    /// Those a player can pick and co-op's waves are made of: the AntiOrcCoalition is still being
+    /// built (docs/AOC.md) and is had only by naming it on the command line.
+    pub const OFFERED: [Faction; 3] = [Faction::Eu, Faction::Apa, Faction::Gla];
 
     /// The GLA runs without a power grid (its command center supplies 0 power).
     pub fn uses_power(self) -> bool {
@@ -20,6 +24,7 @@ impl Faction {
             Faction::Eu => "European Union",
             Faction::Apa => "Asia-Pacific Alliance",
             Faction::Gla => "Global Liberation Army",
+            Faction::Aoc => "AntiOrcCoalition",
         }
     }
 }
@@ -264,6 +269,10 @@ pub struct Weapon {
     /// Where it hits, soldiers this near die, and so do the crews of vehicles and whoever is in
     /// what stands there, whosever they are (Zero Hour's `NeutronBlastBehavior`); zero without.
     pub neutron: Fx,
+    /// What it fires is a thing of its own that flies there (`Order::Strike`) and does the
+    /// weapon's harm where it arrives, unless it is shot down first. Of these its shooter has no
+    /// more out at once than a clip holds.
+    pub sends: Option<DefId>,
 }
 
 /// Whom of its own side a blast leaves alone; the enemy it always harms, neutrals never. The
@@ -284,6 +293,8 @@ pub enum Spares {
 pub struct Guard {
     pub range: Fx,
     pub ticks: u32,
+    /// It jams rather than shoots: nothing to what is steered over a fibre (`Effect::Wired`).
+    pub jams: bool,
 }
 
 /// What a unit does to those near it every second: hit points its own side's infantry and
@@ -909,6 +920,9 @@ pub struct Def {
     pub guns: [Option<Weapon>; 2],
     /// A building that has its `AbilityKind::Fit` from the start.
     pub fitted: bool,
+    /// It works over the satellite link: an outage (`crate::link`) keeps it from sending anything,
+    /// and what flies hangs still.
+    pub linked: bool,
 }
 
 /// What sets a plane apart from a helicopter: it can't stand still in the air, is filled up only
@@ -1262,6 +1276,8 @@ pub enum Effect {
     /// Its hits get at whoever is in a building: they are driven out, taking this much of the
     /// weapon's kind.
     Busts { damage: i32 },
+    /// It and what it sends are flown over a fibre: proof against interference and outages.
+    Wired,
 }
 
 pub struct Rules {

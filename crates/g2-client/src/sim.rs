@@ -53,7 +53,7 @@ pub struct Playback {
 
 impl Sim {
     pub fn new(map: MapDef, source: Option<MapFile>, seed: u64, players: impl Into<Vec<PlayerSetup>>) -> Sim {
-        Sim::start(MatchSetup { map, seed, players: players.into() }, source, None)
+        Sim::start(MatchSetup { map, seed, players: players.into(), outages: true }, source, None)
     }
 
     /// A match of mission `id` (`g2_sim::mission`) at `difficulty` on its own map, the local

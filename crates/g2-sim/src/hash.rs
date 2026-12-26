@@ -116,6 +116,11 @@ impl World {
                 h.u64(0x7363_0000 | s.0 as u64);
             }
         }
+        // Only with someone in the match who feels it.
+        if let Some(o) = self.outage {
+            h.u64(0x6c69_6e6b);
+            h.u64((o.from as u64) << 32 | o.until as u64);
+        }
         for v in &self.visions {
             v.hash_into(|x| h.u64(x));
         }
@@ -237,6 +242,10 @@ impl World {
                     h.u64(0x6f75_7400 | tag);
                     h.u64(what);
                 }
+            }
+            if let Some(s) = &e.sent {
+                h.u64(0x7365_6e74_0000 | (s.wired as u64) << 32 | s.def.0 as u64);
+                h.i64(s.weapon.damage as i64);
             }
             if e.guard_at != 0 {
                 h.u64(0x6775_6172_0000_0000 | e.guard_at as u64);
@@ -535,6 +544,13 @@ fn hash_order(h: &mut Fnv, o: Order) {
         Order::Escort { leader } => {
             h.u64(14);
             id(h, leader);
+        }
+        Order::Strike { target, at, by } => {
+            h.u64(17);
+            h.u64(target.map_or(u64::MAX, |e| ((e.index as u64) << 32) | e.generation as u64));
+            h.i64(at.x.0);
+            h.i64(at.y.0);
+            id(h, by);
         }
         Order::Repair { target } => {
             h.u64(10);

@@ -287,11 +287,11 @@ pub fn accept(link: &Link) {
 /// The team all players share in co-op; the waves play alone (team 0).
 pub const COOP_TEAM: u8 = 1;
 
-/// The waves' faction in co-op: the first, in `Faction::ALL` order, that no defender plays, so
+/// The waves' faction in co-op: the first, in `Faction::OFFERED` order, that no defender plays, so
 /// the waves look like none of them, if there is one.
 pub fn wave_faction(defenders: impl IntoIterator<Item = Faction>) -> Faction {
     let taken: BTreeSet<Faction> = defenders.into_iter().collect();
-    Faction::ALL.into_iter().find(|f| !taken.contains(f)).unwrap_or(Faction::Gla)
+    Faction::OFFERED.into_iter().find(|f| !taken.contains(f)).unwrap_or(Faction::Gla)
 }
 
 /// Co-op's last player: the Onslaught AI of `faction`, as a skirmish's Onslaught seat plays (no

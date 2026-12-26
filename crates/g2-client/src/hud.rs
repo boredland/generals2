@@ -481,6 +481,7 @@ fn faction_initial(f: Faction) -> &'static str {
         Faction::Eu => "EU",
         Faction::Apa => "APA",
         Faction::Gla => "GLA",
+        Faction::Aoc => "AOC",
     }
 }
 

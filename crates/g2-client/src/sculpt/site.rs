@@ -192,6 +192,10 @@ impl Side {
             Faction::Eu => (rgb(0.50, 0.20, 0.10), rgb(0.62, 0.64, 0.65), rgb(0.58, 0.45, 0.28), rgb(0.90, 0.62, 0.10)),
             // Black girders, bamboo round them.
             Faction::Apa => (rgb(0.24, 0.25, 0.26), rgb(0.60, 0.50, 0.26), rgb(0.50, 0.40, 0.24), kit::apa::red()),
+            // Farm steel painted long ago, and pallets.
+            Faction::Aoc => {
+                (rgb(0.33, 0.37, 0.24), rgb(0.50, 0.51, 0.49), rgb(0.55, 0.42, 0.26), super::aoc::sunflower())
+            }
             // Whatever wood there is.
             Faction::Gla => {
                 (rgb(0.38, 0.27, 0.16), rgb(0.42, 0.31, 0.19), rgb(0.47, 0.35, 0.21), rgb(0.38, 0.27, 0.16))
@@ -205,6 +209,7 @@ impl Side {
             Faction::Eu => kit::eu::finish(),
             Faction::Apa => kit::apa::finish(),
             Faction::Gla => kit::gla::finish(),
+            Faction::Aoc => super::aoc::finish(),
         }
     }
 

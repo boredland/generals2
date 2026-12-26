@@ -70,6 +70,7 @@ impl Weapon {
             jolt_radius: Fx::ZERO,
             thrust: None,
             neutron: Fx::ZERO,
+            sends: None,
         }
     }
 }
@@ -423,6 +424,10 @@ impl World {
         };
         for e in self.entities.iter().filter(|e| e.hp > 0 && e.is_complete()) {
             let (d, Some(owner)) = (self.rules.def(e.def), e.owner) else { continue };
+            if e.sent.is_some() {
+                x.sights.insert(e.id, (Fx::ZERO, Fx::ZERO));
+                continue;
+            }
             let who = &mut x.taps[owner.0 as usize];
             if let Some(t) = d.taps.filter(|_| e.powered && !e.stunned()) {
                 let has = |u| self.player(owner).upgrades.contains(&u);

@@ -15,7 +15,7 @@ fn seat(faction: Faction, level: AiLevel) -> PlayerSetup {
 
 fn setup(map: &str, seats: [(Faction, AiLevel); 2]) -> MatchSetup {
     let players = seats.map(|(f, l)| seat(f, l)).to_vec();
-    MatchSetup { map: g2_maps::resolve(map).unwrap(), seed: 1, players }
+    MatchSetup { map: g2_maps::resolve(map).unwrap(), seed: 1, players, outages: true }
 }
 
 fn game(map: &str, seats: [(Faction, AiLevel); 2]) -> World {
@@ -120,8 +120,8 @@ fn line(w: &World, id: PlayerId) -> String {
 fn each_level_beats_the_one_below() {
     for (strong, weak, least) in [(AiLevel::Hard, AiLevel::Normal, 10), (AiLevel::Normal, AiLevel::Easy, 13)] {
         let mut jobs = Vec::new();
-        for f in Faction::ALL {
-            for g in Faction::ALL {
+        for f in Faction::OFFERED {
+            for g in Faction::OFFERED {
                 jobs.push(([(f, strong), (g, weak)], PlayerId(0)));
                 jobs.push(([(f, weak), (g, strong)], PlayerId(1)));
             }
@@ -146,7 +146,7 @@ fn each_level_beats_the_one_below() {
 fn easy_and_normal_give_a_new_player_time() {
     let r = rules();
     for level in [AiLevel::Easy, AiLevel::Normal, AiLevel::Hard] {
-        for f in Faction::ALL {
+        for f in Faction::OFFERED {
             let s = MatchSetup {
                 map: g2_rules::crater_ridge(),
                 seed: 1,
@@ -154,6 +154,7 @@ fn easy_and_normal_give_a_new_player_time() {
                     PlayerSetup { ai: None, ..seat(Faction::Eu, level) },
                     PlayerSetup { team: 1, ..seat(f, level) },
                 ],
+                outages: true,
             };
             let mut w = World::new(&s, r);
             let mut first_hit = None;
@@ -190,7 +191,7 @@ fn hard_hides_and_finds_what_hides() {
     let r = rules();
     let mirage = g2_sim::defs::GeneralId(r.generals.iter().position(|g| g.name == "Mirage").unwrap() as u16);
     let netting = r.upgrades.iter().position(|u| u.name == "Camouflage Netting").unwrap() as u16;
-    let seen = share(&Faction::ALL, |&f| {
+    let seen = share(&Faction::OFFERED, |&f| {
         // Far enough apart that it gets that old.
         let mut s = setup(MAPS[2], [(Faction::Gla, AiLevel::Hard), (f, AiLevel::Hard)]);
         s.players[0].general = Some(mirage);
@@ -216,7 +217,7 @@ fn hard_hides_and_finds_what_hides() {
 /// every side's waves (measured: 6 of 9 held here, 37 of 54 over six maps).
 #[test]
 fn hard_holds_some_onslaughts() {
-    let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
+    let pairs: Vec<_> = Faction::OFFERED.iter().flat_map(|&f| Faction::OFFERED.map(|g| (f, g))).collect();
     let held = share(&pairs, |&(f, g)| {
         let mut w = game("zh:Winter Wolf", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
         while w.winner().is_none() && w.tick() < 30 * 60 * S {
@@ -235,7 +236,7 @@ fn hard_holds_some_onslaughts() {
 fn hard_plays_the_whole_game() {
     // A long way apart: the matches last until a superweapon is charged.
     let maps = ["zh:Killing Fields", "gen:Heartland Shield", "zh:Winding River"];
-    let jobs: Vec<_> = Faction::ALL.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
+    let jobs: Vec<_> = Faction::OFFERED.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
     let seen = share(&jobs, |&(f, map)| {
         let s = setup(map, [(f, AiLevel::Hard); 2]);
         let mut seen = std::collections::BTreeSet::new();
@@ -259,7 +260,7 @@ fn hard_plays_the_whole_game() {
         assert_eq!(verify_replay(&replay, s.map.clone(), rules()), Ok(end.state_hash()), "{f:?}");
         seen
     });
-    for (f, seen) in Faction::ALL.iter().zip(seen.chunks(maps.len())) {
+    for (f, seen) in Faction::OFFERED.iter().zip(seen.chunks(maps.len())) {
         for what in ["Factory", "Lab", "Defense", "Superweapon", "launch", "science", "power"] {
             assert!(seen.iter().any(|s| s.contains(what)), "{f:?} never got to {what}: {seen:?}");
         }
@@ -312,8 +313,8 @@ fn survey() {
     let detail = std::env::var("DETAIL").is_ok();
     let mut jobs = Vec::new();
     for map in if detail { &MAPS[..1] } else { &MAPS } {
-        for f in Faction::ALL {
-            for g in Faction::ALL {
+        for f in Faction::OFFERED {
+            for g in Faction::OFFERED {
                 if !detail || (f as usize + 1) % 3 == g as usize {
                     jobs.push((*map, [(f, a), (g, b)]));
                     if !detail && a != b {
@@ -376,7 +377,7 @@ fn balance() {
     let mut jobs = Vec::new();
     for map in &maps {
         for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-            let (a, b) = (Faction::ALL[a], Faction::ALL[b]);
+            let (a, b) = (Faction::OFFERED[a], Faction::OFFERED[b]);
             if !only.is_empty() && only != format!("{a:?}-{b:?}") {
                 continue;
             }
@@ -406,7 +407,7 @@ fn balance() {
     // Over the matches still going: a side's average income and army.
     for minute in 0..6 {
         let mut line = format!("{:>2}:00", minute * 2 + 2);
-        for f in Faction::ALL {
+        for f in Faction::OFFERED {
             let at = |c: usize| {
                 let all = jobs.iter().zip(&out).flat_map(|((_, sides), o)| {
                     (0..2).filter(|&i| sides[i] == f).filter_map(move |i| o.2.get(minute).map(|m| m[i][c]))
@@ -459,5 +460,67 @@ fn balance() {
         for (d, (spent, shot)) in all {
             println!("{d:<28} spent {spent:>7} shot away {shot:>7} {:>5}%", shot * 100 / spent.max(1));
         }
+    }
+}
+
+/// What the AntiOrcCoalition's drones come to in Hard's hands against each other side, two seeds
+/// and both starts on three maps: `cargo test --release -p g2-maps --test ai_balance drones -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints, doesn't check"]
+fn drones() {
+    let mut jobs = Vec::new();
+    for f in Faction::OFFERED {
+        for map in MAPS {
+            for seed in [2, 3] {
+                jobs.extend([(f, map, seed, 0), (f, map, seed, 1)]);
+            }
+        }
+    }
+    let seen = share(&jobs, |&(f, map, seed, at)| {
+        let mut seats = [(f, AiLevel::Hard); 2];
+        seats[at].0 = Faction::Aoc;
+        let mut s = setup(map, seats);
+        s.seed = seed;
+        let mut w = World::new(&s, rules());
+        let me = PlayerId(at as u8);
+        let mut flown = std::collections::BTreeSet::new();
+        let (mut arrived, mut down, mut hung, mut harm, mut all, mut most) = (0, 0, 0, 0i64, 0i64, 0);
+        while w.winner().is_none() && w.tick() < 30 * 60 * S {
+            w.step();
+            let up: Vec<_> = w.entities().filter(|e| e.sent.is_some() && e.hp > 0).map(|e| e.id).collect();
+            most = most.max(up.len());
+            hung += if w.link_down() { up.len() } else { 0 };
+            flown.extend(up);
+            for e in w.events() {
+                match *e {
+                    Event::Struck { def, .. } if def == g2_rules::ids::AOC_GAMER => arrived += 1,
+                    Event::Hit { target_def, killed: true, .. } if target_def == g2_rules::ids::AOC_FPV => down += 1,
+                    Event::Hit { shooter, damage, by, victim, .. } if by == me && victim != Some(me) => {
+                        all += i64::from(damage);
+                        let gamer = w.entity(shooter).is_some_and(|e| e.def == g2_rules::ids::AOC_GAMER);
+                        harm += if gamer { i64::from(damage) } else { 0 };
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (w.winner().map(|p| p == me), w.tick() / S, [flown.len(), arrived, down, hung / S as usize, most], [harm, all])
+    });
+    for f in Faction::OFFERED {
+        let of: Vec<_> = jobs.iter().zip(&seen).filter(|(j, _)| j.0 == f).map(|(_, s)| s).collect();
+        let sum = |k: usize| of.iter().map(|s| s.2[k]).sum::<usize>();
+        let [harm, all] = [0, 1].map(|k| of.iter().map(|s| s.3[k]).sum::<i64>());
+        println!(
+            "against {f:?}: won {}, lost {}, open {}; {} flown, {} arrived, {} shot down, {} drone-seconds hung, at most {} up; {}% of all harm",
+            of.iter().filter(|s| s.0 == Some(true)).count(),
+            of.iter().filter(|s| s.0 == Some(false)).count(),
+            of.iter().filter(|s| s.0.is_none()).count(),
+            sum(0),
+            sum(1),
+            sum(2),
+            sum(3),
+            of.iter().map(|s| s.2[4]).max().unwrap(),
+            harm * 100 / all.max(1),
+        );
     }
 }

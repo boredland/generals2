@@ -305,7 +305,10 @@ fn the_rules_are_whole() {
 /// Both sides' real start, with its $10,000.
 fn skirmish(f: Faction) -> World {
     let seat = |faction| PlayerSetup { faction, starting_credits: 10_000, ai: None, general: None, team: 0 };
-    World::new(&MatchSetup { map: crater_ridge(), seed: 1, players: vec![seat(f), seat(Faction::Gla)] }, rules())
+    World::new(
+        &MatchSetup { map: crater_ridge(), seed: 1, players: vec![seat(f), seat(Faction::Gla)], outages: true },
+        rules(),
+    )
 }
 
 /// Submits `kind` for seat 0 and runs until it is applied; why it was refused, if it was.
@@ -1118,7 +1121,8 @@ fn constructors_can_build_everything() {
     for f in Faction::ALL {
         let offers = r.def(r.starting_constructor(f)).builds;
         for (k, d) in r.defs.iter().enumerate().filter(|(_, d)| d.is_building() && d.faction == Some(f)) {
-            if d.like.is_some() {
+            // The Flamingo Pond waits for the boats that come out of it (docs/AOC.md, step 5).
+            if d.like.is_some() || d.name == "AOC Flamingo Pond" {
                 continue;
             }
             assert_eq!(offers.contains(&DefId(k as u16)), d.build_ticks > 0, "{}", d.name);

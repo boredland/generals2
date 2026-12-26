@@ -469,7 +469,8 @@ mod tests {
     fn a_tooltip_says_what_is_missing() {
         let r = g2_rules::rules();
         let players = Sim::players([g2_sim::Faction::Eu, g2_sim::Faction::Apa], false);
-        let setup = g2_sim::MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: players.to_vec() };
+        let setup =
+            g2_sim::MatchSetup { map: g2_rules::crater_ridge(), seed: 1, players: players.to_vec(), outages: true };
         let w = g2_sim::World::new(&setup, r);
         let me = g2_sim::PlayerId(0);
         let missing = |name: &str| crate::hud::locked(&w, me, r.find(name).unwrap()).map(|l| l.1);
