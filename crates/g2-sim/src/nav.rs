@@ -17,6 +17,8 @@ use crate::fixed::{Angle, Fx, Vec2};
 
 /// Cell edge in world units.
 pub const CELL: i64 = 2;
+/// An area of the terrain with fewer free cells than this is taken for rock.
+const POCKET: usize = 25;
 /// Extra margin around statics: the radius of a small unit. A wider one squeezes through what is
 /// free only for that (`World::separate_units`).
 pub const CLEARANCE: i64 = 2;
@@ -66,6 +68,16 @@ impl Grid {
         let (w, h) = (w as i32, h as i32);
         let mut blocked =
             if terrain.len() == (w * h) as usize { terrain.to_vec() } else { vec![false; (w * h) as usize] };
+        // A few free cells in the middle of rock lead nowhere, but one pushed onto the rock would
+        // start from them, being nearest, and never find its way back down.
+        if terrain.contains(&true) {
+            let area = Self::areas(w, h, &blocked);
+            let mut size = vec![0; area.iter().max().map_or(0, |&n| n as usize) + 1];
+            area.iter().for_each(|&a| size[a as usize] += 1);
+            for (b, &a) in blocked.iter_mut().zip(&area) {
+                *b |= size[a as usize] < POCKET;
+            }
+        }
         let clearance = Fx::from_int(CLEARANCE);
         for &Obstacle { at: c, radius, half: [wide, long], ahead } in obstacles {
             // Hulls are kept out of the box itself (`World::part_hulls`), so it needs less room.
