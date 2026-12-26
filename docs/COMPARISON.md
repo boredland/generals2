@@ -192,7 +192,7 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 |---|---|---|
 | GLA holes | A destroyed GLA building leaves a hole of 500 hit points; after 20 s a free worker rebuilds it | The building is gone |
 | Salvage | A vehicle killed by a GLA salvager leaves a crate: up to two better weapons or armour, else a 25% chance of a rank, else $25-75 | None |
-| Retaliation | Hit within 200, a human player's idle units within 120 strike back and return | They stand by |
+| Retaliation | Hit within 200, a human player's idle units within 120 strike back and return | **Done**, without the option to turn it off |
 | Poison | Goes on for 3 s after each touch, the same damage every 0.1 s, on infantry; healing stops it | Only while in the cloud, once a second |
 | Fire | The Inferno Cannon's shells leave burning ground, three close together a firestorm; what is flamed burns on | None of it |
 | Garrison | +33% range, +25% damage | **Done.** Houses, bunkers, the GLA's Tech Lab and the Air Transport; vehicles give nothing there either |
@@ -203,8 +203,8 @@ on both sides unless it says otherwise; what has been changed since is marked. D
 
 | What | Original | Ours |
 |---|---|---|
-| Idle and attack-moving units | A human's take only targets already in range and don't follow; the computer's look further | All look 60 beyond their range and follow |
-| Ordinary buildings | A human's units leave them alone unless told | Attacked when no unit is near |
+| Idle and attack-moving units | A human's take only targets already in range and don't follow; the computer's look further | **Done.** The computer's still look 60 beyond their range |
+| Ordinary buildings | A human's units leave them alone unless told | **Done**, and turrets, bunkers and the men in a vehicle can be told; only the Rocket Site takes them by itself. A guard spares nothing |
 | Artillery | Never fires on its own when idle | **Done**, with the Shadow Tank, the Combat Cycle and planes in the air |
 | Hidden units | Rebel, Commando, Agent and Sentry Drone hold their fire while hidden | **Done** |
 | Buildings in the line of fire | Block direct shots | Only terrain does |
@@ -257,8 +257,9 @@ Each step is its own change, with the AI surveys run again after it.
    original's clock: a turret at 3:20, technology at 13:20, a superweapon at an hour. Its teams are in `opponent.toml`.
    Two differences are left: ours replaces each loss at once where the original waits until the whole team is dead,
    and ours has to find the enemy first. China's two Hackers are left out.
-3. **How units behave:** targets only in range, no unasked attacks on plain buildings, and retaliation, all three
-   together, or units become too passive.
+3. **Done. How units behave:** a person's units take only targets in range and in view, leave plain buildings alone
+   until told, and strike back together (`avenge.rs`). The computer's are as they were, but for one thing: turrets and
+   houses with riflemen in them now count as much to them as units do.
 4. **Economy:** acceleration, the collector's whole trip, doors, selling, and half speed without power once it is timed.
 5. **The GLA:** holes, then salvage.
 6. **Garrisons, poison and fire.**

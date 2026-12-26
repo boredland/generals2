@@ -639,5 +639,11 @@ fn hash_order(h: &mut Fnv, o: Order) {
             h.i64(at.y.0);
             h.i64(within.0);
         }
+        Order::Avenge { post, target } => {
+            h.u64(17);
+            h.u64(target.map_or(u64::MAX, |e| ((e.index as u64) << 32) | e.generation as u64));
+            h.i64(post.x.0);
+            h.i64(post.y.0);
+        }
     }
 }
