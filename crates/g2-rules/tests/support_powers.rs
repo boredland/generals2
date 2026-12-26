@@ -170,7 +170,8 @@ fn points_buy_units_and_training() {
     for name in ["GLA Shrapnel Tank", "GLA Technical"] {
         assert_eq!(order(&mut w, P0, train(name)), None);
     }
-    run(&mut w, 16);
+    // The GLA builds at half speed, and its door takes two seconds.
+    run(&mut w, 36);
     let rank = |name| w.rank(w.entity(the(&w, P0, name)).unwrap());
     assert_eq!((rank("GLA Shrapnel Tank"), rank("GLA Technical")), (0, 1));
 }

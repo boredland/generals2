@@ -523,6 +523,7 @@ fn eu_buildings_mend_themselves_and_sell_for_half() {
     assert_eq!([after[0] - before[0], after[1] - before[1]], [5 * 300, 0]);
     let building = the(&w, P0, "EU Barracks");
     assert_eq!(order(&mut w, CommandKind::Sell { building }), None);
+    run(&mut w, 7);
     assert_eq!(w.player(P0).credits, 50_000 + 300);
 }
 
@@ -675,7 +676,7 @@ fn riders_come_with_the_carrier_and_outlive_the_bus() {
     build(&mut w, "APA Crane", "APA War Factory", (113, 112));
     let factory = the(&w, P0, "APA War Factory");
     order(&mut w, CommandKind::Train { producer: factory, def: def("APA Troop Carrier") });
-    run(&mut w, 17);
+    run(&mut w, 21);
     let carrier = the(&w, P0, "APA Troop Carrier");
     assert_eq!(w.occupants(carrier).len(), 8);
     order(&mut w, CommandKind::Evacuate { container: carrier });
@@ -766,7 +767,8 @@ fn riflemen_capture_a_building_once_they_know_how() {
     let t = w.entity(target).unwrap();
     assert_eq!((t.owner, t.queue.len()), (Some(P0), 0));
     assert_eq!(order(&mut w, CommandKind::Train { producer: target, def: def("GLA Rebel") }), None);
-    run(&mut w, 6);
+    // Half as fast as with power.
+    run(&mut w, 11);
     assert_eq!(count(&w, "GLA Rebel"), 1);
 
     let mut w = scene(&[(0, "APA Commando", 200, 200), (1, "APA Gatling Turret", 230, 200)]);
@@ -1296,7 +1298,8 @@ fn an_airfield_has_four_stands() {
         assert_eq!(order(&mut w, train("EU Fighter")), None);
     }
     assert_eq!(order(&mut w, train("EU Fighter")), Some(Reject::NoStand));
-    run(&mut w, 82);
+    // And two seconds for the door each.
+    run(&mut w, 90);
     let jets: Vec<_> = w.entities().filter(|e| e.def == def("EU Fighter")).map(|e| (e.id, e.pos)).collect();
     assert_eq!(jets.len(), 4);
     for (i, a) in jets.iter().enumerate() {
@@ -1350,7 +1353,7 @@ fn planes_on_the_ground_are_targets() {
     let (field, tank) = (the(&w, P0, "EU Airfield"), the(&w, P1, "GLA Scorpion Tank"));
     let trucks: Vec<_> = w.entities().filter(|e| e.def == def("GLA Bomb Truck")).map(|e| e.id).collect();
     w.submit(P0, CommandKind::Train { producer: field, def: def("EU Fighter") });
-    run(&mut w, 21);
+    run(&mut w, 23);
     let jet = the(&w, P0, "EU Fighter");
     // Up in the air a shell can't be fired at it.
     let kill = CommandKind::Attack { units: vec![tank], target: jet };

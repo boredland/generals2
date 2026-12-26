@@ -13,10 +13,10 @@ use std::path::Path;
 
 use g2_sim::defs::{
     Ability, AbilityKind, Act, Arc, Armour, Aura, Blast, BuildingRole, Cargo, Class, Clip, CollectorSpec, Cost, Crew,
-    DamageKind, Def, DefId, Deploy, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
-    HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Origin, Outer, Plan, Power, PowerKind, Residue, Resists, Rules,
-    Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, StrikesBack, Taps, Targets, Teams, Turret,
-    Unasked, Upgrade, UpgradeId, Veterancy, Weapon,
+    DamageKind, Def, DefId, Deploy, Door, Effect, Faction, Field, Fitting, Gains, Garrison, General, GeneralId, Guard,
+    HP_SCALE, Hangar, Horde, Jet, MAX_ABILITIES, Momentum, Origin, Outer, Plan, Power, PowerKind, Residue, Resists,
+    Rules, Science, ScienceId, Shell, Spares, Spin, StatusEffect, StatusKind, StrikesBack, Taps, Targets, Teams,
+    Turret, Unasked, Upgrade, UpgradeId, Veterancy, Weapon,
 };
 use g2_sim::{Angle, Fx, TICKS_PER_SECOND};
 use toml::Spanned;
@@ -325,6 +325,16 @@ impl<'a> Val<'a> {
             return Err(self.err("too large"));
         }
         Ok(Fx::from_ratio(n, d * PER_UNIT * TICKS_PER_SECOND as i64))
+    }
+
+    /// How much a second its speed changes, stored per tick a tick.
+    fn gain(&self) -> Res<Fx> {
+        let ticks = TICKS_PER_SECOND as i64;
+        let (n, d) = self.ratio()?;
+        if n.unsigned_abs() >= 1 << 40 {
+            return Err(self.err("too large"));
+        }
+        Ok(Fx::from_ratio(n, d * PER_UNIT * ticks * ticks))
     }
 
     /// Seconds (`2`, `6.27`, rounded up to a whole tick), or ticks as `"1 tick"`, `"4 ticks"`.
@@ -1178,7 +1188,7 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
                 let spec = CollectorSpec {
                     capacity: c.need("capacity", Val::int)?,
                     load_ticks: c.need("load_time", Val::time)?,
-                    unload_ticks: c.need("unload_time", Val::time)?,
+                    unload_ticks: c.need("unload_time", Val::time)? + c.or("lines_up", 0, Val::time)?,
                 };
                 c.done()?;
                 Ok(spec)
@@ -1298,6 +1308,24 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         damaged_speed: damaged,
         unasked: t.or("unasked", Unasked::InSight, |v| {
             v.pick(&[("never", Unasked::Never), ("in_sight", Unasked::InSight), ("hidden", Unasked::Hidden)])
+        })?,
+        momentum: t.get("momentum", |v| {
+            let mut m = v.table()?;
+            let gain = m.need("gain", Val::gain)?;
+            let go =
+                Momentum { gain, damaged: m.or("damaged", gain, Val::gain)?, brakes: m.need("brakes", Val::gain)? };
+            m.done()?;
+            Ok(go)
+        })?,
+        door: t.get("door", |v| {
+            let mut d = v.table()?;
+            let door = Door {
+                opens: d.need("opens", Val::time)?,
+                stays: d.need("stays", Val::time)?,
+                closes: d.need("closes", Val::time)?,
+            };
+            d.done()?;
+            Ok(door)
         })?,
         watch: t.or("watch", Fx::from_ratio(150, PER_UNIT), Val::dist)?,
         strikes_back: t.or("strikes_back", StrikesBack::Yes, |v| {

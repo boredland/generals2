@@ -200,6 +200,10 @@ pub struct Entity {
     pub cargo: i64,
     /// For buildings under construction: completed build ticks. `None` once finished.
     pub construction: Option<u32>,
+    /// A building that is being sold: since when (`crate::sale`).
+    pub selling: Option<u32>,
+    /// When its door is open, or last let somebody out (`Def::door`).
+    pub door: Option<u32>,
     pub queue: Vec<Production>,
     /// Supply pile: credits left.
     pub resource: i64,
@@ -261,6 +265,8 @@ pub struct Entity {
     /// Ground units that steer around each other: how far the unit walked on its own last
     /// tick (separation's pushes aside), so others can tell where it is going. Zero otherwise.
     pub vel: Vec2,
+    /// How fast it drove last, and when (`Def::momentum`).
+    pub pace: (Fx, u32),
     /// A vehicle's: where it last got ahead, and since when it has been no further while it drives.
     pub stuck: (Vec2, u32),
     /// Timed changes from powers and abilities (`Status`), at most one raising and one
@@ -413,8 +419,9 @@ impl Entity {
         clip.reload_ticks
     }
 
+    /// Whether it is finished and at work: neither going up nor being sold.
     pub fn is_complete(&self) -> bool {
-        self.construction.is_none()
+        self.construction.is_none() && self.selling.is_none()
     }
 
     /// `kind`'s statuses multiplied together, in percent: 100 with none. A raising and a
@@ -560,6 +567,8 @@ mod tests {
             steps: Vec::new(),
             cargo: 0,
             construction: None,
+            selling: None,
+            door: None,
             queue: Vec::new(),
             resource: 0,
             home: None,
@@ -587,6 +596,7 @@ mod tests {
             route: Route::default(),
             stuck: (Vec2::ZERO, 0),
             vel: Vec2::ZERO,
+            pace: (Fx::ZERO, 0),
             statuses: Vec::new(),
             subdued: 0,
             guard_at: 0,

@@ -968,10 +968,8 @@ fn sync_entities(
         let Ok(children) = roots.get(root) else { continue };
         // Foundations: an imported model rises inside the scaffold (ours: `site.rs`); an
         // imported supply pile sinks as it is used up (ours: `haul.rs`).
-        let rise = match (def.class, e.construction) {
-            (_, Some(done)) if !assets.sculpted_look() => {
-                (done as f32 / world.build_ticks_of(e.def) as f32).clamp(0.04, 1.0)
-            }
+        let rise = match (def.class, world.standing_share(e)) {
+            (_, Some(done)) if !assets.sculpted_look() => done.max(0.04),
             (Class::SupplyPile, _) if !assets.sculpted_look() => (e.resource as f32 / 25_000.0).clamp(0.3, 1.2),
             _ => 1.0,
         };
@@ -989,7 +987,7 @@ fn sync_entities(
                 tf.scale = Vec3::new(1.0, rise, 1.0);
             }
             if let Ok(mut v) = scaffolds.get_mut(child) {
-                *v = if e.construction.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+                *v = if !e.is_complete() { Visibility::Inherited } else { Visibility::Hidden };
             }
             if let Ok((mut tf, mut v)) = legs.get_mut(child) {
                 tf.scale = Vec3::new(0.4 + 0.6 * out, 1.0, 1.0);

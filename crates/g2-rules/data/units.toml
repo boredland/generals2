@@ -7,6 +7,10 @@
 # a friend (CANNOT_RETALIATE); for a "drone" nobody else does either. `watch`: how far it takes notice of
 # enemies then (VisionRange), 150 without it.
 #
+# `momentum`: how much faster a second it gets, whole and badly damaged, and how much slower
+# (Acceleration, AccelerationDamaged, Braking). Who is at full speed within a third of a second, infantry and
+# most tanks, goes without.
+#
 # `still`: hidden (`stealth`) only while it stands. `aura`: what it does to all near it each second. `guard`: lasers that
 # shoot down missiles. `payload`: who is inside from the start. `wreck`: what is left of it.
 # `other_weapon`: what it fires once switched over. `cleans`: how far it washes poison and radiation
@@ -51,6 +55,7 @@ hull = [30, 20]
 body = [19, 32]
 speed = 30
 damaged_speed = 25
+momentum = { gain = 30, damaged = 8, brakes = 50 }
 sight = 200
 constructor = true
 experience = 0
@@ -58,7 +63,10 @@ builds = ["eu_power", "eu_supply", "eu_barracks", "eu_factory", "eu_airfield", "
 abilities = ["clear_mines"]
 
 # A collector carries boxes of 75 credits, loaded one at a time and unloaded together: this one
-# 8 at 1.2 s, the APA's 4 at 1 s, a GLA worker 1.
+# 8 at 1.2 s, the APA's 4 at 1 s, a GLA worker 1. A box more than it holds takes its time as well,
+# as it only leaves once it is refused one. `lines_up`: the turns and stops at the supply center that
+# ours, which drives a road, doesn't make; with them a trip to a dock 300 away takes what it does in
+# Zero Hour by a model of its locomotors, 24, 21 and 20 s, and the worker's times are ours for that.
 
 [[unit]]
 id = "eu_harvester"
@@ -73,10 +81,11 @@ radius = 14
 body = [35, 36]
 speed = 150
 damaged_speed = 60
+momentum = { gain = 60, damaged = 30, brakes = 100 }
 flies = true
 experience = 50
 sight = 600
-collector = { capacity = 600, load_time = 9.6, unload_time = 2.9 }
+collector = { capacity = 600, load_time = 10.8, unload_time = 2.9, lines_up = 4.2 }
 
 [[unit]]
 id = "eu_ranger"
@@ -336,6 +345,7 @@ crusher = 0
 body = [13, 22]
 speed = 60
 damaged_speed = 50
+momentum = { gain = 60, brakes = 60 }
 turret = { rate = 180, rests = 1 }
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
@@ -362,6 +372,7 @@ hull = [34, 20]
 body = [18, 39]
 speed = 30
 damaged_speed = 25
+momentum = { gain = 30, damaged = 8, brakes = 50 }
 sight = 300
 constructor = true
 experience = 0
@@ -382,9 +393,10 @@ hull = [34, 14]
 body = [15, 32]
 speed = 40
 damaged_speed = 20
+momentum = { gain = 240, damaged = 180, brakes = 50 }
 sight = 300
 experience = 50
-collector = { capacity = 300, load_time = 4, unload_time = 0.4 }
+collector = { capacity = 300, load_time = 5, unload_time = 0.4, lines_up = 5.7 }
 
 [[unit]]
 id = "apa_red_guard"
@@ -503,6 +515,7 @@ crusher = 3
 crushable = 3
 body = [27, 48]
 speed = 20
+momentum = { gain = 15, brakes = 50 }
 sight = 200
 turret = 60
 turns = 60
@@ -638,6 +651,7 @@ hull = [40, 20]
 body = [19, 41]
 speed = 40
 damaged_speed = 30
+momentum = { gain = 20, damaged = 16, brakes = 1000 }
 experience = 50
 garrison = { capacity = 2, fires = true, heal_time = 10 }
 payload = { unit = "apa_tank_hunter", count = 2 }
@@ -662,6 +676,7 @@ hull = [64, 20]
 body = [26, 47]
 speed = 20
 damaged_speed = 18
+momentum = { gain = 30, damaged = 8, brakes = 50 }
 sight = 350
 watch = 180
 unasked = "never"
@@ -852,6 +867,7 @@ hull = [36, 18]
 body = [14, 36]
 speed = 90
 damaged_speed = 80
+momentum = { gain = 100, brakes = 50 }
 sight = 300
 turret = 240
 experience = [25, 25, 50, 100]
@@ -915,6 +931,7 @@ wary = true
 body = [15, 31]
 speed = 90
 damaged_speed = 80
+momentum = { gain = 90, damaged = 80, brakes = 50 }
 sight = 300
 watch = 180
 turret = 90
@@ -937,6 +954,7 @@ hull = [26, 18]
 body = [14, 34]
 speed = 30
 damaged_speed = 20
+momentum = { gain = 100, brakes = 100 }
 sight = 200
 watch = 100
 turret = 180
@@ -981,6 +999,7 @@ crusher = 0
 body = [6, 19]
 speed = 120
 damaged_speed = 90
+momentum = { gain = 90, damaged = 80, brakes = 60 }
 sight = 300
 watch = 180
 unasked = "never"
@@ -1004,6 +1023,7 @@ hull = [32, 12]
 body = [11, 26]
 speed = 40
 damaged_speed = 30
+momentum = { gain = 50, brakes = 50 }
 experience = 20
 detection = 250
 sight = 500
@@ -1068,6 +1088,7 @@ wary = true
 body = [13, 30]
 speed = 20
 damaged_speed = 15
+momentum = { gain = 160, damaged = 120, brakes = 50 }
 sight = 300
 watch = 180
 unasked = "never"
@@ -1099,6 +1120,7 @@ build_time = 20
 radius = 14
 body = [37, 49]
 speed = 120
+momentum = { gain = 60, brakes = 240 }
 sight = 600
 watch = 200
 flies = true
@@ -1213,6 +1235,7 @@ radius = 24
 body = [78, 67]
 speed = 75
 damaged_speed = 60
+momentum = { gain = 60, damaged = 30, brakes = 60 }
 sight = 600
 watch = 200
 flies = true
@@ -1464,6 +1487,7 @@ hull = [30, 20]
 body = [16, 37]
 speed = 30
 damaged_speed = 25
+momentum = { gain = 30, damaged = 8, brakes = 50 }
 sight = 200
 constructor = true
 experience = 0
@@ -1485,9 +1509,10 @@ hull = [34, 14]
 body = [21, 35]
 speed = 40
 damaged_speed = 20
+momentum = { gain = 240, damaged = 180, brakes = 50 }
 sight = 300
 experience = 50
-collector = { capacity = 300, load_time = 4, unload_time = 0.4 }
+collector = { capacity = 300, load_time = 5, unload_time = 0.4, lines_up = 5.7 }
 
 # The Rebel.
 [[unit]]
@@ -1605,6 +1630,7 @@ crusher = 0
 body = [12, 19]
 speed = 60
 damaged_speed = 50
+momentum = { gain = 60, brakes = 60 }
 experience = [50, 50, 100, 150]
 ranks = { at = [100, 150, 300] }
 weapon = { damage = 8, kind = "vulcan", range = 150, cooldown = 0.2 }
@@ -1651,6 +1677,7 @@ hull = [34, 20]
 body = [21, 38]
 speed = 20
 damaged_speed = 18
+momentum = { gain = 30, damaged = 8, brakes = 50 }
 sight = 350
 watch = 180
 unasked = "never"
@@ -1674,6 +1701,7 @@ build_time = 20
 radius = 14
 body = [42, 37]
 speed = 120
+momentum = { gain = 60, brakes = 240 }
 flies = true
 linked = true
 sight = 200

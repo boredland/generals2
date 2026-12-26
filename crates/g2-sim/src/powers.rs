@@ -360,7 +360,12 @@ impl World {
         for mut b in core::mem::take(&mut self.beams) {
             let kind = self.power_in(b.owner, b.slot).map(|p| p.kind);
             let Some(PowerKind::Beam { pulses, damage, kind, length, sway, speed, .. }) = kind else { continue };
-            if tick >= b.until || self.entities.get(b.site).is_none_or(|e| e.hp <= 0 || e.owner != Some(b.owner)) {
+            if tick >= b.until
+                || self
+                    .entities
+                    .get(b.site)
+                    .is_none_or(|e| e.hp <= 0 || e.selling.is_some() || e.owner != Some(b.owner))
+            {
                 continue;
             }
             if tick >= b.from {

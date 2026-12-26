@@ -7,6 +7,7 @@ use common::*;
 use g2_rules::ids::*;
 use g2_rules::rules;
 use g2_sim::mission::Force;
+use g2_sim::sale::SALE_TICKS;
 use g2_sim::world::SELL_PERCENT;
 use g2_sim::{Angle, CommandKind, EntityId, Faction, Order, Reject, Vec2, World};
 
@@ -31,8 +32,15 @@ fn a_sold_building_pays_half_and_refunds_its_queue() {
     order(&mut w, P0, CommandKind::Train { producer: barracks, def: EU_RANGER });
     assert_eq!(order(&mut w, P1, CommandKind::Sell { building: barracks }), vec![Reject::NotOwner]);
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: barracks }), vec![]);
-    assert!(w.entity(barracks).is_none(), "it goes at once");
-    assert_eq!(w.player(P0).credits, credits + price * SELL_PERCENT / 100, "half its price, the soldier in full");
+    assert_eq!(w.player(P0).credits, credits, "the soldier in full, and nothing yet for the building");
+    assert_eq!(
+        order(&mut w, P0, CommandKind::Train { producer: barracks, def: EU_RANGER }),
+        vec![Reject::CannotProduce]
+    );
+    assert_eq!(order(&mut w, P0, CommandKind::Sell { building: barracks }), vec![Reject::CannotSell]);
+    run(&mut w, SALE_TICKS);
+    assert!(w.entity(barracks).is_none(), "it comes down in six seconds");
+    assert_eq!(w.player(P0).credits, credits + price * SELL_PERCENT / 100, "half its price");
     assert_eq!(order(&mut w, P0, CommandKind::Sell { building: barracks }), vec![Reject::NoSuchEntity]);
 }
 
@@ -97,7 +105,8 @@ fn a_constructor_mends_a_damaged_building() {
     until(&mut w, 900, "at work", |w| {
         cranes.iter().all(|&d| w.entity(d).unwrap().pos.distance(w.entity(post).unwrap().pos) <= near)
     });
-    run(&mut w, 2);
+    // Up to the wall, out of a turn.
+    run(&mut w, 30);
     let before = w.entity(post).unwrap().hp;
     run(&mut w, 150);
     assert_eq!(w.entity(post).unwrap().hp - before, 5 * (max * 2 / 100), "five seconds at 2%, one crane's worth");

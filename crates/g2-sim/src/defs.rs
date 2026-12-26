@@ -37,8 +37,27 @@ pub struct Cost {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Momentum {
+    /// How much faster it gets in a tick, whole and badly damaged, and how much slower.
+    pub gain: Fx,
+    pub damaged: Fx,
+    pub brakes: Fx,
+}
+
+/// A factory's door (Zero Hour's `DoorOpeningTime` and so on, in ticks): what is ready waits until
+/// it is open. It stays so for a while after each, and one that is closing opens again at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Door {
+    pub opens: u32,
+    pub stays: u32,
+    pub closes: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CollectorSpec {
     pub capacity: i64,
+    /// How long it takes at the pile and at the supply center, lining up there included: one at a
+    /// time.
     pub load_ticks: u32,
     pub unload_ticks: u32,
 }
@@ -854,6 +873,10 @@ pub struct Def {
     /// How far it sees from its middle (Zero Hour's `ShroudClearingRange`); zero for what the map
     /// places, whose holders see from it for themselves.
     pub sight: Fx,
+    /// How it gets up to speed and brakes; at once without it.
+    pub momentum: Option<Momentum>,
+    /// The door what it trains comes out of.
+    pub door: Option<Door>,
     /// How far it goes in a tick once it is badly damaged (`World::battered`, `SpeedDamaged`).
     pub damaged_speed: Fx,
     /// Whether it fires at what comes near without being told.

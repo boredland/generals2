@@ -266,7 +266,7 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
         }
         Slot::Sell => {
             let back = crate::hud::refund(sim, sel).unwrap_or(0);
-            out.push(Line::Info(format!("Pays back ${back}, half its price, at once")));
+            out.push(Line::Info(format!("Pays back ${back}, half its price, once it is down in six seconds")));
             out.push(Line::Info("Whatever it is making is refunded in full".into()));
             out.push(Line::Warn("Click twice to sell".into()));
             return out;
