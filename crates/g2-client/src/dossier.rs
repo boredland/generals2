@@ -90,10 +90,78 @@ pub fn improves(r: &Rules, general: Option<GeneralId>, upgrade: UpgradeId) -> St
     if !bursts.is_empty() {
         return format!("{} blow up when destroyed, or on command", bursts.join(", "));
     }
-    let mut names: Vec<&str> =
-        r.upgrade(upgrade).effects.iter().map(|&(d, _)| short(r.def(r.own(general, d)).name)).collect();
-    names.dedup();
-    format!("improves {}", names.join(", "))
+    let effects = r.upgrade(upgrade).effects;
+    if effects.is_empty() {
+        return gives(r, upgrade);
+    }
+    // Who gets the same out of it are named together.
+    let mut said: Vec<(String, Vec<&str>)> = Vec::new();
+    for &(d, effect) in effects {
+        let (what, name) = (does(effect), short(r.def(r.own(general, d)).name));
+        match said.iter_mut().find(|s| s.0 == what) {
+            Some(s) if s.1.contains(&name) => {}
+            Some(s) => s.1.push(name),
+            None => said.push((what, vec![name])),
+        }
+    }
+    let some = |names: &[&str]| match names {
+        [a, b, c, rest @ ..] if rest.len() > 1 => format!("{a}, {b}, {c} and {} more", rest.len()),
+        all => all.join(", "),
+    };
+    said.iter().map(|(what, names)| format!("{}: {what}", some(names))).collect::<Vec<_>>().join("; ")
+}
+
+/// What an upgrade lets units and buildings do that changes nothing about them by itself.
+fn gives(r: &Rules, upgrade: UpgradeId) -> String {
+    use g2_sim::defs::{AbilityKind, Fitting};
+    let with = |holds: &dyn Fn(&g2_sim::defs::Ability) -> bool| {
+        let mut names: Vec<&str> =
+            r.defs.iter().filter(|d| d.abilities.iter().any(holds)).map(|d| short(d.name)).collect();
+        names.dedup();
+        names
+    };
+    let mines = |a: &g2_sim::defs::Ability| matches!(a.kind, AbilityKind::Fit { what: Fitting::Mines { better }, .. } if better == upgrade);
+    if !with(&mines).is_empty() {
+        return "mines around buildings kill crews and leave the vehicles".into();
+    }
+    if let Some(d) = r.defs.iter().find(|d| d.blast_by == Some(upgrade)) {
+        return format!("{} blow up when destroyed", short(d.name));
+    }
+    if let Some(d) = r.defs.iter().find(|d| d.stealth_by == Some(upgrade)) {
+        return format!("hides {}", short(d.name));
+    }
+    match with(&|a| a.needs == Some(upgrade)).as_slice() {
+        [] => "improves what you have".into(),
+        [one] => format!("a new ability for {one}"),
+        names => format!("a new ability for {} and {} more", names[0], names.len() - 1),
+    }
+}
+
+/// One effect in a few words.
+fn does(effect: g2_sim::defs::Effect) -> String {
+    use g2_sim::defs::{Effect, HP_SCALE};
+    let more = |percent: i32| format!("{}{}%", if percent < 100 { "-" } else { "+" }, (percent - 100).abs());
+    match effect {
+        Effect::Damage { percent, top } => {
+            format!("{} damage{}", more(percent), if top { " of the gun on top" } else { "" })
+        }
+        Effect::Rate { percent } => format!("{} rate of fire", more(percent)),
+        Effect::Horde { percent } => format!("{} rate of fire side by side", more(percent)),
+        Effect::Range { percent } => format!("{} range", more(percent)),
+        Effect::Health { add } => format!("+{} hp", add / HP_SCALE),
+        Effect::Experience { percent } => format!("{} experience", more(percent)),
+        Effect::Speed { .. } => "faster".into(),
+        Effect::Resists(_) => "better armour".into(),
+        Effect::Evade { percent } => format!("flares draw off {percent}% of missiles"),
+        Effect::Mend { hp } => format!("mends itself, {} a second", hp / HP_SCALE),
+        Effect::Load { credits } => format!("+${credits} a load"),
+        Effect::Weapon(_) => "a better weapon".into(),
+        Effect::Second { .. } => "one more weapon".into(),
+        Effect::Leaves(_) => "leaves poison where it hits".into(),
+        Effect::Aura { .. } => "its propaganda does more".into(),
+        Effect::Safe => "no longer blows up when destroyed".into(),
+        Effect::Busts { .. } => "drives soldiers out of buildings".into(),
+    }
 }
 
 #[cfg(test)]

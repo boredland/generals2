@@ -1,86 +1,164 @@
 #!/usr/bin/env python3
-"""Speaks crates/g2-client/voice/lines.toml with Kokoro, an open text-to-speech model, and
-packs the lines into crates/g2-client/voice/lines.pack, which the game plays (voice.rs).
+"""Speaks crates/g2-client/voice/lines.toml with two open text-to-speech models and packs the
+lines into crates/g2-client/voice/lines.pack, which the game plays (voice.rs).
 
 The game doesn't need this: it is run when a line changes, and the pack is kept in the
-repository. The model (Apache-2.0) and its voices are not. Setup, in a folder of its own:
+repository. The models are not. Each speaker has a clip of its voice in voice/refs/, made by
+VoxCPM2 from a description in words, never from a real person; `by` in lines.toml says how a
+line is made from it:
 
-  uv venv && uv pip install kokoro-onnx numpy scipy     # and faster-whisper for --check
-  curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
-  curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+  directed   VoxCPM2 speaks in the clip's voice, told how (`how`). For native speakers.
+  continued  VoxCPM2 carries on where the clip (whose words are `said`) ends. The clip is in the
+             speaker's own language, or in English with the accent, and the accent stays.
+  tagged     Chatterbox reads the English as if it were the language `tag`, in the clip's voice.
+             The strongest accents.
 
-Usage: make-voices.py MODEL_DIR WORK_DIR [--check] [--only TEXT]
-  WORK_DIR keeps each spoken line, so only changed ones are spoken again.
-  --check  has a speech recogniser write down every line and lists those it misheard.
-  --only   just the speakers whose name contains TEXT, as WAVs in WORK_DIR; no pack.
+(Only asking for an accent in words does next to nothing with either model.)
+
+VoxCPM2 is Apache-2.0, Chatterbox MIT; Chatterbox puts an inaudible watermark in its speech.
+Both want a GPU with some 10 GB, and an environment of their own:
+
+  uv venv vox  && uv pip install -p vox  voxcpm soundfile scipy
+  uv venv chat && uv pip install -p chat chatterbox-tts soundfile scipy "setuptools<80"
+  uv venv ears && uv pip install -p ears faster-whisper soundfile scipy    # and resemblyzer
+
+Usage, only for lines the pack doesn't have yet (`--again NAME`: and all of a speaker's):
+  vox/bin/python  make-voices.py speak WORK --with voxcpm2     [--again NAME] [--takes 2]
+  chat/bin/python make-voices.py speak WORK --with chatterbox  [--again NAME] [--takes 2]
+  ears/bin/python make-voices.py pick WORK [--again NAME]   # a recogniser picks the clearest takes
+  python make-voices.py pack WORK [--again NAME]            # numpy, scipy, soundfile, ffmpeg
+WORK keeps the takes, as WAVs, and the choice, picks.json, to listen to and change by hand: for
+each line's mark the take, and the second at which it is cut off.
+Speaking again with more --takes adds to those there are.
 
 The pack: "G2VOICE1"; u32 rate; the three Vorbis headers, the same for all lines (u32 size,
 bytes); u32 count; per line: u8 length and bytes of its key ("EU Fighter/move"), u32 frames,
 u16 packets, a u16 size for each; then every line's packets, in the same order. All little-endian.
+voice/spoken.json has a mark for each line of the pack in turn, by which unchanged ones are kept.
 """
-import difflib, hashlib, re, struct, subprocess, sys, tomllib
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import argparse, difflib, hashlib, json, re, struct, subprocess, tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import butter, sosfilt, sosfiltfilt
+import soundfile
+from scipy.signal import butter, resample_poly, sosfilt, sosfiltfilt
 
 ROOT = Path(__file__).resolve().parent.parent
 VOICE = ROOT / "crates/g2-client/voice"
-RATE = 24000  # Kokoro's own.
+RATE = 24000
 ROLES = ["create", "select", "move", "attack"]
+ABOUT = ("voice", "by", "tag", "how", "said", "sound")
 QUALITY = "1"
-KOKORO = LISTENER = None
 
 
-def speakers(only=None):
+def speakers():
+    """Every line in the pack's order: its key, its words, its speaker, the speaker's name."""
     lines = tomllib.loads((VOICE / "lines.toml").read_text())
     for side, a in lines["announcer"].items():
         for kind, text in a.items():
-            if kind not in ("voice", "sound", "speed"):
-                yield f"{side}/{kind}", text, a
+            if kind not in ABOUT:
+                yield f"{side}/{kind}", text, a, side
     for unit, u in lines["unit"].items():
         for role in ROLES:
             for text in u[role]:
-                yield f"{unit}/{role}", text, u
+                yield f"{unit}/{role}", text, u, unit
 
 
-def raw_file(work, text, who):
-    name = hashlib.sha256(f"{text}|{who['voice']}|{who.get('speed', 1.1)}".encode()).hexdigest()[:20]
-    return work / f"{name}.npy"
+def mark(key, text, who):
+    return hashlib.sha256(f"{key}|{text}|{who['sound']}".encode()).hexdigest()[:16]
 
 
-def speak_share(share):
-    model, work, todo = share
-    todo = [(text, who) for _, text, who in todo if not raw_file(work, text, who).exists()]
+def missing(again):
+    """The lines the pack lacks, by their marks."""
+    have = set(json.loads((VOICE / "spoken.json").read_text())) if (VOICE / "spoken.json").exists() else set()
+    for key, text, who, name in speakers():
+        m = mark(key, text, who)
+        if m not in have or name == again:
+            yield m, key, text, who, VOICE / "refs" / f"{name.replace(' ', '-')}.ogg"
+
+
+def takes(work, m, key):
+    return sorted(work.glob(f"{re.sub('[ /]', '-', key)}-{m}-*.wav"))
+
+
+def voxcpm2():
+    import torch, voxcpm.model.voxcpm2 as model
+    from voxcpm import VoxCPM
+
+    # Half precision gives noise on some cards.
+    model.pick_runtime_dtype = lambda *_: "float32"
+    v = VoxCPM.from_pretrained("openbmb/VoxCPM2", load_denoiser=False, optimize=False, device="cuda")
+
+    def say(text, who, clip, seed):
+        torch.manual_seed(seed)
+        if who["by"] == "directed":
+            how = {"text": f"({who['how']}){text}", "reference_wav_path": str(clip)}
+        else:
+            how = {"text": text, "prompt_wav_path": str(clip), "prompt_text": who["said"]}
+        return v.generate(cfg_value=2.0, inference_timesteps=10, **how), v.tts_model.sample_rate
+
+    return say
+
+
+def chatterbox():
+    import torch
+    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+
+    v = ChatterboxMultilingualTTS.from_pretrained("cuda")
+
+    def say(text, who, clip, seed):
+        v.prepare_conditionals(str(clip), exaggeration=0.5)
+        torch.manual_seed(seed)
+        return v.generate(text, language_id=who["tag"], cfg_weight=0.5).numpy(), v.sr
+
+    return say
+
+
+def speak(args):
+    todo = [t for t in missing(args.again) if (t[3]["by"] == "tagged") == (args.model == "chatterbox")]
     if not todo:
-        return
-    global KOKORO
-    if KOKORO is None:
-        import onnxruntime
-        from kokoro_onnx import Kokoro
-
-        o = onnxruntime.SessionOptions()
-        o.intra_op_num_threads = 2
-        session = onnxruntime.InferenceSession(str(model / "kokoro-v1.0.onnx"), o, ["CPUExecutionProvider"])
-        KOKORO = Kokoro.from_session(session, str(model / "voices-v1.0.bin"))
-    for text, who in todo:
-        np.save(raw_file(work, text, who), speak(KOKORO, text, who))
+        return print("nothing to say")
+    say = {"voxcpm2": voxcpm2, "chatterbox": chatterbox}[args.model]()
+    for m, key, text, who, clip in todo:
+        n = len(takes(args.work, m, key))
+        for k in range(n + 1, n + args.takes + 1):
+            x, rate = say(text, who, clip, 700 + k)
+            x = np.asarray(x, np.float32).squeeze()
+            assert np.isfinite(x).all() and np.abs(x).max() > 0, f"{key}: no sound"
+            soundfile.write(args.work / f"{re.sub('[ /]', '-', key)}-{m}-{k}.wav", x / np.abs(x).max() * 0.8, rate)
+            print(f"{key} {k}: {len(x) / rate:.1f} s", flush=True)
 
 
-def speak(kokoro, text, who):
-    voice = sum(kokoro.get_voice_style(v) for v in who["voice"].split("+")) / len(who["voice"].split("+"))
-    lang = "en-us" if who["voice"].startswith("a") else "en-gb"
-    samples, rate = kokoro.create(text, voice=voice.astype(np.float32), speed=who.get("speed", 1.1), lang=lang)
-    assert rate == RATE
-    return samples
+def load(path, rate):
+    x, have = soundfile.read(path, dtype="float32")
+    g = np.gcd(have, rate)
+    return resample_poly(x, rate // g, have // g).astype(np.float32)
 
 
-def trim(x):
-    """The line without the silence round it."""
-    level = np.convolve(np.abs(x), np.ones(240) / 240, "same")
-    loud = np.flatnonzero(level > 0.012 * level.max() + 0.002)
-    return x[max(0, loud[0] - 480) : loud[-1] + 1200]
+def stretches(x, gap):
+    """Where there is sound, in samples: pieces with at least `gap` seconds of quiet between them."""
+    n = RATE // 50
+    level = np.sqrt(np.mean(x[: len(x) // n * n].reshape(-1, n) ** 2, axis=1))
+    loud = np.flatnonzero(level > 0.04 * level.max())
+    pieces = np.split(loud, np.flatnonzero(np.diff(loud) > gap * 50) + 1)
+    return [(int(p[0]) * n, int(p[-1] + 1) * n) for p in pieces]
+
+
+def trim(x, longest=0.5):
+    """The line without the silence round it, and no pause in it longer than `longest` seconds."""
+    out, fade = [], RATE // 100
+    pieces = stretches(x, longest)
+    for i, (start, end) in enumerate(pieces):
+        side = int(longest / 2 * RATE)
+        start = max(0, start - (side if i else 480))
+        part = x[start : end + (side if i + 1 < len(pieces) else 1200)].copy()
+        if i:
+            part[:fade] *= np.linspace(0, 1, fade)
+        if i + 1 < len(pieces):
+            part[-fade:] *= np.linspace(1, 0, fade)
+        out.append(part)
+    return np.concatenate(out)
 
 
 def loudness(x):
@@ -151,84 +229,143 @@ def vorbis(x):
 
 
 def words(text):
-    return re.sub(r"[^a-z ]", "", text.lower().replace("-", " ")).split()
+    return re.sub(r"[^a-z ]", "", text.lower().replace("-", " ")).replace(" ", "")
 
 
-def hear(chunk):
-    """What a listener makes of some lines said one after another, a second apart."""
-    global LISTENER
-    if LISTENER is None:
-        from faster_whisper import WhisperModel
-
-        LISTENER = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=3)
-    x = np.concatenate([np.pad(x, (0, RATE)) for _, _, x in chunk])
-    x16 = np.interp(np.arange(0, len(x), RATE / 16000), np.arange(len(x)), x).astype(np.float32)
-    heard = LISTENER.transcribe(x16, beam_size=2, language="en", temperature=0.0, condition_on_previous_text=False)[0]
-    heard = words(" ".join(s.text for s in heard))
-    said = [(i, w) for i, (_, text, _) in enumerate(chunk) for w in words(text)]
-    wrong = []
-    right = [0] * len(chunk)
-    near = [[] for _ in chunk]
-    for op, a, b, c, d in difflib.SequenceMatcher(None, [w for _, w in said], heard, autojunk=False).get_opcodes():
-        for k in range(a, b):
-            i, w = said[k]
-            other = "".join(heard[c:d]) if op != "equal" else w
-            near[i] += heard[c:d] if op != "equal" else [w]
-            right[i] += len(w) * (difflib.SequenceMatcher(None, w, other).ratio() if other else 0)
-    for i, (key, text, _) in enumerate(chunk):
-        share = right[i] / max(1, len("".join(words(text))))
-        if share < 0.75:
-            wrong.append(f"{share:.2f} {key}: {text!r} heard as {' '.join(near[i])!r}")
-    return wrong
+def hear(listener, x):
+    """What a recogniser makes of a line, and when each word ends."""
+    parts = listener.transcribe(x, language="en", beam_size=2, temperature=0.0, word_timestamps=True)[0]
+    return [(w.word, w.end) for p in parts for w in p.words]
 
 
-def check(spoken):
-    chunks = [spoken[i : i + 12] for i in range(0, len(spoken), 12)]
-    with ProcessPoolExecutor(4) as pool:
-        wrong = []
-        for some in pool.map(hear, chunks):
-            wrong += some
-            print("\n".join(some), end="\n" if some else ".", flush=True)
-    print(f"\n{len(wrong)} of {len(spoken)} misheard")
+def clear(text, heard):
+    return difflib.SequenceMatcher(None, words(text), words(" ".join(w for w, _ in heard)), autojunk=False).ratio()
+
+
+def ending(listener, path, text):
+    """Where the line is over, in seconds: a model may go on with noises after a pause."""
+    x = load(path, RATE)
+    pieces = stretches(x, 0.24)
+    if len(pieces) == 1:
+        return len(x) / RATE
+    heard = hear(listener, load(path, 16000))
+    best = max(range(1, len(heard) + 1), key=lambda n: (round(clear(text, heard[:n]), 3), n), default=0)
+    said = heard[best - 1][1] if best else 0
+    keep = [e for i, (s, e) in enumerate(pieces) if i == 0 or s / RATE < said - 0.05]
+    # Not if words get lost by it.
+    for end in [e for _, e in pieces[:-1] if e >= keep[-1]]:
+        cut = resample_poly(np.pad(x[: end + 1200], (0, 4800)), 2, 3).astype(np.float32)
+        if clear(text, hear(listener, cut)) >= clear(text, heard) - 0.02:
+            return (end + 1200) / RATE
+    return len(x) / RATE
+
+
+def pick(args):
+    """For each line the take a recogniser understands best that sounds most like the speaker."""
+    from faster_whisper import WhisperModel
+
+    listener = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4)
+    try:
+        from resemblyzer import VoiceEncoder, preprocess_wav
+
+        encoder = VoiceEncoder("cpu", verbose=False)
+        voice = lambda path: encoder.embed_utterance(preprocess_wav(path))
+    except ImportError:
+        voice = None
+    file = args.work / "picks.json"
+    picks = json.loads(file.read_text()) if file.exists() else {}
+    for m, key, text, _, clip in missing(args.again):
+        best = None
+        for path in takes(args.work, m, key):
+            heard = hear(listener, load(path, 16000))
+            understood = clear(text, heard)
+            like = float(voice(clip) @ voice(path)) if voice else 0
+            end = ending(listener, path, text)
+            # Much too long or short for its words: it stammers, or swallows some.
+            pace = len(trim(load(path, RATE)[: int(end * RATE)])) / RATE / max(1, len(words(text)))
+            odd = not 0.035 <= pace <= 0.2 + 0.8 / max(1, len(words(text)))
+            score = 2 * min(understood, 0.95) + like - odd
+            if best is None or score > best[0]:
+                best = score, [path.name, round(end, 2)], understood, heard, odd
+        if best is None:
+            print(f"{key}: no take of {text!r}")
+            continue
+        picks[m] = best[1]
+        if best[2] < 0.85 or best[4]:
+            print(f"listen to {best[1][0]}: {text!r} heard as {''.join(w for w, _ in best[3])!r}", flush=True)
+    file.write_text(json.dumps(picks, indent=0))
+
+
+def packed():
+    """The lines of the pack there is: its headers, and each line's length and packets by its mark."""
+    if not (VOICE / "spoken.json").exists():
+        return None, {}
+    data, at = (VOICE / "lines.pack").read_bytes(), 12
+
+    def take(form):
+        nonlocal at
+        v = struct.unpack_from("<" + form, data, at)
+        at += struct.calcsize("<" + form)
+        return v
+
+    heads = []
+    for _ in range(3):
+        (n,) = take("I")
+        heads += take(f"{n}s")
+    lines = []
+    for _ in range(take("I")[0]):
+        (n,) = take("B")
+        take(f"{n}s")
+        frames, n = take("IH")
+        lines.append((frames, take(f"{n}H")))
+    marks = json.loads((VOICE / "spoken.json").read_text())
+    assert len(marks) == len(lines), "spoken.json isn't this pack's"
+    return heads, {m: (frames, [take(f"{n}s")[0] for n in sizes]) for m, (frames, sizes) in zip(marks, lines)}
+
+
+def pack(args):
+    heads, old = packed()
+    file = args.work / "picks.json"
+    picks = json.loads(file.read_text()) if file.exists() else {}
+
+    def line(l):
+        key, text, who, speaker = l
+        m = mark(key, text, who)
+        if m in old and speaker != args.again:
+            return key, m, None, *old[m]
+        assert m in picks, f"{key}: {text!r} has no take picked"
+        name, end = picks[m]
+        x = dress(load(args.work / name, RATE)[: int(end * RATE)], who["sound"], int(m[:8], 16))
+        h, packets = vorbis(x)
+        return key, m, h, len(x), packets
+
+    with ThreadPoolExecutor(8) as pool:
+        lines = list(pool.map(line, speakers()))
+    new = [h for _, _, h, _, _ in lines if h]
+    heads = heads or new[0]
+    assert all(h == heads for h in new), "the lines don't share their headers"
+    out = b"G2VOICE1" + struct.pack("<I", RATE)
+    out += b"".join(struct.pack("<I", len(h)) + h for h in heads) + struct.pack("<I", len(lines))
+    for key, _, _, frames, packets in lines:
+        out += struct.pack("<B", len(key)) + key.encode() + struct.pack("<IH", frames, len(packets))
+        out += b"".join(struct.pack("<H", len(p)) for p in packets)
+    out += b"".join(p for *_, packets in lines for p in packets)
+    (VOICE / "lines.pack").write_bytes(out)
+    (VOICE / "spoken.json").write_text(json.dumps([l[1] for l in lines], indent=0) + "\n")
+    secs = sum(l[3] for l in lines) / RATE
+    print(f"{len(lines)} lines, {len(new)} of them new, {secs:.0f} s, {len(out) / 1e6:.2f} MB")
 
 
 def main():
-    args = sys.argv[1:]
-    only = args.pop(args.index("--only") + 1) if "--only" in args else None
-    model, work = (Path(a) for a in [a for a in args if not a.startswith("--")])
-    work.mkdir(parents=True, exist_ok=True)
-    todo = [t for t in speakers() if only is None or only.lower() in t[0].lower()]
-    # Many small shares: the model gains little from more than two threads.
-    shares = [(model, work, todo[i::48]) for i in range(48)]
-    with ProcessPoolExecutor(6) as pool:
-        list(pool.map(speak_share, shares))
-    raws = [np.load(raw_file(work, text, who)) for _, text, who in todo]
-    spoken = [
-        (key, text, dress(x, who["sound"], int(hashlib.sha256(f"{key}{text}".encode()).hexdigest()[:8], 16)))
-        for (key, text, who), x in zip(todo, raws)
-    ]
-    if "--check" in args:
-        check(spoken)
-    if only is not None:
-        import wave
-
-        for i, (key, _, x) in enumerate(spoken):
-            with wave.open(str(work / f"{key.replace('/', '-')}-{i}.wav"), "wb") as w:
-                w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
-                w.writeframes((x * 32767).astype("<i2").tobytes())
-        return
-    with ThreadPoolExecutor(8) as pool:
-        coded = list(pool.map(lambda s: vorbis(s[2]), spoken))
-    heads = coded[0][0]
-    assert all(h == heads for h, _ in coded), "the lines don't share their headers"
-    out = b"G2VOICE1" + struct.pack("<I", RATE)
-    out += b"".join(struct.pack("<I", len(h)) + h for h in heads) + struct.pack("<I", len(spoken))
-    for (key, _, x), (_, packets) in zip(spoken, coded):
-        out += struct.pack("<B", len(key)) + key.encode() + struct.pack("<IH", len(x), len(packets))
-        out += b"".join(struct.pack("<H", len(p)) for p in packets)
-    out += b"".join(p for _, packets in coded for p in packets)
-    (VOICE / "lines.pack").write_bytes(out)
-    print(f"{len(spoken)} lines, {sum(len(x) for *_, x in spoken) / RATE:.0f} s, {len(out) / 1e6:.2f} MB")
+    a = argparse.ArgumentParser(description="Speaks and packs the game's lines.")
+    a.add_argument("do", choices=["speak", "pick", "pack"])
+    a.add_argument("work", type=Path)
+    a.add_argument("--with", dest="model", choices=["voxcpm2", "chatterbox"], default="voxcpm2")
+    a.add_argument("--again")
+    a.add_argument("--takes", type=int, default=2)
+    args = a.parse_args()
+    args.work.mkdir(parents=True, exist_ok=True)
+    {"speak": speak, "pick": pick, "pack": pack}[args.do](args)
 
 
 main()

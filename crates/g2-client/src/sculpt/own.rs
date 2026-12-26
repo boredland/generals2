@@ -213,6 +213,7 @@ pub(super) fn pulse_turret(c: &mut Clay) -> Finish {
         for k in 0..6 {
             let a = (k as f32 + 0.5) * TAU / 6.0;
             let at = v(a.sin() * 0.62, a.cos() * 0.62, -0.75);
+            c.tube(at + Vec3::Z * 1.75);
             c.paint(pale());
             c.turned(at, Vec3::Z, &[(0.0, 0.22), (0.05, 0.25), (1.75, 0.25), (1.75, 0.2), (1.6, 0.19)], 12);
             c.matte(rgb(0.03, 0.03, 0.035)).turned(at + Vec3::Z * 1.6, Vec3::Z, &[(0.0, 0.2), (0.03, 0.2)], 10);
@@ -325,6 +326,7 @@ pub(super) fn storm_fighter(c: &mut Clay) -> Finish {
         for (x, z) in [(1.35, -0.55), (1.85, -0.95)] {
             gunmetal(c).cuboid(v(x, 0.89, z), v(0.06, 0.12, 0.6));
             slung(c, v(x, 0.76, z - 0.75), 1.6, 0.085, orange());
+            c.tube(v(x, 0.76, z + 0.85));
             c.bevel = 0.05;
         }
         leg(c, v(0.78, 0.8, -1.0), 0.24, pale());

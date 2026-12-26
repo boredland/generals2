@@ -1,5 +1,5 @@
 use crate::defs::{DefId, StatusEffect, StatusKind, UpgradeId};
-use crate::fixed::{Fx, Vec2};
+use crate::fixed::{Angle, Fx, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EntityId {
@@ -110,6 +110,15 @@ impl Order {
         }
     }
 
+    /// What it is to get right up to, or into.
+    pub(crate) fn goes_for(self) -> Option<EntityId> {
+        match self {
+            Order::Garrison { container } => Some(container),
+            Order::Cast { aim: crate::command::Aim::Unit(target), .. } => Some(target),
+            _ => self.target(),
+        }
+    }
+
     /// Whether it goes on until another order comes, so one queued behind it needn't wait.
     pub fn endless(self) -> bool {
         matches!(self, Order::Idle | Order::Hold { .. } | Order::Guard { .. } | Order::Gather { .. })
@@ -174,11 +183,23 @@ pub struct Entity {
     pub cooldown: u32,
     /// What it is taking aim at and the tick it fires (`Weapon::aim_ticks`).
     pub aim: Option<(EntityId, u32)>,
+    /// Which way it faces.
+    pub hull: Angle,
+    /// Which way its turret points from there, and when that last had a target (`Def::turret`).
+    pub turret: Angle,
+    pub laid: u32,
+    /// The target its gun is still being turned onto.
+    pub laying: Option<EntityId>,
     /// Shots fired from the current clip (`Weapon::clip`).
     pub clip_spent: u32,
     /// Shots fired in a row (`Weapon::spin`), and the tick they are forgotten.
     pub streak: u32,
     pub streak_until: u32,
+    /// What its turret last fired at in passing, and when: only for show (`aims_at`), so not in
+    /// the state's hash.
+    pub passing: Option<(EntityId, u32)>,
+    /// It is one of a horde (`Def::horde`), as of the last second.
+    pub massed: bool,
     /// Deployable units (`Def::deploy`): set up for the main gun, or between modes.
     pub deploy: DeployState,
     /// Tick this entity last took damage; repairs wait for a quiet spell after it.
@@ -192,6 +213,12 @@ pub struct Entity {
     pub revealed_until: Option<u32>,
     /// Made a stealth unit for good (`PowerKind::Scramble`).
     pub scrambled: bool,
+    /// A building that has been given what it can be (`AbilityKind::Fit`).
+    pub fitted: bool,
+    /// The tick from which its guns on top can fire again (`Def::guns`).
+    pub gun_at: u32,
+    /// Someone's trap hidden in it (`Act::Trap`).
+    pub trap: Option<(PlayerId, crate::defs::Blast)>,
     /// Per entry of `Def::abilities`: the tick from which it can be used again (0: ready).
     pub ability_at: [u32; crate::defs::MAX_ABILITIES],
     /// Production buildings: where the units it trains walk once out (`SetRally`). `None`
@@ -314,6 +341,13 @@ pub struct Route {
 }
 
 impl Entity {
+    /// What its gun points at at `tick`: whoever its turret fired at in passing the last second
+    /// and a half, else its order's target.
+    pub fn aims_at(&self, tick: u32) -> Option<EntityId> {
+        let lately = |&(_, at): &(EntityId, u32)| tick < at + crate::world::TICKS_PER_SECOND * 3 / 2;
+        self.passing.filter(|p| lately(p)).map(|p| p.0).or_else(|| self.order.target())
+    }
+
     /// The rate of fire `w` has spun up to by `tick`, in percent of normal.
     pub fn spun(&self, w: &crate::defs::Weapon, tick: u32) -> i32 {
         let Some(spin) = w.spin.filter(|_| tick < self.streak_until) else { return 100 };
@@ -497,6 +531,8 @@ mod tests {
             clip_spent: 0,
             streak: 0,
             streak_until: 0,
+            massed: false,
+            passing: None,
             deploy: DeployState::Packed,
             aim: None,
             last_hit: None,
@@ -504,6 +540,9 @@ mod tests {
             inside: None,
             revealed_until: None,
             scrambled: false,
+            fitted: false,
+            gun_at: 0,
+            trap: None,
             ability_at: [0; crate::defs::MAX_ABILITIES],
             rally: None,
             route: Route::default(),
@@ -511,6 +550,10 @@ mod tests {
             statuses: Vec::new(),
             subdued: 0,
             guard_at: 0,
+            hull: Angle(0),
+            turret: Angle(0),
+            laid: 0,
+            laying: None,
             busy_until: 0,
             second_at: 0,
             flight: None,

@@ -135,25 +135,24 @@ fn a_column_passes_a_gap_between_buildings() {
     }
 }
 
-/// Collectors pass through each other (a rule, so two meeting head-on in a gap never block
-/// each other): two harvesters sent along the same line from opposite ends meet and walk
-/// straight through, neither turning aside nor pushed off it.
+/// Collectors that aren't gathering get past each other too: two harvesters sent along the same line
+/// from opposite ends each keep to their right, and arrive.
 #[test]
-fn collectors_still_pass_through_each_other() {
+fn collectors_pass_each_other() {
     let mut w = scene(vec![Force::new(0, EU_HARVESTER, 150, 200), Force::new(0, EU_HARVESTER, 250, 200)]);
     let (a, b) = (units_near(&w, EU_HARVESTER, (150, 200))[0], units_near(&w, EU_HARVESTER, (250, 200))[0]);
     order(&mut w, CommandKind::Move { units: vec![a], target: Vec2::from_int(250, 200) });
     order(&mut w, CommandKind::Move { units: vec![b], target: Vec2::from_int(150, 200) });
-    let mut met = false;
+    let (mut met, mut nearest) = (false, Fx::from_int(100));
     for _ in 0..20 * S {
         w.step();
         let (pa, pb) = (w.entity(a).unwrap().pos, w.entity(b).unwrap().pos);
-        met |= pa.distance(pb) < Fx::ONE;
-        for p in [pa, pb] {
-            assert_eq!(p.y, Fx::from_int(200), "a collector left its line at {p:?}");
-        }
+        met |= pa.x > pb.x;
+        nearest = nearest.min(pa.distance(pb));
     }
-    assert!(met, "the two collectors never met");
+    assert!(met, "the two collectors never passed");
+    let wide = rules().def(EU_HARVESTER).body.unwrap()[0] * Fx::from_int(2);
+    assert!(nearest > wide * Fx::from_ratio(3, 4), "they went through each other: {nearest:?} apart");
     // Both arrive (a move ends within one unit of its goal).
     assert!(w.entity(a).unwrap().pos.distance(Vec2::from_int(250, 200)) <= Fx::ONE);
     assert!(w.entity(b).unwrap().pos.distance(Vec2::from_int(150, 200)) <= Fx::ONE);

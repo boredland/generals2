@@ -49,9 +49,9 @@ fn trains(sim: &Sim, what: &str) -> bool {
 
 const POWER: Step = Step {
     title: "Build a Power Plant",
-    how: "With the bulldozer selected, click POWER PLANT in the build grid, bottom right, then click open ground \
+    how: "With the bulldozer selected, click POWER PLANT in the build grid, bottom centre, then click open ground \
           near the Command Center. Buildings without power work at half speed.",
-    touch: "With the bulldozer selected, tap POWER PLANT in the build grid, bottom right, then drag the \
+    touch: "With the bulldozer selected, tap POWER PLANT in the build grid, bottom centre, then drag the \
             building onto open ground near the Command Center and let go. Buildings without power work \
             at half speed.",
     done: |sim, _, _| have(sim, 1, |d| d.role() == Some(BuildingRole::PowerPlant)),
@@ -59,9 +59,9 @@ const POWER: Step = Step {
 
 const FACTORY: Step = Step {
     title: "Build a War Factory",
-    how: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
+    how: "Tanks win the open ground. Watch your money above the build grid: a second Supply Center by another \
           supply pile brings in more.",
-    touch: "Tanks win the open ground. Watch your money at the bottom left: a second Supply Center by another \
+    touch: "Tanks win the open ground. Watch your money above the build grid: a second Supply Center by another \
           supply pile brings in more.",
     done: |sim, _, _| trains(sim, "EU Aegis Tank"),
 };
@@ -146,9 +146,9 @@ const STEPS: [Step; 11] = [
     TANKS,
     Step {
         title: "Spend a general's point",
-        how: "Press {points}, or click the star beside the minimap, and pick a card. You start with one point; destroying \
+        how: "Press {points}, or click the star on the right, and pick a card. You start with one point; destroying \
               enemies raises your rank and brings more. Some cards unlock units, others powers.",
-        touch: "Tap the star beside the minimap and pick a card. You start with one point; destroying enemies \
+        touch: "Tap the star on the right and pick a card. You start with one point; destroying enemies \
                 raises your rank and brings more. Some cards unlock units, others powers.",
         done: |sim, _, _| !sim.world.player(sim.local).sciences.is_empty(),
     },

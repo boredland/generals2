@@ -176,6 +176,8 @@ pub struct Settings {
     /// Fill the screen (a borderless window) instead of running in a window.
     pub fullscreen: bool,
     pub hud: HudSize,
+    /// Whether big guns and blasts shake the view.
+    pub shake: bool,
     /// How loud the effects and voices, and the music, play, in percent.
     pub sound: u8,
     pub music: u8,
@@ -198,6 +200,7 @@ impl Default for Settings {
             zoom_modifier: Modifier::None,
             fullscreen: false,
             hud: HudSize::default(),
+            shake: true,
             sound: 100,
             music: 60,
             keys: crate::keys::Keys::default(),
@@ -262,6 +265,7 @@ impl Settings {
                         s.hud = HudSize::ALL[i];
                     }
                 }
+                "shake" => s.shake = on.unwrap_or(s.shake),
                 "sound" => s.sound = volume.unwrap_or(s.sound),
                 "music" => s.music = volume.unwrap_or(s.music),
                 "key" => s.keys.load(value),
@@ -280,7 +284,7 @@ impl Settings {
             Scheme::Modern => "modern",
         };
         let out = format!(
-            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nsound {}\nmusic {}\n{}",
+            "camera {}\nscheme {scheme}\npan {}\nalternate-pan {}\nedge-pan {}\nlock-mouse {}\npan-speed {}\nzoom-speed {}\nzoom-modifier {}\nfullscreen {}\nhud {}\nshake {}\nsound {}\nmusic {}\n{}",
             self.camera.name(),
             self.pan.name(),
             on(self.alternate_pan),
@@ -291,6 +295,7 @@ impl Settings {
             self.zoom_modifier.name(),
             on(self.fullscreen),
             self.hud.name(),
+            on(self.shake),
             self.sound,
             self.music,
             self.keys.save(),
@@ -361,6 +366,7 @@ mod tests {
             zoom_modifier: Modifier::Ctrl,
             fullscreen: true,
             hud: HudSize::Large,
+            shake: false,
             sound: 40,
             music: 0,
             keys,

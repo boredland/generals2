@@ -1,13 +1,14 @@
 //! What is added in the field (`Refit` and `Drone` in `abilities.toml`): the drones that follow an
-//! EU vehicle, and the transport and the bomb truck as they are fitted out.
+//! EU vehicle, and the heavy tank, the transport and the bomb truck as they are fitted out.
 
 use super::aircraft::{apa_transport, hull, slung};
 use super::apa_buildings::horns;
+use super::apa_vehicles::heavy_tank;
 use super::gla_vehicles::bomb_truck;
 use super::kit::*;
-use super::own::toxin;
+use super::own::{colossus, toxin};
 use super::support::SPIN;
-use super::tanks::{grille, turn, v};
+use super::tanks::{grille, hatch, turn, v};
 use super::yard::*;
 use super::*;
 
@@ -71,6 +72,7 @@ pub(super) fn battle_drone(c: &mut Clay) -> Finish {
     // The gun, its belt box behind it, a lens beside it.
     c.paint(dark()).cuboid(v(0.0, 0.52, 0.35), v(0.3, 0.26, 0.75));
     gunmetal(c);
+    c.muzzle(v(0.0, 0.5, 1.5));
     for x in [-0.07, 0.07] {
         c.rod(v(x, 0.5, 0.7), v(x, 0.5, 1.5), 0.04, 7);
     }
@@ -138,6 +140,7 @@ pub(super) fn hellfire_drone(c: &mut Clay) -> Finish {
         c.paint(grey()).cuboid(v(0.72, 1.05, -0.15), v(0.8, 0.13, 0.5));
         gunmetal(c).cuboid(v(0.58, 0.88, 0.0), v(0.07, 0.24, 0.5));
         slung(c, v(0.58, 0.7, -0.75), 1.7, 0.11, orange());
+        c.tube(v(0.58, 0.7, 0.95));
         c.bevel = 0.04;
     });
     fan(c, v(1.42, 1.08, -0.15), 0.62, 0.34, pale(), orange(), 1.0);
@@ -147,21 +150,118 @@ pub(super) fn hellfire_drone(c: &mut Clay) -> Finish {
     Finish { dusty: 0.08, grain: 0.8, ..finish() }
 }
 
+/// Where the heavy tank's turret turns, and the roof of it.
+const RING: Vec3 = Vec3::new(0.0, 1.95, -0.4);
+const ROOF: f32 = 3.3;
+
+/// Two gatling guns either side of a drum, on a mount of their own at `at` on that roof.
+fn roof_gatling(c: &mut Clay, at: Vec3) {
+    use apa::*;
+    c.moving(Motion::Turret(RING));
+    c.bevel = 0.05;
+    c.paint(deep()).turned(at, Vec3::Y, &[(0.0, 0.72), (0.18, 0.68), (0.22, 0.45), (0.5, 0.4)], 20);
+    c.paint(steel()).cuboid(at + v(0.0, 0.78, -0.1), v(0.95, 0.62, 1.1));
+    c.team().cuboid(at + v(0.0, 1.11, -0.1), v(0.5, 0.05, 0.7));
+    c.paint(red());
+    drum(c, at + v(-0.55, 0.85, -0.95), Vec3::X, 1.1, 0.42);
+    c.both(|c| {
+        let gun = at + v(0.68, 0.8, 0.0);
+        c.paint(deep()).cuboid(gun, v(0.44, 0.5, 0.95));
+        c.metal(rgb(0.24, 0.24, 0.25));
+        let axle = at + v(0.0, 0.8, 0.5);
+        c.rotary(gun, Some((RING, axle)), |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.cos(), a.sin(), 0.0) * 0.14;
+                c.rod(gun + o + Vec3::Z * 0.4, gun + o + Vec3::Z * 2.3, 0.045, 6);
+            }
+        });
+        c.mouth(gun + Vec3::Z * 2.3, Arm::Top, Mount::Middle);
+        c.paint(red());
+        for z in [1.1, 2.0] {
+            c.turned(gun + Vec3::Z * z, Vec3::Z, &[(0.0, 0.22), (0.11, 0.22)], 14);
+        }
+        gunmetal(c).wire(&[at + v(0.45, 1.1, -0.9), at + v(0.72, 1.3, -0.6), at + v(0.7, 1.05, -0.2)], 0.09, 6);
+    });
+    c.moving(Motion::Still);
+}
+
+/// The heavy tank with gatling guns on its turret.
+pub(super) fn heavy_gatling(c: &mut Clay) -> Finish {
+    let fin = heavy_tank(c);
+    roof_gatling(c, v(0.0, ROOF, RING.z - 0.55));
+    fin
+}
+
+/// The colossus with them, before its tower.
+pub(super) fn colossus_gatling(c: &mut Clay) -> Finish {
+    let fin = colossus(c);
+    roof_gatling(c, v(0.0, ROOF, RING.z + 0.45));
+    fin
+}
+
+/// The heavy tank with a tower of loudspeakers over its turret's stern.
+pub(super) fn heavy_speaker(c: &mut Clay) -> Finish {
+    use apa::*;
+    let fin = heavy_tank(c);
+    c.moving(Motion::Turret(RING));
+    c.bevel = 0.04;
+    let foot = v(0.0, ROOF, RING.z - 0.85);
+    c.paint(deep()).turned(foot, Vec3::Y, &[(0.0, 0.66), (0.16, 0.6), (0.2, 0.34), (0.9, 0.28)], 18);
+    c.paint(red());
+    hoop(c, foot + Vec3::Y * 0.5, Vec3::Y, 0.42, 0.14);
+    horns(c, foot + Vec3::Y * 1.2, 0.66);
+    c.paint(steel()).turned(foot + Vec3::Y * 1.5, Vec3::Y, &[(0.0, 0.3), (0.12, 0.4), (0.2, 0.38), (0.32, 0.1)], 14);
+    c.glow().turned(foot + Vec3::Y * 1.8, Vec3::Y, &[(0.0, 0.1), (0.1, 0.13), (0.22, 0.0)], 10);
+    c.moving(Motion::Still);
+    fin
+}
+
+/// The heavy tank with a casemate on its turret, a slit in each side and rifles out of them.
+pub(super) fn heavy_bunker(c: &mut Clay) -> Finish {
+    use apa::*;
+    let fin = heavy_tank(c);
+    c.moving(Motion::Turret(RING));
+    c.bevel = 0.07;
+    let (y, z) = (ROOF - 0.05, RING.z - 0.45);
+    c.paint(steel());
+    c.tapered(y, [-1.2, 1.2, z - 1.25, z + 1.25], y + 1.05, [-0.95, 0.95, z - 1.0, z + 1.0]);
+    c.paint(deep()).cuboid(v(0.0, y + 1.1, z), v(2.2, 0.16, 2.3));
+    c.team().cuboid(v(0.0, y + 1.21, z - 0.35), v(1.1, 0.05, 0.9));
+    hatch(c, v(0.0, y + 1.18, z + 0.6), 0.3, steel());
+    for k in 0..4 {
+        c.set(v(0.0, y + 0.72, z), turn(k as f32 * PI / 2.0, 0.0, 0.0), |c| {
+            c.matte(rgb(0.03, 0.03, 0.03)).cuboid(v(0.0, 0.0, 1.08), v(1.35, 0.17, 0.14));
+            c.paint(red()).cuboid(v(0.0, -0.36, 1.17), v(1.5, 0.12, 0.08));
+            for x in [-0.4, 0.4] {
+                gunmetal(c).rod(v(x, 0.0, 1.0), v(x, 0.0, 1.7), 0.045, 6);
+            }
+        });
+    }
+    c.moving(Motion::Still);
+    fin
+}
+
 /// The transport with a gatling gun in a cheek on either side, fed from drums on the roof.
 pub(super) fn transport_gatling(c: &mut Clay) -> Finish {
     use apa::*;
     let fin = apa_transport(c);
+    // These do the shooting, not the gun under the chin.
+    c.muzzles.clear();
     c.bevel = 0.05;
     c.both(|c| {
         let at = v(2.3, 1.55, 2.7);
         c.paint(deep()).cuboid(at + v(-0.45, 0.0, -0.3), v(0.75, 0.42, 0.7));
         c.paint(red()).turned(at - Vec3::Z * 1.1, Vec3::Z, &[(0.0, 0.2), (0.12, 0.4), (1.2, 0.4), (1.35, 0.3)], 16);
         c.metal(rgb(0.24, 0.24, 0.25));
-        for k in 0..6 {
-            let a = k as f32 * TAU / 6.0;
-            let o = v(a.cos(), a.sin(), 0.0) * 0.17;
-            c.rod(at + o + Vec3::Z * 0.2, at + o + Vec3::Z * 2.2, 0.055, 6);
-        }
+        c.rotary(at, None, |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.cos(), a.sin(), 0.0) * 0.17;
+                c.rod(at + o + Vec3::Z * 0.2, at + o + Vec3::Z * 2.2, 0.055, 6);
+            }
+        });
+        c.muzzle(at + Vec3::Z * 2.2);
         c.paint(deep());
         for z in [0.95, 1.95] {
             c.turned(at + Vec3::Z * z, Vec3::Z, &[(0.0, 0.26), (0.12, 0.26)], 14);

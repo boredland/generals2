@@ -1092,6 +1092,7 @@ pub(super) fn rocket_turret(c: &mut Clay) -> Finish {
             c.paint(orange()).cuboid(v(s, 0.0, 1.02), v(1.02, 1.02, 0.12));
             c.team().cuboid(v(s, 0.5, -0.15), v(0.72, 0.05, 1.3));
             for (x, y) in [(-0.23, -0.23), (0.23, -0.23), (-0.23, 0.23), (0.23, 0.23)] {
+                c.tube(v(s + x, y, 1.32));
                 c.matte(rgb(0.03, 0.03, 0.035)).cuboid(v(s + x, y, 1.29), v(0.4, 0.4, 0.05));
                 c.paint(rgb(0.75, 0.75, 0.72));
                 c.turned(v(s + x, y, 1.2), Vec3::Z, &[(0.0, 0.13), (0.12, 0.12), (0.26, 0.0)], 8);

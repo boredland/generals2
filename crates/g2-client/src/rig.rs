@@ -453,7 +453,15 @@ fn update_aims(
 /// Where entity `id` is aiming: the entity it attacks, if it is still there.
 pub(crate) fn aim_point(sim: &Sim, id: EntityId) -> Option<Vec3> {
     let e = sim.world.entity(id)?;
-    sim.world.entity(e.order.target()?).map(|t| to_world(t.pos))
+    if sim.world.rules.def(e.def).turret.is_some() {
+        // The rules turn it: far off the way it points.
+        let way = e.hull.plus(e.turret).0 as f32 / 65_536.0 * std::f32::consts::TAU;
+        return Some(to_world(e.pos) + Vec3::new(way.sin(), 0.0, way.cos()) * 1e3);
+    }
+    if sim.world.rules.def(e.def).is_unit() && e.flight.is_none() {
+        return None;
+    }
+    sim.world.entity(e.aims_at(sim.world.tick())?).map(|t| to_world(t.pos))
 }
 
 /// Turns each turret toward its unit's target at `TURRET_SPEED`; without a target, back

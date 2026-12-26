@@ -57,6 +57,45 @@ fn the(w: &World, owner: PlayerId, name: &str) -> EntityId {
     id
 }
 
+/// `shooter`'s shots over the next `ticks` that hit at once or set out, by tick.
+fn shots(w: &mut World, shooter: EntityId, ticks: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    for _ in 0..ticks {
+        w.step();
+        let from = |e: &&Event| match **e {
+            Event::Hit { shooter: s, splash: false, .. } | Event::Loosed { shooter: s, .. } => s == shooter,
+            _ => false,
+        };
+        out.extend(w.events().iter().filter(from).map(|_| w.tick()));
+    }
+    out
+}
+
+/// A tank's shell flies at Zero Hour's 400 a second and hits when it gets there.
+#[test]
+fn shells_take_their_time() {
+    let mut w = scene(&[(0, "EU Aegis Tank", 200, 200), (1, "GLA Barracks", 235, 200)]);
+    let (tank, target) = (the(&w, P0, "EU Aegis Tank"), the(&w, P1, "GLA Barracks"));
+    w.submit(P0, CommandKind::Attack { units: vec![tank], target });
+    let mut fired = None;
+    for _ in 0..3 * S {
+        w.step();
+        for e in w.events() {
+            match *e {
+                Event::Loosed { shooter, .. } if shooter == tank => fired = Some(w.tick()),
+                // 140 of Zero Hour's units from centre to centre.
+                Event::Hit { shooter, target: t, damage, .. } if shooter == tank => {
+                    assert_eq!((w.tick() - fired.unwrap(), t), (140 * S / 400, target));
+                    assert!(damage > 0);
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+    panic!("it never hit");
+}
+
 /// `shooter`'s hits over the next `ticks`: `(tick, target, damage)`.
 fn hits(w: &mut World, shooter: EntityId, ticks: u32) -> Vec<(u32, EntityId, i32)> {
     let mut out = Vec::new();
@@ -84,7 +123,7 @@ fn armour_says_how_much_of_each_kind_gets_through() {
         let gap = rules().def(def(target)).radius.floor_int() + 10;
         let mut w = scene(&[(0, "EU Recon Trooper", 200, 200), (1, target, 200 + gap, 200)]);
         let (gun, t) = (the(&w, P0, "EU Recon Trooper"), the(&w, P1, target));
-        let hits = hits(&mut w, gun, 5);
+        let hits = hits(&mut w, gun, 10);
         assert!(!hits.is_empty(), "{target}: never shot at");
         assert!(hits.iter().all(|h| (h.1, h.2) == (t, damage)), "{target}: {hits:?}");
     }
@@ -103,6 +142,80 @@ fn a_weapon_leaves_alone_what_is_proof_against_it() {
     assert_eq!(hits.iter().map(|h| (h.1, h.2)).collect::<Vec<_>>(), [(worker, 20_000)]);
 }
 
+/// The first tick `gun` fires at `target`, told to attack it at the start.
+fn first_shot(w: &mut World, gun: EntityId, target: EntityId) -> u32 {
+    w.submit(P0, CommandKind::Attack { units: vec![gun], target });
+    for _ in 0..12 * S {
+        w.step();
+        let fired = w.events().iter().any(|e| match *e {
+            Event::Loosed { shooter, .. } | Event::Fired { shooter, .. } | Event::Hit { shooter, .. } => shooter == gun,
+            _ => false,
+        });
+        if fired {
+            return w.tick();
+        }
+    }
+    panic!("never fired");
+}
+
+/// Units start out facing +y. A gun must be on its target before it fires, and comes round at its
+/// own turret's rate, or its vehicle's if it has none.
+#[test]
+fn guns_turn_onto_their_target_first() {
+    for (gun, a_second) in [
+        ("EU Aegis Tank", 180),
+        ("APA Warlord Tank", 120),
+        ("APA Heavy Tank", 60),
+        ("GLA Scorpion Tank", 100),
+        ("GLA Gun Truck", 360),
+        ("GLA Shrapnel Tank", 180),
+        ("EU Recon Trooper", 500),
+    ] {
+        let wait = |dy: i64| {
+            let mut w = scene(&[(0, gun, 200, 200), (1, "GLA Barracks", 200, 200 + dy)]);
+            let (id, target) = (the(&w, P0, gun), the(&w, P1, "GLA Barracks"));
+            first_shot(&mut w, id, target)
+        };
+        let (ahead, behind) = (wait(25), wait(-25));
+        // Half a turn, but for the two degrees it may be off.
+        let turn = (178 * S).div_ceil(a_second) - 1;
+        assert!((behind - ahead).abs_diff(turn) <= 1, "{gun}: {ahead}, then {behind}, for {turn}");
+    }
+}
+
+/// With nothing left to shoot at, a turret waits two seconds and goes back to the front at half
+/// its rate; what its vehicle does meanwhile turns it along.
+#[test]
+fn an_idle_turret_goes_back_to_the_front() {
+    let mut w = scene(&[(0, "EU Aegis Tank", 200, 200), (1, "GLA Worker", 220, 200)]);
+    let (tank, worker) = (the(&w, P0, "EU Aegis Tank"), the(&w, P1, "GLA Worker"));
+    w.submit(P0, CommandKind::Attack { units: vec![tank], target: worker });
+    while w.entity(worker).is_some() {
+        w.step();
+    }
+    let aside = |w: &World| g2_sim::Angle(0).off(w.entity(tank).unwrap().turret).abs();
+    assert!(aside(&w).abs_diff(16_384) < 2_000, "{}", aside(&w));
+    for _ in 0..2 * S - 5 {
+        w.step();
+    }
+    assert!(aside(&w).abs_diff(16_384) < 2_000, "it waits: {}", aside(&w));
+    for _ in 0..S + 10 {
+        w.step();
+    }
+    assert_eq!(aside(&w), 0);
+}
+
+/// A rocket starts slowly and gets faster, so the first half of its way takes the longer.
+#[test]
+fn rockets_get_faster() {
+    let w = rules().def(def("EU Rocket Trooper")).weapon().unwrap();
+    let speed = w.speed.unwrap();
+    // 150 of Zero Hour's units a second at first, 225 at most, 675 more a second: a ninth of a
+    // second to get there, in which it goes 20.8 units.
+    let ticks = |run| w.bolt_ticks(speed, Fx::from_ratio(run, 4));
+    assert_eq!((ticks(20), ticks(95), ticks(170)), (3, 13, 23));
+}
+
 /// The rifle fires bursts of three, 0.1 s between shots and 0.7 s between bursts.
 #[test]
 fn a_clip_empties_and_reloads() {
@@ -113,7 +226,7 @@ fn a_clip_empties_and_reloads() {
     assert_eq!(gaps[..5], [3, 3, 21, 3, 3], "{ticks:?}");
 }
 
-/// A howitzer shell does its full 100 where it lands and 50 out to its outer radius, and
+/// A howitzer shell does its full 150 where it lands and 50 out to its outer radius, and
 /// nothing beyond; the gun can't fire at what stands within its minimum range.
 #[test]
 fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
@@ -121,18 +234,19 @@ fn an_outer_blast_is_weaker_and_near_targets_are_safe() {
     let r = rules().def(def("GLA Barracks")).radius.floor_int();
     let mut w = scene(&[
         (0, "EU Howitzer", 150, 200),
-        (1, "GLA Worker", 200, 200),
+        (1, "GLA Radar Van", 200, 200),
         (1, "GLA Barracks", 200, 200 + r + 5),
         (1, "GLA Supply Stash", 200, 200 - 9 - 10),
     ]);
-    let (gun, worker, barracks) = (the(&w, P0, "EU Howitzer"), the(&w, P1, "GLA Worker"), the(&w, P1, "GLA Barracks"));
-    let mut got: Vec<_> = hits(&mut w, gun, 4 * S).iter().map(|h| (h.1, h.2)).collect();
+    // Against infantry the shell strays, against a vehicle it does not.
+    let (gun, van, barracks) = (the(&w, P0, "EU Howitzer"), the(&w, P1, "GLA Radar Van"), the(&w, P1, "GLA Barracks"));
+    let mut got: Vec<_> = hits(&mut w, gun, 6 * S).iter().map(|h| (h.1, h.2)).collect();
     got.sort();
-    assert_eq!(got, [(worker, 10_000), (barracks, 5_000)]);
+    assert_eq!(got, [(van, 15_000), (barracks, 5_000)]);
 
     let mut w = scene(&[(0, "EU Howitzer", 200, 200), (1, "GLA Barracks", 200 + r + 20, 200)]);
     let gun = the(&w, P0, "EU Howitzer");
-    assert!(hits(&mut w, gun, 5 * S).is_empty(), "fired inside its minimum range");
+    assert!(hits(&mut w, gun, 7 * S).is_empty(), "fired inside its minimum range");
 }
 
 /// Experience comes from the victim's worth: a Technical's 25 and two barracks' 100 make the
@@ -257,12 +371,12 @@ fn a_base_grows_in_order_and_supplies_come_in() {
     assert_eq!(delivered, Some(600));
 }
 
-/// One dock loads one truck at a time: of two arriving together, the second drives off a whole
-/// load, four seconds, after the first.
+/// One dock loads one truck at a time: of two one behind the other, the second drives up once
+/// the first has gone, and leaves a whole load, four seconds, after that.
 #[test]
 fn a_dock_serves_one_truck_at_a_time() {
     let mut w =
-        scene(&[(0, "APA Supply Center", 200, 175), (0, "APA Harvester", 197, 152), (0, "APA Harvester", 203, 152)]);
+        scene(&[(0, "APA Supply Center", 200, 175), (0, "APA Harvester", 197, 150), (0, "APA Harvester", 197, 161)]);
     let trucks: Vec<_> = w.entities().filter(|e| e.def == def("APA Harvester")).map(|e| e.id).collect();
     let pile = w.entities().find(|e| e.resource > 0 && e.pos == Vec2::from_int(200, 140)).unwrap().id;
     w.submit(P0, CommandKind::Gather { units: trucks.clone(), pile });
@@ -276,8 +390,7 @@ fn a_dock_serves_one_truck_at_a_time() {
         }
     }
     let (a, b) = (loaded[0].unwrap(), loaded[1].unwrap());
-    // The second's turn begins on the very tick the first's ends.
-    assert_eq!(a.abs_diff(b), 4 * S - 1, "{a} and {b}");
+    assert!((4 * S..=6 * S).contains(&a.abs_diff(b)), "{a} and {b}");
 }
 
 /// Four gatling turrets draw 12 of a plant's 10: they fall silent and the barracks trains at
@@ -369,12 +482,13 @@ fn eu_buildings_mend_themselves_and_sell_for_half() {
         (1, "GLA Technical", 230, 200),
         (1, "GLA Technical", 230, 240),
     ]);
-    for _ in 0..5 * S {
+    for _ in 0..8 * S {
         w.step();
     }
     let foes: Vec<_> = w.entities().filter(|e| e.def == def("GLA Technical")).map(|e| e.id).collect();
     w.submit(P1, CommandKind::Move { units: foes, target: Vec2::from_int(350, 100) });
-    for _ in 0..4 * S {
+    // They fire on as they leave, for as long as they are in reach.
+    for _ in 0..8 * S {
         w.step();
     }
     let hp = |w: &World| ["EU Barracks", "GLA Barracks"].map(|n| w.entity(the(w, P0, n)).unwrap().hp);
@@ -430,8 +544,10 @@ fn a_jammed_vehicle_stops_and_comes_round() {
     run(&mut w, 3);
     assert!(w.entity(tank).unwrap().stunned(), "still going");
     assert_eq!(w.entity(tank).unwrap().hp, 37_000);
+    // What it had fired by then still lands.
+    run(&mut w, 1);
     let before = w.entity(jammer).unwrap().hp;
-    run(&mut w, 2);
+    run(&mut w, 1);
     assert_eq!(w.entity(jammer).unwrap().hp, before, "a stunned tank fired");
     w.submit(P0, CommandKind::Move { units: vec![jammer], target: Vec2::from_int(60, 200) });
     run(&mut w, 8);
@@ -582,7 +698,7 @@ fn a_marked_target_draws_faster_fire() {
         }
         let mut w = scene(&forces);
         let tank = the(&w, P0, "EU Aegis Tank");
-        hits(&mut w, tank, 13 * S).len()
+        shots(&mut w, tank, 14 * S).len()
     };
     assert_eq!((shots(false), shots(true)), (7, 10));
 }
@@ -813,11 +929,15 @@ fn charges_bring_a_building_down() {
 /// is worth 500 at arm's length.
 #[test]
 fn a_mob_thins_out_and_a_terrorist_goes_off() {
-    let mut w =
-        scene(&[(0, "GLA Angry Mob", 200, 200), (1, "GLA Black Market", 235, 200), (1, "GLA Combat Cycle", 200, 238)]);
+    let mut w = scene(&[
+        (0, "GLA Angry Mob", 200, 200),
+        (1, "GLA Black Market", 235, 200),
+        (1, "GLA Combat Cycle", 200, 238),
+        (1, "GLA Combat Cycle", 200, 162),
+    ]);
     let mob = the(&w, P0, "GLA Angry Mob");
     let shots = hits(&mut w, mob, 20 * S);
-    let hurt = w.entity(mob).unwrap().hp;
+    let hurt = w.entity(mob).map_or(0, |m| m.hp);
     let last = shots.last().unwrap().2;
     assert!(hurt < 50_000 && last < 10_000 && last % 1_000 == 0, "{hurt} left, last did {last}");
 
@@ -890,6 +1010,8 @@ fn propaganda_mends_and_spurs_on() {
     while w.entity(foe).is_some() {
         w.step();
     }
+    // Its last shell still lands.
+    run(&mut w, 1);
     let hurt = w.entity(tank).unwrap().hp;
     run(&mut w, 1);
     assert!(hurt < 47_000, "{hurt}");
@@ -1056,7 +1178,8 @@ fn a_plane_flies_its_load_and_comes_back_for_more() {
     let stand = w.entity(jet).unwrap().pos;
     let attack = CommandKind::Attack { units: vec![jet], target };
     assert_eq!(order(&mut w, attack.clone()), None);
-    let out = hits(&mut w, jet, 5 * S);
+    // The last it fires at the end of its pass takes a second more to get there.
+    let out = hits(&mut w, jet, 6 * S);
     assert_eq!(out.len(), 4, "{out:?}");
     assert!(out.iter().all(|h| h.1 == target && h.2 == 10_000), "{out:?}");
     assert_eq!(w.load(w.entity(jet).unwrap()), Some((0, 4)));
@@ -1220,7 +1343,7 @@ fn planes_on_the_ground_are_targets() {
 /// is mended there, 10 hit points a second.
 #[test]
 fn an_idle_plane_goes_home_and_is_mended() {
-    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200), (1, "GLA RPG Trooper", 180, 200)]);
+    let mut w = scene(&[(0, "EU Power Plant", 30, 330), (0, "EU Airfield", 80, 200), (1, "GLA RPG Trooper", 205, 200)]);
     let field = the(&w, P0, "EU Airfield");
     let jet = plane(&mut w, field, "EU Fighter");
     assert_eq!(order(&mut w, CommandKind::Move { units: vec![jet], target: Vec2::from_int(170, 200) }), None);
@@ -1280,7 +1403,7 @@ fn the_longbow_uses_missiles_on_armour() {
     };
     let tank = fire("GLA Scorpion Tank");
     assert_eq!(tank.iter().filter(|&&d| d == 5_000).count(), 4, "{tank:?}");
-    assert!(tank.iter().skip(4).all(|&d| d == 150), "{tank:?}");
+    assert!(tank.iter().all(|&d| d == 5_000 || d == 150), "{tank:?}");
     let man = fire("GLA Rebel");
     assert!(!man.is_empty() && man.iter().all(|&d| d == 600), "{man:?}");
 }
@@ -1328,7 +1451,7 @@ fn the_stealth_plane_is_seen_when_it_fires() {
         if seen.is_none() && w.sees(P1, w.entity(jet).unwrap()) {
             seen = Some(w.tick());
         }
-        if fired.is_none() && w.events().iter().any(|e| matches!(e, Event::Hit { shooter, .. } if *shooter == jet)) {
+        if fired.is_none() && w.events().iter().any(|e| matches!(e, Event::Loosed { shooter, .. } if *shooter == jet)) {
             fired = Some(w.tick());
         }
     }

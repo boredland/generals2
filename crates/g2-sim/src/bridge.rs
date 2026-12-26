@@ -150,7 +150,8 @@ impl World {
             return (p, order);
         }
         self.entities.get_mut(id).unwrap().route = Route::default();
-        if !ready || gap < w.min_range {
+        let laid = self.lay(id, aim) || self.face(id, aim);
+        if !ready || !laid || gap < w.min_range {
             return (pos, order);
         }
         let tick = self.tick;
@@ -169,7 +170,7 @@ impl World {
             Some(s) => {
                 // The shell bursts on the attack point like any other, hurting enemies there;
                 // `land_bridge_shells` gives the bridge its share.
-                let lands = tick + (gap / s.speed).floor_int().max(1) as u32;
+                let lands = tick + w.shell_ticks(s, gap);
                 let source =
                     crate::world::ShellSource::Gun { def: self.entities.get(id).unwrap().def, deployed: false };
                 self.shells.push(crate::world::ShellInFlight {
@@ -184,6 +185,9 @@ impl World {
                     kind: w.kind,
                     outer: w.outer,
                     spares: w.spares,
+                    residue: s.residue,
+                    neutron: w.neutron,
+                    missile: w.is_missile(),
                     source,
                 });
                 self.events.push(Event::Fired { shooter: id, from: pos, at: aim, lands, source });

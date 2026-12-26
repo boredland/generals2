@@ -323,3 +323,89 @@ name = "Search and Destroy"
 kind = "plan"
 plan = "search"
 cooldown = 0
+
+# The Heavy Tank's, one of three.
+[heavy_gatling]
+name = "Gatling Cannon"
+kind = "refit"
+into = "apa_heavy_tank_gatling"
+cost = 1200
+takes = 20
+cooldown = 0
+
+[heavy_speaker]
+name = "Propaganda Tower"
+kind = "refit"
+into = "apa_heavy_tank_speaker"
+cost = 500
+takes = 10
+cooldown = 0
+
+[heavy_bunker]
+name = "Battle Bunker"
+kind = "refit"
+into = "apa_heavy_tank_bunker"
+cost = 400
+takes = 15
+cooldown = 0
+
+[neutron_shells]
+name = "Neutron Shells"
+kind = "switch"
+cooldown = 0
+needs = "neutron_shells"
+
+# What a building is given for good, each its own, is a `fit`.
+[control_rods]
+name = "Control Rods"
+kind = "fit"
+fitting = "rods"
+power = 5
+cost = 500
+takes = 30
+cooldown = 0
+
+# Zenith's and Prism's.
+[control_rods_15]
+name = "Control Rods"
+kind = "fit"
+fitting = "rods"
+power = 15
+cost = 500
+takes = 30
+cooldown = 0
+
+[control_rods_8]
+name = "Control Rods"
+kind = "fit"
+fitting = "rods"
+power = 8
+cost = 500
+takes = 30
+cooldown = 0
+
+[netting]
+name = "Camouflage Netting"
+kind = "fit"
+fitting = "netting"
+cost = 500
+takes = 5
+cooldown = 0
+
+# Their figures are in minefield.rs.
+[mines]
+name = "Mines"
+kind = "fit"
+fitting = "mines"
+better = "neutron_mines"
+cost = 600
+takes = 20
+cooldown = 0
+
+[booby_trap]
+name = "Booby Trap"
+kind = "act"
+range = 5
+act = { do = "trap", blast = { damage = 200, kind = "explosion", radius = 5, outer = { damage = 50, radius = 15 }, spares = "side" } }
+cooldown = 0
+needs = "booby_trap"

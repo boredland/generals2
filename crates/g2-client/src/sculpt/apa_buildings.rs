@@ -980,11 +980,14 @@ pub(super) fn gatling_turret(c: &mut Clay) -> Finish {
     for s in [-1.05, 1.05] {
         let at = trunnion + v(s, 0.0, 0.2);
         gunmetal(c);
-        for k in 0..6 {
-            let a = k as f32 * TAU / 6.0;
-            let o = v(a.sin() * 0.15, a.cos() * 0.15, 0.0);
-            c.rod(at + o, at + o + v(0.0, 0.0, 1.95), 0.05, 5);
-        }
+        c.rotary(at, Some((hub, trunnion)), |c| {
+            for k in 0..6 {
+                let a = k as f32 * TAU / 6.0;
+                let o = v(a.sin() * 0.15, a.cos() * 0.15, 0.0);
+                c.rod(at + o, at + o + v(0.0, 0.0, 1.95), 0.05, 5);
+            }
+        });
+        c.muzzle(at + Vec3::Z * 1.95);
         c.paint(red());
         for z in [0.35, 1.2, 1.75] {
             c.turned(at + v(0.0, 0.0, z), Vec3::Z, &[(0.0, 0.235), (0.12, 0.235)], 12);

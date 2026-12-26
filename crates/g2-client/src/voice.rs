@@ -1,4 +1,4 @@
-//! What the announcers and the units say: `voice/lines.toml`, spoken by a text-to-speech model
+//! What the announcers and the units say: `voice/lines.toml`, spoken by text-to-speech models
 //! and packed by `scripts/make-voices.py` (which describes the file). A browser fetches the
 //! pack once the game runs, so the start doesn't wait for it; until then, or without it,
 //! warnings are tones and units are silent. A line is decoded when it is said.
@@ -205,7 +205,7 @@ mod tests {
                 who = w.trim_start_matches("unit.").trim_start_matches("announcer.").trim_matches('"').to_owned();
             } else if let Some((k, v)) = l.split_once(" = ")
                 && !l.starts_with('#')
-                && !["voice", "sound", "speed"].contains(&k)
+                && !["voice", "by", "tag", "how", "said", "sound"].contains(&k)
             {
                 want.insert(format!("{who}/{k}"), v.matches('"').count() / 2);
             }

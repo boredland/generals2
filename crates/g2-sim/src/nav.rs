@@ -1,8 +1,8 @@
 //! Grid pathfinding around structures and resources.
 //!
 //! The map is divided into square cells of `CELL` world units. A cell is blocked when it lies
-//! inside any non-unit entity grown by `CLEARANCE` (every unit has radius 2, so a path through
-//! free cells keeps units out of buildings). The grid is derived state: it is rebuilt from the
+//! inside any non-unit entity's circle grown by `CLEARANCE` (every unit has radius 2, so a path
+//! through free cells keeps units out of buildings) or inside the box it stands on. The grid is derived state: it is rebuilt from the
 //! entities whenever the set of statics changes, so it needs no place in the state hash.
 //!
 //! A* uses integer octile costs (10 straight, 14 diagonal) and breaks ties by cell index, so
@@ -17,7 +17,8 @@ use crate::fixed::{Fx, Vec2};
 
 /// Cell edge in world units.
 pub const CELL: i64 = 2;
-/// Extra margin around statics, the radius of every unit.
+/// Extra margin around statics: the radius of a small unit. A wider one squeezes through what is
+/// free only for that (`World::separate_units`).
 pub const CLEARANCE: i64 = 2;
 
 /// Blocked cells of the map. `w`×`h` cells, row-major.
@@ -35,22 +36,25 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// Builds the grid for a `width`×`height` map with circular obstacles `(centre, radius)`
+    /// Builds the grid for a `width`×`height` map with obstacles `(centre, radius, half its
+    /// width and length)`, each both a circle and the box of a building that fills it,
     /// plus the map's impassable `terrain` cells (same layout, may be empty).
-    pub fn new(width: Fx, height: Fx, obstacles: &[(Vec2, Fx)], terrain: &[bool]) -> Grid {
+    pub fn new(width: Fx, height: Fx, obstacles: &[(Vec2, Fx, [Fx; 2])], terrain: &[bool]) -> Grid {
         let (w, h) = Self::dims(width, height);
         let (w, h) = (w as i32, h as i32);
         let mut blocked =
             if terrain.len() == (w * h) as usize { terrain.to_vec() } else { vec![false; (w * h) as usize] };
         let clearance = Fx::from_int(CLEARANCE);
-        for &(c, r) in obstacles {
-            let reach = r + clearance;
+        for &(c, r, half) in obstacles {
+            let (round, wide, long) = (r + clearance, half[0], half[1]);
+            let reach = round.max(wide).max(long);
             let (x0, x1) = (Self::cell_of(c.x - reach).max(0), Self::cell_of(c.x + reach).min(w - 1));
             let (y0, y1) = (Self::cell_of(c.y - reach).max(0), Self::cell_of(c.y + reach).min(h - 1));
             for cy in y0..=y1 {
                 for cx in x0..=x1 {
-                    // Blocked when the cell centre is inside the grown circle.
-                    if Self::centre(cx, cy).distance(c) < reach {
+                    // Blocked when the cell centre is inside the grown circle or the grown box.
+                    let at = Self::centre(cx, cy);
+                    if at.distance(c) < round || (at.x - c.x).abs() < wide && (at.y - c.y).abs() < long {
                         blocked[(cy * w + cx) as usize] = true;
                     }
                 }
@@ -174,6 +178,34 @@ impl Grid {
     /// reachable, the route ends at the reachable cell closest to `end`. `None` only when the
     /// unit stands deep inside blocked cells.
     pub fn find(&self, from: Vec2, end: Vec2, goal: impl Fn(Vec2) -> bool) -> Option<Vec<Vec2>> {
+        self.search(from, end, goal, |_| 1).map(|(way, _)| way)
+    }
+
+    /// The way from `from` to `to` for a road that takes up `half` on either side: round about
+    /// rather than through a gap too narrow for it, but not at any price. `None` if there is none.
+    pub(crate) fn road(&self, from: Vec2, to: Vec2, half: Fx) -> Option<Vec<Vec2>> {
+        let r = (half.floor_int() / CELL + 1) as i32;
+        // The cells at either end lie at a building's edge.
+        let (a, b) = (self.cell(from), self.cell(to));
+        let near = |c: (i32, i32), e: (i32, i32)| (c.0 - e.0).abs().max((c.1 - e.1).abs()) <= r + 1;
+        let toll = |c: (i32, i32)| {
+            let edge = |v: i32, size: i32| v.clamp(0, size - 1);
+            let (low, high) =
+                ((edge(c.0 - r, self.w), edge(c.1 - r, self.h)), (edge(c.0 + r, self.w), edge(c.1 + r, self.h)));
+            if near(c, a) || near(c, b) || !self.any_blocked_in(low, high) { 1 } else { 5 }
+        };
+        let (way, there) = self.search(from, to, |c| c.distance(to) <= Fx::from_int(CELL), toll)?;
+        there.then_some(way)
+    }
+
+    /// `find` where a step into cell `c` costs `toll(c)` times as much; also whether it gets there.
+    fn search(
+        &self,
+        from: Vec2,
+        end: Vec2,
+        goal: impl Fn(Vec2) -> bool,
+        toll: impl Fn((i32, i32)) -> i32,
+    ) -> Option<(Vec<Vec2>, bool)> {
         let start = self.nearest_free(self.cell(from))?;
         let idx = |(x, y): (i32, i32)| (y * self.w + x) as usize;
         let target = self.cell(end);
@@ -199,7 +231,7 @@ impl Grid {
             closed[i] = true;
             let c = ((i as i32) % self.w, (i as i32) / self.w);
             if goal(Self::centre(c.0, c.1)) {
-                return Some(self.smooth(start, c, &parent, Some(end)));
+                return Some((self.smooth(start, c, &parent, Some(end), &toll), true));
             }
             best = best.min((h(c), i));
             for (dx, dy, cost) in
@@ -212,7 +244,7 @@ impl Grid {
                 if dx != 0 && dy != 0 && (self.blocked(c.0 + dx, c.1) || self.blocked(c.0, c.1 + dy)) {
                     continue;
                 }
-                let ng = g[i] + cost;
+                let ng = g[i] + cost * toll(nb);
                 let j = idx(nb);
                 if ng < g[j] {
                     g[j] = ng;
@@ -222,7 +254,7 @@ impl Grid {
             }
         }
         let b = best.1 as i32;
-        Some(self.smooth(start, (b % self.w, b / self.w), &parent, None))
+        Some((self.smooth(start, (b % self.w, b / self.w), &parent, None, &toll), false))
     }
 
     /// The centre of the nearest free cell to `p`, or `p` itself when its own cell is free (or
@@ -277,7 +309,14 @@ impl Grid {
 
     /// Walks the parent chain back to `start` and keeps only the cells needed to stay in
     /// line of sight, then appends `end` (or the goal cell's centre when there is none).
-    fn smooth(&self, start: (i32, i32), goal: (i32, i32), parent: &[u32], end: Option<Vec2>) -> Vec<Vec2> {
+    fn smooth(
+        &self,
+        start: (i32, i32),
+        goal: (i32, i32),
+        parent: &[u32],
+        end: Option<Vec2>,
+        toll: &impl Fn((i32, i32)) -> i32,
+    ) -> Vec<Vec2> {
         let mut cells = vec![goal];
         let mut i = (goal.1 * self.w + goal.0) as usize;
         while parent[i] != u32::MAX {
@@ -289,8 +328,15 @@ impl Grid {
         let mut out = Vec::new();
         let mut anchor = 0;
         let mut k = 1;
+        // A short cut mustn't cost more than the way round.
+        let worth = |a: usize, k: usize| {
+            let dear = cells[a..=k].iter().map(|&c| toll(c)).max().unwrap_or(1);
+            let (from, to) = (Self::centre(cells[a].0, cells[a].1), Self::centre(cells[k].0, cells[k].1));
+            let steps = (from.distance(to).floor_int() / CELL).max(1);
+            dear > 1 || (1..steps).all(|s| toll(self.cell(from + (to - from).scale(Fx::from_ratio(s, steps)))) == 1)
+        };
         while k < cells.len() {
-            if !self.line_free(cells[anchor], cells[k]) {
+            if !self.line_free(cells[anchor], cells[k]) || !worth(anchor, k) {
                 anchor = k - 1;
                 out.push(Self::centre(cells[anchor].0, cells[anchor].1));
             }
@@ -318,7 +364,11 @@ mod tests {
     #[test]
     fn walks_around_a_wall_of_buildings_and_is_deterministic() {
         // Three overlapping buildings form a wall across x = 50 between y = 20 and y = 80.
-        let wall = [(v(50, 30), Fx::from_int(10)), (v(50, 50), Fx::from_int(10)), (v(50, 70), Fx::from_int(10))];
+        let wall = [
+            (v(50, 30), Fx::from_int(10), [Fx::ZERO; 2]),
+            (v(50, 50), Fx::from_int(10), [Fx::ZERO; 2]),
+            (v(50, 70), Fx::from_int(10), [Fx::ZERO; 2]),
+        ];
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &wall, &[]);
         let (from, to) = (v(20, 50), v(80, 50));
         let path = grid.find(from, to, |c| c.distance(to) <= Fx::from_int(2)).expect("a way around");
@@ -328,7 +378,7 @@ mod tests {
         for &p in &path {
             for k in 0..=20 {
                 let q = prev + (p - prev).scale(Fx::from_ratio(k, 20));
-                for &(c, r) in &wall {
+                for &(c, r, _) in &wall {
                     assert!(q.distance(c) >= r + Fx::from_int(1), "leg {prev:?}->{p:?} enters {c:?} at {q:?}");
                 }
             }
@@ -347,7 +397,7 @@ mod tests {
 
     #[test]
     fn box_test_matches_a_scan_of_every_cell() {
-        let rocks = [(v(30, 20), Fx::from_int(5)), (v(70, 60), Fx::from_int(3))];
+        let rocks = [(v(30, 20), Fx::from_int(5), [Fx::ZERO; 2]), (v(70, 60), Fx::from_int(3), [Fx::ZERO; 2])];
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(80), &rocks, &[]);
         let cells: Vec<(i32, i32)> =
             (0..grid.h).step_by(3).flat_map(|y| (0..grid.w).step_by(3).map(move |x| (x, y))).collect();
@@ -369,7 +419,7 @@ mod tests {
         let ring: Vec<_> = (0..16)
             .map(|k| {
                 let a = k as f64 * std::f64::consts::TAU / 16.0;
-                (v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), Fx::from_int(6))
+                (v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), Fx::from_int(6), [Fx::ZERO; 2])
             })
             .collect();
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &ring, &[]);
@@ -401,7 +451,7 @@ mod tests {
         let ring: Vec<_> = (0..16)
             .map(|k| {
                 let a = k as f64 * std::f64::consts::TAU / 16.0;
-                (v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), Fx::from_int(6))
+                (v(50 + (a.cos() * 20.0) as i64, 50 + (a.sin() * 20.0) as i64), Fx::from_int(6), [Fx::ZERO; 2])
             })
             .collect();
         let grid = Grid::new(Fx::from_int(100), Fx::from_int(100), &ring, &[]);

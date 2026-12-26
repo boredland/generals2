@@ -2,7 +2,7 @@
 // archives in the browser, takes out what this game plays, and keeps that in the browser's
 // storage. Nothing is sent anywhere, and nothing of it is part of this game: the tables below
 // only say which of its units does the job of ours, and the lists that name the sound files are
-// read from the player's copy. Music files of the player's own can be added the same way.
+// read from the player's copy.
 
 // Ours, theirs. As in docs/ZERO_HOUR.md.
 const UNITS = {
@@ -31,15 +31,13 @@ const ROLES = { create: 'VoiceCreate', select: 'VoiceSelect', move: 'VoiceMove',
 // Our effects (audio/cues.rs, `Cue::key`) and the events that do for them.
 const EFFECTS = {
   rifle: ['RangerWeapon', 'RedGuardWeapon'], machine: ['HumveeWeapon'], cannon: ['CrusaderTankWeapon', 'PaladinTankWeapon'],
-  rocket: ['MissileDefenderWeapon'], launch: ['InfernoCannonWeapon'], blast: ['ExplosionGeneric'], strike: ['ExplosionCarpetBomb'],
+  rocket: ['MissileDefenderWeapon'], launch: ['InfernoCannonWeapon'], burst: ['ExplosionRocketBuggyMissile'], ping: ['VehicleImpactLight'], blast: ['ExplosionGeneric'], strike: ['ExplosionCarpetBomb'],
   building: ['BuildingDie'], unit: ['TankDie'], cash: ['MoneyDeposited'], click: ['GUICommandBarClick'], refused: ['NoCanDoSound'],
   promoted: ['UnitPromoted'],
 };
 // The announcer's lines that say what ours do; the rest stay ours.
 const NEWS = { power: 'LowPower', money: 'InsufficientFunds', rank: 'GeneralLevelUp' };
 const SIDES = { eu: 'EvaUSA_', apa: 'EvaChina_', gla: 'EvaGLA_' };
-const TRACKS = { eu: /^Game_USA_\d/i, apa: /^Game_CHI_\d/i, gla: /^Game_GLA_\d/i };
-const PLAYABLE = /\.(mp3|ogg|oga|opus|flac|m4a|aac|wav)$/i;
 
 const base = (path) => path.split(/[\\/]/).pop().toLowerCase();
 
@@ -66,12 +64,12 @@ export function readList(text, into) {
   let open = null, object = null;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/(;|\/\/).*$/, '').trim();
-    const start = /^(AudioEvent|DialogEvent|MusicTrack|Object|ChildObject|ObjectReskin)\s+(\w\S*)/i.exec(line);
+    const start = /^(AudioEvent|DialogEvent|Object|ChildObject|ObjectReskin)\s+(\w\S*)/i.exec(line);
     if (start) {
       open = object = null;
       const name = start[2].toLowerCase();
       if (/^object$/i.test(start[1])) { if (!into.units.has(name)) into.units.set(name, object = {}); }
-      else if (!/object/i.test(start[1]) && !into.events.has(name)) into.events.set(name, open = { name: start[2], files: [] });
+      else if (!/object/i.test(start[1]) && !into.events.has(name)) into.events.set(name, open = { files: [] });
       continue;
     }
     const [, key, value] = /^(\w+)\s*=\s*(.*)$/.exec(line) ?? [];
@@ -119,8 +117,7 @@ async function toWav(bytes) {
   return new Uint8Array(out.buffer);
 }
 
-/** Everything usable in `files` (a picked folder, or music files): `sounds`, our key to WAVs, and
- *  `music`, `{name, side, blob}` with the side it belongs to, "menu", or "" for all. */
+/** Everything usable in `files` (a picked folder): `sounds`, our key to WAVs. */
 export async function gather(files, progress = () => {}) {
   const path = (f) => (f.webkitRelativePath || f.name).toLowerCase();
   // Zero Hour's before Generals', so its lists and files win; loose files (a mod's) before both.
@@ -136,7 +133,7 @@ export async function gather(files, progress = () => {}) {
   const blob = ({ file, at, n }) => file.slice(at, at + n);
 
   const lists = { events: new Map(), units: new Map() };
-  const list = /(^|[\\/])ini[\\/](?!default[\\/])((voice|soundeffects|speech|music)|object[\\/].*)\.ini$/;
+  const list = /(^|[\\/])ini[\\/](?!default[\\/])((voice|soundeffects|speech)|object[\\/].*)\.ini$/;
   for (const m of all) for (const [name, entry] of m) if (list.test(name)) readList(new TextDecoder('latin1').decode(await blob(entry).arrayBuffer()), lists);
 
   const sounds = {}, want = Object.entries(wanted(lists));
@@ -151,24 +148,12 @@ export async function gather(files, progress = () => {}) {
       (sounds[key] ??= []).push(bytes);
     }
   }
-
-  progress('Taking the music…');
-  const music = [];
-  const take = (name, side, entry) => { if (entry) music.push({ name, side, blob: blob(entry) }); };
-  for (const { name, files: [file] } of lists.events.values()) {
-    if (!file) continue;
-    if (/^shell$/i.test(name)) take(file, 'menu', where.get(base(file)));
-    for (const [side, theirs] of Object.entries(TRACKS)) if (theirs.test(name)) take(file, side, where.get(base(file)));
-  }
-  // Without the game's lists, these are the player's own music files.
-  if (!lists.events.size) for (const f of files) if (PLAYABLE.test(f.name)) music.push({ name: f.name.toLowerCase(), side: '', blob: f });
-  return { sounds, music, missing };
+  return { sounds, missing };
 }
 
 /** The second import on top of the first: what is new replaces its like. */
 export const merge = (old, now) => ({
   sounds: { ...old?.sounds, ...now.sounds },
-  music: [...(old?.music ?? []).filter((m) => !now.music.some((n) => n.name === m.name && n.side === m.side)), ...now.music],
 });
 
 // The browser's storage: one record. IndexedDB, as it takes files whole and every browser has it.
@@ -185,10 +170,11 @@ const store = async (mode, act) => {
     });
   } finally { db.close(); }
 };
-export const load = () => store('readonly', (s) => s.get('sounds'));
-export const save = async (own) => {
-  // The bytes themselves: a file on the player's disk may be gone tomorrow.
-  const music = await Promise.all(own.music.map(async (m) => ({ ...m, blob: new Blob([await m.blob.arrayBuffer()]) })));
-  await store('readwrite', (s) => s.put({ ...own, music }, 'sounds'));
+export const save = (own) => store('readwrite', (s) => s.put(own, 'sounds'));
+export const load = async () => {
+  const own = await store('readonly', (s) => s.get('sounds'));
+  // Earlier versions kept music here too, up to some 300 MB nothing plays now.
+  if (own?.music) { delete own.music; await save(own); }
+  return own;
 };
 export const clear = () => store('readwrite', (s) => s.delete('sounds'));

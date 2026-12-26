@@ -567,7 +567,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
         ("Options", Act::OpenOptions),
         ("Controls", Act::ShowControls),
         // Only a page takes them in, and it is left by closing it.
-        ("Your sounds", Act::OwnSounds),
+        ("Sound sources", Act::OwnSounds),
         ("Exit", Act::QuitGame),
     ];
     let here = |a: &Act| match a {
@@ -797,6 +797,7 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
         ("Sound volume", Opt::Sound),
         ("Music volume", Opt::Music),
         ("Battlefield camera", Opt::Camera),
+        ("Shake the view at blasts", Opt::Shake),
     ];
     let mouse = [
         ("Control scheme", Opt::Scheme),
@@ -852,9 +853,9 @@ fn options(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, s: &Settings) {
         .map(str::to_owned)
         .to_vec();
     }
-    strong(c, kit, "With these settings", rect(88.0, 446.0, 608.0, 474.0), 16.0, TEXT);
+    strong(c, kit, "With these settings", rect(88.0, 484.0, 608.0, 512.0), 16.0, TEXT);
     let lines: Vec<_> = lines.iter().map(|l| (l.as_str(), 15.0, MUTED, false)).collect();
-    prose(c, kit, rect(88.0, 480.0, 608.0, 622.0), &lines);
+    prose(c, kit, rect(88.0, 516.0, 608.0, 626.0), &lines);
     rows(c, "Display and sound", &screen, 88.0);
     rows(c, "Mouse", &mouse, 672.0);
     button(c, kit, "Keys", Act::OpenKeys, Look::Button, action(2), 18.0);
@@ -1449,10 +1450,13 @@ fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     for (k, &def) in own.iter().enumerate() {
         let x = left + 8.0 + k as f32 * 118.0;
         let team = general.faction as usize;
-        let node = Node { border_radius: kit.round(ROUND_SMALL), ..rect(x, 120.0, x + 110.0, 230.0) };
+        let node = Node {
+            border_radius: kit.round(ROUND_SMALL),
+            ..rect(x, 140.0, x + 110.0, 140.0 + 110.0 / crate::thumbs::ASPECT)
+        };
         c.spawn((node, BackgroundColor(veil(0.09)), Picture(Key { def, faction: Some(general.faction), team })));
         let name = rules.def(def).name.split_once(' ').map_or("", |n| n.1);
-        label(c, kit, name, rect(x - 4.0, 231.0, x + 114.0, 252.0), 12.0, MUTED, true);
+        label(c, kit, name, rect(x - 4.0, 212.0, x + 114.0, 233.0), 12.0, MUTED, true);
     }
     strong(c, kit, general.name, rect(552.0, 118.0, left, 152.0), 26.0, TEXT);
     prose(

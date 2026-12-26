@@ -127,10 +127,17 @@ pub enum Motion {
     /// A gun barrel lying level at rest: it pitches up about a horizontal axis across the
     /// model through `trunnion` to the elevation of its shot, kicks back along its bore when it
     /// fires, and turns toward the target about a vertical axis through `pivot` (its turret's
-    /// ring; a casemate gun's own breech, so it traverses in its mount).
+    /// ring; a casemate gun's own breech, so it traverses in its mount). Of twin cannon each has a
+    /// trunnion on its own side (`x`) and runs back only when it fires itself.
     Barrel {
         pivot: Vec3,
         trunnion: Vec3,
+    },
+    /// Barrels that turn about their common axis along the model through `hub` as they fire. On a
+    /// gun mount (its `pivot` and `trunnion`) they move as a `Barrel` of it does besides.
+    Rotary {
+        hub: Vec3,
+        mount: Option<(Vec3, Vec3)>,
     },
     /// Segment `k` (counted from the pole) of a cloth flag streaming downwind from a pole
     /// through `pole` (the flag's centre height), each segment `len` long: the segments ripple
@@ -162,6 +169,7 @@ impl Motion {
             Motion::Slew { pivot, swing, rate } => Motion::Slew { pivot: pivot * s, swing, rate },
             Motion::Turret(pivot) => Motion::Turret(pivot * s),
             Motion::Barrel { pivot, trunnion } => Motion::Barrel { pivot: pivot * s, trunnion: trunnion * s },
+            Motion::Rotary { hub, mount } => Motion::Rotary { hub: hub * s, mount: mount.map(|(p, t)| (p * s, t * s)) },
             Motion::Flag { pole, k, len } => Motion::Flag { pole: pole * s, k, len: len * s },
             Motion::Wheel(radius) => Motion::Wheel(radius * s),
             Motion::Soldier { k, feet, hip, limb } => {
@@ -203,7 +211,8 @@ pub const SOLDIER_HIP: f32 = 0.6;
 
 /// The Thunderfist's stabiliser legs, fully out; the view scales them across while it sets up
 /// or packs up and hides them while packed.
-pub fn outriggers(r: f32) -> Vec<Part> {
+pub fn outriggers(def: &Def) -> Vec<Part> {
+    let r = def.hull[1].to_f32() * 1.2;
     let (l, wd) = (r * 2.4, r * 1.35);
     let mut p = Vec::new();
     for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -339,6 +348,77 @@ mod tests {
                 let reach = Vec2::new(p.at.x, p.at.z).length() - p.size.x.max(p.size.z) / 2.0;
                 assert!(reach <= r * reach_limit, "{} part at {:?} pokes out of its {r} footprint", def.name, p.at);
             }
+        }
+    }
+
+    /// The hull the sim keeps out of others (`Def::body`) is the one drawn, without its gun: a model
+    /// that outgrew it would show up in its neighbours.
+    #[test]
+    fn hulls_are_as_big_as_they_are_drawn() {
+        let mut off = Vec::new();
+        for def in g2_rules::rules().defs.iter().filter(|d| d.is_unit()) {
+            let Some(body) = def.body.map(|b| b.map(|b| b.to_f32())) else {
+                assert_eq!(def.armour, g2_sim::Armour::Infantry, "{} has no body", def.name);
+                continue;
+            };
+            let hull = |m: Motion| matches!(m, Motion::Still | Motion::Tread | Motion::Wheel(_)) || def.flies();
+            let (mut wide, mut front, mut back) = (0.0_f32, 0.0_f32, 0.0_f32);
+            for p in parts_for(def).iter().filter(|p| hull(p.motion)) {
+                wide = wide.max(p.at.x.abs() + p.size.x / 2.0);
+                front = front.max(p.at.z + p.size.z / 2.0);
+                back = back.max(p.size.z / 2.0 - p.at.z);
+            }
+            let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.1;
+            if !near(wide, body[0]) || !near((front + back) / 2.0, body[1]) {
+                off.push(format!("{}: drawn {wide} by {}, body {body:?}", def.name, (front + back) / 2.0));
+            }
+        }
+        assert!(off.is_empty(), "{off:#?}");
+    }
+
+    /// Vehicles keep out of the box a building stands on in the sim: `Def::body`, or a square of nine
+    /// tenths of its circle. It is about the one drawn.
+    #[test]
+    fn buildings_stand_on_the_box_they_are_drawn_on() {
+        let mut off = Vec::new();
+        for def in g2_rules::rules().defs.iter().filter(|d| d.is_building()) {
+            let square = [def.radius.to_f32() * 0.9; 2];
+            let body = def.body.map_or(square, |b| b.map(|b| b.to_f32()));
+            // What a vehicle would touch: not roofs and masts higher up.
+            let low = |p: &&Part| p.at.y - p.size.y / 2.0 < 2.5;
+            let (mut wide, mut long) = (0.0_f32, 0.0_f32);
+            for p in parts_for(def).iter().filter(low) {
+                wide = wide.max(p.at.x.abs() + p.size.x / 2.0);
+                long = long.max(p.at.z.abs() + p.size.z / 2.0);
+            }
+            if wide / body[0] > 1.25 || long / body[1] > 1.25 {
+                off.push(format!("{}: drawn {wide} by {long}, box {body:?}", def.name));
+            }
+        }
+        assert!(off.is_empty(), "{off:#?}");
+    }
+
+    /// How large the vehicles are drawn is Zero Hour's: their hulls' width and length, but for
+    /// barrels, blades and bumpers. With `--nocapture` it prints everyone's size, in its units.
+    #[test]
+    fn vehicles_are_drawn_as_large_as_their_hulls() {
+        for def in g2_rules::rules().defs.iter().filter(|d| d.faction.is_some()) {
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for p in parts_for(def) {
+                (lo, hi) = (lo.min(p.at - p.size / 2.0), hi.max(p.at + p.size / 2.0));
+            }
+            let s = (hi - lo) * 4.0;
+            println!("{}: {:.1} long, {:.1} wide, {:.1} high", def.name, s.z, s.x, s.y);
+            if !def.is_unit() || def.flies() {
+                continue;
+            }
+            if def.armour == g2_sim::Armour::Infantry {
+                assert!(def.crowd > 0 || (11.5..14.0).contains(&s.y), "{} stands {:.1} tall", def.name, s.y);
+                continue;
+            }
+            let [length, width] = def.hull.map(|h| h.to_f32() * 8.0);
+            assert!((0.70..1.55).contains(&(s.x / width)), "{}: {:.1} wide, not {width}", def.name, s.x);
+            assert!((0.77..1.65).contains(&(s.z / length)), "{}: {:.1} long, not {length}", def.name, s.z);
         }
     }
 

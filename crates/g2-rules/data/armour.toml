@@ -374,3 +374,86 @@ melee = 0
 stun = 0
 crush = 50
 subdual_vehicle = 100
+
+# In chemical suits ("Chemical Suits").
+[infantry_suited]
+armour_piercing = 10
+infantry_missile = 10
+flame = 150
+particle_beam = 150
+sniper = 200
+laser = 50
+crush = 200
+poison = 20
+radiation = 20
+microwave = 20
+
+# With countermeasures, which are more than flares.
+[plane_flares]
+small_arms = 75
+gatling = 75
+infantry_missile = 100
+jet_missile = 25
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+explosion = 90
+
+# The same, a helicopter's.
+[helicopter_flares]
+small_arms = 75
+gatling = 75
+explosion = 110
+infantry_missile = 100
+poison = 25
+radiation = 25
+microwave = 0
+sniper = 0
+laser = 0
+melee = 0
+stun = 0
+
+# Behind sandbags and plates ("Fortified Structures").
+[structure_fortified]
+default = 75
+small_arms = 40
+gatling = 7
+vulcan = 40
+infantry_missile = 40
+bomb = 150
+flame = 40
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 150
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 75
+
+# The same, a command center's.
+[structure_tough_fortified]
+default = 75
+small_arms = 40
+gatling = 7
+vulcan = 40
+infantry_missile = 40
+explosion = 60
+bomb = 150
+flame = 40
+poison = 1
+radiation = 0
+microwave = 0
+sniper = 0
+laser = 0
+particle_beam = 18
+melee = 0
+mine = 0
+stun = 0
+subdual_building = 75

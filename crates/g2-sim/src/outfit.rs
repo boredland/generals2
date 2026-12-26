@@ -47,6 +47,7 @@ impl Weapon {
             range: CAR_REACH,
             cooldown_ticks: TICKS_PER_SECOND,
             shell: None,
+            speed: None,
             targets: Targets::Ground,
             air_range: None,
             suicidal: true,
@@ -67,6 +68,8 @@ impl Weapon {
             air_damage: None,
             clears: None,
             jolt_radius: Fx::ZERO,
+            thrust: None,
+            neutron: Fx::ZERO,
         }
     }
 }
@@ -92,7 +95,9 @@ impl World {
             return Some(Weapon::car_bomb(blast));
         }
         let d = self.rules.def(e.def);
-        d.other.filter(|_| e.switched).or(d.weapon_for(e.deploy == DeployState::Deployed))
+        let set_up = e.deploy == DeployState::Deployed;
+        let other = d.other.filter(|_| e.switched && (set_up || d.deploy.is_none()));
+        other.or_else(|| self.rearmed(e).filter(|_| !set_up)).or(d.weapon_for(set_up))
     }
 
     /// How far `e` is with what it is busy with, as ticks left of how many: an act that takes
@@ -104,6 +109,7 @@ impl World {
                 AbilityKind::Refit { into: d, ticks, .. } | AbilityKind::Drone { drone: d, ticks, .. } if d == what => {
                     Some(ticks)
                 }
+                AbilityKind::Fit { ticks, .. } if what == e.def => Some(ticks),
                 _ => None,
             };
             (until, kinds().find_map(of)?)
@@ -141,6 +147,7 @@ impl World {
     pub fn fit_for(&self, e: &Entity, kind: AbilityKind) -> bool {
         match kind {
             AbilityKind::Refit { .. } => e.fitting.is_none(),
+            AbilityKind::Fit { .. } => e.fitting.is_none() && !e.fitted,
             AbilityKind::Drone { .. } => e.fitting.is_none() && self.drone_of(e.id).is_none(),
             AbilityKind::Plan(plan) => e.plan.is_none_or(|p| p.0 != plan),
             _ => true,
@@ -164,6 +171,8 @@ impl World {
             (AbilityKind::Refit { into: what, ticks, .. } | AbilityKind::Drone { drone: what, ticks, .. }, _) => {
                 e.fitting = Some((what, tick + ticks));
             }
+            // It stays what it is.
+            (AbilityKind::Fit { ticks, .. }, _) => e.fitting = Some((e.def, tick + ticks)),
             (AbilityKind::Scan { radius, ticks }, Aim::Point(at)) => {
                 self.pings.push(Ping { owner: player, at, radius, until: tick + ticks });
             }
@@ -199,6 +208,16 @@ impl World {
             let Some((what, _)) = e.fitting.filter(|f| f.1 <= tick && e.hp > 0) else { continue };
             let Some(player) = e.owner else { continue };
             let (at, max) = (e.pos, self.max_hp(e));
+            let fits = self.rules.def(e.def).abilities.iter().find_map(|a| match a.kind {
+                AbilityKind::Fit { what, .. } => Some(what),
+                _ => None,
+            });
+            if let Some(fitting) = fits.filter(|_| what == e.def) {
+                self.entities.get_mut(id).unwrap().fitting = None;
+                self.fit(id, player, fitting);
+                self.events.push(Event::Fitted { player, unit: id, what, at });
+                continue;
+            }
             self.entities.get_mut(id).unwrap().fitting = None;
             if self.rules.def(what).is_support_jet() {
                 let drone = self.spawn_owned(what, player, at);
@@ -297,7 +316,11 @@ impl World {
         match act {
             // The blow lands with the next tick's shots.
             Act::Knife { damage } => {
-                let damage = crate::defs::resisted(damage, DamageKind::Melee, self.rules.def(def).resists);
+                let damage = crate::defs::resisted(
+                    damage,
+                    DamageKind::Melee,
+                    self.resists_of(self.entities.get(target).unwrap()),
+                );
                 self.shots.push((unit, player, target, damage, false));
             }
             Act::Disguise => self.entities.get_mut(unit).unwrap().disguise = Some(def),
@@ -490,9 +513,8 @@ impl World {
     pub(crate) fn clear_step(&mut self, id: EntityId, at: Vec2, radius: Fx, ticks: u32, speed: Fx) -> (Vec2, bool) {
         let e = self.entities.get(id).unwrap();
         let (pos, owner, r) = (e.pos, e.owner.unwrap(), self.rules.def(e.def).radius);
-        let near = |m: &&crate::ability::Mine| self.hostile(owner, Some(m.owner)) && m.at.distance(at) <= radius;
-        let Some(spot) = self.mines.iter().filter(near).map(|m| m.at).min_by_key(|m| (m.distance(pos), m.x, m.y))
-        else {
+        let laid = self.laid(owner, at, radius);
+        let Some(spot) = laid.into_iter().min_by_key(|m| (m.distance(pos), m.x, m.y)) else {
             return (pos, true);
         };
         let (p, arrived) = self.approach(id, spot, r, speed);
@@ -505,6 +527,12 @@ impl World {
             // One a spot: of several, the first laid.
             if let Some(k) = self.mines.iter().position(|m| m.at == spot && self.hostile(owner, Some(m.owner))) {
                 self.mines.remove(k);
+            } else {
+                let tick = self.tick;
+                if let Some(k) = self.minefields.iter().position(|f| f.at == spot && self.hostile(owner, Some(f.owner)))
+                {
+                    self.minefields[k].clear(tick);
+                }
             }
             self.events.push(Event::Cleared { player: owner, unit: id, at: spot });
         }

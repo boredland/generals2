@@ -11,7 +11,7 @@ use g2_sim::{Fx, TICKS_PER_SECOND, Vec2 as SimVec2};
 
 use crate::menu::MatchEntity;
 use crate::sim::Sim;
-use crate::view::FLIGHT_HEIGHT;
+use crate::view::SUPPORT_HEIGHT;
 
 /// How high the beam comes from: out of the picture at any zoom.
 const SKY: f32 = 160.0;
@@ -143,7 +143,7 @@ fn fall(chute: bool) -> f32 {
 fn height(chute: bool, left: f32) -> f32 {
     let part = (left / fall(chute)).clamp(0.0, 1.0);
     // A parachute sinks evenly; a bomb starts level with its plane and gathers speed.
-    FLIGHT_HEIGHT * if chute { part } else { 1.0 - (1.0 - part).powi(2) }
+    SUPPORT_HEIGHT * if chute { part } else { 1.0 - (1.0 - part).powi(2) }
 }
 
 /// What is in the air now and near enough to landing to be seen.
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn it_falls_from_the_plane_to_the_ground() {
         for chute in [false, true] {
-            assert_eq!(height(chute, fall(chute)), FLIGHT_HEIGHT);
+            assert_eq!(height(chute, fall(chute)), SUPPORT_HEIGHT);
             assert_eq!(height(chute, 0.0), 0.0);
             let mut last = f32::MAX;
             for k in (0..=20).rev() {

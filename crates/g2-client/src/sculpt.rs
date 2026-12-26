@@ -43,8 +43,11 @@ use g2_sim::Faction;
 use crate::models::{Motion, Part, Prim, Slot};
 use crate::surface::{TILE, TREAD_PHASES};
 
-/// A sculpted model: the def it stands for, that def's radius as it was shaped for (it is scaled
-/// to any other), and what shapes it.
+/// A sculpted model: the def it stands for, the def's radius at which it is drawn as large as it
+/// was shaped (it is scaled to any other), and what shapes it. These set the sizes against each
+/// other, after the boxes Zero Hour gives its units and buildings (`Def::hull`, STYLE.md): a tank
+/// is as wide as its box, whatever its barrel reaches; other vehicles and buildings cover as much
+/// ground, a building at most twice its radius a side; people stand 12 of Zero Hour's units tall.
 struct Model {
     name: &'static str,
     radius: f32,
@@ -56,27 +59,27 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 }
 
 /// In the order of the stored shade (`SHADE`); a part names its model by its place here.
-static MODELS: [Model; 152] = [
-    model("EU Aegis Tank", 3.5, tanks::aegis),
-    model("APA Warlord Tank", 3.5, tanks::warlord),
-    model("GLA Scorpion Tank", 3.5, tanks::scorpion),
-    model("EU War Factory", 10.0, factory::eu_war_factory),
-    model("EU Bulldozer", 3.0, eu_vehicles::bulldozer),
+static MODELS: [Model; 156] = [
+    model("EU Aegis Tank", 4.04, tanks::aegis),
+    model("APA Warlord Tank", 4.67, tanks::warlord),
+    model("GLA Scorpion Tank", 4.45, tanks::scorpion),
+    model("EU War Factory", 9.13, factory::eu_war_factory),
+    model("EU Bulldozer", 3.73, eu_vehicles::bulldozer),
     model("EU Harvester", 3.5, eu_vehicles::harvester),
     model("EU Fox LRV", 2.5, eu_vehicles::fox),
-    model("EU Howitzer", 3.5, eu_vehicles::howitzer),
+    model("EU Howitzer", 3.69, eu_vehicles::howitzer),
     model("APA Crane", 3.0, apa_vehicles::crane),
-    model("APA Harvester", 3.0, apa_vehicles::harvester),
-    model("APA Heavy Tank", 4.5, apa_vehicles::heavy_tank),
-    model("APA Dragon Tank", 3.5, apa_vehicles::dragon),
-    model("APA Thunderfist", 3.5, apa_vehicles::thunderfist),
-    model("APA Gatling Tank", 3.5, apa_vehicles::gatling),
-    model("GLA Technical", 3.0, gla_vehicles::technical),
-    model("GLA Shrapnel Tank", 3.5, gla_vehicles::shrapnel_tank),
+    model("APA Harvester", 3.46, apa_vehicles::harvester),
+    model("APA Heavy Tank", 5.12, apa_vehicles::heavy_tank),
+    model("APA Dragon Tank", 3.96, apa_vehicles::dragon),
+    model("APA Thunderfist", 4.14, apa_vehicles::thunderfist),
+    model("APA Gatling Tank", 3.96, apa_vehicles::gatling),
+    model("GLA Technical", 2.76, gla_vehicles::technical),
+    model("GLA Shrapnel Tank", 3.89, gla_vehicles::shrapnel_tank),
     model("GLA Rocket Buggy", 2.75, gla_vehicles::buggy),
     model("GLA Mobile Chemist", 2.75, gla_vehicles::chemist),
     model("GLA Gun Truck", 3.0, gla_vehicles::gun_truck),
-    model("GLA Combat Cycle", 1.75, gla_vehicles::cycle),
+    model("GLA Combat Cycle", 1.98, gla_vehicles::cycle),
     model("EU Recon Trooper", 1.5, infantry::recon_trooper),
     model("EU Rocket Trooper", 1.5, infantry::rocket_trooper),
     model("EU Sniper", 1.5, infantry::sniper),
@@ -85,60 +88,60 @@ static MODELS: [Model; 152] = [
     model("GLA Worker", 1.5, infantry::worker),
     model("GLA Rebel", 1.5, infantry::rebel),
     model("GLA RPG Trooper", 1.5, infantry::rpg),
-    model("EU Command Center", 10.7, eu_buildings::command_center),
-    model("EU Power Plant", 4.64, eu_buildings::power_plant),
-    model("EU Supply Center", 7.86, eu_buildings::supply_center),
-    model("EU Barracks", 8.57, eu_buildings::barracks),
+    model("EU Command Center", 9.59, eu_buildings::command_center),
+    model("EU Power Plant", 4.24, eu_buildings::power_plant),
+    model("EU Supply Center", 7.09, eu_buildings::supply_center),
+    model("EU Barracks", 7.78, eu_buildings::barracks),
     model("EU Cannon Turret", 4.64, eu_buildings::cannon_turret),
-    model("EU Tech Lab", 9.29, eu_buildings::tech_lab),
-    model("EU Supply Drop Zone", 4.82, eu_buildings::drop_zone),
-    model("APA Command Center", 10.7, apa_buildings::command_center),
-    model("APA Power Plant", 5.36, apa_buildings::power_plant),
-    model("APA Supply Center", 8.57, apa_buildings::supply_center),
-    model("APA Barracks", 7.14, apa_buildings::barracks),
-    model("APA War Factory", 10.36, apa_buildings::war_factory),
+    model("EU Tech Lab", 8.39, eu_buildings::tech_lab),
+    model("EU Supply Drop Zone", 4.43, eu_buildings::drop_zone),
+    model("APA Command Center", 9.59, apa_buildings::command_center),
+    model("APA Power Plant", 4.89, apa_buildings::power_plant),
+    model("APA Supply Center", 7.78, apa_buildings::supply_center),
+    model("APA Barracks", 6.64, apa_buildings::barracks),
+    model("APA War Factory", 9.41, apa_buildings::war_factory),
     model("APA Gatling Turret", 2.86, apa_buildings::gatling_turret),
-    model("APA Tech Lab", 7.86, apa_buildings::tech_lab),
-    model("GLA Command Center", 10.7, gla_buildings::command_center),
-    model("GLA Supply Stash", 6.43, gla_buildings::stash),
-    model("GLA Barracks", 7.86, gla_buildings::barracks),
-    model("GLA War Factory", 8.93, gla_buildings::war_factory),
-    model("GLA Tech Lab", 8.93, gla_buildings::tech_lab),
-    model("GLA Black Market", 6.25, gla_buildings::black_market),
-    model("EU APC", 2.75, eu_vehicles::apc),
-    model("EU Heavy Assault Laser", 3.5, eu_vehicles::laser),
+    model("APA Tech Lab", 7.19, apa_buildings::tech_lab),
+    model("GLA Command Center", 9.4, gla_buildings::command_center),
+    model("GLA Supply Stash", 5.68, gla_buildings::stash),
+    model("GLA Barracks", 7.48, gla_buildings::barracks),
+    model("GLA War Factory", 8.01, gla_buildings::war_factory),
+    model("GLA Tech Lab", 8.01, gla_buildings::tech_lab),
+    model("GLA Black Market", 5.52, gla_buildings::black_market),
+    model("EU APC", 2.94, eu_vehicles::apc),
+    model("EU Heavy Assault Laser", 3.86, eu_vehicles::laser),
     model("EU Assault APC", 3.5, eu_vehicles::assault_apc),
-    model("EU Railgun Tank", 3.5, eu_vehicles::railgun),
-    model("EU Sentry Drone", 2.25, eu_vehicles::sentry),
-    model("APA Shadow Tank", 3.5, apa_vehicles::shadow),
+    model("EU Railgun Tank", 3.86, eu_vehicles::railgun),
+    model("EU Sentry Drone", 2.44, eu_vehicles::sentry),
+    model("APA Shadow Tank", 3.96, apa_vehicles::shadow),
     model("APA Troop Carrier", 3.75, apa_vehicles::troop_carrier),
     model("APA Listening Post", 3.75, apa_vehicles::listening_post),
-    model("APA Sunstorm", 5.0, apa_vehicles::sunstorm),
-    model("GLA Radar Van", 3.0, gla_vehicles::radar_van),
-    model("GLA Battle Bus", 3.5, gla_vehicles::battle_bus),
-    model("GLA Bomb Truck", 3.5, gla_vehicles::bomb_truck),
-    model("GLA Rocket Artillery", 3.0, gla_vehicles::artillery),
-    model("GLA Battle Bus Wreck", 3.5, gla_vehicles::bus_wreck),
-    model("EU Commando", 1.75, infantry::eu_commando),
+    model("APA Sunstorm", 5.96, apa_vehicles::sunstorm),
+    model("GLA Radar Van", 3.65, gla_vehicles::radar_van),
+    model("GLA Battle Bus", 4.53, gla_vehicles::battle_bus),
+    model("GLA Bomb Truck", 3.31, gla_vehicles::bomb_truck),
+    model("GLA Rocket Artillery", 3.43, gla_vehicles::artillery),
+    model("GLA Battle Bus Wreck", 4.53, gla_vehicles::bus_wreck),
+    model("EU Commando", 1.52, infantry::eu_commando),
     model("APA Saboteur", 1.75, infantry::apa_saboteur),
-    model("APA Commando", 1.75, infantry::apa_commando),
-    model("GLA Terrorist", 1.75, infantry::terrorist),
+    model("APA Commando", 1.5, infantry::apa_commando),
+    model("GLA Terrorist", 1.53, infantry::terrorist),
     model("GLA Angry Mob", 3.0, infantry::mob),
-    model("GLA Hijacker", 1.75, infantry::hijacker),
-    model("GLA Saboteur", 1.75, infantry::gla_saboteur),
-    model("GLA Agent", 1.75, infantry::gla_agent),
+    model("GLA Hijacker", 1.53, infantry::hijacker),
+    model("GLA Saboteur", 1.55, infantry::gla_saboteur),
+    model("GLA Agent", 1.53, infantry::gla_agent),
     model("EU Airfield", 16.07, eu_buildings::airfield),
     model("EU Rocket Turret", 2.86, eu_buildings::rocket_turret),
-    model("EU Orbital Cannon", 8.93, eu_buildings::orbital_cannon),
+    model("EU Orbital Cannon", 8.4, eu_buildings::orbital_cannon),
     model("APA Airfield", 14.29, apa_buildings::airfield),
     model("APA Propaganda Tower", 1.43, apa_buildings::tower),
-    model("APA Network Center", 8.93, apa_buildings::network),
+    model("APA Network Center", 8.19, apa_buildings::network),
     model("APA Bunker", 3.57, apa_buildings::bunker),
     model("APA Nuclear Silo", 9.29, apa_buildings::silo),
-    model("GLA Tunnel Network", 4.46, gla_buildings::tunnel),
-    model("GLA Rocket Site", 6.43, gla_buildings::rocket_site),
+    model("GLA Tunnel Network", 3.83, gla_buildings::tunnel),
+    model("GLA Rocket Site", 5.62, gla_buildings::rocket_site),
     model("GLA Demo Trap", 1.07, gla_buildings::demo_trap),
-    model("GLA Scud Storm", 12.14, gla_buildings::scud_storm),
+    model("GLA Scud Storm", 10.1, gla_buildings::scud_storm),
     model("EU Longbow", 3.5, aircraft::longbow),
     model("EU Fighter", 2.5, aircraft::eu_fighter),
     model("EU Stealth Helicopter", 2.5, aircraft::eu_stealth),
@@ -159,27 +162,31 @@ static MODELS: [Model; 152] = [
     model("GLA Cargo Plane", 6.0, support::gla_cargo),
     model("GLA Sneak Tunnel", 4.46, support::sneak_tunnel),
     model("EU Pulse Turret", 2.86, own::pulse_turret),
-    model("EU Laser Tank", 3.5, own::laser_tank),
+    model("EU Laser Tank", 4.04, own::laser_tank),
     model("EU Laser Turret", 2.86, own::laser_turret),
     model("EU Storm Fighter", 2.5, own::storm_fighter),
-    model("APA Colossus Tank", 4.5, own::colossus),
+    model("APA Colossus Tank", 5.22, own::colossus),
     model("APA Minigunner", 1.5, infantry::minigunner),
-    model("APA Assault Carrier", 3.75, own::assault_carrier),
+    model("APA Assault Carrier", 4.45, own::assault_carrier),
     model("APA Stronghold", 3.57, own::stronghold),
-    model("APA Breeder Reactor", 5.36, own::breeder_reactor),
-    model("APA Fission Tank", 3.5, own::fission_tank),
+    model("APA Breeder Reactor", 4.89, own::breeder_reactor),
+    model("APA Fission Tank", 4.67, own::fission_tank),
     model("GLA Toxin Rebel", 1.5, infantry::toxin_rebel),
-    model("GLA Toxin Tank", 3.5, own::toxin_tank),
+    model("GLA Toxin Tank", 4.45, own::toxin_tank),
     model("GLA Phantom", 1.5, infantry::phantom),
     model("GLA Blast Trap", 1.07, own::blast_trap),
     model("EU Battle Drone", 1.79, outfits::battle_drone),
     model("EU Scout Drone", 1.79, outfits::scout_drone),
     model("EU Hellfire Drone", 1.79, outfits::hellfire_drone),
+    model("APA Heavy Tank (Gatling)", 5.12, outfits::heavy_gatling),
+    model("APA Heavy Tank (Speaker)", 5.12, outfits::heavy_speaker),
+    model("APA Heavy Tank (Bunker)", 5.12, outfits::heavy_bunker),
+    model("APA Colossus Tank (Gatling)", 5.22, outfits::colossus_gatling),
     model("APA Air Transport (Gatling)", 6.0, outfits::transport_gatling),
     model("APA Air Transport (Speaker)", 6.0, outfits::transport_speaker),
     model("APA Air Transport (Bunker)", 6.0, outfits::transport_bunker),
-    model("GLA Bomb Truck (High Explosive)", 3.5, outfits::bomb_truck_he),
-    model("GLA Bomb Truck (Bio)", 3.5, outfits::bomb_truck_bio),
+    model("GLA Bomb Truck (High Explosive)", 3.34, outfits::bomb_truck_he),
+    model("GLA Bomb Truck (Bio)", 3.31, outfits::bomb_truck_bio),
     model("AOC Gamer", 1.5, infantry::gamer),
     model("AOC FPV Drone", 1.79, aoc::fpv),
     model("AOC Babushka", 3.0, aoc::babushka),
@@ -292,6 +299,48 @@ pub fn parts_for(model: u8, r: f32) -> Vec<Part> {
     let s = r / radius(model);
     let part = |p: &Part| Part { at: p.at * s, size: p.size * s, motion: p.motion.scaled(s), ..*p };
     parts(model as usize, None).iter().map(part).collect()
+}
+
+/// Where one barrel or tube of a model with several ends, its gun pointing to the front.
+#[derive(Clone, Copy, Debug)]
+pub struct Muzzle {
+    pub at: Vec3,
+    pub arm: Arm,
+    pub mount: Mount,
+}
+
+/// What comes out of a muzzle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Arm {
+    Gun,
+    Rocket,
+    /// What is lobbed, where a gun fires beside it.
+    Shell,
+    /// A gun on top that fires by itself (`Def::guns`).
+    Top,
+}
+
+/// How a muzzle comes to point at the target.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mount {
+    /// It turns about the model's middle.
+    Middle,
+    /// It turns about this point: a man who stands there.
+    About(Vec3),
+    /// It doesn't: the model turns that side to the target.
+    Hull,
+}
+
+/// The muzzles of the def called `name` with radius `r` in the order they fire, a side at a time;
+/// none for one whose single gun is the end of its barrel.
+pub fn muzzles(name: &str, r: f32) -> Vec<Muzzle> {
+    let Some(model) = model_of(name) else { return Vec::new() };
+    let mut clay = Clay::new(true);
+    let s = (MODELS[model as usize].shape)(&mut clay).scale * r / radius(model);
+    let (near, off): (Vec<Muzzle>, Vec<Muzzle>) = clay.muzzles.into_iter().partition(|m| m.at.x >= 0.0);
+    let turns = (0..near.len().max(off.len())).flat_map(|k| [near.get(k), off.get(k)]).flatten();
+    let mount = |m: Mount| if let Mount::About(p) = m { Mount::About(p * s) } else { m };
+    turns.map(|m| Muzzle { at: m.at * s, mount: mount(m.mount), ..*m }).collect()
 }
 
 /// The mouths of the chimneys on the sculpted model of the def called `name` with radius `r`,
@@ -519,6 +568,7 @@ struct Clay {
     faces: Vec<Face>,
     blocks: Vec<Block>,
     belts: Vec<Belt>,
+    muzzles: Vec<Muzzle>,
 }
 
 impl Clay {
@@ -536,6 +586,7 @@ impl Clay {
             faces: Vec::new(),
             blocks: Vec::new(),
             belts: Vec::new(),
+            muzzles: Vec::new(),
         }
     }
 
@@ -561,6 +612,31 @@ impl Clay {
         self.moving(Motion::Prop { pivot: self.frame.transform_point3(hub), rate: rate * side });
         f(self);
         self.group = was;
+    }
+
+    /// `f`'s shapes turn about the model's length through `hub`, a point of the current frame, as
+    /// they fire, on the gun mount `mount` if they have one (`Motion::Rotary`).
+    fn rotary(&mut self, hub: Vec3, mount: Option<(Vec3, Vec3)>, f: impl FnOnce(&mut Clay)) {
+        let was = self.group;
+        self.moving(Motion::Rotary { hub: self.frame.transform_point3(hub), mount });
+        f(self);
+        self.group = was;
+    }
+
+    /// One of several guns ends at `at`, a point of the current frame.
+    fn muzzle(&mut self, at: Vec3) {
+        self.mouth(at, Arm::Gun, Mount::Middle);
+    }
+
+    /// A rocket leaves its tube or rail at `at`, a point of the current frame.
+    fn tube(&mut self, at: Vec3) {
+        self.mouth(at, Arm::Rocket, Mount::Middle);
+    }
+
+    /// `arm` ends at `at`, a point of the current frame as that of `mount` is.
+    fn mouth(&mut self, at: Vec3, arm: Arm, mount: Mount) {
+        let mount = if let Mount::About(p) = mount { Mount::About(self.frame.transform_point3(p)) } else { mount };
+        self.muzzles.push(Muzzle { at: self.frame.transform_point3(at), arm, mount });
     }
 
     /// Wheels of radius `r` on one axle, rolling together; `f` shapes them, centred on it.
@@ -1390,8 +1466,8 @@ mod tests {
     #[test]
     fn sculpted_models_are_sound_and_within_budget() {
         let mut heavy = Vec::new();
-        for (k, &Model { name, radius, .. }) in MODELS.iter().enumerate() {
-            assert!(def(name).is_some(), "no def is called {name}");
+        for (k, &Model { name, .. }) in MODELS.iter().enumerate() {
+            let radius = def(name).unwrap_or_else(|| panic!("no def is called {name}")).radius.to_f32();
             let built = built(k);
             let pieces = &built.near;
             let triangles: usize = pieces.iter().map(|p| p.shape.index.len() / 3).sum();
@@ -1450,6 +1526,46 @@ mod tests {
             all > 10_000 && off * 20 < all && side * 1000 < all,
             "{off} of {all} tangents are off, {side} mirrored"
         );
+    }
+
+    /// Every muzzle is the front end of something drawn, those of either side match, and they fire
+    /// in turn from side to side.
+    #[test]
+    fn muzzles_lie_at_the_ends_of_barrels() {
+        let mut found = 0;
+        for (k, m) in MODELS.iter().enumerate() {
+            let all = muzzles(m.name, m.radius);
+            if all.is_empty() {
+                continue;
+            }
+            found += 1;
+            let near = built(k).near;
+            let ends = |at: Vec3| {
+                let beside = |p: &Vec3| (p.x - at.x).hypot(p.y - at.y) < 0.35;
+                near.iter().flat_map(|p| &p.shape.pos).filter(|p| beside(p)).any(|p| (p.z - at.z).abs() < 0.3)
+            };
+            for (n, a) in all.iter().enumerate() {
+                assert!(ends(a.at), "{}: nothing ends at {}", m.name, a.at);
+                if a.mount != Mount::Middle {
+                    continue;
+                }
+                let other = Vec3::new(-a.at.x, a.at.y, a.at.z);
+                assert!(all.iter().any(|b| b.at.distance(other) < 1e-3), "{}: {} alone", m.name, a.at);
+                let next = all[(n + 1) % all.len()].at;
+                assert!(a.at.x == 0.0 || next.x == 0.0 || a.at.x * next.x < 0.0, "{}: one side twice", m.name);
+            }
+        }
+        assert!(found >= 15, "{found}");
+        // Three men on their own feet, and the side the gunship turns to what it circles.
+        let site = muzzles("GLA Rocket Site", 6.43);
+        assert!(site.len() == 3 && site.iter().all(|m| matches!(m.mount, Mount::About(p) if p != Vec3::ZERO)));
+        let ship = muzzles("EU Gunship", 6.0);
+        assert!(ship.len() == 2 && ship.iter().all(|m| m.mount == Mount::Hull && m.at.x < -2.0));
+        for (name, n) in
+            [("APA Gatling Tank", 2), ("APA Heavy Tank", 2), ("APA Colossus Tank", 2), ("GLA Gun Truck", 4)]
+        {
+            assert_eq!(muzzles(name, 3.0).len(), n, "{name}");
+        }
     }
 
     /// The stored shade is what the models cast today; with `G2_BAKE` set, it is written anew.

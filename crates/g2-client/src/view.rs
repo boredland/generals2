@@ -64,6 +64,171 @@ impl Wreck {
     }
 }
 
+/// What is left of a vehicle, or its turret, on its way through the air: `vel` and `spin` a
+/// second. One that `bursts` goes up in a second blast, `size` wide, where it comes down.
+#[derive(Component)]
+struct Flung {
+    vel: Vec3,
+    spin: Vec3,
+    ground: f32,
+    bursts: bool,
+    size: f32,
+}
+
+/// Leaves the hulk of each vehicle and aircraft shot down in plain sight, burnt black, for its
+/// root to go without (`sync_entities`). As in Zero Hour a tank's turret is blown off it, a light
+/// vehicle is thrown up into the air and goes up again where it lands, and an aircraft falls. What
+/// was run over is pressed flat where it stood.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn leave_hulks(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    assets: Res<Assets3d>,
+    mirror: Res<Mirror>,
+    hits: Res<crate::sim::Hits>,
+    roots: Query<(&Transform, &Children, &InheritedVisibility), With<SimRef>>,
+    bodies: Query<(&GlobalTransform, &Children), With<Body>>,
+    parts: Query<(&crate::procanim::Moving, &Transform), Without<SimRef>>,
+) {
+    use crate::models::Motion;
+    for shot in &hits.0 {
+        let crate::sim::Shot::Hit { killed: true, target: Some(what), on: Some(id), at: spot, crushed, .. } = *shot
+        else {
+            continue;
+        };
+        let def = sim.world.rules.def(what);
+        let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
+        if !vehicle || sim.world.entity(id).is_some() || assets.alpha.contains_key(def.name) {
+            continue;
+        }
+        let Some((root, children, seen)) = mirror.0.get(&id).and_then(|&r| roots.get(r).ok()) else { continue };
+        let Some(body) = children.iter().find(|&c| bodies.contains(c)).filter(|_| seen.get()) else { continue };
+        let (at, inside) = bodies.get(body).unwrap();
+        let mut at = at.compute_transform();
+        if crushed {
+            at.scale.y *= FLAT;
+        }
+        let ground = sim.ground_y(at.translation.x, at.translation.z);
+        let r = def.radius.to_f32();
+        let salt = (id.index as f32 * 0.618_034).fract() * std::f32::consts::TAU;
+        let side = Vec3::new(salt.cos(), 0.0, salt.sin());
+        let fling = |vel: Vec3, spin: Vec3, bursts: bool| Flung { vel, spin, ground, bursts, size: r };
+        let wreck = Wreck { age: 0.0, life: UNIT_WRECK_SECS, depth: r + 1.0, ground };
+        for part in inside.iter() {
+            commands.entity(part).remove::<crate::procanim::Moving>();
+        }
+        commands.entity(body).remove::<(ChildOf, Body)>().insert((crate::menu::MatchEntity, at, wreck));
+        // One that burns first keeps its paint, and its turret, until it goes up.
+        if let Some(secs) = crate::fx::burns(def, id).filter(|_| !crushed) {
+            commands.entity(body).insert(Burning(secs, spot));
+            continue;
+        }
+        for part in inside.iter() {
+            commands.entity(part).insert(MeshMaterial3d(assets.rubble.clone()));
+        }
+        if crushed {
+            continue;
+        }
+        let gait = crate::fx::Gait::of(def);
+        if gait == crate::fx::Gait::Airborne {
+            let ahead = root.rotation * Vec3::Z * 9.0;
+            commands.entity(body).insert(fling(ahead, Vec3::new(0.7, 2.6, 0.0), true));
+        } else if gait == crate::fx::Gait::Wheeled {
+            commands.entity(body).insert(fling(side * 2.5 + Vec3::Y * 13.0, side.cross(Vec3::Y) * -4.2, true));
+        } else {
+            let hub = |p: Entity| match parts.get(p).ok()?.0.motion {
+                Motion::Turret(hub) | Motion::Barrel { pivot: hub, .. } => Some(hub),
+                Motion::Rotary { mount: Some((hub, _)), .. } => Some(hub),
+                _ => None,
+            };
+            let top: Vec<Entity> = inside.iter().filter(|&p| hub(p).is_some()).collect();
+            if let Some(hub) = top.first().and_then(|&p| hub(p)) {
+                // It turns over once about its own middle in the air, and lies where it drops: it is
+                // hollow below, so it lands the right way up.
+                let hub = hub + Vec3::Y * LYING;
+                for &part in &top {
+                    let mut tf = *parts.get(part).unwrap().1;
+                    tf.translation -= hub;
+                    commands.entity(part).insert(tf);
+                }
+                let at = Transform { translation: at.transform_point(hub), ..at };
+                let wreck = Wreck { age: 0.0, life: UNIT_WRECK_SECS, depth: 3.0, ground };
+                let (up, drop) = (15.0, (at.translation.y - ground - LYING).max(0.0));
+                let turn = std::f32::consts::TAU * FALL / (up + (up * up + 2.0 * FALL * drop).sqrt());
+                let hop = Flung {
+                    ground: ground + LYING,
+                    ..fling(side * 6.5 + Vec3::Y * up, side.cross(Vec3::Y) * -turn, false)
+                };
+                let turret = (crate::menu::MatchEntity, at, Visibility::default(), wreck, hop);
+                commands.spawn(turret).add_children(&top);
+            }
+        }
+    }
+}
+
+/// A vehicle on fire, for so many seconds yet, and where: then it goes up and is burnt black.
+#[derive(Component)]
+struct Burning(f32, g2_sim::Vec2);
+
+fn burn(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    time: Res<Time>,
+    assets: Res<Assets3d>,
+    mut heard: Option<ResMut<crate::sim::Heard>>,
+    mut q: Query<(Entity, &mut Burning, &Children)>,
+) {
+    for (id, mut b, parts) in &mut q {
+        // As the fire on it does (`fx::live`).
+        b.0 -= if sim.speed == 0 { 0.0 } else { time.delta_secs() };
+        if b.0 > 0.0 {
+            continue;
+        }
+        commands.entity(id).remove::<Burning>();
+        for part in parts.iter() {
+            commands.entity(part).insert(MeshMaterial3d(assets.rubble.clone()));
+        }
+        if let Some(heard) = &mut heard {
+            heard.0.push((crate::audio::Cue::Kill { building: false }, Some(b.1)));
+        }
+    }
+}
+
+/// How much of its height a vehicle keeps that was run over.
+const FLAT: f32 = 0.35;
+/// How high the middle of a turret that lies on the ground is.
+const LYING: f32 = 0.7;
+/// How fast what is flung falls, metres a second each second.
+const FALL: f32 = 32.0;
+
+/// Moves what was `Flung` until it comes down.
+fn fling(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    time: Res<Time>,
+    living: Option<ResMut<crate::fx::Living>>,
+    mut q: Query<(Entity, &mut Flung, &mut Transform)>,
+) {
+    let Some(mut living) = living else { return };
+    let dt = time.delta_secs() * sim.speed as f32;
+    for (id, mut f, mut tf) in &mut q {
+        f.vel.y -= FALL * dt;
+        tf.translation += f.vel * dt;
+        tf.rotation = Quat::from_scaled_axis(f.spin * dt) * tf.rotation;
+        if f.vel.y < 0.0 && tf.translation.y <= f.ground {
+            tf.translation.y = f.ground;
+            commands.entity(id).remove::<Flung>();
+            // It comes to rest nearly flat.
+            let flat = Vec3::new(0.1, 1.0, 0.06).normalize();
+            tf.rotation = Quat::from_rotation_arc(tf.rotation * Vec3::Y, flat) * tf.rotation;
+            if f.bursts {
+                living.later.push((0.0, tf.translation + Vec3::Y, f.size * 0.7));
+                commands.entity(id).despawn();
+            }
+        }
+    }
+}
+
 const SINK_SECS: f32 = 6.0;
 /// Unit and building wrecks stay this long.
 const UNIT_WRECK_SECS: f32 = 25.0;
@@ -81,7 +246,7 @@ pub struct Mirror(pub BTreeMap<EntityId, Entity>);
 fn part_meshes(meshes: &mut Assets<Mesh>) -> PartMeshes {
     let mut out = PartMeshes::default();
     for def in g2_rules::rules().defs.iter().filter(|d| d.deploy.is_some()) {
-        for p in models::outriggers(def.radius.to_f32()) {
+        for p in models::outriggers(def) {
             let key = crate::surface::key(&p);
             out.parts.entry(key).or_insert_with(|| meshes.add(crate::surface::part_mesh(key)));
         }
@@ -286,7 +451,7 @@ impl Plugin for ViewPlugin {
                 setup_scene.run_if(crate::menu::scene_start),
                 crate::look::reflect,
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
-                crate::procanim::leave_bodies,
+                (crate::procanim::leave_bodies, leave_hulks).chain(),
                 stock,
                 sync_entities,
                 crate::site::build,
@@ -294,7 +459,7 @@ impl Plugin for ViewPlugin {
                 choose_detail,
                 crate::procanim::drive,
                 crate::procanim::pose_parts,
-                crate::procanim::lay_bodies,
+                (crate::procanim::rock_hulls, burn, fling, crate::procanim::lay_bodies).chain(),
                 crate::fx::setup.run_if(crate::menu::scene_start),
                 crate::birds::setup.run_if(crate::menu::scene_start),
                 // Before the shots are drained, so the bangs scatter the birds.
@@ -610,7 +775,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
                 .with_children(|s| spawn_parts(s, assets, None, faction, team, false, &scaffold));
         }
         if def.deploy.is_some() && alpha.is_none() {
-            let legs = models::outriggers(def.radius.to_f32());
+            let legs = models::outriggers(def);
             c.spawn((Outriggers, Transform::default(), Visibility::Hidden))
                 .with_children(|s| spawn_parts(s, assets, Some(owner), faction, team, vehicle, &legs));
         }
@@ -775,11 +940,17 @@ fn interpolate(
         let heading = now - before;
         let yaw = |d: Vec3| Quat::from_rotation_y(d.x.atan2(d.z));
         let Some(flight) = e.flight else {
-            at.y = ground + flight_height(&sim, e);
-            tf.translation = at;
-            if heading.length_squared() > 1e-6 {
-                tf.rotation = yaw(heading);
+            let want = flight_height(&sim, e);
+            at.y = ground + want;
+            let was = tf.translation.y - ground;
+            let def = sim.world.rules.def(e.def);
+            if def.flies() && def.collector().is_some() && (0.0..=LIFT).contains(&was) {
+                // It climbs away from the dock rather than jumping up.
+                let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
+                at.y = ground + was + (want - was).clamp(-14.0 * dt, 14.0 * dt);
             }
+            tf.translation = at;
+            tf.rotation = Quat::from_rotation_y(prev.bearings(e, alpha)[0]);
             continue;
         };
         // A plane climbs from its stand and comes down to it, leans into its turns, and is
@@ -809,16 +980,65 @@ fn interpolate(
 /// How high an aircraft flies above the ground: the alpha helicopters' `AirCeiling` (16.5).
 pub const FLIGHT_HEIGHT: f32 = 16.5;
 
+/// How much higher each of three support planes flies than the one before, so those that meet pass
+/// over each other.
+const TIER: f32 = 2.5;
+
+/// How high up the lowest of the support planes flies, and what it drops falls from.
+///
+/// src: Zero Hour's `PreferredHeight` is 100 for helicopters and jets, 130 for the Spectre, 150 for
+/// the A-10, 90 for the spy drone and 50 for the other drones. Its cargo planes and bombers are at
+/// 100 too and fly through helicopters, as nothing in the air collides there; ours go as high as
+/// the gunship.
+pub const SUPPORT_HEIGHT: f32 = FLIGHT_HEIGHT * 1.3;
+
+/// How high above the ground the `def` with this `id` flies on its way.
+pub fn cruise(def: &g2_sim::Def, id: EntityId) -> f32 {
+    let tier = (id.index % 3) as f32 * TIER;
+    match def.name {
+        _ if !def.flies() => 0.0,
+        // Its model hovers this high.
+        _ if def.collector().is_some() => 7.2,
+        "EU Strike Jet" => FLIGHT_HEIGHT * 1.5 + tier,
+        "EU Spy Drone" => FLIGHT_HEIGHT * 0.9,
+        n if n.ends_with("Drone") => FLIGHT_HEIGHT * 0.5,
+        _ if def.is_support_jet() => SUPPORT_HEIGHT + tier,
+        _ => FLIGHT_HEIGHT,
+    }
+}
+
+/// How far a flying collector rises over the roofs between pile and depot, where it comes down to
+/// load, as Zero Hour's Chinook does.
+const LIFT: f32 = 5.0;
+
+fn lift(sim: &Sim, e: &g2_sim::Entity) -> f32 {
+    use g2_sim::Order;
+    use g2_sim::entity::GatherPhase;
+    let to = match e.order {
+        Order::Gather { pile, phase: GatherPhase::ToPile } => sim.world.entity(pile).map(|p| (p.pos, p.def)),
+        Order::Gather { phase: GatherPhase::ToDepot { depot }, .. } => sim.world.entity(depot).map(|d| (d.pos, d.def)),
+        Order::Move { target, .. } => Some((target, e.def)),
+        _ => None,
+    };
+    to.map_or(0.0, |(at, def)| {
+        let edge = sim.world.rules.def(def).radius.to_f32() + sim.world.rules.def(e.def).radius.to_f32();
+        ((at.distance(e.pos).to_f32() - edge - 2.0) * 0.5).clamp(0.0, LIFT)
+    })
+}
+
 /// How high up an airfield's stands are.
 const STAND_HEIGHT: f32 = 0.34;
 
 /// How high `e` is above the ground: `FLIGHT_HEIGHT` for aircraft, 0 for ground units, and for a
-/// plane in between as it comes in to land. The collector's model hovers of itself.
+/// plane in between as it comes in to land. The collector's model hovers of itself; this is how
+/// much higher it goes.
 pub fn flight_height(sim: &Sim, e: &g2_sim::Entity) -> f32 {
     use g2_sim::entity::FlightPhase;
     let def = sim.world.rules.def(e.def);
     match e.flight {
-        _ if !def.flies() || def.collector().is_some() => 0.0,
+        _ if !def.flies() => 0.0,
+        _ if def.collector().is_some() => lift(sim, e),
+        _ if def.is_support_jet() => cruise(def, e.id),
         Some(f) if !f.aloft() => STAND_HEIGHT,
         Some(g2_sim::entity::Flight { field: Some(field), phase: FlightPhase::Landing, .. }) => {
             let left = sim.world.touchdown(field, e.pos).map_or(f32::MAX, |at| at.distance(e.pos).to_f32());
@@ -854,7 +1074,9 @@ fn spawn_effects(
             spawn_wreck(&mut commands, &assets, &palette, &sim, &mut living, at, def, age);
         }
     }
-    for (at, def) in crate::fx::spawn_shots(&mut commands, &palette, &sim, &mut living, hits.0.drain(..)) {
+    for (at, def) in
+        crate::fx::spawn_shots(&mut commands, &palette, &sim, &mut living, hits.0.drain(..), frozen.is_some())
+    {
         spawn_wreck(&mut commands, &assets, &palette, &sim, &mut living, at, def, 0.0);
     }
     let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() };
@@ -991,8 +1213,11 @@ struct MineMark(g2_sim::Vec2);
 /// canister where each was set, so its owner knows the cover is there. Nobody else sees one.
 fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d>>, drawn: Query<(Entity, &MineMark)>) {
     let Some(assets) = assets else { return };
-    let mine: Vec<_> = sim.world.mines().iter().filter(|t| t.owner == sim.local).collect();
-    if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.iter().any(|t| t.at == m.0)) {
+    let mut mine: Vec<g2_sim::Vec2> = sim.world.mines().iter().filter(|t| t.owner == sim.local).map(|t| t.at).collect();
+    for f in sim.world.minefields().iter().filter(|f| f.owner == sim.local) {
+        mine.extend(f.spots());
+    }
+    if mine.len() * 2 == drawn.iter().count() && drawn.iter().all(|(_, m)| mine.contains(&m.0)) {
         return;
     }
     for (e, _) in &drawn {
@@ -1005,13 +1230,13 @@ fn sync_mines(mut commands: Commands, sim: Res<Sim>, assets: Option<Res<Assets3d
     ) else {
         return;
     };
-    for t in mine {
-        let base = sim.to_world(t.at);
+    for at in mine {
+        let base = sim.to_world(at);
         let parts = [(dark, Vec3::new(1.4, 0.5, 1.4), 0.25), (hazard, Vec3::new(1.0, 0.25, 1.0), 0.6)];
         for (material, size, y) in parts {
             commands.spawn((
                 crate::menu::MatchEntity,
-                MineMark(t.at),
+                MineMark(at),
                 Mesh3d(assets.cylinder.clone()),
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(base + Vec3::Y * y).with_scale(size),
@@ -1072,6 +1297,28 @@ mod tests {
     use super::*;
     use g2_sim::{CommandKind, PlayerId, PlayerSetup, Vec2};
 
+    /// Support planes fly clear above every other aircraft, and those that meet above each other.
+    #[test]
+    fn support_planes_fly_above_the_rest() {
+        let id = |index| EntityId { index, generation: 0 };
+        let (support, rest): (Vec<_>, Vec<_>) = g2_rules::rules()
+            .defs
+            .iter()
+            .filter(|d| d.is_unit() && d.flies())
+            .partition(|d| cruise(d, id(0)) > FLIGHT_HEIGHT);
+        let names: Vec<_> = support.iter().map(|d| d.name).collect();
+        for name in
+            ["EU Strike Jet", "EU Gunship", "EU Cargo Plane", "APA Cargo Plane", "APA Bomber", "GLA Cargo Plane"]
+        {
+            assert!(names.contains(&name), "{name}");
+        }
+        let top = rest.iter().map(|d| cruise(d, id(0))).fold(0.0, f32::max);
+        for d in support {
+            assert!((0..3).all(|k| cruise(d, id(k)) > top + 4.0), "{}", d.name);
+            assert!((cruise(d, id(0)) - cruise(d, id(1))).abs() > 2.0, "{}", d.name);
+        }
+    }
+
     /// A remembered enemy building destroyed out of sight keeps its model (a ghost), so the
     /// player doesn't learn of the kill; once its spot is seen again the ghost goes.
     #[test]
@@ -1108,7 +1355,7 @@ mod tests {
             app.world_mut().resource_mut::<Sim>().order(CommandKind::Move { units: vec![dozer], target });
         };
         // Scout the enemy command center, then drive home until it is out of sight.
-        order(&mut app, cc_pos - Vec2::from_int(14, 14));
+        order(&mut app, cc_pos - Vec2::from_int(21, 0));
         step_until(&mut app, &|s| s.remembers(cc), "scouted");
         order(&mut app, home);
         step_until(&mut app, &|s| !s.sees(s.world.entity(cc).unwrap()), "out of sight");
@@ -1121,7 +1368,7 @@ mod tests {
         assert!(app.world().resource::<Sim>().remembers(cc));
         assert!(app.world().resource::<Mirror>().0.contains_key(&cc), "a ghost stays");
         // Back in sight of the spot: the sim forgets it and the ghost goes.
-        order(&mut app, cc_pos - Vec2::from_int(14, 14));
+        order(&mut app, cc_pos - Vec2::from_int(21, 0));
         step_until(&mut app, &|s| !s.remembers(cc), "seen again");
         app.update();
         assert!(!app.world().resource::<Mirror>().0.contains_key(&cc), "the ghost is gone");
@@ -1159,7 +1406,12 @@ mod tests {
             tracer: false,
             target: killed.then_some(def),
             look: None,
-            air: (false, false),
+            air: (0.0, 0.0),
+            gun: None,
+            on: None,
+            nth: 0,
+            hull: 0.0,
+            crushed: false,
         };
         app.world_mut().resource_mut::<crate::sim::Hits>().0.push(hit(true));
         app.update();
@@ -1216,12 +1468,15 @@ mod tests {
                 flight: 20,
                 done,
                 look,
+                arc: None,
+                gun: None,
+                stand: (0.0, 0.0),
             });
         }
         app.update();
         let mut shells: Vec<(f32, f32, f32)> = app
             .world_mut()
-            .query::<(&crate::fx::Flight, &Transform)>()
+            .query_filtered::<(&crate::fx::Flight, &Transform), Without<crate::fx::Billboard>>()
             .iter(app.world())
             .map(|(f, tf)| (tf.translation.x, f.age, f.life))
             .collect();
