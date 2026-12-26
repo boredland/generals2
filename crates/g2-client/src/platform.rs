@@ -49,7 +49,7 @@ mod imp {
         0
     }
 
-    pub fn page_music(_volume: f32) -> bool {
+    pub fn page_music(_side: &str, _volume: f32) -> bool {
         false
     }
 
@@ -148,13 +148,14 @@ mod imp {
         count().map_or(0, |n| n as usize)
     }
 
-    /// Has the page play the soundtrack from YouTube at `volume` (0: silence); false when the
-    /// player hasn't turned it on or it isn't there yet, and ours plays.
-    pub fn page_music(volume: f32) -> bool {
+    /// Has the page play the soundtrack from YouTube at `volume` (0: silence), the pieces of
+    /// `side` (`voice::side_key`; "" in the menus); false when the player hasn't turned it on or it isn't
+    /// there yet, and ours plays.
+    pub fn page_music(side: &str, volume: f32) -> bool {
         let play = || {
             let w = web_sys::window()?;
             let f = js_sys::Reflect::get(&w, &"pageMusic".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
-            f.call1(&w, &f64::from(volume).into()).ok()?.as_bool()
+            f.call2(&w, &side.into(), &f64::from(volume).into()).ok()?.as_bool()
         };
         play().unwrap_or(false)
     }

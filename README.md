@@ -67,7 +67,7 @@ what does another job than in Zero Hour, unit by unit.
   sculpted by code (`sculpt/`), every texture and sound made at startup or in the build, the interface our own.
   The music follows the fighting; units and each side's announcer speak lines of our own (`voice/`, text-to-speech).
   Players who own Generals or Zero Hour can use its voices and effects instead: *Sound sources* reads them from their folder, in the browser.
-  The original soundtrack can play from a YouTube playlist, in a small player over the game: off until turned on there, and nothing is loaded from YouTube before.
+  The original soundtrack can play from a YouTube playlist, in a small player over the game that folds to a bar with play and next, each side with its own pieces: off until turned on there, and nothing is loaded from YouTube before.
 - **Map reader** (`crates/g2-maps`): all 174 official `.map` files parse in a test.
 
 Not yet: recorded music and voices (what is there is synthesized).
