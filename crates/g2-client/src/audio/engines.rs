@@ -1,5 +1,5 @@
 //! What runs: a machine is heard to set off, and while it goes its kind is one steady sound,
-//! louder the more of them are near the camera's focus: tracks, wheels, bikes, rotors, drones and jets.
+//! louder the more of them are near the camera's focus: tracks, wheels, bikes, rotors, drones, jets and boats.
 //! Under all of it blows a little wind. A player hears only what they see.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ pub enum Bed {
 }
 
 impl Bed {
-    pub const ALL: [Bed; 8] = [
+    pub const ALL: [Bed; 9] = [
         Bed::Engine(Engine::Tracks),
         Bed::Engine(Engine::Wheels),
         Bed::Engine(Engine::Bike),
@@ -30,6 +30,7 @@ impl Bed {
         Bed::Engine(Engine::Drone),
         Bed::Engine(Engine::Bees),
         Bed::Engine(Engine::Jet),
+        Bed::Engine(Engine::Boat),
         Bed::Wind,
     ];
 
@@ -43,6 +44,8 @@ impl Bed {
             Bed::Engine(Engine::Drone) => "run-drone",
             Bed::Engine(Engine::Bees) => "run-bees",
             Bed::Engine(Engine::Jet) => "run-jet",
+            Bed::Engine(Engine::Boat) => "run-boat",
+            Bed::Engine(Engine::Duck) => "run-duck",
             Bed::Wind => "wind",
         }
     }
@@ -171,6 +174,9 @@ pub fn run(
         let mut near: BTreeMap<Engine, Vec<f32>> = BTreeMap::new();
         for e in world.entities().filter(|e| e.inside.is_none()) {
             let Some(engine) = Engine::of(world.rules.def(e.def)) else { continue };
+            if engine == Engine::Duck {
+                continue;
+            }
             // What hovers has its rotor turning.
             if (matches!(engine, Engine::Rotor | Engine::Drone | Engine::Bees) || seen.moves(e.id)) && sees(e.pos) {
                 let gain = attenuation(Vec2::new(e.pos.x.to_f32(), e.pos.y.to_f32()).distance(focus));
@@ -300,6 +306,8 @@ mod tests {
         }
         assert_eq!((of("AOC Bee"), of("AOC Gamer")), (Some(Engine::Bees), None));
         assert_eq!(of("AOC Special Delivery"), Some(Engine::Wheels));
+        assert_eq!((of("AOC Bathtub"), of("APA Flagship")), (Some(Engine::Boat), Some(Engine::Boat)));
+        assert_eq!(of("AOC Rubber Duck"), Some(Engine::Duck));
     }
 
     /// More machines are louder, nearer ones too, and no army gets over the bed's own level.

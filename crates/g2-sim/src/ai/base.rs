@@ -4,8 +4,8 @@
 use super::{Ai, find_spot, find_spot_toward, near_base, other_starts, roles, stand_off, strength};
 use crate::command::{Aim, CommandKind};
 use crate::defs::{
-    AbilityKind, Act, Blast, BuildingRole, Cargo, Class, Def, DefId, Fitting, Power, PowerKind, Rules, ScienceId,
-    UpgradeId, Weapon,
+    AbilityKind, Act, Blast, BuildingRole, Cargo, Class, Def, DefId, Fitting, Origin, Power, PowerKind, Rules,
+    ScienceId, UpgradeId, Weapon,
 };
 use crate::entity::{Entity, EntityId, FlightPhase, Order};
 use crate::fixed::{Fx, Vec2};
@@ -196,6 +196,11 @@ pub(super) fn earning(world: &World, player: crate::entity::PlayerId, mine: &[&E
     })
 }
 
+/// Whether it makes what marches or flies: boats are an extra.
+fn makes_army(d: &Def) -> bool {
+    d.role() == Some(BuildingRole::Factory) && !d.shore
+}
+
 /// Whether it makes nothing that stays on the ground.
 fn airfield(rules: &Rules, b: DefId) -> bool {
     let d = rules.def(b);
@@ -251,6 +256,7 @@ impl Ai {
         let mut at_it = self.specialists(&look, &hands, out);
         // Whoever is at something with their hands is left at it.
         at_it.extend(self.roles(&look, out));
+        at_it.extend(self.navy(&look, out));
         at_it.extend(self.finders(&look, out));
         self.planes(&look, out);
         // Idle collectors back to work.
@@ -315,6 +321,7 @@ impl Ai {
                 .filter_map(|p| {
                     if p.science == Some(s) {
                         return Some(match p.kind {
+                            PowerKind::Volley { origin: Origin::Water, .. } if !self.has_waterside(world) => 0,
                             PowerKind::Shelling { .. } | PowerKind::Gunship { .. } | PowerKind::Volley { .. } => 9,
                             PowerKind::Flyby { cargo: Cargo::Bomb(_), .. } => 9,
                             PowerKind::Flyby { cargo: Cargo::Unit(_), .. } | PowerKind::Ambush { count: 2.., .. } => 7,
@@ -392,6 +399,10 @@ impl Ai {
                 look.home,
                 front.map_or(look.home, |f| look.home.step_toward(f, Fx::from_int(40))),
             ),
+            _ if d.shore => {
+                let hand = builder(look.home, &busy).and_then(|b| world.entity(b));
+                hand.and_then(|b| self.harbour(look, def, b.pos))
+            }
             _ => find_spot(world, def, look.home),
         };
         if let Some(pos) = pos
@@ -421,8 +432,7 @@ impl Ai {
         let hard = self.level == AiLevel::Hard;
         let credits = world.player(me).credits;
 
-        let mut factories: Vec<DefId> =
-            offers.iter().copied().filter(|&b| rules.def(b).role() == Some(BuildingRole::Factory)).collect();
+        let mut factories: Vec<DefId> = offers.iter().copied().filter(|&b| makes_army(rules.def(b))).collect();
         factories.sort_by_key(|&b| (airfield(rules, b), rules.def(b).cost.credits));
         let field = factories.iter().copied().find(|&b| airfield(rules, b));
         let ground: Vec<DefId> = factories.iter().copied().filter(|&b| Some(b) != field).collect();
@@ -445,6 +455,11 @@ impl Ai {
         // What finds who hides, where the guns don't.
         let blind = gun(true).is_some_and(|g| rules.def(g).detection == Fx::ZERO);
         let ear = find(&|d| d.weapon().is_none() && d.detection > Fx::ZERO).filter(|_| blind);
+        // What launches boats, where they get anywhere.
+        let ramp = find(&|d| d.shore).filter(|&r| !easy && have(r) == 0).filter(|&r| {
+            let hand = look.mine.iter().find(|e| rules.def(e.def).is_constructor() && e.inside.is_none());
+            hand.is_some_and(|b| self.harbour(look, r, b.pos).is_some())
+        });
         // What it wants, how many of it, and from how big an army on.
         let mut goals: Vec<(Option<DefId>, usize, usize)> = vec![(find(&is_supply), 1, 0)];
         goals.extend(ground.iter().map(|&f| (Some(f), 1, 0)));
@@ -459,6 +474,7 @@ impl Ai {
                 (ear, 1, 8),
                 (field, 1, 9),
                 (labs(true), 1, 11),
+                (ramp, 1, 12),
                 (find(&role(BuildingRole::Superweapon)), 1, 13),
                 (gun(true), 3, 15),
                 (gun(false), 2, 17),
@@ -710,7 +726,7 @@ impl Ai {
         {
             for (b, d) in rules.defs.iter().enumerate() {
                 let theirs = d.faction == Some(p.1.faction) && d.like.is_none();
-                if !theirs || d.role() != Some(BuildingRole::Factory) || d.hangar.is_some() {
+                if !theirs || !makes_army(d) || d.hangar.is_some() {
                     continue;
                 }
                 let b = rules.own(p.1.general, DefId(b as u16));
@@ -768,7 +784,7 @@ impl Ai {
             .filter(|&u| {
                 rules.def(u).is_unit() && world.unlocked(me, u) && world.has_needs(me, u) && !rules.def(u).unique
             })
-            .filter(|&u| guns(rules.def(u)).next().is_some())
+            .filter(|&u| guns(rules.def(u)).next().is_some() && !rules.def(u).floats)
             .map(|u| (worth(rules, u, &foes), world.cost_of(u).credits))
             .max()
             .unwrap_or((0, 0));
@@ -829,7 +845,7 @@ impl Ai {
                 offers
                     .iter()
                     .copied()
-                    .filter(|&u| guns(rules.def(u)).next().is_some())
+                    .filter(|&u| guns(rules.def(u)).next().is_some() && !rules.def(u).floats)
                     // One flying transport draws fire off the others; more are too dear for that.
                     .filter(|&u| {
                         let carries = rules.def(u).flies() && rules.def(u).garrison.is_some();
@@ -1204,7 +1220,10 @@ impl Ai {
                 .max_by_key(|&(w, p)| (w, p.x, p.y))
                 .map(|b| b.1)
         };
-        let all: Vec<(Vec2, i64)> = units.iter().chain(&buildings).copied().collect();
+        let mut all: Vec<(Vec2, i64)> = units.iter().chain(&buildings).copied().collect();
+        if matches!(power.kind, PowerKind::Volley { origin: Origin::Water, .. }) {
+            all.retain(|t| world.water_near(t.0, crate::sea::REACH).is_some());
+        }
         let front = other_starts(world, me, look.home).into_iter().min_by_key(|&s| (s.distance(look.home), s.x, s.y));
         // Beside the enemy building with the fewest guns around it, for those who land there.
         let landing = || {

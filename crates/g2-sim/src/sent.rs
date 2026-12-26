@@ -61,6 +61,10 @@ impl World {
         if self.cut_off(e) || e.hp <= 0 {
             return;
         }
+        if self.rules.def(e.def).floats {
+            self.swim(id, at, by);
+            return;
+        }
         let (pos, owner, speed, wired, def) = (e.pos, e.owner.unwrap(), self.speed_of(e), self.wired(e), e.def);
         // Bees know their way, and what a volley sends is too big for a point defence.
         let felt = self.rules.def(def).linked || e.sent.as_ref().is_some_and(|s| s.weapon.is_missile());
@@ -91,6 +95,43 @@ impl World {
         self.strike(by, owner, sent.def, target, sent.weapon, at, None, true);
     }
 
+    /// A tick of a torpedo run: through the water to `at`, and there it goes off at the nearest
+    /// building of an enemy's ashore or, with none, at whatever else of theirs is near, and at a bridge.
+    fn swim(&mut self, id: EntityId, at: Vec2, by: EntityId) {
+        let speed = self.speed_of(self.entities.get(id).unwrap());
+        let (pos, there) = self.approach(id, at, Fx::ZERO, speed);
+        let e = self.entities.get_mut(id).unwrap();
+        e.pos = pos;
+        if !there {
+            return;
+        }
+        e.hp = 0;
+        let (owner, Some(sent)) = (e.owner.unwrap(), e.sent.as_deref().copied()) else { return };
+        let gap = |t: &crate::Entity| (t.pos.distance(pos) - self.rules.def(t.def).radius).max(Fx::ZERO);
+        let target = self
+            .entities
+            .iter()
+            .filter(|t| self.hostile(owner, t.owner) && t.hp > 0 && t.inside.is_none() && !self.aloft(t))
+            .filter(|t| gap(t) <= crate::sea::REACH)
+            .min_by_key(|t| (!self.rules.def(t.def).is_building(), gap(t), t.id))
+            .map(|t| (t.id, t.pos, gap(t)));
+        let spot = target.map_or(pos, |(_, to, gap)| pos.step_toward(to, gap));
+        let bridge = (0..self.map.bridges.len() as u16).find(|&i| {
+            let b = &self.map.bridges[i as usize];
+            self.bridge_attackable(i) && b.distance(pos) <= crate::sea::REACH + b.width / Fx::from_int(2)
+        });
+        self.events.push(Event::Landed {
+            at: spot,
+            radius: sent.weapon.splash,
+            source: ShellSource::Blast { def: sent.def },
+        });
+        if let Some(i) = bridge {
+            let aim = self.map.bridges[i as usize].nearest(pos);
+            self.hit_bridge(i, sent.weapon.damage, owner, pos, aim);
+        }
+        self.strike(by, owner, sent.def, target.map(|t| t.0), sent.weapon, spot, None, true);
+    }
+
     /// Whether as many of `owner`'s as it takes are on their way to run into `target` with `w`.
     pub(crate) fn rammed(&self, target: EntityId, w: Weapon) -> bool {
         let t = self.entities.get(target).unwrap();
@@ -119,6 +160,10 @@ impl World {
                 Origin::Site => (base.map(|b| b.0), base.map_or(at, |b| b.1), spot, None),
                 Origin::Edge => (None, self.flight_line(player, at).0, spot, None),
                 Origin::There => (None, spot, at, Some(spread)),
+                Origin::Water => {
+                    let Some((from, to)) = self.torpedo_run(player, at) else { return };
+                    (None, from, to, None)
+                }
             };
             let at_tick = first + k * every_ticks;
             self.launches.push(Launch { owner: player, def, at_tick, site, from, to, homes, blast });

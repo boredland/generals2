@@ -15,7 +15,7 @@ fn card(k: u32) -> Vec3 {
 }
 
 /// A row of logs from `a` to `b`, each lying along `along` and `l` long.
-fn logs(c: &mut Clay, a: Vec3, b: Vec3, along: Vec3, l: f32, r: f32, seed: u32) {
+pub(super) fn logs(c: &mut Clay, a: Vec3, b: Vec3, along: Vec3, l: f32, r: f32, seed: u32) {
     let n = (a.distance(b) / (r * 2.0)).round().max(1.0) as usize;
     for k in 0..n {
         let p = a.lerp(b, (k as f32 + 0.5) / n as f32);
@@ -26,7 +26,7 @@ fn logs(c: &mut Clay, a: Vec3, b: Vec3, along: Vec3, l: f32, r: f32, seed: u32) 
 }
 
 /// A gabled shed `r` with walls `h` high and a roof of iron rising by `rise`, its ridge along Z.
-fn shed(c: &mut Clay, r: [f32; 4], h: f32, rise: f32, wall_: Vec3, roof: Vec3) {
+pub(super) fn shed(c: &mut Clay, r: [f32; 4], h: f32, rise: f32, wall_: Vec3, roof: Vec3) {
     let [x0, x1, z0, z1] = r;
     let mid = (x0 + x1) / 2.0;
     c.bevel = 0.04;
@@ -66,7 +66,7 @@ fn shed(c: &mut Clay, r: [f32; 4], h: f32, rise: f32, wall_: Vec3, roof: Vec3) {
 }
 
 /// The emblem laid on the right (`s` 1) or left slope of a `shed`'s roof.
-fn on_roof(c: &mut Clay, r: [f32; 4], h: f32, rise: f32, s: f32, z: f32, size: f32) {
+pub(super) fn on_roof(c: &mut Clay, r: [f32; 4], h: f32, rise: f32, s: f32, z: f32, size: f32) {
     let (mid, w) = ((r[0] + r[1]) / 2.0, (r[1] - r[0]) / 2.0);
     c.set(v(mid + s * w * 0.52, G + h + rise * 0.48 + 0.2, z), turn(0.0, 0.0, -s * (rise / w).atan()), |c| {
         c.set(Vec3::ZERO, turn(s * PI / 2.0, 0.0, 0.0), |c| plate(c, size));
@@ -845,9 +845,8 @@ pub(super) fn eavesdropper(c: &mut Clay) -> Finish {
     done(finish())
 }
 
-/// The Flamingo Pond, home of the Flamboyance: eight pink missiles on their rails round a pond with
-/// the plastic kind in it.
-pub(super) fn pond(c: &mut Clay) -> Finish {
+/// The ground of the superweapon and its eight on their rails, four to a bank.
+fn battery(c: &mut Clay) {
     ground(c, 8.7);
     c.speck = 0.8;
     // The rails, four to a bank, pointing up and out over the front.
@@ -875,6 +874,12 @@ pub(super) fn pond(c: &mut Clay) -> Finish {
             c.rod(v(at.x, G + 0.2, -4.2), v(at.x, G + 2.0, -4.6), 0.08, 6);
         }
     }
+}
+
+/// The Flamingo Pond, home of the Flamboyance: eight pink missiles on their rails round a pond with
+/// the plastic kind in it.
+pub(super) fn pond(c: &mut Clay) -> Finish {
+    battery(c);
     // The pond: banks, water, reeds, visitors.
     let rim_: Vec<_> = (0..18)
         .map(|k| {
@@ -927,5 +932,160 @@ pub(super) fn pond(c: &mut Clay) -> Finish {
     lattice(c, v(0.0, G, -7.6), 0.9, 0.45, 6.4, 5);
     c.glow().turned(v(0.0, G + 6.4, -7.6), Vec3::Y, &[(0.0, 0.22), (0.3, 0.22), (0.4, 0.1)], 10);
     flag(c, v(-7.9, G, 3.2), 6.4);
+    done(finish())
+}
+
+/// The Paddling Pool: the same eight round three rings of inflated plastic, out of the garden section.
+pub(super) fn paddling_pool(c: &mut Clay) -> Finish {
+    battery(c);
+    let (at, r) = (v(-1.2, G, 4.4), 2.75);
+    let speck = std::mem::replace(&mut c.speck, 0.15);
+    for (k, tint) in [rgb(0.10, 0.30, 0.55), chalk(), sunflower()].into_iter().enumerate() {
+        let (y, tube) = (0.25 + k as f32 * 0.4, 0.27);
+        let ring: Vec<_> = (0..=12)
+            .map(|j| {
+                let a = j as f32 / 12.0 * TAU;
+                (y + a.sin() * tube, r + a.cos() * tube)
+            })
+            .collect();
+        c.paint(tint).turned(at, Vec3::Y, &ring, 34);
+    }
+    c.speck = speck;
+    c.stuff(Slot::Glass, rgb(0.10, 0.34, 0.42), 0.0).turned(at, Vec3::Y, &[(0.0, r), (0.82, r), (0.82, 0.0)], 34);
+    let y = G + 0.7;
+    for (x, z, yaw, h) in [(-2.4, 4.0, 0.7, 1.9), (-0.2, 5.0, -0.9, 1.7), (-1.4, 3.1, 2.4, 1.5)] {
+        lawn_bird(c, v(x, y, z), yaw, h);
+    }
+    // A ball in the owner's colour, and one that got away.
+    c.team().lump(v(0.3, G + 1.05, 3.6), FLAT, Vec3::splat(0.75), 14);
+    c.matte(sunflower()).lump(v(2.6, G + 0.3, 6.9), FLAT, Vec3::splat(0.6), 12);
+    // Who is in charge: a parasol, a deck chair, the red telephone, the pump.
+    let mast = v(5.4, G, 4.6);
+    c.matte(wood()).rod(mast, mast + v(0.15, 3.4, 0.0), 0.07, 7);
+    for k in 0..8 {
+        let (a, b) = (k as f32 * TAU / 8.0, (k + 1) as f32 * TAU / 8.0);
+        let rim = |a: f32| mast + v(0.12 + a.sin() * 2.1, 2.75, a.cos() * 2.1);
+        if k % 2 == 0 {
+            c.team()
+        } else {
+            c.matte(chalk())
+        };
+        let top = mast + v(0.15, 3.5, 0.0);
+        c.sheet((2, 3), 0.04, |u, t| top.lerp(rim(a).lerp(rim(b), u), t) + Vec3::Y * 0.22 * (t * PI).sin());
+    }
+    c.set(v(5.2, G, 4.9), turn(-0.5, 0.0, 0.0), |c| {
+        c.matte(wood());
+        c.both(|c| {
+            c.rod(v(0.45, 0.05, 0.9), v(0.45, 1.5, -0.7), 0.045, 5);
+            c.rod(v(0.45, 0.05, -0.7), v(0.45, 0.75, 0.9), 0.045, 5);
+        });
+        c.matte(sunflower())
+            .sheet((3, 6), 0.03, |u, t| v((u - 0.5) * 0.84, 0.72 + 0.76 * t - 0.34 * (t * PI).sin(), 0.86 - 1.52 * t));
+    });
+    c.matte(wood()).cuboid(v(6.6, G + 0.35, 5.4), v(0.6, 0.7, 0.6));
+    c.matte(rgb(0.68, 0.08, 0.05)).cuboid(v(6.6, G + 0.86, 5.4), v(0.42, 0.3, 0.4));
+    let foot = v(2.9, G, 5.3);
+    c.matte(rgb(0.10, 0.10, 0.10)).cuboid(foot + Vec3::Y * 0.12, v(0.5, 0.2, 0.7));
+    c.matte(rgb(0.68, 0.08, 0.05)).cuboid(foot + Vec3::Y * 0.3, v(0.4, 0.14, 0.55));
+    c.matte(rgb(0.12, 0.12, 0.12)).wire(
+        &[foot + v(-0.2, 0.1, 0.0), foot + v(-0.6, 0.06, 0.3), v(1.6, G + 0.3, 5.0)],
+        0.05,
+        5,
+    );
+    c.set(v(-7.6, G, 0.9), turn(PI / 2.0, 0.0, 0.0), |c| bags(c, Vec3::ZERO, 6, 33));
+    lattice(c, v(0.0, G, -7.6), 0.9, 0.45, 6.4, 5);
+    c.glow().turned(v(0.0, G + 6.4, -7.6), Vec3::Y, &[(0.0, 0.22), (0.3, 0.22), (0.4, 0.1)], 10);
+    c.set(v(6.2, G + 0.03, 1.3), FLAT, |c| plate(c, 2.0));
+    flag(c, v(-7.9, G, 3.2), 6.4);
+    done(finish())
+}
+
+/// The Garden Gnome: nobody asks a gnome why it is there. What it holds isn't a fishing rod.
+pub(super) fn garden_gnome(c: &mut Clay) -> Finish {
+    c.speck = 0.45;
+    ground(c, 1.7);
+    c.speck = 0.2;
+    let (tunic, cheek) = (rgb(0.13, 0.27, 0.48), rgb(0.80, 0.52, 0.38));
+    // A tuft of grass and two toadstools to stand among.
+    for (x, z, h) in [(1.1, 0.7, 0.55), (-1.15, 0.5, 0.4)] {
+        c.matte(chalk()).turned(v(x, G, z), Vec3::Y, &[(0.0, 0.1), (h, 0.07)], 9);
+        c.matte(rgb(0.66, 0.09, 0.05)).turned(
+            v(x, G + h, z),
+            Vec3::Y,
+            &[(-0.04, 0.0), (-0.05, 0.27), (0.06, 0.26), (0.18, 0.14), (0.22, 0.0)],
+            12,
+        );
+    }
+    c.paint(loam());
+    c.both(|c| {
+        c.lump(v(0.32, G + 0.17, 0.2), FLAT, v(0.44, 0.36, 0.78), 10);
+        c.turned(v(0.3, G + 0.2, 0.05), Vec3::Y, &[(0.0, 0.2), (0.5, 0.24)], 10);
+    });
+    c.paint(tunic).turned(
+        v(0.0, G + 0.55, 0.0),
+        Vec3::Y,
+        &[(0.0, 0.0), (0.0, 0.7), (0.3, 0.76), (0.8, 0.7), (1.2, 0.52), (1.45, 0.3), (1.5, 0.0)],
+        20,
+    );
+    c.paint(rgb(0.08, 0.07, 0.06)).turned(
+        v(0.0, G + 0.95, 0.0),
+        Vec3::Y,
+        &[(0.0, 0.75), (0.0, 0.78), (0.18, 0.78), (0.18, 0.74)],
+        20,
+    );
+    c.paint(sunflower()).cuboid(v(0.0, G + 1.04, 0.77), v(0.3, 0.24, 0.06));
+    // The head, its beard to the belt, a nose that has been out in all weathers.
+    let head = G + 2.3;
+    c.paint(cheek).lump(v(0.0, head, 0.05), FLAT, v(0.95, 0.85, 0.88), 14);
+    c.paint(rgb(0.78, 0.36, 0.26)).lump(v(0.0, head + 0.02, 0.52), FLAT, v(0.26, 0.24, 0.24), 9);
+    c.paint(chalk());
+    c.sheet((12, 7), 0.12, |u, t| {
+        let a = (u - 0.5) * 2.5;
+        let w = (1.0 - t * t) * 0.46 + 0.05;
+        v(a.sin() * w, head - 0.05 - 1.1 * t - 0.1 * a.cos(), 0.22 + a.cos() * (0.3 + 0.24 * (t * PI).sin()))
+    });
+    c.both(|c| {
+        c.lump(v(0.13, head - 0.13, 0.52), turn(0.0, 0.0, 0.35), v(0.3, 0.13, 0.16), 8);
+        c.lump(v(0.17, head + 0.24, 0.42), turn(0.0, 0.0, 0.3), v(0.22, 0.07, 0.1), 7);
+    });
+    c.paint(rgb(0.05, 0.05, 0.05));
+    c.both(|c| c.lump(v(0.17, head + 0.13, 0.44), FLAT, v(0.09, 0.11, 0.07), 7));
+    // The hat, bent at the tip, a lamp in it.
+    c.team();
+    let ring = |y: f32, z: f32, r: f32| (v(0.0, head + y, z), Vec3::X * r, Vec3::Z * r);
+    let hat = [
+        ring(0.2, 0.0, 0.46),
+        ring(0.24, 0.0, 0.55),
+        ring(0.42, 0.0, 0.5),
+        ring(0.95, -0.05, 0.3),
+        ring(1.4, -0.14, 0.14),
+        ring(1.65, -0.26, 0.06),
+        ring(1.7, -0.3, 0.0),
+    ];
+    c.skin(&hat, 20, 2.0, |_, _| 1.0);
+    c.glow().lump(v(0.0, head + 1.7, -0.32), FLAT, Vec3::splat(0.14), 8);
+    // One hand cups an ear trumpet, the other has the rod: an aerial, its line a cable, its float a microphone.
+    c.paint(tunic * 1.1);
+    c.rod(v(-0.5, head - 0.55, 0.05), v(-0.98, head - 0.4, 0.2), 0.17, 9);
+    c.rod(v(-0.98, head - 0.4, 0.2), v(-0.76, head - 0.02, 0.22), 0.15, 9);
+    c.rod(v(0.5, head - 0.55, 0.05), v(0.95, head - 0.95, 0.4), 0.17, 9);
+    c.paint(cheek);
+    c.lump(v(-0.74, head + 0.06, 0.22), FLAT, Vec3::splat(0.28), 8);
+    c.lump(v(0.97, head - 0.98, 0.46), FLAT, Vec3::splat(0.3), 8);
+    c.metal(rgb(0.70, 0.52, 0.22)).turned(
+        v(-0.55, head + 0.08, 0.12),
+        v(-1.0, 0.25, 0.35),
+        &[(0.0, 0.05), (0.35, 0.09), (0.65, 0.2), (0.85, 0.42), (0.87, 0.42), (0.68, 0.17), (0.5, 0.0)],
+        16,
+    );
+    let tip = v(1.25, G + 4.6, 1.35);
+    c.metal(rgb(0.45, 0.46, 0.46)).rod(v(0.95, G + 0.7, 0.3), tip, 0.045, 6);
+    for t in [0.45, 0.62, 0.79] {
+        let p = v(0.95, G + 0.7, 0.3).lerp(tip, t);
+        let l = 0.62 - 0.45 * t;
+        c.rod(p - Vec3::X * l, p + Vec3::X * l, 0.025, 5);
+    }
+    c.matte(rgb(0.06, 0.06, 0.06)).wire(&[tip, tip + v(0.0, -1.2, 0.12), tip + v(0.0, -2.6, 0.1)], 0.02, 4);
+    c.paint(rgb(0.10, 0.10, 0.10)).lump(tip + v(0.0, -2.7, 0.1), FLAT, v(0.2, 0.32, 0.2), 9);
     done(finish())
 }

@@ -725,6 +725,25 @@ radius = 60
 experience = 150
 needs = ["aoc_supply"]
 
+# The Airfield's figures again. It launches its boats into water no further than 48 from its edge (ours,
+# `sea::SHORE`), and there is none of it on a dry map.
+[[building]]
+id = "aoc_ramp"
+name = "AOC Boat Ramp"
+faction = "aoc"
+role = "factory"
+shore = true
+power = -1
+produces = ["aoc_bathtub", "aoc_duck"]
+hp = 1500
+resists = "structure"
+cost = 1000
+build_time = 30
+radius = 36
+body = [70, 70]
+experience = 150
+needs = ["aoc_factory"]
+
 # China's Propaganda Center.
 [[building]]
 id = "aoc_tech_lab"

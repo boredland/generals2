@@ -6,7 +6,51 @@ use crate::sculpt::aoc::{finish, loam, olive, sage, sunflower, tape};
 /// The Gamer: a hood over a headset, goggles like a shoebox, a controller in both hands and the
 /// next two drones on his back.
 pub(in crate::sculpt) fn gamer(c: &mut Clay) -> Finish {
-    let hoodie = rgb(0.23, 0.25, 0.29);
+    player(c, false)
+}
+
+/// The Pro Gamer: the same in his sponsor's jersey, and he has brought the chair, three drones on its back.
+pub(in crate::sculpt) fn pro_gamer(c: &mut Clay) -> Finish {
+    player(c, true)
+}
+
+/// A racing seat's back on his own, with a head rest, and `drone` strapped to it three times.
+fn chair(c: &mut Clay, drone: impl Fn(&mut Clay, usize, f32)) {
+    let back = [
+        (-0.2, 1.1),
+        (0.2, 1.1),
+        (0.34, 1.32),
+        (0.36, 1.95),
+        (0.27, 2.2),
+        (0.19, 2.62),
+        (-0.19, 2.62),
+        (-0.27, 2.2),
+        (-0.36, 1.95),
+        (-0.34, 1.32),
+    ];
+    c.set(v(0.0, 0.0, -0.36), turn(0.0, -PI / 2.0 + 0.06, 0.0), |c| {
+        // Upright, its front to his back: the outline is drawn lying down and tipped up.
+        let flat: Vec<_> = back.iter().map(|&(x, y)| (x, y)).collect();
+        c.matte(black()).plan(-0.07, 0.05, 0.03, &flat);
+        c.matte(sunflower());
+        c.both(|c| {
+            c.wire(&[v(0.3, 0.06, 1.34), v(0.325, 0.06, 1.94), v(0.245, 0.06, 2.2), v(0.17, 0.06, 2.56)], 0.035, 6)
+        });
+        c.team().cuboid(v(0.0, 0.065, 2.42), v(0.2, 0.03, 0.14));
+    });
+    for k in 0..3 {
+        drone(c, k, 2.12 - 0.38 * k as f32);
+    }
+    // Two castors, for later.
+    c.matte(steel());
+    c.both(|c| {
+        c.rod(v(0.16, 1.14, -0.38), v(0.26, 0.98, -0.5), 0.022, 6);
+        c.turned(v(0.235, 0.94, -0.52), Vec3::X, &[(0.0, 0.055), (0.05, 0.055)], 10);
+    });
+}
+
+fn player(c: &mut Clay, pro: bool) -> Finish {
+    let hoodie = if pro { rgb(0.72, 0.70, 0.62) } else { rgb(0.23, 0.25, 0.29) };
     let facing = turn(-0.1, 0.0, 0.0);
     // Track-suit trousers with a stripe, and bright trainers.
     stand(c, Legs { cloth: rgb(0.16, 0.17, 0.19), boot: rgb(0.72, 0.70, 0.64), shin: Shin::Loose, sides: 12 });
@@ -28,6 +72,28 @@ pub(in crate::sculpt) fn gamer(c: &mut Clay) -> Finish {
             c.matte(olive() * 0.75).cuboid(v(x, 1.55, 0.3), v(0.125, 0.2, 0.09));
             c.matte([sunflower(), tape(), sunflower()][k]).cuboid(v(x, 1.67, 0.3), v(0.09, 0.07, 0.06));
         }
+        let drone = |c: &mut Clay, k: usize, y: f32| {
+            c.set(v(0.0, y, -0.6 - 0.02 * k as f32), turn(0.0, -PI / 2.0 + 0.12, 0.0), |c| {
+                c.matte(rgb(0.12, 0.12, 0.13));
+                for a in [0.85, -0.85] {
+                    c.set(Vec3::ZERO, turn(a, 0.0, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.03, 0.62)));
+                }
+                c.matte(if k.is_multiple_of(2) { sunflower() } else { tape() })
+                    .cuboid(v(0.0, 0.05, 0.0), v(0.12, 0.08, 0.24));
+                for (x, z) in [(0.23, 0.2), (-0.23, 0.2), (0.23, -0.2), (-0.23, -0.2)] {
+                    c.matte(rgb(0.30, 0.31, 0.32)).turned(v(x, 0.03, z), Vec3::Y, &[(0.0, 0.15), (0.012, 0.15)], 12);
+                    c.matte(black()).turned(v(x, 0.03, z), Vec3::Y, &[(0.0, 0.035), (0.035, 0.03)], 7);
+                }
+            });
+        };
+        if pro {
+            // His sponsor, a sunflower, across a yellow yoke.
+            c.matte(sunflower());
+            c.both(|c| c.lump(v(0.35, 1.93, 0.0), turn(0.0, 0.0, -0.4), v(0.26, 0.13, 0.28), 10));
+            c.matte(black()).turned(v(0.0, 1.86, 0.27), Vec3::Z, &[(0.0, 0.055), (0.02, 0.05)], 10);
+            chair(c, drone);
+            return;
+        }
         // The pack: a frame, a roll of matting, the aerials.
         c.matte(loam() * 1.2);
         sack(c, v(0.0, 1.66, -0.4), 0.56, 0.62, 0.3);
@@ -38,17 +104,7 @@ pub(in crate::sculpt) fn gamer(c: &mut Clay) -> Finish {
         c.matte(black()).cuboid(v(-0.2, 2.22, -0.5), v(0.02, 0.5, 0.05));
         // Two drones strapped flat to it, propellers and all.
         for (k, y) in [1.9, 1.52].into_iter().enumerate() {
-            c.set(v(0.0, y, -0.6 - 0.02 * k as f32), turn(0.0, -PI / 2.0 + 0.12, 0.0), |c| {
-                c.matte(rgb(0.12, 0.12, 0.13));
-                for a in [0.85, -0.85] {
-                    c.set(Vec3::ZERO, turn(a, 0.0, 0.0), |c| c.cuboid(Vec3::ZERO, v(0.05, 0.03, 0.62)));
-                }
-                c.matte(if k == 0 { sunflower() } else { tape() }).cuboid(v(0.0, 0.05, 0.0), v(0.12, 0.08, 0.24));
-                for (x, z) in [(0.23, 0.2), (-0.23, 0.2), (0.23, -0.2), (-0.23, -0.2)] {
-                    c.matte(rgb(0.30, 0.31, 0.32)).turned(v(x, 0.03, z), Vec3::Y, &[(0.0, 0.15), (0.012, 0.15)], 12);
-                    c.matte(black()).turned(v(x, 0.03, z), Vec3::Y, &[(0.0, 0.035), (0.035, 0.03)], 7);
-                }
-            });
+            drone(c, k, y);
         }
         // The side's sign on the pack's lid.
         c.team().cuboid(v(0.0, 1.985, -0.4), v(0.5, 0.05, 0.28));
@@ -167,6 +223,75 @@ pub(in crate::sculpt) fn volunteer(c: &mut Clay) -> Finish {
     gun(c, sleeve(coat, loam() * 0.8), |c| {
         old_rifle(c);
         c.matte(tape()).turned(v(0.0, 0.012, 1.14), Vec3::Z, &[(0.0, 0.034), (0.1, 0.034)], 7);
+    });
+    done(finish())
+}
+
+/// The Passer-By: a long coat, a flat cap and the evening paper, which is rather heavy for a paper.
+pub(in crate::sculpt) fn passer_by(c: &mut Clay) -> Finish {
+    let (coat, trousers) = (rgb(0.40, 0.33, 0.23), rgb(0.19, 0.19, 0.20));
+    stand(c, work(trousers));
+    c.moving(on(Limb::Body));
+    pelvis(c, coat * 0.8, 12);
+    c.matte(coat);
+    skirt(c, [(1.5, 0.0, 0.3, 0.23), (0.62, 0.0, 0.42, 0.36)], (0.0, 0.12), (7.0, 0.04), (30, 6));
+    c.matte(loam());
+    c.turned(v(0.0, 1.4, 0.0), Vec3::Y, &[(0.0, 0.3), (0.07, 0.3)], 18);
+    c.set(Vec3::ZERO, chest(), |c| {
+        c.within(Affine3A::from_scale(v(1.06, 1.0, 1.14)), |c| ribs(c, coat, 16, 0.018));
+        // Lapels, a collar turned up, a scarf in the owner's colour, buttons.
+        c.bevel = 0.02;
+        c.matte(coat * 0.78);
+        c.both(|c| {
+            c.set(v(0.1, 1.86, 0.235), turn(0.0, 0.1, -0.5), |c| c.cuboid(Vec3::ZERO, v(0.11, 0.34, 0.03)));
+        });
+        c.sheet((14, 3), 0.03, |u, t| {
+            let a = 0.7 + u * (TAU - 1.4);
+            v(a.sin() * (0.17 + 0.05 * t), 2.24 - 0.2 * t, a.cos() * (0.18 + 0.05 * t))
+        });
+        c.team();
+        c.turned(v(0.0, 2.0, 0.01), Vec3::Y, &[(0.0, 0.165), (0.06, 0.185), (0.12, 0.15)], 14);
+        tail(c, &[v(0.05, 2.02, 0.19), v(0.08, 1.8, 0.29), v(0.09, 1.5, 0.31)], Vec3::X, 0.12, 0.9);
+        c.matte(black());
+        for k in 0..3 {
+            c.turned(v(-0.07, 1.47 + k as f32 * 0.14, 0.255), Vec3::Z, &[(0.0, 0.022), (0.02, 0.02)], 7);
+        }
+        // A string bag on his back: a loaf, leeks, and two magazines at the bottom.
+        c.matte(rgb(0.30, 0.42, 0.24));
+        sack(c, v(0.18, 1.45, -0.36), 0.34, 0.4, 0.22);
+        c.matte(rgb(0.66, 0.42, 0.19)).rod(v(0.12, 1.5, -0.36), v(0.02, 2.02, -0.4), 0.06, 8);
+        c.matte(rgb(0.35, 0.50, 0.20)).rod(v(0.24, 1.5, -0.36), v(0.34, 1.98, -0.42), 0.035, 6);
+    });
+    face(c, skin(0), rgb(0.30, 0.27, 0.23), true, 14);
+    hair(c, rgb(0.30, 0.27, 0.23), 14);
+    // The cap, its peak well down.
+    c.team();
+    rounds(
+        c,
+        &[(2.44, 0.0, 0.17, 0.19), (2.49, 0.01, 0.215, 0.25), (2.55, 0.015, 0.2, 0.24), (2.6, 0.0, 0.0, 0.0)],
+        18,
+        2.2,
+        0.01,
+    );
+    c.sheet((9, 3), 0.025, |u, t| {
+        let a = (u - 0.5) * 1.9;
+        v(a.sin() * (0.18 + 0.02 * t), 2.45 - 0.05 * t, 0.02 + a.cos() * (0.19 + 0.12 * t))
+    });
+    gun(c, sleeve(coat, skin(0)), |c| {
+        old_rifle(c);
+        // The paper rolled round the front of it, headlines out.
+        c.matte(chalk_()).turned(
+            v(0.0, 0.005, 0.5),
+            Vec3::Z,
+            &[(0.0, 0.05), (0.0, 0.085), (0.62, 0.075), (0.62, 0.05)],
+            12,
+        );
+        c.matte(black());
+        for (k, l) in [(0u32, 0.4), (1, 0.26), (2, 0.34)] {
+            let a = 0.9 + k as f32 * 0.55;
+            let p = v(a.sin() * 0.083, 0.005 + a.cos() * 0.083, 0.56);
+            c.rod(p, p + v(0.0, 0.0, l), 0.008, 4);
+        }
     });
     done(finish())
 }

@@ -88,10 +88,10 @@ In the order they were built.
    no general has more than nine powers (F1 to F9).
 6. **AI, training, missions, menus and effects (done).** The AI (`g2-sim/src/ai.rs`, `ai/`) builds,
    expands, trains what works against its enemy, spends points, and uses powers, superweapons, planes and
-   specialists. A training course and eight missions, which the Normal AI wins in the player's seat on
+   specialists. A training course and nine missions, which the Normal AI wins in the player's seat on
    Easy and Normal (`g2-maps/tests/campaign.rs`). The points sheet (B), powers with their timers, every side's
    superweapon counted down at the top, what a grayed button waits for, and the powers' effects.
-7. **The nine other generals (done).** `generals.toml` holds what each changes of their side; the
+7. **The nine other generals (done);** the AntiOrcCoalition's three are ours ([AOC.md](AOC.md)). `generals.toml` holds what each changes of their side; the
    Generals page works its text out from that. What is theirs alone has a model of its own.
 
    | Side | Ours | Zero Hour's | Own versions |

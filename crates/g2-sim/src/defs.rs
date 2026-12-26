@@ -934,6 +934,10 @@ pub struct Def {
     /// It works over the satellite link: an outage (`crate::link`) keeps it from sending anything,
     /// and what flies hangs still.
     pub linked: bool,
+    /// A boat: it goes by water alone (`crate::sea`).
+    pub floats: bool,
+    /// It has to stand by the water, where it launches its boats.
+    pub shore: bool,
     /// Nobody sits in it: there is no crew to kill and no seat to take.
     pub robot: bool,
 }
@@ -1177,6 +1181,9 @@ pub enum Origin {
     /// The air over the spot itself, which its player sees meanwhile: each goes for an enemy on
     /// the ground within the volley's `spread`.
     There,
+    /// The water (`World::torpedo_run`): each swims to where the spot is nearest, and goes off
+    /// at the bridge or building there.
+    Water,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

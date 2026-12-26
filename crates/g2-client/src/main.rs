@@ -9,7 +9,7 @@
 //!             build-grid button N (from 0) as if hovered, for the `--select`ed building;
 //!             `--place DEF` holds a building over the middle of the view, about to be placed
 //!
-//! `--mission N|KEY` plays a mission of the campaign (1-8, or its key, e.g. `first-light`) on
+//! `--mission N|KEY` plays a mission of the campaign (1-9, or its key, e.g. `first-light`) on
 //! its own map and forces instead of a skirmish, at `--difficulty easy|normal|hard` (Normal by
 //! default); with `--spectate` (or `--screenshot`) the Normal AI plays your side.
 //! `--ai easy|normal|hard|onslaught` sets the AI level; `onslaught` makes the enemy the Onslaught

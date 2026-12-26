@@ -15,6 +15,7 @@ mod aoc_buildings;
 mod aoc_vehicles;
 mod apa_buildings;
 mod apa_vehicles;
+mod boats;
 mod eu_buildings;
 mod eu_vehicles;
 mod factory;
@@ -62,7 +63,7 @@ const fn model(name: &'static str, radius: f32, shape: fn(&mut Clay) -> Finish) 
 /// The Gamer's drone on a fibre: what `AOC FPV Drone` looks like once that is researched.
 pub const WIRED_FPV: &str = "AOC FPV Drone (Fibre)";
 
-static MODELS: [Model; 160] = [
+static MODELS: [Model; 170] = [
     model("EU Aegis Tank", 4.04, tanks::aegis),
     model("APA Warlord Tank", 4.67, tanks::warlord),
     model("GLA Scorpion Tank", 4.45, tanks::scorpion),
@@ -191,13 +192,16 @@ static MODELS: [Model; 160] = [
     model("GLA Bomb Truck (High Explosive)", 3.34, outfits::bomb_truck_he),
     model("GLA Bomb Truck (Bio)", 3.31, outfits::bomb_truck_bio),
     model("AOC Gamer", 1.62, infantry::gamer),
+    model("AOC Pro Gamer", 1.62, infantry::pro_gamer),
     model("AOC FPV Drone", 1.79, aoc::fpv),
     model("AOC Babushka", 3.0, aoc::babushka),
+    model("AOC Great-Babushka", 3.0, aoc::great_babushka),
     model("AOC Hand-Me-Down", 3.5, aoc::hand_me_down),
     model("AOC Garage", 9.0, aoc::garage),
     model("AOC Tractor", 3.0, aoc_vehicles::tractor),
     model("AOC Combine", 3.25, aoc_vehicles::combine),
     model("AOC Volunteer", 1.5, infantry::volunteer),
+    model("AOC Passer-By", 1.5, infantry::passer_by),
     model("AOC Can Opener", 1.5, infantry::can_opener),
     model("AOC Nosy Neighbour", 1.55, infantry::neighbour),
     model("AOC Beekeeper", 1.56, infantry::beekeeper),
@@ -206,6 +210,7 @@ static MODELS: [Model; 160] = [
     model("AOC Swatter", 1.79, aoc_vehicles::swatter),
     model("AOC Special Delivery", 3.5, aoc_vehicles::delivery),
     model("AOC Budget Cruise", 3.5, aoc_vehicles::budget_cruise),
+    model("AOC Two-for-One Cruise", 3.5, aoc_vehicles::two_for_one),
     model("AOC Flamboyant", 2.5, aoc_vehicles::flamboyant),
     model("AOC Dugout", 10.7, aoc_buildings::dugout),
     model("AOC Generator", 4.64, aoc_buildings::generator),
@@ -216,12 +221,18 @@ static MODELS: [Model; 160] = [
     model("AOC Crowdfunder", 6.25, aoc_buildings::crowdfunder),
     model("AOC Pitchfork", 2.86, aoc_buildings::pitchfork),
     model("AOC Eavesdropper", 1.9, aoc_buildings::eavesdropper),
+    model("AOC Garden Gnome", 1.9, aoc_buildings::garden_gnome),
     model("AOC Flamingo Pond", 9.29, aoc_buildings::pond),
+    model("AOC Paddling Pool", 9.29, aoc_buildings::paddling_pool),
     model("AOC Loaner", 3.5, aoc_vehicles::loaner),
     model("AOC Attack 'Ems", 2.5, aoc_vehicles::attack_ems),
     model("AOC Bee", 0.75, aoc::bee),
     model("AOC Cruise Missile", 1.25, aoc_vehicles::cruise_missile),
     model("AOC Lookout", 1.4, aoc::lookout),
+    model("AOC Boat Ramp", 9.0, boats::ramp),
+    model("AOC Bathtub", 3.5, boats::bathtub),
+    model("AOC Rubber Duck", 2.25, boats::duck),
+    model("APA Flagship", 10.0, boats::flagship),
     model(WIRED_FPV, 1.79, aoc::fpv_wired),
 ];
 
@@ -1502,6 +1513,8 @@ mod tests {
             // A crowd stands for as many soldiers of five pieces each.
             let (most, draws) = match radius {
                 _ if def(name).unwrap().crowd > 0 => (20_000, 32),
+                // The one ship, of which a mission has one.
+                _ if name == "APA Flagship" => (45_000, 40),
                 r if r > 5.0 => (32_000, 24),
                 // The biggest tanks, of which there are never many.
                 r if r > 4.0 => (24_000, 20),

@@ -32,6 +32,7 @@ pub mod outfit;
 pub mod powers;
 pub mod replay;
 pub mod rng;
+pub mod sea;
 mod sent;
 pub mod sight;
 pub mod world;

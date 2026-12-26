@@ -780,7 +780,7 @@ after = "aoc_attack_2"
 [[science]]
 id = "aoc_cobweb"
 name = "Cobweb"
-text = "Eight drones out of nowhere, each at an enemy there"
+text = "Drones out of nowhere, each at an enemy there"
 faction = "aoc"
 rank = 5
 
@@ -788,6 +788,13 @@ rank = 5
 id = "aoc_loaner"
 name = "The Loaner"
 text = "Lets the Garage build the Loaner"
+faction = "aoc"
+rank = 3
+
+[[science]]
+id = "aoc_run"
+name = "Torpedo Run"
+text = "Three torpedoes up the nearest water, at a bridge or what stands by it"
 faction = "aoc"
 rank = 3
 
@@ -861,6 +868,21 @@ count = 3
 every = 0.5
 spread = 35
 blast = { damage = 1200, kind = "explosion", radius = 50 }
+
+# Three Rubber Ducks, with what the Dry-Dock Torpedo does around it, as often as a Missile Strike; far
+# enough apart that none sets off the next.
+[[support]]
+faction = "aoc"
+name = "Torpedo Run"
+science = "aoc_run"
+requires = "aoc_cc"
+recharge = 240
+kind = "volley"
+sends = "aoc_duck"
+from = "water"
+count = 3
+every = 2
+blast = { damage = 600, kind = "explosion", radius = 25, outer = { damage = 400, radius = 50 } }
 
 # Ours.
 [[support]]
@@ -1281,3 +1303,56 @@ every = 0.5
 speed = 300
 spread = 120
 blast = { damage = 600, kind = "explosion", radius = 75, outer = { damage = 150, radius = 200 } }
+
+# Half as many again, as in their gamers' hands.
+[[support]]
+faction = "aoc"
+generals = ["hive_mind"]
+name = "Cobweb"
+science = "aoc_cobweb"
+requires = "aoc_cc"
+recharge = 300
+kind = "volley"
+sends = "aoc_fpv"
+from = "there"
+count = 12
+delay = 1
+every = 0.25
+spread = 100
+blast = { damage = 250, kind = "jet_missile", radius = 5 }
+
+# Zenith's Orbital Cannon comes back in three quarters of the time.
+[[support]]
+faction = "aoc"
+generals = ["long_shot"]
+name = "The Flamboyance"
+requires = "aoc_pond"
+recharge = 225
+blind = true
+kind = "volley"
+sends = "aoc_flamboyant"
+from = "site"
+count = 8
+delay = 3
+every = 0.5
+spread = 120
+blast = { damage = 500, kind = "explosion", radius = 50, outer = { damage = 150, radius = 200 } }
+
+[[science]]
+id = "aoc_nobody"
+name = "Nobody Home"
+text = "Hides the units there for good"
+faction = "aoc"
+generals = ["open_secret"]
+rank = 3
+
+# Mirage's Scrambler.
+[[support]]
+faction = "aoc"
+generals = ["open_secret"]
+name = "Nobody Home"
+science = "aoc_nobody"
+requires = "aoc_cc"
+recharge = 180
+kind = "scramble"
+radius = 100

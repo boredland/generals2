@@ -13,6 +13,9 @@ pub struct MapDef {
     /// Cells ground units can't enter (cliffs, water), laid out like `nav::Grid`. Empty means
     /// open ground everywhere.
     pub terrain: Vec<bool>,
+    /// Cells under water, same layout: what boats go by (`crate::sea`), under bridges too. Empty
+    /// means a dry map.
+    pub water: Vec<bool>,
     /// Cells on a bridge deck, same layout: walkable, but nothing may be built there, or a
     /// building could close the only crossing. Empty means no bridges.
     pub decks: Vec<bool>,
@@ -65,15 +68,20 @@ impl BridgeDef {
 
     /// Distance from `p` to the line between the attack points.
     pub fn distance(&self, p: Vec2) -> Fx {
+        p.distance(self.nearest(p))
+    }
+
+    /// The point of the line between the attack points that is nearest `p`.
+    pub fn nearest(&self, p: Vec2) -> Vec2 {
         let [s, e] = self.attack_points();
         let d = e - s;
         let len_sq = d.length_sq();
         if len_sq == Fx::ZERO {
-            return p.distance(s);
+            return s;
         }
         let t = ((p.x - s.x) * d.x + (p.y - s.y) * d.y) / len_sq;
         let t = t.max(Fx::ZERO).min(Fx::ONE);
-        p.distance(s + d.scale(t))
+        s + d.scale(t)
     }
 }
 
@@ -97,6 +105,13 @@ impl MapDef {
         let (w, h) = crate::nav::Grid::dims(self.width, self.height);
         let cell = |v: Fx, n: usize| (v.floor_int().max(0) / crate::nav::CELL).min(n as i64 - 1) as usize;
         !self.terrain[cell(p.y, h) * w + cell(p.x, w)]
+    }
+
+    /// Whether `p` lies under water that is on the map (`MapDef::water`).
+    pub fn wet(&self, p: Vec2) -> bool {
+        let (w, h) = crate::nav::Grid::dims(self.width, self.height);
+        let cell = |v: Fx, n: usize| (v.floor_int().max(0) / crate::nav::CELL).min(n as i64 - 1) as usize;
+        self.contains(p) && self.water.get(cell(p.y, h) * w + cell(p.x, w)) == Some(&true)
     }
 
     /// Whether any cell where buildings may not stand (impassable terrain, bridge decks) has its

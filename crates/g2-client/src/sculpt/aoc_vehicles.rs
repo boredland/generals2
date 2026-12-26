@@ -451,6 +451,15 @@ pub(super) fn cruiser(c: &mut Clay, at: Vec3, l: f32, r: f32, body: Vec3, nose: 
 
 /// The Budget Cruise: a cruise missile on a farm lorry, the price still on it.
 pub(super) fn budget_cruise(c: &mut Clay) -> Finish {
+    offer(c, false)
+}
+
+/// The Two-for-One Cruise: a second one beside it, wings folded, and a tag that says so.
+pub(super) fn two_for_one(c: &mut Clay) -> Finish {
+    offer(c, true)
+}
+
+fn offer(c: &mut Clay, two: bool) -> Finish {
     for z in [2.1, -1.2, -2.15] {
         axle(c, 1.2, z, 0.5, 0.36, sage());
     }
@@ -470,24 +479,31 @@ pub(super) fn budget_cruise(c: &mut Clay) -> Finish {
     c.moving(Motion::Turret(ring));
     c.set(v(0.0, 1.4, -2.7), turn(0.0, -0.27, 0.0), |c| {
         c.paint(sunflower());
-        c.both(|c| c.cuboid(v(0.3, 0.0, 2.1), v(0.12, 0.16, 4.8)));
+        let rail = if two { 0.52 } else { 0.3 };
+        c.both(|c| c.cuboid(v(rail, 0.0, 2.1), v(0.12, 0.16, 4.8)));
         for z in [0.2, 1.5, 2.8, 4.2] {
-            c.cuboid(v(0.0, -0.03, z), v(0.62, 0.09, 0.14));
+            c.cuboid(v(0.0, -0.03, z), v(rail * 2.0 + 0.02, 0.09, 0.14));
         }
         let speck = std::mem::replace(&mut c.speck, 0.0);
-        cruiser(c, v(0.0, 0.42, 0.1), 5.1, 0.31, chalk(), olive(), 1.35);
-        c.team().turned(v(0.0, 0.42, 3.25), Vec3::Z, &[(0.0, 0.31), (0.0, 0.325), (0.5, 0.325), (0.5, 0.31)], 16);
+        let load = [(-0.46, olive(), 0.52), (0.46, sunflower(), 0.52)];
+        for (x, nose, span) in if two { load.to_vec() } else { vec![(0.0, olive(), 1.35)] } {
+            cruiser(c, v(x, 0.42, 0.1), 5.1, 0.31, chalk(), nose, span);
+            c.team().turned(v(x, 0.42, 3.25), Vec3::Z, &[(0.0, 0.31), (0.0, 0.325), (0.5, 0.325), (0.5, 0.31)], 16);
+        }
         c.speck = speck;
         // The tag on its string.
-        c.matte(loam()).wire(&[v(0.2, 0.62, 3.95), v(0.5, 0.75, 4.0)], 0.015, 4);
-        c.set(v(0.72, 0.78, 4.0), turn(0.0, 0.35, 0.1), |c| {
+        let x = if two { 0.46 } else { 0.0 };
+        c.matte(loam()).wire(&[v(x + 0.2, 0.62, 3.95), v(x + 0.5, 0.75, 4.0)], 0.015, 4);
+        c.set(v(x + 0.72, 0.78, 4.0), turn(0.0, 0.35, 0.1), |c| {
             c.matte(sunflower()).plan(
                 -0.015,
                 0.015,
                 0.0,
                 &[(-0.28, 0.0), (-0.16, -0.2), (0.34, -0.2), (0.34, 0.2), (-0.16, 0.2)],
             );
-            c.set(v(0.08, 0.012, 0.0), FLAT, |c| c.matte(loam()).stencil("99", 0.26));
+            c.set(v(0.08, 0.012, 0.0), FLAT, |c| {
+                c.matte(loam()).stencil(if two { "241" } else { "99" }, if two { 0.2 } else { 0.26 })
+            });
         });
     });
     gunmetal(c);

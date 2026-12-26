@@ -261,7 +261,7 @@ pub fn power_icon(power: &str) -> Option<&'static str> {
     Some(match power {
         "Spy Drone" | "Neighbourhood Watch" => "PlayerAbility/EU/UAVSpyDrone",
         "Paradrop" | "Tank Drop" | "Infantry Drop" => "PlayerAbility/EU/DeployStrikeTeam",
-        "Missile Strike" | "Attack 'Ems" => "PlayerAbility/EU/AirRaid",
+        "Missile Strike" | "Attack 'Ems" | "Torpedo Run" => "PlayerAbility/EU/AirRaid",
         "Emergency Repair" => "PlayerAbility/EU/Bulwark",
         "Fuel Air Bomb" => "PlayerAbility/EU/FuelAirBomb",
         "Leaflet Drop" => "PlayerAbility/APA/Misdirection",
@@ -277,7 +277,7 @@ pub fn power_icon(power: &str) -> Option<&'static str> {
         "Rebel Ambush" | "Cobweb" => "PlayerAbility/GLA/MassRPGStrike",
         "Toxin Bomb" => "PlayerAbility/GLA/ToxinBomb",
         "Sneak Attack" => "PlayerAbility/GLA/UnearthTunnel",
-        "GPS Scrambler" => "PlayerAbility/GLA/GPSScrambler",
+        "GPS Scrambler" | "Nobody Home" => "PlayerAbility/GLA/GPSScrambler",
         "Scud Storm" | "The Flamboyance" => "SuperWeapon/GLA/SW_GS_ScudStrm",
         _ => return None,
     })

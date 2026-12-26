@@ -256,13 +256,20 @@ impl MapFile {
         (self.height_at(sx, sy) - self.base_height) / SAGE_PER_WORLD as f32
     }
 
+    /// Height in world units of the water's surface at world `(x, z)`, if the ground there is under it.
+    pub fn water_y(&self, x: f32, z: f32) -> Option<f32> {
+        let (sx, sy) = self.to_sage(x, z);
+        let over = self.water.iter().filter(|w| in_polygon(&w.outline, sx, sy)).map(|w| w.z).reduce(f32::max)?;
+        (over > self.height_at(sx, sy)).then(|| (over - self.base_height) / SAGE_PER_WORLD as f32)
+    }
+
     /// Height in world units of what units stand on at world `(x, z)`: a bridge deck where one
-    /// crosses, else the terrain (`ground_y`).
+    /// crosses, else the water (`water_y`) or the terrain (`ground_y`).
     pub fn surface_y(&self, x: f32, z: f32) -> f32 {
         let (sx, sy) = self.to_sage(x, z);
         match self.bridge_deck_at(sx, sy) {
             Some(deck) => (deck - self.base_height) / SAGE_PER_WORLD as f32,
-            None => self.ground_y(x, z),
+            None => self.water_y(x, z).unwrap_or_else(|| self.ground_y(x, z)),
         }
     }
 
@@ -352,6 +359,7 @@ impl MapFile {
             supply_piles,
             oil_wells,
             terrain: raw.iter().enumerate().map(|(i, &r)| r && !decks.get(i).copied().unwrap_or(false)).collect(),
+            water: self.water_nav_cells(width, height),
             decks,
             civilians,
             bridges,
@@ -361,7 +369,8 @@ impl MapFile {
 
     /// The height map for the sim (`g2_sim::map::Heights`): one sample per height cell corner of
     /// the playable area, in world units above `base_height`, quantised to 1/1024 SAGE unit.
-    /// World y runs the other way from SAGE y (`to_world`), so rows are flipped.
+    /// World y runs the other way from SAGE y (`to_world`), so rows are flipped. Over water it is the
+    /// surface, where boats are, not the bed.
     fn sim_heights(&self, width: Fx, height: Fx) -> g2_sim::map::Heights {
         let (w, h) = (self.grid_w - 2 * self.border + 1, self.grid_h - 2 * self.border + 1);
         let world_h = height.to_f32();
@@ -370,7 +379,9 @@ impl MapFile {
         let z = (0..w * h)
             .map(|i| {
                 let (x, y) = ((i % w) as f32 * step.to_f32(), (i / w) as f32 * step.to_f32());
-                let sage = self.height_at(x * per, (world_h - y) * per) - self.base_height;
+                let (sx, sy) = (x * per, (world_h - y) * per);
+                let over = self.water.iter().filter(|w| in_polygon(&w.outline, sx, sy)).map(|w| w.z);
+                let sage = over.fold(self.height_at(sx, sy), f32::max) - self.base_height;
                 Fx::from_ratio((sage * 1024.0).round() as i64, 1024 * SAGE_PER_WORLD)
             })
             .collect();
@@ -469,6 +480,30 @@ impl MapFile {
                 cliff || [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].iter().any(|&(x, y)| underwater(x, y))
             })
             .collect()
+    }
+
+    /// Nav cells under enough water for a boat (`MapDef::water`), at the centre and the corners. Empty on a dry
+    /// map. A bridge above doesn't matter.
+    fn water_nav_cells(&self, width: Fx, height: Fx) -> Vec<bool> {
+        const DRAUGHT: f32 = 1.0;
+        let (nw, nh) = g2_sim::nav::Grid::dims(width, height);
+        let (per, world_h, half) = (SAGE_PER_WORLD as f32, height.to_f32(), g2_sim::nav::CELL as f32 / 2.0);
+        let deep = |x: f32, y: f32| {
+            let (sx, sy) = (x * per, (world_h - y) * per);
+            let bed = self.height_at(sx, sy) + DRAUGHT;
+            self.water.iter().any(|w| w.z > bed && in_polygon(&w.outline, sx, sy))
+        };
+        let cells: Vec<bool> = (0..nw * nh)
+            .map(|i| {
+                let c = g2_sim::nav::Grid::centre((i % nw) as i32, (i / nw) as i32);
+                let (x, y) = (c.x.to_f32(), c.y.to_f32());
+                deep(x, y)
+                    && [(-half, -half), (half, -half), (-half, half), (half, half)]
+                        .iter()
+                        .all(|d| deep(x + d.0, y + d.1))
+            })
+            .collect();
+        if cells.contains(&true) { cells } else { Vec::new() }
     }
 
     /// Nav cells whose centre is on a bridge deck (`MapDef::decks`): walkable, never built on.

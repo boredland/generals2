@@ -11,7 +11,7 @@ The game's units, buildings, weapons, armour, abilities, upgrades, generals, sci
 | `units.toml` | `[[unit]]`, and `ranks`, what a veteran's three ranks bring |
 | `powers.toml` | `[[science]]`, `[[support]]` (powers and superweapons), and `ranks`, a player's ranks within a match |
 | `upgrades.toml` | `[[upgrade]]` |
-| `generals.toml` | `[[general]]`: the nine generals and their own versions of their side's units and buildings |
+| `generals.toml` | `[[general]]`: the twelve generals and their own versions of their side's units and buildings |
 
 Comments (`#`) say where a number comes from: `src:` marks one read from Zero Hour 1.04 ([ZERO_HOUR.md](ZERO_HOUR.md) says how), "ours" one that isn't.
 

@@ -1104,6 +1104,28 @@ impl Spawner<'_, '_, '_> {
         self.particle(&self.p.ring.clone(), at, Quat::IDENTITY, p);
     }
 
+    /// Water thrown up by a blast `r` in radius at `at` on it: a column that stands and falls back, and
+    /// rings that run out.
+    fn fountain(&mut self, at: Vec3, r: f32, rng: &mut Rng) {
+        let r = r.clamp(1.0, 14.0);
+        for k in 0..(6.0 + r * 1.5) as usize {
+            let up = r.sqrt() * rng.range(4.0, 10.0);
+            let d = rng.dir(0.1).with_y(0.0) * r * rng.range(0.2, 0.9);
+            let size = r * rng.range(0.16, 0.34);
+            let lag = 1.0 + 0.04 * k as f32;
+            self.puff(
+                at + d * 0.3,
+                d * 0.7 + Vec3::Y * up,
+                rng.range(0.9, 1.5) * lag,
+                (size * 0.7, size * 2.2),
+                Fade::Steam,
+                9.0,
+            );
+        }
+        self.ring(at + Vec3::Y * 0.1, (r * 0.5, r * 2.2), 1.6);
+        self.ring(at + Vec3::Y * 0.1, (r * 0.2, r * 1.5), 2.2);
+    }
+
     /// A shell or rocket going off at `at`: a ball of fire that rolls outward and cools, and
     /// grey smoke that stays for seconds; a rocket's (`glare`) flares up besides.
     fn detonation(&mut self, at: Vec3, size: f32, glare: bool, rng: &mut Rng) {
@@ -1418,7 +1440,7 @@ pub fn spawn_shots(
                 if Look::of_bolt(d) == Look::Bomb {
                     let r = bolt_weapon(d).map_or(5.0, |w| w.splash.to_f32());
                     s.explosion(b - Vec3::Y * 0.8, r.clamp(5.0, 14.0), &mut rng, Blast::Fire);
-                    crater(&mut s, living, sim.to_world(at), r, 0.0, &mut rng);
+                    scar(&mut s, sim, living, at, r, &mut rng);
                     living.jolt(b, 1);
                     continue;
                 }
@@ -1430,7 +1452,7 @@ pub fn spawn_shots(
                     let on_ground = hit.is_none_or(|t| !sim.world.aloft(t));
                     s.explosion(b - Vec3::Y * 0.8, wide * 0.85, &mut rng, Blast::Fire);
                     if on_ground {
-                        crater(&mut s, living, sim.to_world(at), wide * 0.7, 0.0, &mut rng);
+                        scar(&mut s, sim, living, at, wide * 0.7, &mut rng);
                     }
                     living.jolt(b, 1);
                     continue;
@@ -1506,6 +1528,9 @@ pub fn spawn_shots(
                         living.fires.push((secs, b - Vec3::Y * 0.8, r));
                     } else {
                         s.explosion(b - Vec3::Y * 0.8, r, &mut rng, Blast::Fire);
+                        if !d.flies() && sim.over_water(at) {
+                            s.fountain(sim.to_world(at), r, &mut rng);
+                        }
                         living.jolt(b, 1);
                         // What is left inside goes up after it, once or twice.
                         for _ in 0..if d.is_building() { 4 } else { 1 + (rng.next() < 0.5) as usize } {
@@ -1548,7 +1573,7 @@ pub fn spawn_shots(
                 };
                 let r = radius.to_f32() * if matches!(look, Look::Strike { .. }) { 0.85 } else { 0.7 };
                 s.explosion(sim.to_world(at) + Vec3::Y * 0.4, r, &mut rng, kind);
-                crater(&mut s, living, sim.to_world(at), radius.to_f32(), 0.0, &mut rng);
+                scar(&mut s, sim, living, at, radius.to_f32(), &mut rng);
                 living.jolt(sim.to_world(at), if radius.to_f32() >= 10.0 { 2 } else { 1 });
                 if let Look::Shell { napalm: true, .. } = look {
                     // Napalm leaves fire on the ground for a few seconds.
@@ -2170,6 +2195,8 @@ pub enum Gait {
     Wheeled,
     /// A squad's feet: tiny puffs.
     Foot,
+    /// A boat: foam spreading from either side of its stern.
+    Afloat,
     /// Aircraft: nothing on the ground.
     Airborne,
 }
@@ -2183,6 +2210,8 @@ impl Gait {
         let artillery = def.deploy.is_some() || def.weapon().is_some_and(|w| w.shell.is_some());
         if def.flies() {
             Gait::Airborne
+        } else if def.floats {
+            Gait::Afloat
         } else if def.armour == g2_sim::Armour::Infantry {
             Gait::Foot
         } else if def.is_constructor() || artillery || (def.weapon().is_some() && !fast) {
@@ -2203,6 +2232,7 @@ pub fn dust_rate(gait: Gait, speed: f32) -> f32 {
         Gait::Tracked => (speed * 0.5).min(8.0),
         Gait::Wheeled => (speed * 0.4).min(8.0),
         Gait::Foot => (speed * 0.2).min(2.0),
+        Gait::Afloat => (speed * 1.6).min(18.0),
         Gait::Airborne => 0.0,
     }
 }
@@ -2506,6 +2536,27 @@ fn emit(s: &mut Spawner, e: Emitter, at: Vec3, scale: f32, age: f32, rng: &mut R
 /// tone (`fade`), `age` seconds old.
 #[allow(clippy::too_many_arguments)]
 fn kick(s: &mut Spawner, gait: Gait, at: Vec3, dir: Vec3, r: f32, fade: Fade, age: f32, rng: &mut Rng) -> usize {
+    if gait == Gait::Afloat {
+        // The wake opens behind it: foam low on the water, thrown out to one side or the other.
+        let out = Vec3::new(-dir.z, 0.0, dir.x) * if rng.next() < 0.5 { -1.0 } else { 1.0 };
+        let size = (r * rng.range(0.14, 0.26)).clamp(0.4, 1.4);
+        let p = Particle {
+            age: 0.0,
+            life: rng.range(1.2, 2.0),
+            vel: out * rng.range(1.0, 2.0) - dir * 0.4,
+            drag: 0.9,
+            gravity: 0.0,
+            size: (Vec3::splat(size), Vec3::splat(size * 2.6)),
+            fade: Fade::Steam,
+            spin: 0.4,
+            ground: 0.0,
+        };
+        if age >= p.life {
+            return 0;
+        }
+        s.card(at + out * r * 0.3 + Vec3::Y * 0.12, p, age).insert(Ambient);
+        return 1;
+    }
     let (size, life, rise) = match gait {
         Gait::Foot => (0.6, 1.0, 0.2),
         Gait::Wheeled => (r * 0.8, 2.6, 0.4),
@@ -3139,6 +3190,15 @@ fn lay_tread(s: &mut Spawner, living: &mut Living, sim: &Sim, at: Vec3, yaw: f32
     }
 }
 
+/// What a blast at `at` leaves: a crater, or on water a fountain and nothing.
+fn scar(s: &mut Spawner, sim: &Sim, living: &mut Living, at: SimVec2, radius: f32, rng: &mut Rng) {
+    if sim.over_water(at) {
+        s.fountain(sim.to_world(at), radius, rng);
+    } else {
+        crater(s, living, sim.to_world(at), radius, 0.0, rng);
+    }
+}
+
 /// A blast's crater: a charred decal sized by its radius, `age` seconds into fading over
 /// `CRATER_SECS`. Kills keep their own scorch (`view.rs` wrecks).
 fn crater(s: &mut Spawner, living: &mut Living, at: Vec3, radius: f32, age: f32, rng: &mut Rng) {
@@ -3178,7 +3238,7 @@ pub fn replay_aftermath(
     let mut kills = Vec::new();
     for (shot, age) in aftermath {
         match shot {
-            Shot::Blast { at, radius, .. } if seen(at) && age < CRATER_SECS => {
+            Shot::Blast { at, radius, .. } if seen(at) && age < CRATER_SECS && !sim.over_water(at) => {
                 let mut rng = Rng::at(at, 0xc4a7);
                 crater(&mut s, living, sim.to_world(at), radius.to_f32(), age, &mut rng);
             }
@@ -3279,9 +3339,10 @@ mod tests {
         assert_eq!(Gait::of(def("APA Harvester")), Gait::Wheeled);
         assert_eq!(Gait::of(def("EU Recon Trooper")), Gait::Foot);
         assert_eq!(Gait::of(def("EU Stealth Helicopter")), Gait::Airborne);
-        for g in [Gait::Tracked, Gait::Wheeled, Gait::Foot, Gait::Airborne] {
+        for g in [Gait::Tracked, Gait::Wheeled, Gait::Foot, Gait::Afloat, Gait::Airborne] {
             assert_eq!(dust_rate(g, 0.0), 0.0);
-            assert!(dust_rate(g, 1e6) <= 8.0, "capped");
+            let most = if g == Gait::Afloat { 18.0 } else { 8.0 };
+            assert!(dust_rate(g, 1e6) <= most, "capped");
         }
         assert!(dust_rate(Gait::Tracked, 9.0) > dust_rate(Gait::Foot, 9.0));
         assert_eq!(dust_rate(Gait::Airborne, 20.0), 0.0);

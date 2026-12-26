@@ -1,13 +1,13 @@
-//! The campaign: eight missions, played from all three sides.
+//! The campaign: nine missions, played from all four sides.
 //!
 //! Positions are world units on each map. Wave sizes and timings are placeholders, tuned until
 //! the `Normal` AI in the player's seat wins every mission on Easy and Normal
 //! (`g2-maps/tests/campaign.rs`); the difficulty scales them from `Difficulty`.
 
 use g2_sim::TICKS_PER_SECOND as S;
-use g2_sim::defs::Faction::{Apa, Eu, Gla};
+use g2_sim::defs::Faction::{Aoc, Apa, Eu, Gla};
 use g2_sim::map::AiLevel::Easy;
-use g2_sim::mission::{Action, Area, Force, Goal, Mission, Objective, Side, Trigger, What, When};
+use g2_sim::mission::{Action, Area, Force, Goal, Mission, Objective, Script, Side, Trigger, What, When};
 
 use crate::ids::*;
 
@@ -19,7 +19,7 @@ const fn area(x: i64, y: i64, radius: i64) -> Area {
     Area { at: (x, y), radius }
 }
 
-pub static MISSIONS: [Mission; 8] = [
+pub static MISSIONS: [Mission; 9] = [
     // 1. EU: a small GLA cell, an Easy opponent, help on the way.
     Mission {
         key: "first-light",
@@ -790,6 +790,112 @@ pub static MISSIONS: [Mission; 8] = [
                     Action::Say("Brussels sends three Aegis tanks and an APC."),
                     Action::Spawn { forces: &[f(0, EU_AEGIS, 30, 175).times(3), f(0, EU_APC, 30, 195)], route: &[] },
                 ],
+            },
+        ],
+    },
+    // 9. AOC: a flagship in its harbour, a landing on the far shore, and what the bathroom had to give.
+    Mission {
+        key: "bath-night",
+        name: "Bath Night",
+        map: "zh:Bombardment Beach",
+        briefing: "The APA's flagship is moored in the bay: the pride of an invasion that was going to take \
+                   three days. Nothing we own can match her guns, so nothing we own will try. The workshop \
+                   has emptied every bathroom on the coast instead. Launch from the western beach, go in \
+                   along the northern shore, and send the ducks at her side. Her depot stands by the \
+                   water too, which was careless. And hurry: she has orders to sail, and when she does, our \
+                   beach is in range.",
+        sides: &[
+            Side { faction: Aoc, credits: 12_000, ai: Some(Easy), general: None, builds: None },
+            Side {
+                faction: Apa,
+                credits: 3_000,
+                ai: Some(Easy),
+                general: None,
+                builds: Some(&[APA_RED_GUARD, APA_TANK_HUNTER]),
+            },
+        ],
+        forces: &[
+            f(0, AOC_CC, 128, 54).tagged(1),
+            f(0, AOC_TRACTOR, 112, 88).times(2),
+            f(0, AOC_POWER, 152, 56),
+            f(0, AOC_POWER, 164, 62),
+            f(0, AOC_POWER, 140, 110),
+            f(0, AOC_POWER, 124, 110),
+            f(0, AOC_POWER, 100, 60),
+            f(0, AOC_SUPPLY, 90, 156),
+            f(0, AOC_BARRACKS, 163, 85),
+            f(0, AOC_FACTORY, 136, 158),
+            f(0, AOC_PITCHFORK, 150, 100),
+            f(0, AOC_RAMP, 84, 114),
+            f(0, AOC_BATHTUB, 62, 60).times(2),
+            f(0, AOC_DUCK, 62, 40).times(4),
+            f(0, AOC_VOLUNTEER, 128, 125).times(6),
+            f(0, AOC_CAN_OPENER, 154, 132).times(3),
+            f(0, AOC_HAND_ME_DOWN, 120, 128).times(2),
+            f(1, APA_FLAGSHIP, 266, 26).tagged(2).guard(area(266, 26, 12)),
+            f(1, APA_SUPPLY, 312, 44).tagged(3),
+            f(1, APA_CC, 384, 80),
+            f(1, APA_POWER, 420, 60),
+            f(1, APA_POWER, 420, 90),
+            f(1, APA_POWER, 430, 116),
+            f(1, APA_BARRACKS, 346, 112),
+            f(1, APA_GATLING_TURRET, 306, 76),
+            f(1, APA_GATLING_TURRET, 330, 130),
+            f(1, APA_RED_GUARD, 330, 96).times(5),
+            f(1, APA_TANK_HUNTER, 340, 78).times(2),
+        ],
+        objectives: &[
+            Objective { text: "Sink the APA's flagship.", goal: Goal::Destroy { tag: 2 } },
+            Objective { text: "Destroy the depot on the quay.", goal: Goal::Destroy { tag: 3 } },
+            Objective { text: "Keep the Dugout standing.", goal: Goal::Protect { tag: 1 } },
+        ],
+        triggers: &[
+            Trigger {
+                when: When::At(5 * S),
+                then: &[Action::Say("The tubs are in the water. Ducks go off at whatever you send them at, once.")],
+            },
+            Trigger {
+                when: When::At(150 * S),
+                then: &[
+                    Action::Say("They have found the beach: infantry coming along the neck."),
+                    Action::Spawn {
+                        forces: &[f(1, APA_RED_GUARD, 330, 150).times(6), f(1, APA_TANK_HUNTER, 340, 160).times(2)],
+                        route: &[(175, 114)],
+                    },
+                ],
+            },
+            Trigger {
+                when: When::At(210 * S),
+                then: &[
+                    Action::Say("A school down the coast has sent its swimming class's ducks. And 3,000 credits."),
+                    Action::Spawn { forces: &[f(0, AOC_DUCK, 40, 40).times(4)], route: &[] },
+                    Action::Credits { player: 0, amount: 3_000 },
+                ],
+            },
+            Trigger {
+                when: When::Destroyed(3),
+                then: &[Action::Say("The quay is on fire. Nobody there was smoking, they say.")],
+            },
+            Trigger {
+                when: When::At(360 * S),
+                then: &[
+                    Action::Say("Tanks on the neck!"),
+                    Action::Spawn {
+                        forces: &[f(1, APA_WARLORD, 330, 150).times(2), f(1, APA_GATLING, 345, 160)],
+                        route: &[(175, 114)],
+                    },
+                ],
+            },
+            Trigger {
+                when: When::At(480 * S),
+                then: &[
+                    Action::Say("The flagship has cast off! She is coming round to shell the beach."),
+                    Action::Order { tag: 2, script: Script::Patrol(&[(190, 14), (266, 26)]) },
+                ],
+            },
+            Trigger {
+                when: When::Destroyed(2),
+                then: &[Action::Say("She is going down. Her captain reports a fire, then a storm, then nothing.")],
             },
         ],
     },

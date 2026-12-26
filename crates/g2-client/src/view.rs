@@ -884,6 +884,9 @@ fn sync_entities(
         if let Ok((mut tf, mut vis)) = root_tf.get_mut(root) {
             if !def.is_unit() {
                 tf.translation = sim.to_world(e.pos);
+                if def.shore {
+                    tf.rotation = sim.quay(def, e.pos);
+                }
             }
             vis.set_if_neq(if sim.shows(e) { Visibility::Inherited } else { Visibility::Hidden });
         }
@@ -1029,6 +1032,20 @@ fn interpolate(
             at.y = ground + want;
             let was = tf.translation.y - ground;
             let def = sim.world.rules.def(e.def);
+            if def.floats {
+                // It rides on the water, lower than a bridge, bobs there and lifts its bow under way.
+                let r = def.radius.to_f32();
+                let t = time.elapsed_secs() + e.id.index as f32 * 1.7;
+                let heave = (0.22 / r.sqrt()).min(0.1);
+                at.y = sim.water_y(at.x, at.z).unwrap_or(ground) + heave * (t * 1.9).sin();
+                let speed = heading.length() * g2_sim::TICKS_PER_SECOND as f32;
+                let pitch = -(speed * 0.35 / r).min(0.14) + heave * 0.4 * (t * 1.3).sin();
+                tf.translation = at;
+                tf.rotation = Quat::from_rotation_y(prev.bearings(e, alpha)[0])
+                    * Quat::from_rotation_x(pitch)
+                    * Quat::from_rotation_z(heave * 0.6 * (t * 1.55).cos());
+                continue;
+            }
             if def.flies() && def.collector().is_some() && (0.0..=LIFT).contains(&was) {
                 // It climbs from where it stood rather than jumping up.
                 let dt = if sim.speed == 0 { 0.0 } else { time.delta_secs() * sim.speed as f32 };
@@ -1134,6 +1151,9 @@ fn launcher(sim: &Sim, e: &g2_sim::Entity, by: EntityId) -> Option<g2_sim::Vec2>
 /// comes up from what sent it and down on what it was sent at. `None` for anything else.
 fn way_height(sim: &Sim, e: &g2_sim::Entity, at: Vec3) -> Option<f32> {
     let g2_sim::Order::Strike { at: to, by, .. } = e.order else { return None };
+    if sim.world.rules.def(e.def).floats {
+        return None;
+    }
     let far = |p: g2_sim::Vec2| to_world(p).with_y(0.0).distance(at.with_y(0.0));
     let from = launcher(sim, e, by).map_or(f32::MAX, |p| 1.5 + far(p) * 0.6);
     Some(cruise(sim.world.rules.def(e.def), e.id).min(1.0 + far(to) * 0.5).min(from))
@@ -1225,6 +1245,10 @@ fn spawn_wreck(
     let d = sim.world.rules.def(def);
     let building = d.is_building();
     let r = d.radius.to_f32().max(1.5);
+    // The water closes over it.
+    if sim.over_water(at) {
+        return;
+    }
     let ground = sim.ground_y(at.x.to_f32(), at.y.to_f32());
     let origin = sim.to_world(at).with_y(ground);
     let life = if building { BUILDING_WRECK_SECS } else { UNIT_WRECK_SECS };

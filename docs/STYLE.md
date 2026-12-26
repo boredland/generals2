@@ -109,8 +109,8 @@ Every element shows live sim data, and there are no EA trademarks in the UI. The
 - **Options**: display and sound, and mouse settings, each a field; under them what the mouse (or a finger) does as they are set.
 - **Score**: the outcome large (accent for a win, red for a loss), a row of totals a player, and the mission's objectives or the experience earned.
 - **Missions**: the campaign down the left, a mission a row with its state (its side, what it was won on, or locked), and the picked one's briefing, objectives, map, forces and difficulty.
-- **Challenge**: laid out as Missions: the eight opponents down the left in the order the player's general meets them, and the picked one's emblem, a word from them, what is theirs, map, money, the player's general and difficulty.
-- **Generals**: the nine in a list, each with an emblem in their side's colour (`hud/art.rs`), and beside it the picked one's picture (the emblem), pictures of what only they have, and what they do otherwise than their side, worked out from the rules (`dossier.rs`). **Controls**: a line a gesture or key.
+- **Challenge**: laid out as Missions: the eleven opponents down the left in the order the player's general meets them, and the picked one's emblem, a word from them, what is theirs, map, money, the player's general and difficulty.
+- **Generals**: the twelve in a list, each with an emblem in their side's colour (`hud/art.rs`), and beside it the picked one's picture (the emblem), pictures of what only they have, and what they do otherwise than their side, worked out from the rules (`dossier.rs`). **Controls**: a line a gesture or key.
 
 ## Combat effects (`fx.rs`)
 

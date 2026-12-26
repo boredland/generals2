@@ -73,6 +73,10 @@ pub enum Engine {
     Drone,
     Bees,
     Jet,
+    /// An outboard motor, and the water it stirs.
+    Boat,
+    /// Nothing: it is heard to quack as it sets off, and makes no more noise about it.
+    Duck,
 }
 
 impl Engine {
@@ -83,6 +87,8 @@ impl Engine {
         }
         Some(match def.armour {
             _ if def.name == "AOC Bee" => Engine::Bees,
+            _ if def.name == "AOC Rubber Duck" => Engine::Duck,
+            _ if def.floats => Engine::Boat,
             _ if def.flies() && (def.linked || def.name.ends_with(" Drone") || def.name == "AOC Lookout") => {
                 Engine::Drone
             }
@@ -144,7 +150,7 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 38] = [
+    pub const ALL: [Cue; 40] = [
         Cue::Shot(Gun::Rifle),
         Cue::Shot(Gun::Machine),
         Cue::Shot(Gun::Gatling),
@@ -173,6 +179,8 @@ impl Cue {
         Cue::Off(Engine::Drone),
         Cue::Off(Engine::Bees),
         Cue::Off(Engine::Jet),
+        Cue::Off(Engine::Boat),
+        Cue::Off(Engine::Duck),
         Cue::Dive,
         Cue::Static,
         Cue::Ready,
@@ -259,6 +267,8 @@ impl Cue {
             Cue::Off(Engine::Drone) => "off-drone",
             Cue::Off(Engine::Bees) => "off-bees",
             Cue::Off(Engine::Jet) => "off-jet",
+            Cue::Off(Engine::Boat) => "off-boat",
+            Cue::Off(Engine::Duck) => "off-duck",
             Cue::Dive => "dive",
             Cue::Static => "static",
             Cue::Ready => "ready",

@@ -650,7 +650,9 @@ fn mouse(
             return;
         }
         // Support jets fly their pass on their own: they can't be selected.
-        let selectable = |e: &g2_sim::Entity| e.owner == Some(me) && !sim.world.rules.def(e.def).is_support_jet();
+        let selectable = |e: &g2_sim::Entity| {
+            e.owner == Some(me) && e.sent.is_none() && !sim.world.rules.def(e.def).is_support_jet()
+        };
         // A double click on one of ours adds every one of its kind on screen (OpenRA's
         // `SelectActorsOnScreen` with its selection class).
         if double && let Some(def) = pick(&sim, here, selectable).and_then(|id| sim.world.entity(id)).map(|e| e.def) {

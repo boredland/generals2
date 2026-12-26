@@ -163,6 +163,8 @@ pub fn synth(cue: Cue) -> Vec<f32> {
                 Engine::Drone => (140.0, 320.0, 3_000.0),
                 Engine::Bees => (190.0, 230.0, 2_000.0),
                 Engine::Jet => (90.0, 240.0, 1_800.0),
+                Engine::Boat => (30.0, 80.0, 700.0),
+                Engine::Duck => (420.0, 300.0, 2_500.0),
             };
             let mut lp = Lowpass::new(cut);
             render(1.4, |t, _| {

@@ -1324,7 +1324,7 @@ body = [16, 37]
 speed = 30
 constructor = true
 experience = 0
-builds = ["aoc_power", "aoc_supply", "aoc_barracks", "aoc_factory", "aoc_airfield", "aoc_tech_lab", "aoc_crowdfunder", "aoc_pitchfork", "aoc_eavesdropper", "aoc_pond", "aoc_cc"]
+builds = ["aoc_power", "aoc_supply", "aoc_barracks", "aoc_factory", "aoc_airfield", "aoc_tech_lab", "aoc_crowdfunder", "aoc_pitchfork", "aoc_eavesdropper", "aoc_pond", "aoc_cc", "aoc_ramp"]
 abilities = ["clear_mines", "tow"]
 
 # China's Supply Truck.
@@ -1625,6 +1625,53 @@ sight = 300
 experience = 20
 weapon = { damage = 100, kind = "explosion", range = 10, cooldown = 1, targets = "air", suicidal = true, rams = true }
 
+# The civilian PT Boat's gun and hide; the Quad Cannon's price and hit points, the Raptor's
+# missiles against the air. Its speed is ours: the PT Boat's 40 is a tank's.
+[[unit]]
+id = "aoc_bathtub"
+robot = true
+name = "AOC Bathtub"
+faction = "aoc"
+hp = 300
+armour = "light"
+resists = "truck"
+cost = 700
+build_time = 10
+radius = 14
+body = [14, 36]
+speed = 60
+turns = 90
+turret = { rate = 180, rests = 5 }
+floats = true
+linked = true
+sight = 300
+experience = [50, 50, 100, 150]
+ranks = { at = [100, 200, 400] }
+weapon = { damage = 30, kind = "small_arms", range = 120, cooldown = 0.5 }
+second_weapon = { damage = 100, kind = "jet_missile", splash = 5, range = 320, speed = { from = 75, to = 300, gain = 900 }, targets = "air", cooldown = 0.15, clip = { shots = 2, reload = 8 }, missile = true }
+
+# The Dry-Dock Torpedo's charge and price, on the thing it runs into alone; 40 of reach is ours, for it
+# can't leave the water.
+[[unit]]
+id = "aoc_duck"
+robot = true
+name = "AOC Rubber Duck"
+faction = "aoc"
+hp = 100
+armour = "light"
+resists = "drone"
+cost = 400
+build_time = 5
+radius = 9
+body = [14, 21]
+speed = 40
+turns = 90
+floats = true
+stealth = true
+sight = 150
+experience = 50
+weapon = { damage = 600, kind = "explosion", range = 40, cooldown = 1, suicidal = true, rams = true }
+
 # What the superweapon and the Attack 'Ems power send. Ours.
 [[unit]]
 id = "aoc_flamboyant"
@@ -1696,3 +1743,23 @@ stealth = true
 detection = 250
 sight = 250
 experience = 0
+
+# Zero Hour's Battleship, a target of missions alone: its guns, three shots every 25 s. Its hit points (there
+# 10000, and proof against everything), their reach and its speed are ours.
+[[unit]]
+id = "apa_flagship"
+name = "APA Flagship"
+faction = "apa"
+hp = 6000
+armour = "heavy"
+resists = "structure_tough"
+radius = 40
+hull = [190, 44]
+body = [44, 190]
+speed = 10
+turns = 10
+turret = { rate = 80, rests = 5 }
+floats = true
+sight = 400
+experience = 1000
+weapon = { damage = 200, kind = "explosion", range = 340, min_range = 50, cooldown = 0.25, clip = { shots = 3, reload = 25 }, scatter = 15, scatter_infantry = 15, shell = { radius = 50, speed = 500, arc = { heights = [50, 100], percent = [30, 70] } } }

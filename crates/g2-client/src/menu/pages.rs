@@ -542,7 +542,7 @@ fn main_menu(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     let play = [
         ("Training", "Learn the game in a first match, step by step", Act::StartTraining),
         ("Missions", "A campaign, each mission opening the next", Act::OpenMissions),
-        ("Challenge", "One general against the eight others in turn", Act::OpenChallenge),
+        ("Challenge", "One general against the eleven others in turn", Act::OpenChallenge),
         ("Skirmish", "Any map, up to eight sides, your rules", Act::OpenSetup),
         ("Onslaught", "Hold your base against ten waves", Act::OpenOnslaught),
         ("Online", "Up to eight, against each other or together", Act::OpenLobby),
@@ -1435,7 +1435,7 @@ pub(super) fn pictures(
     }
 }
 
-/// The Generals page: the nine down the left under their sides' colours, and beside them the
+/// The Generals page: the twelve down the left under their sides' colours, and beside them the
 /// picked one's picture and what they do otherwise than their side.
 fn generals(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui) {
     let rules = g2_rules::rules();
@@ -1593,7 +1593,7 @@ fn missions(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile,
     }
 }
 
-/// The challenge: the eight others down the left in the order the picked general meets them, and
+/// The challenge: the eleven others down the left in the order the picked general meets them, and
 /// beside them the one picked: who, where, with what.
 fn challenge(c: &mut ChildSpawnerCommands, kit: &Kit, ui: &Ui, profile: &Profile, preview: Option<Handle<Image>>) {
     use crate::challenge::{Battle, RUNGS};

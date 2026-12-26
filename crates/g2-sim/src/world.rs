@@ -462,6 +462,8 @@ pub struct World {
     /// Blocked cells, rebuilt whenever the set of statics changes. A pure function of hashed
     /// state (static entities and the map), so it needs no hash of its own.
     pub(crate) nav: crate::nav::Grid,
+    /// The water boats can use, on a map that has some (`crate::sea`).
+    pub(crate) sea: Option<crate::nav::Grid>,
     /// Hash of the statics the grid was built from; when it changes, every unit replans.
     pub(crate) nav_key: u64,
     /// The collectors' roads (`lanes.rs`), derived like the grid.
@@ -552,6 +554,7 @@ struct Body {
     radius: Fx,
     owner: Option<PlayerId>,
     crushable: u32,
+    floats: bool,
 }
 
 impl World {
@@ -613,6 +616,7 @@ impl World {
             ai: Vec::new(),
             log: Vec::new(),
             nav: crate::nav::Grid::default(),
+            sea: crate::sea::chart(&setup.map),
             nav_key: u64::MAX,
             roads: Default::default(),
             shots: Vec::new(),
@@ -962,6 +966,7 @@ impl World {
         if let Some(list) = self.mission.as_ref().and_then(|m| m.def.sides.get(player.0 as usize)?.builds) {
             offers.retain(|&d| self.rules.names(list, d));
         }
+        offers.retain(|&d| !self.stranded(d));
         offers
     }
 
@@ -1196,7 +1201,7 @@ impl World {
             let border = if source { crate::defs::SUPPLY_BORDER } else { Fx::ZERO };
             !od.is_unit() && e.pos.distance(pos) < od.radius + r + border
         });
-        if !inside || blocked || self.map.terrain_within(pos, r) {
+        if !inside || blocked || self.map.terrain_within(pos, r) || d.shore && self.slipway(d, pos).is_none() {
             return Err(Reject::InvalidPlacement);
         }
         Ok(())
@@ -1967,6 +1972,12 @@ impl World {
     /// cell; otherwise the unit could never arrive, and every attempt to route there would
     /// search the whole reachable map. Aircraft keep theirs: they fly over both.
     pub(crate) fn formation(&self, units: &[EntityId], target: Vec2) -> Vec<(EntityId, Vec2)> {
+        // Boats and the rest go each their own way.
+        let floats = |u: &&EntityId| self.rules.def(self.entities.get(**u).unwrap().def).floats;
+        let (sea, land): (Vec<EntityId>, Vec<EntityId>) = units.iter().partition(floats);
+        if !sea.is_empty() && !land.is_empty() {
+            return [self.formation(&land, target), self.formation(&sea, target)].concat();
+        }
         let target = self.map.clamp(target);
         let n = units.len() as i64;
         let spacing = units.iter().map(|&u| self.radius_of(u)).max().unwrap_or(SLACK) * Fx::from_int(2) + SLACK;
@@ -2007,7 +2018,8 @@ impl World {
         // Each slot snapped to a cell the group can walk to: the nearest free cell may be a
         // pocket walled in by buildings (measured: 85% of units held up 5 s or more on a move
         // were headed for one), and a unit sent there would push at the wall for good.
-        let slots: Vec<Vec2> = open.iter().map(|&p| self.nav.reachable_point(p, centre)).collect();
+        let grid = self.grid_of(self.rules.def(self.entities.get(order[0]).unwrap().def)).0;
+        let slots: Vec<Vec2> = open.iter().map(|&p| grid.reachable_point(p, centre)).collect();
         let from: Vec<Vec2> = order.iter().map(|&u| pos(u)).collect();
         let mut slot_of: Vec<usize> = (0..order.len()).collect();
         // Bounded for safety: each swap shortens the total, so it converges long before this.
@@ -2121,7 +2133,7 @@ impl World {
         out.retain(|&id| {
             self.entities.get(id).is_some_and(|e| {
                 let d = self.rules.def(e.def);
-                e.owner == Some(player) && e.is_complete() && !d.is_support_jet() && filter(d)
+                e.owner == Some(player) && e.is_complete() && !d.is_support_jet() && e.sent.is_none() && filter(d)
             })
         });
         out.dedup();
@@ -2142,7 +2154,7 @@ impl World {
                 self.entities.get(id).is_some_and(|e| {
                     let d = self.rules.def(e.def);
                     // A support jet flies its one pass and takes no orders.
-                    e.owner == Some(player) && d.is_unit() && !d.is_support_jet() && filter(d)
+                    e.owner == Some(player) && d.is_unit() && !d.is_support_jet() && e.sent.is_none() && filter(d)
                 })
             })
             .collect();
@@ -2253,6 +2265,7 @@ impl World {
             // On the side facing the map centre, so mirrored starts produce mirrored units.
             let side = self.toward_centre(pos);
             let front = pos + Vec2::new(Fx::ZERO, (radius + ud.radius + SLACK) * side);
+            let front = if ud.floats { self.slipway(self.rules.def(building), pos).unwrap_or(front) } else { front };
             for k in 0..ud.batch as i64 {
                 // Side by side, in the middle of that side.
                 let across = (ud.radius * Fx::from_int(2) + SLACK) * Fx::from_ratio(2 * k - (ud.batch as i64 - 1), 2);
@@ -2549,22 +2562,24 @@ impl World {
             self.entities.get_mut(id).unwrap().route = Route::default();
             return (p, p.distance(target) <= contact + SLACK);
         }
-        let planned = e.route.key == self.nav_key && e.route.target.is_some_and(|t| t.distance(target) <= REPLAN);
+        let (def, key) = (e.def, self.grid_of(self.rules.def(e.def)).1);
+        let planned = e.route.key == key && e.route.target.is_some_and(|t| t.distance(target) <= REPLAN);
         if !planned {
             // `find` fails only when the unit stands deep inside blocked cells; it then walks
             // straight, as before pathfinding, until it is out.
             let reach = contact + SLACK + Fx::ONE;
-            let found = if self.straight_is_free(pos, stop) {
+            let grid = self.grid_of(self.rules.def(def)).0;
+            let found = if straight_is_free(grid, pos, stop) {
                 None
             } else {
-                self.nav.find(pos, stop, |c| c.distance(target) <= reach)
+                grid.find(pos, stop, |c| c.distance(target) <= reach)
             };
             let route = match found {
                 None => Route::default(),
                 Some(mut waypoints) => {
                     let partial = waypoints.last().is_none_or(|&w| w.distance(target) > reach);
                     waypoints.reverse();
-                    Route { key: self.nav_key, target: Some(target), partial, waypoints }
+                    Route { key, target: Some(target), partial, waypoints }
                 }
             };
             self.entities.get_mut(id).unwrap().route = route;
@@ -2578,7 +2593,7 @@ impl World {
         let route = &self.entities.get(id).unwrap().route;
         let close = |w: Vec2| pos.distance(w) <= radius + SLACK;
         let skip = match route.waypoints[..] {
-            [.., next, turn] => close(turn) && self.straight_is_free(pos, next),
+            [.., next, turn] => close(turn) && straight_is_free(self.grid_of(self.rules.def(def)).0, pos, next),
             [last] => !route.partial && close(last),
             [] => false,
         };
@@ -2646,6 +2661,7 @@ impl World {
         let near = || {
             self.bodies[lo..hi].iter().filter(move |b| {
                 b.id != id
+                    && b.floats == d.floats
                     && !runs_over(b)
                     && (b.pos.y - pos.y).abs() <= reach
                     && b.pos.distance(stop) >= b.radius + radius
@@ -2673,7 +2689,7 @@ impl World {
             let turned = Vec2::new(want.x * c + want.y * s, want.y * c - want.x * s);
             let v = if half { turned.scale(Fx::from_ratio(1, 2)) } else { turned };
             let to = pos + v;
-            if !self.map.contains(to) || self.nav_blocked_at(to) {
+            if !self.map.contains(to) || self.grid_of(d).0.blocked_at(to) {
                 continue;
             }
             let c = cost(stray, contact(v, turned));
@@ -2686,8 +2702,7 @@ impl World {
 
     /// Whether `p` lies in a blocked cell, one a unit may not walk into.
     pub(crate) fn nav_blocked_at(&self, p: Vec2) -> bool {
-        let (cx, cy) = self.nav.cell(p);
-        self.nav.blocked(cx, cy)
+        self.nav.blocked_at(p)
     }
 
     /// Rebuilds `bodies` from the ground units as they stand before the tick's updates, and
@@ -2699,8 +2714,8 @@ impl World {
         for e in self.entities.iter() {
             let d = self.rules.def(e.def);
             if steers(d) && e.inside.is_none() {
-                let (owner, crushable) = (e.owner, d.crushable);
-                bodies.push(Body { id: e.id, pos: e.pos, vel: e.vel, radius: d.radius, owner, crushable });
+                let (owner, crushable, floats) = (e.owner, d.crushable, d.floats);
+                bodies.push(Body { id: e.id, pos: e.pos, vel: e.vel, radius: d.radius, owner, crushable, floats });
                 reach = reach.max(d.radius + self.speed_of(e) * Fx::from_int(STEER_HORIZON));
             }
         }
@@ -2727,22 +2742,6 @@ impl World {
                 && od.jet.is_none()
                 && o.inside.is_none()
                 && o.pos.distance(spot) < od.radius + d.radius
-        })
-    }
-
-    /// Whether the straight segment `a`→`b` crosses only free cells, apart from the cells at
-    /// its ends (a unit may stand at, and arrive at, an obstacle's edge).
-    fn straight_is_free(&self, a: Vec2, b: Vec2) -> bool {
-        let (ca, cb) = (self.nav.cell(a), self.nav.cell(b));
-        // Every sampled point lies between `a` and `b` on both axes, so its cell is inside
-        // the box of the end cells: a box with nothing blocked needs no sampling.
-        if !self.nav.any_blocked_in(ca, cb) {
-            return true;
-        }
-        let steps = (a.distance(b).floor_int() / crate::nav::CELL).max(1);
-        (1..steps).all(|k| {
-            let c = self.nav.cell(a + (b - a).scale(Fx::from_ratio(k, steps)));
-            c == ca || c == cb || !self.nav.blocked(c.0, c.1)
         })
     }
 
@@ -2895,7 +2894,8 @@ impl World {
             }
         }
         // A car full of explosives waits for the word, and so does who is in disguise.
-        let charged = d.armour != crate::defs::Armour::Infantry && weapon.is_some_and(|w| w.suicidal && !w.rams);
+        let charged = d.armour != crate::defs::Armour::Infantry
+            && weapon.is_some_and(|w| w.suicidal && !(w.rams && w.targets.hits(true)));
         let waits = charged || self.entities.get(id).unwrap().disguise.is_some();
         let (new_pos, new_order) = match order {
             Order::Idle => {
@@ -2909,7 +2909,7 @@ impl World {
                     self.start_deploy(id, dep.ticks);
                     return;
                 }
-                let acquire = if deployed { Fx::ZERO } else { weapon.map_or(ACQUIRE, acquires) };
+                let acquire = if deployed || d.floats { Fx::ZERO } else { weapon.map_or(ACQUIRE, acquires) };
                 let weapon = weapon.filter(|_| !waits);
                 match weapon.and_then(|w| self.enemy_in_band(owner, pos, w, acquire)) {
                     Some(t) => (pos, Order::AttackMove { dest: pos, pace: speed, engaged: Some(t) }),
@@ -3031,16 +3031,19 @@ impl World {
                     // Keep the current target while it lives, stays visible and within
                     // acquisition range (a leash: a guard isn't dragged across the map, nor
                     // into the fog); else look around.
+                    // Between land and water nobody closes in.
+                    let margin = if d.floats { Fx::ZERO } else { acquires(w) };
                     let target = engaged
                         .filter(|&t| {
                             self.live_enemy(owner, t).is_some_and(|e| {
                                 let d = self.rules.def(e.def);
+                                let margin = if d.floats { Fx::ZERO } else { margin };
                                 self.sees(owner, e)
                                     && w.range_vs(self.aloft(e))
-                                        .is_some_and(|r| e.pos.distance(pos) - d.radius <= r + acquires(w))
+                                        .is_some_and(|r| e.pos.distance(pos) - d.radius <= r + margin)
                             })
                         })
-                        .or_else(|| self.enemy_in_band(owner, pos, w, acquires(w)));
+                        .or_else(|| self.enemy_in_band(owner, pos, w, margin));
                     match target {
                         // A deployed unit can't chase: it fires at what is in its band, else
                         // waits for the guard check (Idle) to pick another target.
@@ -3168,6 +3171,7 @@ impl World {
     pub(crate) fn runs_over(&self, e: &Entity, t: &Entity) -> bool {
         let (d, td) = (self.rules.def(e.def), self.rules.def(t.def));
         d.crusher > td.crushable
+            && d.floats == td.floats
             && td.is_unit()
             && !td.flies()
             && t.hp > 0
@@ -3361,7 +3365,7 @@ impl World {
                 && self.sees(owner, e)
                 && w.harms_at(d, aloft)
                 && gap >= w.min_range
-                && w.range_vs(aloft).is_some_and(|r| gap <= r + extra)
+                && w.range_vs(aloft).is_some_and(|r| gap <= if d.floats { r } else { r + extra })
         })
     }
 
@@ -3392,7 +3396,8 @@ impl World {
             let d = self.rules.def(e.def);
             let aloft = self.aloft(e);
             let Some(range) = w.range_vs(aloft) else { continue };
-            let reach = range + extra;
+            // Nobody goes looking for a boat they can't swim out to.
+            let reach = if d.floats { range } else { range + extra };
             // Cheap box test first: almost every entity is far away, and `distance` is a sqrt.
             let far = reach + d.radius;
             if (e.pos.x - pos.x).abs() > far || (e.pos.y - pos.y).abs() > far {
@@ -4171,6 +4176,11 @@ impl World {
         if !self.map.contains(at) || (!power.blind && !self.visions[player.0 as usize].is_explored(at)) {
             return Err(Reject::InvalidTarget);
         }
+        if matches!(power.kind, PowerKind::Volley { origin: crate::defs::Origin::Water, .. })
+            && self.torpedo_run(player, at).is_none()
+        {
+            return Err(Reject::InvalidTarget);
+        }
         match power.kind {
             PowerKind::Field(field) => {
                 let lands = self.tick + field.delay_ticks;
@@ -4531,6 +4541,10 @@ impl World {
         if d.flies() || td.is_unit() || far < Fx::ONE {
             return circles;
         }
+        // A boat comes as near as the water does.
+        if d.floats {
+            return circles + crate::sea::SHORE;
+        }
         let ahead = to.scale(Fx::ONE / far);
         let hull = |pos, ahead, half| Hull { id, pos, ahead, half, layer: 0, course: Course::Fixed, step: Fx::ZERO };
         let (mine, wall) = (hull(from, ahead, footprint(d)), hull(at, t.hull.ahead(), footprint(td)));
@@ -4598,6 +4612,7 @@ impl World {
             };
             // The EU's collector flies above the vehicles and below the rest.
             hull.layer = match d.flies() {
+                false if d.floats => 3,
                 false => 0,
                 true if d.collector().is_some() => 1,
                 true => 2,
@@ -4692,7 +4707,8 @@ impl World {
                     }
                 }
                 let to = self.map.clamp(to);
-                if h.layer > 0 || !self.nav_blocked_at(to) || self.nav_blocked_at(h.pos) {
+                let grid = self.grid_of(self.rules.def(self.entities.get(h.id).unwrap().def)).0;
+                if h.layer == 1 || h.layer == 2 || !grid.blocked_at(to) || grid.blocked_at(h.pos) {
                     now.pos = to;
                 }
             }
@@ -4796,8 +4812,11 @@ impl World {
         let mut pos: Vec<Vec2> = pushed.iter().map(|&i| self.entities.get(units[i]).unwrap().pos).collect();
         let rad: Vec<Fx> =
             pushed.iter().map(|&i| self.rules.def(self.entities.get(units[i]).unwrap().def).radius).collect();
-        let air: Vec<bool> =
-            pushed.iter().map(|&i| self.rules.def(self.entities.get(units[i]).unwrap().def).flies()).collect();
+        let layer = |&i: &usize| {
+            let d = self.rules.def(self.entities.get(units[i]).unwrap().def);
+            (d.flies(), d.floats)
+        };
+        let air: Vec<(bool, bool)> = pushed.iter().map(layer).collect();
         let under = |i: usize, j: usize| self.rolls_over(units[pushed[i]], units[pushed[j]]);
         for i in 0..pos.len() {
             for j in i + 1..pos.len() {
@@ -4821,11 +4840,15 @@ impl World {
             }
         }
         for (k, &i) in pushed.iter().enumerate() {
-            self.entities.get_mut(units[i]).unwrap().pos = pos[k];
+            // Nobody pushes a boat ashore.
+            let sea = self.sea.as_ref().filter(|_| air[k].1);
+            if !sea.is_some_and(|s| s.blocked_at(pos[k])) {
+                self.entities.get_mut(units[i]).unwrap().pos = pos[k];
+            }
         }
         for &u in &units {
             let e = self.entities.get(u).unwrap();
-            if self.rules.def(e.def).flies() {
+            if self.rules.def(e.def).flies() || self.rules.def(e.def).floats {
                 continue;
             }
             let r = self.rules.def(e.def).radius;
@@ -5191,6 +5214,22 @@ impl Hull {
 
 pub(crate) fn dot(a: Vec2, b: Vec2) -> Fx {
     a.x * b.x + a.y * b.y
+}
+
+/// Whether the straight segment `a`→`b` crosses only free cells of `grid`, apart from the cells at
+/// its ends (a unit may stand at, and arrive at, an obstacle's edge).
+fn straight_is_free(grid: &crate::nav::Grid, a: Vec2, b: Vec2) -> bool {
+    let (ca, cb) = (grid.cell(a), grid.cell(b));
+    // Every sampled point lies between `a` and `b` on both axes, so its cell is inside
+    // the box of the end cells: a box with nothing blocked needs no sampling.
+    if !grid.any_blocked_in(ca, cb) {
+        return true;
+    }
+    let steps = (a.distance(b).floor_int() / crate::nav::CELL).max(1);
+    (1..steps).all(|k| {
+        let c = grid.cell(a + (b - a).scale(Fx::from_ratio(k, steps)));
+        c == ca || c == cb || !grid.blocked(c.0, c.1)
+    })
 }
 
 /// Whether units of `d` steer around each other (`World::steer`): ground units other than

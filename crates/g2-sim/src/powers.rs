@@ -76,7 +76,7 @@ impl World {
         }
         let rank = self.rules.science_rank(science, p.general);
         let early = self.match_rank(player) < rank || s.after.is_some_and(|a| !p.sciences.contains(&a));
-        if early || !self.rules.science_open(science, p.faction, p.general) {
+        if early || !self.science_open(player, science) {
             return Err(Reject::Locked);
         }
         if p.points == 0 { Err(Reject::NoPoint) } else { Ok(()) }

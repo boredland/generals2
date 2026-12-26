@@ -79,6 +79,7 @@ fn hold(
     // Where the click would put it: the sim's whole units.
     let spot = to_sim(ground);
     let at = sim.to_world(spot);
+    let turned = sim.quay(d, spot);
     let ok = world.check_placement(def, spot).is_ok();
     let r = d.radius.to_f32();
     let color = if ok { GOOD } else { BAD };
@@ -89,8 +90,9 @@ fn hold(
     {
         if tf.translation != at {
             tf.translation = at;
+            tf.rotation = turned;
             if let Some(mut mesh) = grounds.single().ok().and_then(|m| meshes.get_mut(&m.0)) {
-                *mesh = disc(&sim, at, r);
+                *mesh = disc(&sim, at, r, turned);
             }
         }
         return;
@@ -111,9 +113,14 @@ fn hold(
     let parts =
         assets.map(|a| crate::view::still_model(&a, d, Some(me), sim.teams[sim.local.0 as usize])).unwrap_or_default();
     commands
-        .spawn((crate::menu::MatchEntity, Ghost { def, ok }, Transform::from_translation(at), Visibility::default()))
+        .spawn((
+            crate::menu::MatchEntity,
+            Ghost { def, ok },
+            Transform::from_translation(at).with_rotation(turned),
+            Visibility::default(),
+        ))
         .with_children(|g| {
-            g.spawn((Ground, Mesh3d(meshes.add(disc(&sim, at, r))), MeshMaterial3d(fill), NotShadowCaster));
+            g.spawn((Ground, Mesh3d(meshes.add(disc(&sim, at, r, turned))), MeshMaterial3d(fill), NotShadowCaster));
             for (mesh, material, tf) in parts {
                 let material = refused.clone().map_or(material, MeshMaterial3d);
                 g.spawn((mesh, material, tf, NotShadowCaster));
@@ -148,8 +155,9 @@ fn rings(mut gizmos: Gizmos, sim: Res<Sim>, ghosts: Query<(&Ghost, &Transform)>)
     }
 }
 
-/// A disc of radius `r` about `at`, laid over the ground's rise and fall, relative to `at`.
-fn disc(sim: &Sim, at: Vec3, r: f32) -> Mesh {
+/// A disc of radius `r` about `at`, laid over the ground's rise and fall, relative to `at` and to be
+/// turned by `turned` there.
+fn disc(sim: &Sim, at: Vec3, r: f32, turned: Quat) -> Mesh {
     const RINGS: u32 = 6;
     const ROUND: u32 = 40;
     let mut points = vec![[0.0, LIFT, 0.0]];
@@ -157,7 +165,8 @@ fn disc(sim: &Sim, at: Vec3, r: f32) -> Mesh {
         for k in 0..ROUND {
             let (s, c) = (k as f32 / ROUND as f32 * std::f32::consts::TAU).sin_cos();
             let (x, z) = (c * r * ring as f32 / RINGS as f32, s * r * ring as f32 / RINGS as f32);
-            points.push([x, sim.ground_y(at.x + x, at.z + z) - at.y + LIFT, z]);
+            let on = at + turned * Vec3::new(x, 0.0, z);
+            points.push([x, sim.ground_y(on.x, on.z) - at.y + LIFT, z]);
         }
     }
     let mut faces: Vec<u32> = Vec::new();
@@ -194,7 +203,7 @@ mod tests {
             .find(|&p| sim.world.check_placement(def, to_sim(p)).is_ok())
             .unwrap();
         let r = sim.world.rules.def(def).radius.to_f32();
-        let mesh = disc(&sim, free, r);
+        let mesh = disc(&sim, free, r, Quat::IDENTITY);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let reach = points.iter().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
         assert!((reach - r).abs() < 0.01, "{reach} of {r}");

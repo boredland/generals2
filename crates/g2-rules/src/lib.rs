@@ -167,6 +167,10 @@ pub mod ids {
         AOC_BEE = 141,
         AOC_CRUISE_MISSILE = 142,
         AOC_LOOKOUT = 143,
+        AOC_RAMP = 144,
+        AOC_BATHTUB = 145,
+        AOC_DUCK = 146,
+        APA_FLAGSHIP = 147,
     });
 }
 
@@ -192,6 +196,9 @@ pub mod generals {
         GREEN_WIND = 6,
         MIRAGE = 7,
         SHORT_FUSE = 8,
+        HIVE_MIND = 9,
+        LONG_SHOT = 10,
+        OPEN_SECRET = 11,
     });
 }
 
@@ -225,6 +232,7 @@ pub fn crater_ridge() -> MapDef {
         supply_piles: vec![(v(130, 60), near), (v(270, 340), near), (v(200, 140), middle), (v(200, 260), middle)],
         oil_wells: vec![(v(60, 150), 3000), (v(340, 250), 3000), (v(120, 280), 5000), (v(280, 120), 5000)],
         terrain: Vec::new(),
+        water: Vec::new(),
         decks: Vec::new(),
         civilians: Vec::new(),
         bridges: Vec::new(),
@@ -315,9 +323,7 @@ mod tests {
     fn generals_change_only_their_own_side() {
         let r = rules();
         for f in Faction::ALL {
-            // The fourth side's come last (docs/AOC.md).
-            let own = if f == Faction::Aoc { 0 } else { 3 };
-            assert_eq!(r.generals.iter().filter(|g| g.faction == f).count(), own, "{f:?}");
+            assert_eq!(r.generals.iter().filter(|g| g.faction == f).count(), 3, "{f:?}");
         }
         let mut versions = 0;
         for (i, g) in r.generals.iter().enumerate() {

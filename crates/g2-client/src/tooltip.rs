@@ -307,6 +307,12 @@ pub fn lines(sim: &Sim, sel: &Selection, slot: Slot, keys: &Keys) -> Vec<Line> {
                 out.push(Line::Info(format!("Pays ${credits} every {}", seconds(every))));
             }
             out.extend(ability_lines(def, keys).into_iter().map(Line::Info));
+            if def.floats {
+                out.push(Line::Info("Keeps to the water".into()));
+            }
+            if def.shore {
+                out.push(Line::Info("Stands by the water, and only there".into()));
+            }
             if def.linked {
                 let does = if def.flies() { "hangs still" } else { "sends nothing" };
                 out.push(Line::Info(format!("Needs the Skylink: {does} during an outage")));

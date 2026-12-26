@@ -292,17 +292,34 @@ pub(super) fn lookout(c: &mut Clay) -> Finish {
 /// The Babushka: six arms round a body in a flowered headscarf, knotted under the chin, with
 /// four bottles of trouble in her apron.
 pub(super) fn babushka(c: &mut Clay) -> Finish {
+    grandmother(c, false)
+}
+
+/// The Great-Babushka: eight arms, six bottles and a shawl down to them.
+pub(super) fn great_babushka(c: &mut Clay) -> Finish {
+    grandmother(c, true)
+}
+
+fn grandmother(c: &mut Clay, great: bool) -> Finish {
     c.speck = 0.3;
     c.bevel = 0.03;
     let y = 1.55;
-    for k in 0..6 {
-        let a = (k as f32 + 0.5) * TAU / 6.0;
+    let arms = if great { 8 } else { 6 };
+    for k in 0..arms {
+        let a = (k as f32 + 0.5) * TAU / arms as f32;
         c.set(v(0.0, y, 0.0), turn(a, 0.0, 0.0), |c| {
             c.paint(rgb(0.10, 0.10, 0.11));
             c.rod(v(0.0, 0.0, 0.5), v(0.0, 0.12, 2.25), 0.075, 8);
             c.paint(if k % 2 == 0 { sunflower() } else { tape() });
             c.turned(v(0.0, 0.085, 1.72), v(0.0, 0.07, 1.0), &[(0.0, 0.1), (0.16, 0.1)], 8);
-            screw(c, v(0.0, 0.42, 2.25), 1.06, 0.15, sunflower(), if k % 2 == 0 { 1.0 } else { -1.0 });
+            screw(
+                c,
+                v(0.0, 0.42, 2.25),
+                if great { 0.83 } else { 1.06 },
+                0.15,
+                sunflower(),
+                if k % 2 == 0 { 1.0 } else { -1.0 },
+            );
         });
     }
     // The body and, over it, the scarf.
@@ -373,6 +390,20 @@ pub(super) fn babushka(c: &mut Clay) -> Finish {
         let a = (u - 0.5) * 2.5;
         v(a.sin() * (0.72 - 0.06 * t), y + 0.06 + a.cos() * 0.42 - 0.1 * (1.0 - a.cos()), 0.5 + 0.42 * t)
     });
+    if great {
+        // Crocheted, with a fringe, and it has seen two of the other wars.
+        let hang = |a: f32, t: f32| {
+            let out = 0.86 + 0.42 * t + 0.03 * (a * 9.0).sin() * t;
+            v(a.sin() * out, y + 0.02 - 0.5 * t, a.cos() * out * 0.95 - 0.12)
+        };
+        c.matte(chalk() * 0.92);
+        c.sheet((30, 4), 0.035, |u, t| hang(0.75 + u * (TAU - 1.5), t));
+        c.matte(sunflower());
+        for k in 0..if c.far { 0 } else { 26 } {
+            let p = hang(0.75 + k as f32 / 25.0 * (TAU - 1.5), 1.0);
+            c.rod(p, p - Vec3::Y * 0.16, 0.022, 4);
+        }
+    }
     // The knot and its two ends.
     c.team().lump(v(0.0, y - 0.4, 0.92), FLAT, v(0.26, 0.22, 0.22), 9);
     c.both(|c| {
@@ -381,8 +412,11 @@ pub(super) fn babushka(c: &mut Clay) -> Finish {
         });
     });
     // The bottles on their rack.
-    c.paint(loam()).cuboid(v(0.0, y - 0.5, -0.05), v(1.05, 0.1, 0.9));
-    for (k, (x, z)) in [(-0.34, 0.22), (0.34, 0.22), (-0.34, -0.36), (0.34, -0.36)].into_iter().enumerate() {
+    let four = [(-0.34, 0.22), (0.34, 0.22), (-0.34, -0.36), (0.34, -0.36)];
+    let six = [(-0.4, 0.42), (0.4, 0.42), (-0.4, -0.07), (0.4, -0.07), (-0.4, -0.56), (0.4, -0.56)];
+    let rack = if great { v(1.2, 0.1, 1.4) } else { v(1.05, 0.1, 0.9) };
+    c.paint(loam()).cuboid(v(0.0, y - 0.5, -0.05), rack);
+    for (k, &(x, z)) in if great { &six[..] } else { &four[..] }.iter().enumerate() {
         c.paint(if k == 2 { sunflower() * 0.9 } else { olive() * 0.8 });
         let low = v(x, y - 1.28, z);
         c.turned(low, Vec3::Y, &[(0.0, 0.0), (0.06, 0.11), (0.2, 0.17), (0.5, 0.17), (0.68, 0.08), (0.8, 0.07)], 12);

@@ -1,4 +1,4 @@
-//! The nine generals: their own versions of their side's units and buildings are what their
+//! The twelve generals: their own versions of their side's units and buildings are what their
 //! player gets wherever a rule names the side's, and what only they have works. Hit points and
 //! damage are in hundredths, distances a quarter of Zero Hour's.
 
@@ -299,4 +299,82 @@ fn powers_and_sciences_are_the_generals() {
     assert_eq!(refused(&w, "Gunship"), Err(Reject::Locked), "Skyhammer's comes in three levels");
     assert_eq!(buy(&mut w, "Gunship 1"), vec![]);
     assert_eq!(w.power_wait(P0, slot(&w, "Gunship")), Some(0));
+}
+
+/// What `def`'s sender has in the air within two seconds of the first.
+fn volley(w: &mut World, def: DefId) -> usize {
+    until(w, 30 * S, "the first", |w| !all(w, P0, def).is_empty());
+    let mut up = std::collections::BTreeSet::new();
+    for _ in 0..2 * S {
+        up.extend(all(w, P0, def));
+        w.step();
+    }
+    up.len()
+}
+
+/// Hive Mind's gamers send three drones at once.
+#[test]
+fn hive_minds_drones_come_in_threes() {
+    let forces = vec![
+        Force::new(0, AOC_GAMER, 200, 200),
+        Force::new(0, AOC_LOOKOUT, 200, 240),
+        Force::new(1, APA_BARRACKS, 200, 280),
+    ];
+    let mut w = scene(HIVE_MIND, Faction::Apa, forces);
+    let gamer = the(&w, P0, AOC_GAMER);
+    let target = the(&w, P1, APA_BARRACKS);
+    assert_eq!(order(&mut w, P0, CommandKind::Attack { units: vec![gamer], target }), vec![]);
+    assert_eq!(volley(&mut w, AOC_FPV), 3);
+}
+
+/// Long Shot's lorries fire two missiles where the side's fires one, the first Attack 'Ems takes the
+/// first rank, and their pond is cheap and quick.
+#[test]
+fn long_shot_fires_two_for_one() {
+    let r = rules();
+    let first = r.find_science("Attack 'Ems 1").unwrap();
+    assert_eq!((r.science_rank(first, None), r.science_rank(first, Some(LONG_SHOT))), (3, 1));
+    let pond = |g| {
+        let p = r.support_powers(Faction::Aoc, g).into_iter().find(|p| p.name == "The Flamboyance").unwrap();
+        (r.def(r.own(g, AOC_POND)).cost.credits, p.cooldown_ticks)
+    };
+    assert_eq!((pond(None), pond(Some(LONG_SHOT))), ((5000, 300 * S), (2500, 225 * S)));
+
+    let forces = vec![
+        Force::new(0, AOC_BUDGET_CRUISE, 200, 100),
+        Force::new(0, AOC_LOOKOUT, 200, 240),
+        Force::new(1, APA_BARRACKS, 200, 280),
+    ];
+    let mut w = scene(LONG_SHOT, Faction::Apa, forces);
+    let (lorry, target) = (the(&w, P0, AOC_BUDGET_CRUISE), the(&w, P1, APA_BARRACKS));
+    assert_eq!(order(&mut w, P0, CommandKind::Attack { units: vec![lorry], target }), vec![]);
+    assert_eq!(volley(&mut w, AOC_CRUISE_MISSILE), 2);
+}
+
+/// Open Secret's passers-by and gnomes go unseen, the Neighbour comes without a Garage, and one point hides
+/// whatever stands in one place.
+#[test]
+fn nobody_sees_open_secret() {
+    let forces = vec![
+        Force::new(0, AOC_BARRACKS, 60, 330),
+        Force::new(0, AOC_VOLUNTEER, 200, 180),
+        Force::new(0, AOC_EAVESDROPPER, 220, 180),
+        Force::new(0, AOC_COMBINE, 180, 180),
+        Force::new(1, APA_RED_GUARD, 200, 210),
+    ];
+    let mut w = scene(OPEN_SECRET, Faction::Apa, forces);
+    run(&mut w, 1);
+    let sees = |w: &World, def| w.sees(P1, w.entity(the(w, P0, def)).unwrap());
+    assert!(!sees(&w, AOC_VOLUNTEER) && !sees(&w, AOC_EAVESDROPPER) && sees(&w, AOC_COMBINE));
+    let cafe = the(&w, P0, AOC_BARRACKS);
+    let neighbour = common::train(&mut w, cafe, rules().own(Some(OPEN_SECRET), AOC_NEIGHBOUR));
+    assert!(w.entity(neighbour).is_some());
+
+    assert_eq!(buy(&mut w, "Nobody Home"), vec![]);
+    let power = slot(&w, "Nobody Home");
+    let use_it = CommandKind::Power { slot: power, at: V(180, 180) };
+    until(&mut w, 200 * S, "the power", |w| w.power_wait(P0, power) == Some(0));
+    assert_eq!(order(&mut w, P0, use_it), vec![]);
+    run(&mut w, 5 * S);
+    assert!(!sees(&w, AOC_COMBINE));
 }

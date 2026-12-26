@@ -724,6 +724,26 @@ select = ["Don't worry, there's nobody in here.", "I feel like a fish out of wat
 move = ["Which way is the water?", "Is that the sea? No, it's a puddle.", "There is so much land here."]
 attack = ["I'm going to make a splash!", "I have a sinking feeling about this.", "This is where I get off."]
 
+[unit."AOC Bathtub"]
+voice = "A Ukrainian man in his sixties, deep hearty booming voice, an old sea captain"
+by = "continued"
+said = "привіт усім! я сиджу тут від самого ранку, граю і п'ю каву. зв'язок сьогодні чудовий, батарея повна. ще одна гра, і я йду додому, чесно."
+sound = "radio"
+create = ["Captain in the bathroom. Do knock."]
+select = ["Three men in a tub? We saved on the men.", "All hands on deck. Wet hands only.", "Who pulled the plug?"]
+move = ["Full steam ahead. Mind the tiles.", "I'm making waves.", "Hold on to your towel."]
+attack = ["Time to come clean!", "They're in hot water now.", "Down the drain with them!"]
+
+[unit."AOC Rubber Duck"]
+voice = "A Ukrainian woman of twenty, very high squeaky cartoon voice, cheeky"
+by = "continued"
+said = "увага. говорить командний центр. усім підрозділам повернутися на свої позиції та чекати подальших наказів. зв'язок працює, ситуація під контролем."
+sound = "radio"
+create = ["Quack. That is all I'm allowed to say."]
+select = ["Just a toy. Nothing to see here.", "Who are you calling a sitting duck?", "I look harmless. I practised."]
+move = ["Calm on top, busy underneath.", "It's like water off my back.", "I'm off for a paddle."]
+attack = ["They should have ducked!", "Bath time is over!", "This is my swan song!"]
+
 [unit."AOC Special Delivery"]
 voice = "A Ukrainian man in his thirties, smooth bright tenor voice, brisk and friendly"
 by = "continued"

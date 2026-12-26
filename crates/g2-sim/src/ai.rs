@@ -16,6 +16,7 @@ use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
 mod base;
+mod navy;
 mod roles;
 
 /// Decisions every second, not every tick: cheaper and closer to a human's pace.
@@ -379,6 +380,7 @@ impl Ai {
             world.hostile(me, e.owner)
                 && rules.def(e.def).is_unit()
                 && rules.def(e.def).weapon().is_some()
+                && !rules.def(e.def).floats
                 && world.sees(me, e)
                 && near_base(world, mine, e.pos)
         });
@@ -498,7 +500,8 @@ impl Ai {
         let enemies: Vec<&Entity> =
             world.entities().filter(|e| world.hostile(me, e.owner) && e.hp > 0 && world.sees(me, e)).collect();
         let sum = |units: &mut dyn Iterator<Item = &&Entity>| units.map(|e| strength(world, e)).sum::<i64>();
-        let seen_now = sum(&mut enemies.iter());
+        // Boats are no army to outweigh: none comes ashore.
+        let seen_now = sum(&mut enemies.iter().filter(|e| !rules.def(e.def).floats));
         // Slow fade (a 64th per second): an army that walked out of sight still exists.
         self.enemy_seen = (self.enemy_seen - self.enemy_seen / 64).max(seen_now);
         let near_base = |p: Vec2| near_base(world, mine, p);
@@ -508,7 +511,8 @@ impl Ai {
 
         // Defence: armed intruders near the base. Guards at home fight them; if the intruders
         // outweigh the guards, every wave comes home too.
-        let intruders: Vec<&&Entity> = enemies.iter().filter(|e| strength(world, e) > 0 && near_base(e.pos)).collect();
+        let near = enemies.iter().filter(|e| strength(world, e) > 0 && near_base(e.pos));
+        let (boats, intruders): (Vec<&&Entity>, Vec<&&Entity>) = near.partition(|e| rules.def(e.def).floats);
         if let Some(first) = intruders.iter().min_by_key(|e| (e.pos.distance(home), e.id)) {
             let threat = sum(&mut intruders.iter().copied());
             let guards: Vec<&&Entity> = army.iter().filter(|e| at_home(e)).collect();
@@ -527,6 +531,25 @@ impl Ai {
                 }
             }
             return;
+        }
+
+        // A boat comes no further than the bank: whoever can hit it from there goes, the rest carry on.
+        if let Some(boat) = boats.iter().min_by_key(|e| (e.pos.distance(home), e.id)) {
+            let bank = world.nav.free_point(boat.pos);
+            let gap = bank.distance(boat.pos);
+            let reaches = |e: &&&Entity| {
+                let w = rules.def(e.def).weapon();
+                w.is_some_and(|w| w.harms(rules.def(boat.def)) && w.range >= gap + Fx::from_int(3))
+            };
+            let units: Vec<EntityId> = army
+                .iter()
+                .filter(|e| e.order == Order::Idle && at_home(e) && e.pos.distance(bank) > Fx::from_int(8))
+                .filter(reaches)
+                .map(|e| e.id)
+                .collect();
+            if !units.is_empty() {
+                out.push(CommandKind::AttackMove { units, target: bank });
+            }
         }
 
         // Units in the field: each one in a fight judges the fight around itself, so two waves

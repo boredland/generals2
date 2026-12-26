@@ -268,12 +268,16 @@ fn hard_plays_the_whole_game() {
 }
 
 /// Hard uses what only the AntiOrcCoalition has, and the APA the Shadow Tank it has against it: a
-/// match on each of three maps against each other side.
+/// match on each of nine maps against each other side, as a Beekeeper and a Tractor meet over an empty
+/// vehicle in one match of some twenty.
 #[test]
 fn hard_plays_the_drones_side() {
     use g2_rules::ids::*;
     let others = [Faction::Eu, Faction::Apa, Faction::Gla];
-    let jobs: Vec<_> = others.iter().flat_map(|&f| MAPS.map(|m| (f, m))).collect();
+    let more = ["zh:Bitter Winter", "zh:Leipzig Lowlands", "gen:Final Crusade"];
+    let more = more.into_iter().chain(["gen:Heartland Shield", "gen:Desert Fury", "gen:Winter Wolf"]);
+    let maps: Vec<&str> = MAPS.into_iter().chain(more).collect();
+    let jobs: Vec<_> = others.iter().flat_map(|&f| maps.iter().map(move |&m| (f, m))).collect();
     let seen = share(&jobs, |&(f, map)| {
         let mut w = game(map, [(Faction::Aoc, AiLevel::Hard), (f, AiLevel::Hard)]);
         let me = PlayerId(0);

@@ -256,6 +256,27 @@ impl Sim {
         self.source.as_ref().map_or(0.0, |m| m.surface_y(x, z))
     }
 
+    /// Height of the water at world `(x, z)`, where there is some: what boats are drawn on, a bridge above
+    /// them or not.
+    pub fn water_y(&self, x: f32, z: f32) -> Option<f32> {
+        self.source.as_ref().and_then(|m| m.water_y(x, z))
+    }
+
+    /// Whether what stands at `p` stands on open water: no crater, no scorch, no wreck stays there.
+    pub fn over_water(&self, p: g2_sim::Vec2) -> bool {
+        let (x, z) = (p.x.to_f32(), p.y.to_f32());
+        self.water_y(x, z).is_some_and(|y| self.ground_y(x, z) <= y)
+    }
+
+    /// The way a shore building at `p` is turned: its slip to the water it launches boats into, by a
+    /// quarter at a time, as the box it stands on is square to the map.
+    pub fn quay(&self, d: &g2_sim::Def, p: g2_sim::Vec2) -> Quat {
+        let Some(to) = d.shore.then(|| self.world.slipway(d, p)).flatten() else { return Quat::IDENTITY };
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let yaw = (to.x - p.x).to_f32().atan2((to.y - p.y).to_f32());
+        Quat::from_rotation_y((yaw / quarter).round() * quarter)
+    }
+
     /// Sim position → rendered position on the ground.
     pub fn to_world(&self, p: g2_sim::Vec2) -> Vec3 {
         let flat = to_world(p);

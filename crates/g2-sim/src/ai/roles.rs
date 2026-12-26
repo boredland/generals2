@@ -24,13 +24,13 @@ const DEAR: i64 = 800;
 
 /// Whether running into aircraft is all that `d` is for.
 pub(super) fn rams(d: &Def) -> bool {
-    d.weapon().is_some_and(|w| w.rams)
+    !d.floats && d.weapon().is_some_and(|w| w.rams)
 }
 
 /// Whether `d` is a charge on wheels with nobody in it. (Those with somebody in them wait for a
 /// person's word.)
 pub(super) fn driven(d: &Def) -> bool {
-    d.robot && d.weapon().is_some_and(|w| w.suicidal)
+    d.robot && !d.floats && d.weapon().is_some_and(|w| w.suicidal)
 }
 
 /// Whether `d` only points at things.
@@ -38,9 +38,9 @@ pub(super) fn points(d: &Def) -> bool {
     d.weapon().is_some_and(|w| w.mark.is_some()) && d.second.is_none()
 }
 
-/// Whether `d` is one of those here: no part of the army.
+/// Whether `d` is one of those here, or a boat (`Ai::navy`): no part of the army.
 pub(super) fn apart(d: &Def) -> bool {
-    rams(d) || driven(d) || points(d)
+    d.floats || rams(d) || driven(d) || points(d)
 }
 
 impl Ai {
@@ -51,6 +51,9 @@ impl Ai {
         let d = rules.def(id);
         if self.level == AiLevel::Easy {
             return apart(d).then_some(0);
+        }
+        if d.floats {
+            return Some(self.boats_wanted(look, d));
         }
         if rams(d) {
             let seen: i64 = self.fought(rules).filter(|k| rules.def(k.0).flies()).map(|k| k.1).sum();
@@ -143,6 +146,6 @@ impl Ai {
             }
         }
 
-        look.mine.iter().filter(|e| apart(rules.def(e.def))).map(|e| e.id).collect()
+        look.mine.iter().filter(|e| apart(rules.def(e.def)) && !rules.def(e.def).floats).map(|e| e.id).collect()
     }
 }

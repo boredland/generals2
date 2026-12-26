@@ -1060,7 +1060,12 @@ fn power_kind(t: &mut Entry, ids: &Ids) -> Res<PowerKind> {
             delay_ticks: t.or("delay", 0, Val::time)?,
             spread: t.or("spread", Fx::ZERO, Val::dist)?,
             origin: t.need("from", |v| {
-                v.pick(&[("site", Origin::Site), ("edge", Origin::Edge), ("there", Origin::There)])
+                v.pick(&[
+                    ("site", Origin::Site),
+                    ("edge", Origin::Edge),
+                    ("there", Origin::There),
+                    ("water", Origin::Water),
+                ])
             })?,
             blast: t.need("blast", blast)?,
         },
@@ -1402,6 +1407,8 @@ fn def(mut t: Entry, ids: &Ids, unit: bool) -> Res<Def> {
         fitted: t.or("fitted", false, Val::bool)?,
         linked: t.or("linked", false, Val::bool)?,
         robot: t.or("robot", false, Val::bool)?,
+        floats: t.or("floats", false, Val::bool)?,
+        shore: t.or("shore", false, Val::bool)?,
     };
     t.done()?;
     Ok(d)

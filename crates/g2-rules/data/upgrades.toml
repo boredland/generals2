@@ -418,3 +418,11 @@ name = "Bigger Batteries"
 cost = 2000
 research_time = 60
 effects = [{ units = ["aoc_gamer", "aoc_babushka", "aoc_delivery"], effect = "damage", percent = 125 }]
+
+# Hive Mind's in place of Fibre Optics: three drones, and no shorter reach.
+[[upgrade]]
+id = "endless_fibre"
+name = "Endless Fibre"
+cost = 1500
+research_time = 40
+effects = [{ units = ["aoc_gamer", "aoc_delivery"], effect = "wired" }]
