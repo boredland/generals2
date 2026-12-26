@@ -223,6 +223,8 @@ pub(super) struct Paint {
     w: usize,
     h: usize,
     per_unit: f32,
+    /// How far past the playable area it goes on.
+    margin: f32,
     /// sRGB, and how much of the ground it covers.
     texels: Vec<[u8; 4]>,
 }
@@ -240,11 +242,13 @@ impl Paint {
     /// Everything painted on `layout`'s ground: nothing (one clear texel) on the built-in map.
     pub fn of(layout: &Layout) -> Paint {
         if layout.source.is_none() {
-            return Paint { w: 1, h: 1, per_unit: 1.0, texels: vec![[0; 4]] };
+            return Paint { w: 1, h: 1, per_unit: 1.0, margin: 0.0, texels: vec![[0; 4]] };
         }
-        let per_unit = PER_UNIT.min((MOST / (layout.width * layout.height)).sqrt());
-        let (w, h) = ((layout.width * per_unit).ceil() as usize, (layout.height * per_unit).ceil() as usize);
-        let mut paint = Paint { w, h, per_unit, texels: vec![[0; 4]; w * h] };
+        let margin = layout.margin();
+        let (width, height) = (layout.width + 2.0 * margin, layout.height + 2.0 * margin);
+        let per_unit = PER_UNIT.min((MOST / (width * height)).sqrt());
+        let (w, h) = ((width * per_unit).ceil() as usize, (height * per_unit).ceil() as usize);
+        let mut paint = Paint { w, h, per_unit, margin, texels: vec![[0; 4]; w * h] };
         paint.flecks(layout);
         let mut order: Vec<usize> = (0..layout.roads.len()).collect();
         order.sort_by_key(|&k| layout.roads[k].kind.surface);
@@ -254,8 +258,19 @@ impl Paint {
         paint
     }
 
+    /// World origin (x, z) and size of what it covers.
+    pub fn area(&self) -> Vec4 {
+        let size = Vec2::new(self.w as f32, self.h as f32) / self.per_unit;
+        Vec2::splat(-self.margin).extend(size.x).extend(size.y)
+    }
+
     fn centre(&self, i: usize, j: usize) -> Vec2 {
-        Vec2::new(i as f32 + 0.5, j as f32 + 0.5) / self.per_unit
+        Vec2::new(i as f32 + 0.5, j as f32 + 0.5) / self.per_unit - self.margin
+    }
+
+    /// The texel at `p`, in fractions of one.
+    fn texel_at(&self, p: Vec2) -> Vec2 {
+        ((p + self.margin) * self.per_unit).max(Vec2::ZERO)
     }
 
     fn lay(&mut self, n: usize, c: Vec3, k: f32) {
@@ -276,8 +291,8 @@ impl Paint {
             // How much of the ground has it, at the blocks' corners.
             let much: Vec<f32> = (0..cols * rows)
                 .map(|n| {
-                    layout
-                        .flecked(Vec2::new((n % cols) as f32, (n / cols) as f32) * BLOCK as f32 / self.per_unit, fleck)
+                    let at = Vec2::new((n % cols) as f32, (n / cols) as f32) * BLOCK as f32 / self.per_unit;
+                    layout.flecked(at - self.margin, fleck)
                 })
                 .collect();
             for bj in 0..rows - 1 {
@@ -329,8 +344,8 @@ impl Paint {
             let &(from, dir, len, gone) = step;
             let to = from + dir * len;
             let reach = Vec2::splat(half + 1.0);
-            let lo = ((from.min(to) - reach) * self.per_unit).max(Vec2::ZERO);
-            let hi = ((from.max(to) + reach) * self.per_unit).max(Vec2::ZERO);
+            let lo = self.texel_at(from.min(to) - reach);
+            let hi = self.texel_at(from.max(to) + reach);
             for j in lo.y as usize..(hi.y as usize + 1).min(self.h) {
                 for i in lo.x as usize..(hi.x as usize + 1).min(self.w) {
                     let p = self.centre(i, j);
@@ -390,7 +405,8 @@ impl Paint {
     /// The colour at world `p` and how much of the ground it covers.
     #[cfg(test)]
     pub fn at(&self, p: Vec2) -> Vec4 {
-        let (i, j) = ((p.x * self.per_unit) as usize, (p.y * self.per_unit) as usize);
+        let at = self.texel_at(p);
+        let (i, j) = (at.x as usize, at.y as usize);
         Vec4::from(self.texels[j.min(self.h - 1) * self.w + i.min(self.w - 1)].map(|v| v as f32 / 255.0))
     }
 }
