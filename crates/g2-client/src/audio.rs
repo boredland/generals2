@@ -1,9 +1,8 @@
 //! Sound. The effects are recordings (`sound/effects.pack`, made by `scripts/make-sounds.py`),
 //! which a browser fetches once the game runs; until they are there, and for the few cues that
-//! have none, `synth` makes them at startup. A player's own copy of the original comes before
-//! ours, and so does a decoded 2013 alpha a native build finds (`alpha.rs`, a development aid):
-//! then units also answer in the alpha's voices, and the menu plays its music in place of ours
-//! (`music.rs`). What calls for a cue is in `cues`, which of them get to play in `mixer`, what
+//! have none, `synth` makes them at startup. A decoded 2013 alpha a native build finds
+//! (`alpha.rs`, a development aid) comes before ours: then units also answer in the alpha's
+//! voices, and the menu plays its music in place of ours (`music.rs`). What calls for a cue is in `cues`, which of them get to play in `mixer`, what
 //! runs on and on in `engines`; this plays them through `bevy_audio`, with the voices
 //! (`voice.rs`) and the music.
 //!
@@ -266,8 +265,7 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
     let alpha = cache.map(|c| crate::alpha::Sounds::load(&c)).unwrap_or_default();
     let mut bank = Bank { sounds: BTreeMap::new(), stand_ins: Vec::new() };
     for cue in Cue::ALL {
-        let own = own(cue).or_else(|| alpha.effects.get(&cue).cloned());
-        let variations = own.unwrap_or_else(|| {
+        let variations = alpha.effects.get(&cue).cloned().unwrap_or_else(|| {
             bank.stand_ins.push(cue);
             at_pitches(cue, vec![Sound::synth(synth::synth(cue))])
         });
@@ -281,14 +279,6 @@ fn load_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Sound>>, cache:
         .collect();
     commands.insert_resource(Voices(voices));
     commands.insert_resource(Music { menu: alpha.music.map(|m| sounds.add(m)), ..default() });
-}
-
-/// The player's own sounds for `cue`, if they brought some: at most eight, each its own variation.
-fn own(cue: Cue) -> Option<Vec<Sound>> {
-    let key = format!("effect/{}", cue.key());
-    let first = crate::voice::own(&key, 0)?;
-    let count = crate::platform::own_sounds(&key).min(8);
-    Some(std::iter::once(first).chain((1..count).filter_map(|k| crate::voice::own(&key, k))).collect())
 }
 
 /// `takes` of a cue, those heard over and over each at a few pitches (its samples shared, played
@@ -574,11 +564,7 @@ fn speak(
         _ => None,
     };
     let side = sim.world.player(sim.local).faction;
-    let announced = news.and_then(|kind| {
-        let own = crate::voice::own(&format!("{}/{}", crate::voice::side_key(side), kind.key()), 0);
-        own.or_else(|| lines.as_ref()?.announcer(side, kind))
-    });
-    let announced = announced.map(|s| sounds.add(s));
+    let announced = news.and_then(|kind| lines.as_ref()?.announcer(side, kind)).map(|s| sounds.add(s));
     let (handle, level) = if let Some(handle) = announced {
         if let Some(e) = speaker.line {
             commands.entity(e).try_despawn();
@@ -587,11 +573,9 @@ fn speak(
     } else {
         let Some((name, r)) = line.filter(|_| now >= speaker.until) else { return };
         *turn = turn.wrapping_add(1);
-        let key = format!("{}/{}", crate::alpha::stands_for(name), r.suffix());
-        let own = crate::voice::own(&key, *turn).map(|s| sounds.add(s));
-        let own = own.or_else(|| voices.and_then(|v| v.0.get(&(name, r)).map(|v| v[*turn % v.len()].clone())));
-        let own = own.or_else(|| lines.and_then(|l| l.unit(name, r, *turn)).map(|s| sounds.add(s)));
-        let Some(handle) = own else { return };
+        let said = voices.and_then(|v| v.0.get(&(name, r)).map(|v| v[*turn % v.len()].clone()));
+        let said = said.or_else(|| lines.and_then(|l| l.unit(name, r, *turn)).map(|s| sounds.add(s)));
+        let Some(handle) = said else { return };
         (handle, 0.8)
     };
     let secs = sounds.get(&handle).map_or(0.0, Sound::secs);
@@ -603,8 +587,8 @@ fn speak(
 
 /// The side whose music the page was last asked to play and how loud, whether it does, and when that was.
 type Asked = Option<((&'static str, f32), bool, f32)>;
-/// Seconds until the page is asked again though nothing changed: the player turns its music on
-/// and off, and it takes a moment to load.
+/// Seconds until the page is asked again though nothing changed: its music takes
+/// a moment to load, and the player can close it.
 const ASK_AGAIN: f32 = 1.0;
 
 /// A piece of music playing: which, how far it has faded in (0-1), and the volume last set.
@@ -671,7 +655,7 @@ fn play_music(
         track = if track == Track::Calm { Track::Fight } else { Track::Calm };
     }
     let volume = settings.map_or(1.0, |s| f32::from(s.music) / 100.0);
-    // The soundtrack the page plays, if the player wants it: it steps back for a voice as ours does.
+    // The soundtrack the page plays, where it can: it steps back for a voice as ours does.
     let now = time.elapsed_secs();
     let loud = if muted.0 { 0.0 } else { volume * if now < floor.0 { UNDER } else { 1.0 } };
     let side = match sim {
@@ -832,7 +816,7 @@ mod tests {
         assert_eq!(bank.sounds[&cannon].len(), pack.count("cannon") * 4, "each take at four pitches");
         assert_eq!(bank.sounds[&Cue::News].len(), 1, "a tone stays");
         assert_eq!(app.world().resource::<Beds>().0.len(), Bed::ALL.len());
-        assert_eq!(bank.sounds[&own], mine, "the player's own stays");
+        assert_eq!(bank.sounds[&own], mine, "the alpha's stays");
     }
 
     /// A sound with a loop plays its intro once, then repeats from the loop's start without

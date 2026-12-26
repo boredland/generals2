@@ -208,8 +208,7 @@ impl Cue {
         Mix { level, priority, limit, gap }
     }
 
-    /// Its name in the pack of recordings (`sound/sounds.toml`) and among a player's own sounds
-    /// (`EFFECTS` in `web/sounds.js`), either of which may lack it.
+    /// Its name in the pack of recordings (`sound/sounds.toml`), which may lack it.
     pub fn key(self) -> &'static str {
         match self {
             Cue::Shot(Gun::Rifle) => "rifle",
