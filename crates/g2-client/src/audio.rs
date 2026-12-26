@@ -325,6 +325,10 @@ impl Recorded {
     }
 }
 
+/// What a fight's sounds are turned down by. Nothing limits their sum, and a headquarters falling
+/// in the middle of one would be cut off at full scale.
+const HEADROOM: f32 = 0.75;
+
 /// Samples unpacked a frame, about: some milliseconds' work, so the game doesn't stop for it.
 const UNPACKED: usize = 30_000;
 
@@ -506,7 +510,8 @@ fn play_cues(
         *turn = turn.wrapping_add(1);
         let handle = variations[*turn % variations.len()][slot].clone();
         let secs = sounds.get(&handle).map_or(1.0, Sound::secs);
-        let volume = Volume::Linear(gain * cue.mix().level * volume);
+        let room = if cue.is_fight() { HEADROOM } else { 1.0 };
+        let volume = Volume::Linear(gain * cue.mix().level * room * volume);
         let e = commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN.with_volume(volume))).id();
         mixer.start(e, cue, gain, now, secs, admit);
         if matches!(cue, Cue::Alert | Cue::News) {
@@ -790,8 +795,8 @@ mod tests {
         }
     }
 
-    /// The recordings take the place of what is synthesized a few a frame, and leave the player's
-    /// own alone.
+    /// The recordings take the place of what is synthesized a few a frame, and leave the
+    /// alpha's alone.
     #[test]
     fn recordings_replace_their_stand_ins() {
         use bevy::ecs::system::RunSystemOnce;
