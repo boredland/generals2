@@ -281,7 +281,15 @@ struct SiteMeshes {
 impl SculptMeshes {
     /// Makes the meshes of the def called `name`, if it is sculpted and they aren't there yet.
     fn stock(&mut self, name: &str, meshes: &mut Assets<Mesh>) {
-        let Some(model) = crate::sculpt::model_of(name).filter(|&m| self.made.insert(m)) else { return };
+        if let Some(model) = crate::sculpt::model_of(name) {
+            self.stock_model(model, meshes);
+        }
+    }
+
+    fn stock_model(&mut self, model: u8, meshes: &mut Assets<Mesh>) {
+        if !self.made.insert(model) {
+            return;
+        }
         let (pieces, relief) = crate::sculpt::meshes(model);
         self.reliefs.insert(model, relief);
         for (part, piece) in pieces {
@@ -391,11 +399,14 @@ impl Assets3d {
         let world = &sim.world;
         let there = world.entities().filter_map(|e| world.rules.def(e.def).faction);
         let sides = world.players().iter().map(|p| p.faction).chain(there).map(Some);
-        // And what is nobody's: supplies, oil, houses.
+        // And what is nobody's: supplies, oil, the map's own houses.
         for f in sides.chain([None]) {
             if !self.stocked.contains(&f) {
                 self.stocked.push(f);
                 world.rules.defs.iter().filter(|d| d.faction == f).for_each(|d| self.stock(d, meshes));
+                if f.is_none() && self.alpha.is_empty() {
+                    sim.town.models().into_iter().for_each(|m| self.sculpts.stock_model(m, meshes));
+                }
             }
         }
     }
@@ -448,7 +459,7 @@ impl Plugin for ViewPlugin {
         app.init_resource::<Mirror>().init_resource::<FarView>().add_systems(
             Update,
             (
-                setup_scene.run_if(crate::menu::scene_start),
+                (setup_scene, spawn_landmarks).chain().run_if(crate::menu::scene_start),
                 crate::look::reflect,
                 // Before the mirror despawns a dead squad's root, so its soldiers can stay.
                 (crate::procanim::leave_bodies, leave_hulks).chain(),
@@ -589,8 +600,8 @@ pub(crate) fn setup_scene(
     if let Some(sim) = sim {
         assets.stock_match(&sim, &mut meshes);
     }
-    for def in sheet.iter().flat_map(|s| &s.models).filter_map(|m| crate::sculpt::def(m)) {
-        assets.stock(def, &mut meshes);
+    for name in sheet.iter().flat_map(|s| &s.models) {
+        assets.sculpts.stock(name, &mut meshes);
     }
     commands.insert_resource(assets);
     if textured {
@@ -721,9 +732,49 @@ pub(crate) fn still_model(
     team: usize,
 ) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
-    let parts = models::parts_for(def);
+    still_parts(assets, &models::parts_for(def), faction, team, vehicle)
+}
+
+pub(crate) fn still_parts(
+    assets: &Assets3d,
+    parts: &[Part],
+    faction: Option<Faction>,
+    team: usize,
+    vehicle: bool,
+) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
     let seen = parts.iter().filter(|p| !p.motion.out_of_sight());
     seen.map(|p| part_bundle(assets, faction, team, vehicle, p)).collect()
+}
+
+/// How `e` is drawn if it is a house of an imported map.
+pub fn house<'a>(sim: &'a Sim, e: &g2_sim::Entity) -> Option<&'a crate::town::Stand> {
+    let civilian = sim.world.rules.def(e.def).role() == Some(BuildingRole::Civilian);
+    sim.town.house(e.pos).filter(|_| civilian)
+}
+
+/// Stands a map's cranes, tanks and wagons on it, once.
+fn spawn_landmarks(mut commands: Commands, assets: Res<Assets3d>, sim: Res<Sim>) {
+    if !assets.sculpted_look() {
+        return;
+    }
+    for l in &sim.town.landmarks {
+        // On a slope it stands as deep as its lowest corner.
+        let (half, turn) = (l.half() * 0.8, l.turn());
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 0.0)];
+        let ground = corners
+            .map(|(x, z)| turn * Vec3::new(x * half.x, 0.0, z * half.y))
+            .map(|p| sim.ground_y(l.at.x + p.x, l.at.y + p.z))
+            .into_iter()
+            .fold(f32::MAX, f32::min);
+        commands
+            .spawn((
+                crate::menu::MatchEntity,
+                crate::terrain::Scenery { at: l.at, radius: half.min_element() },
+                Transform::from_xyz(l.at.x, ground + l.lift, l.at.y).with_rotation(turn),
+                Visibility::Hidden,
+            ))
+            .with_children(|c| spawn_parts(c, &assets, None, None, 0, false, &l.parts()));
+    }
 }
 
 fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_sim::Entity) -> Entity {
@@ -733,7 +784,12 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
     let team = owner.map_or(0, |o| sim.teams[o.0 as usize]);
     let vehicle = def.is_unit() && def.armour != g2_sim::Armour::Infantry;
     let alpha = assets.alpha.get(def.name);
-    let parts = if alpha.is_some() { Vec::new() } else { models::parts_for(def) };
+    let stand = house(sim, e).filter(|_| alpha.is_none());
+    let parts = match stand {
+        _ if alpha.is_some() => Vec::new(),
+        Some(stand) => stand.parts(),
+        None => models::parts_for(def),
+    };
     let mut root = commands.spawn((
         crate::menu::MatchEntity,
         SimRef(e.id),
@@ -744,7 +800,7 @@ fn spawn_entity(commands: &mut Commands, assets: &Assets3d, sim: &Sim, e: &g2_si
             if e.flight.is_some() {
                 Quat::from_rotation_y(e.vel.x.to_f32().atan2(e.vel.y.to_f32()))
             } else {
-                Quat::IDENTITY
+                stand.map_or(Quat::IDENTITY, |s| s.turn())
             },
         ),
         Visibility::default(),
@@ -1321,6 +1377,7 @@ fn age_wrecks(
 pub fn overlay_anchor(sim: &Sim, e: &g2_sim::Entity) -> Vec3 {
     let def = sim.world.rules.def(e.def);
     let height = match def.class {
+        _ if let Some(stand) = house(sim, e) => stand.height() + 1.0,
         Class::Building { role: BuildingRole::CommandCenter, .. } => 12.0,
         // Civilian buildings are low: a shanty is 3 tall, a town house 7, a block 10.
         Class::Building { role: BuildingRole::Civilian, .. } => 2.6 + def.radius.to_f32() * 1.6,

@@ -17,12 +17,12 @@ fn pine() -> Vec3 {
 }
 
 /// A finish of nobody's: sun-bleached, dusty at the foot.
-fn plain() -> Finish {
+pub(super) fn plain() -> Finish {
     Finish { dusty: 0.6, grain: 1.2, ..done(gla::finish()) }
 }
 
 /// A slatted case `size` across on its battens, lashed with two bands.
-fn case(c: &mut Clay, at: Vec3, yaw: f32, size: Vec3, tint: Vec3) {
+pub(super) fn case(c: &mut Clay, at: Vec3, yaw: f32, size: Vec3, tint: Vec3) {
     c.set(at, turn(yaw, 0.0, 0.0), |c| {
         let (x, z) = (size.x / 2.0, size.z / 2.0);
         c.matte(tint * 0.6);
@@ -204,7 +204,7 @@ fn plaster(c: &mut Clay, tint: Vec3) -> &mut Clay {
 }
 
 /// A window with a sill, a lintel and shutters in `tint` standing open.
-fn shuttered(c: &mut Clay, x: f32, y: f32, w: f32, h: f32, tint: Vec3, seed: u32) {
+pub(super) fn shuttered(c: &mut Clay, x: f32, y: f32, w: f32, h: f32, tint: Vec3, seed: u32) {
     c.matte(rgb(0.05, 0.05, 0.05)).cuboid(v(x, y, 0.0), v(w, h, 0.1));
     if scatter(seed) > 0.72 {
         c.glow().cuboid(v(x, y, 0.03), v(w * 0.86, h * 0.86, 0.1));
@@ -231,14 +231,14 @@ fn shuttered(c: &mut Clay, x: f32, y: f32, w: f32, h: f32, tint: Vec3, seed: u32
 }
 
 /// A cooler hung on the wall, its pipe running up.
-fn cooler(c: &mut Clay, x: f32, y: f32) {
+pub(super) fn cooler(c: &mut Clay, x: f32, y: f32) {
     c.paint(rgb(0.66, 0.65, 0.60)).cuboid(v(x, y, 0.2), v(0.62, 0.42, 0.32));
     c.matte(rgb(0.12, 0.12, 0.12)).turned(v(x + 0.08, y, 0.36), Vec3::Z, &[(0.0, 0.16), (0.01, 0.16)], 12);
     c.metal(rgb(0.3, 0.3, 0.3)).cuboid(v(x, y - 0.26, 0.16), v(0.5, 0.05, 0.3));
 }
 
 /// A dish for television, on a stub.
-fn telly(c: &mut Clay, at: Vec3, yaw: f32) {
+pub(super) fn telly(c: &mut Clay, at: Vec3, yaw: f32) {
     c.metal(rgb(0.3, 0.3, 0.3)).rod(at, at + Vec3::Y * 0.5, 0.035, 5);
     c.set(at + Vec3::Y * 0.55, turn(yaw, -0.5, 0.0), |c| {
         c.paint(rgb(0.70, 0.69, 0.65));
@@ -248,7 +248,7 @@ fn telly(c: &mut Clay, at: Vec3, yaw: f32) {
 }
 
 /// A plastic water tank on a stand, as every roof has.
-fn cistern(c: &mut Clay, at: Vec3, tint: Vec3) {
+pub(super) fn cistern(c: &mut Clay, at: Vec3, tint: Vec3) {
     c.metal(rgb(0.3, 0.22, 0.17));
     for (x, z) in [(-0.38, -0.38), (0.38, -0.38), (0.38, 0.38), (-0.38, 0.38)] {
         c.cuboid(at + v(x, 0.25, z), v(0.08, 0.5, 0.08));
@@ -270,7 +270,7 @@ fn cistern(c: &mut Clay, at: Vec3, tint: Vec3) {
 }
 
 /// Washing on a line from `a` to `b`.
-fn washing(c: &mut Clay, a: Vec3, b: Vec3, seed: u32) {
+pub(super) fn washing(c: &mut Clay, a: Vec3, b: Vec3, seed: u32) {
     c.matte(rgb(0.2, 0.2, 0.2)).rod(a, b, 0.015, 4);
     let along = (b - a).normalize();
     let n = (a.distance(b) / 0.55) as u32;
@@ -373,10 +373,15 @@ pub(super) fn shanty(c: &mut Clay) -> Finish {
 }
 
 /// Rows of clay tiles from the eave `a`-`b` up to the ridge `d`-`e`.
-fn tiles(c: &mut Clay, [a, b, e, d]: [Vec3; 4], tint: Vec3) {
+pub(super) fn tiles(c: &mut Clay, corners: [Vec3; 4], tint: Vec3) {
+    tiles_of(c, corners, tint, 0.24);
+}
+
+/// `tiles` with rows `pitch` apart.
+pub(super) fn tiles_of(c: &mut Clay, [a, b, e, d]: [Vec3; 4], tint: Vec3, pitch: f32) {
     c.matte(tint * 0.8);
     c.loft(&[a, b, e, d].map(|p| p - Vec3::Y * 0.12), &[a, b, e, d]);
-    let n = (a.distance(b) / 0.24) as usize;
+    let n = (a.distance(b) / pitch) as usize;
     for k in 0..n {
         let t = (k as f32 + 0.5) / n as f32;
         c.matte(tint * (0.8 + 0.4 * scatter(k as u32 * 3 + (a.x * 10.0) as u32 + 100)));
@@ -394,7 +399,12 @@ fn tiles(c: &mut Clay, [a, b, e, d]: [Vec3; 4], tint: Vec3) {
         };
         let up = (d - a) - along * from;
         let top = foot + up * reach.clamp(0.05, 1.0);
-        c.rod(foot - up.normalize() * 0.06 + Vec3::Y * 0.02, top + Vec3::Y * 0.02, 0.075, if c.far { 4 } else { 6 });
+        c.rod(
+            foot - up.normalize() * 0.06 + Vec3::Y * 0.02,
+            top + Vec3::Y * 0.02,
+            pitch * 0.3125,
+            if c.far || pitch > 0.3 { 4 } else { 6 },
+        );
     }
 }
 

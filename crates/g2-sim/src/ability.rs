@@ -136,7 +136,7 @@ impl World {
                 let Some(t) = self.entity(t).filter(|t| t.hp > 0 && self.open_to(act, owner, t.id)) else {
                     return (pos, Order::Idle);
                 };
-                (t.pos, range, self.rules.def(t.def).radius + self.rules.def(e.def).radius)
+                (t.pos, range, self.girth(t, pos) + self.rules.def(e.def).radius)
             }
             (AbilityAim::Do(range, act), Aim::Unit(t)) => {
                 let detected = |t: &crate::Entity| self.visions[owner.0 as usize].detected.contains(&t.id);
@@ -147,7 +147,7 @@ impl World {
                     return (pos, Order::Idle);
                 }
                 // From edge to edge: some of it is done at arm's length.
-                (t.pos, range, self.rules.def(t.def).radius + self.rules.def(e.def).radius)
+                (t.pos, range, self.girth(t, pos) + self.rules.def(e.def).radius)
             }
             _ => return (pos, Order::Idle),
         };

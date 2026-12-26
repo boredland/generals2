@@ -68,9 +68,9 @@ impl Plugin for TerrainPlugin {
 
 /// A scatter prop with its ground footprint, so buildings placed later can hide it.
 #[derive(Component)]
-struct Scenery {
-    at: Vec2,
-    radius: f32,
+pub(crate) struct Scenery {
+    pub at: Vec2,
+    pub radius: f32,
 }
 
 /// What hides scenery: every shown building's footprint (an enemy building in the fog must
@@ -372,9 +372,13 @@ impl<'a> Layout<'a> {
             sites.push((p(pos), RESOURCE_SITE));
             resources.push((p(pos), k >= map.supply_piles.len()));
         }
-        for &(pos, r) in &map.civilians {
-            pads.push((p(pos), r.to_f32() + 4.0));
-            sites.push((p(pos), r.to_f32() + 2.0));
+        for h in &map.civilians {
+            pads.push((p(h.at), h.reach().to_f32() + 3.0));
+            sites.push((p(h.at), h.reach().to_f32() + 1.0));
+        }
+        for l in &sim.town.landmarks {
+            pads.push((l.at, l.half().length() + 1.0));
+            sites.push((l.at, l.half().length() + 0.5));
         }
         // FNV-1a of the name.
         let seed = map.name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
@@ -1549,8 +1553,8 @@ mod tests {
                     for &(res, _) in map.supply_piles.iter().chain(&map.oil_wells) {
                         assert!(p(res).distance(at) > RESOURCE_SITE + r, "{name}: {item:?} at a resource");
                     }
-                    for &(c, cr) in &map.civilians {
-                        assert!(p(c).distance(at) > cr.to_f32() + r, "{name}: {item:?} in a building");
+                    for h in &map.civilians {
+                        assert!(p(h.at).distance(at) > h.reach().to_f32() + r, "{name}: {item:?} in a building");
                     }
                     let parked = layout.source.is_some() && item.kind.kerbside();
                     assert!(parked || layout.road(at) > 0.0, "{name}: {item:?} on a road");

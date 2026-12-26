@@ -15,6 +15,8 @@ pub struct Sim {
     /// The parsed source map when playing an imported Generals / Zero Hour map; terrain, roads,
     /// water and trees are drawn from it. `None` for the built-in procedural map.
     pub source: Option<MapFile>,
+    /// How the buildings on `source` are drawn.
+    pub town: crate::town::Town,
     /// Draw the local player's fog of war. Off (`--reveal`) shows everything, for watching.
     pub fog: bool,
     /// Each player's index into `models::TEAM_PALETTE` (index = player).
@@ -84,6 +86,7 @@ impl Sim {
             world: World::begin(&setup, rules(), mission),
             setup,
             speed: 1,
+            town: crate::town::Town::of(source.as_ref()),
             source,
             fog: true,
             teams,

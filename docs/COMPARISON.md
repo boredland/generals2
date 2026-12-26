@@ -124,8 +124,9 @@ at half speed all game. Time a GLA building in the original before copying the r
 
 **Since fixed** (for all official maps): ground colours by terrain type, asphalt and the other road types at
 their real widths, the railway, frosted grass and fallen leaves, the scorch blotches, rock with cracks and
-ledges on cliffs, and a texture for each kind of ground. The table below is what was seen before. Still open:
-freight yard and town buildings, tree size, the skirt outside the map, the edge of sight.
+ledges on cliffs, a texture for each kind of ground, town and freight yard buildings by what each is on the
+map, at its size and turned as it stands there. The table below is what was seen before. Still open:
+trains that run, snow on roofs, tree size, the skirt outside the map, the edge of sight.
 
 All on Alpine Assault. Places are given on our map view, with the EU base at the top.
 
@@ -170,6 +171,6 @@ footage. That suits desert maps. The fault is that it is laid over alpine, winte
 6. Repeat the income measurement at equal distance, then give the collector acceleration if it holds up.
 7. Contrast and side colour at the default zoom, darker chimney smoke, a proper supply yard, a visible load
    under the collector.
-8. House types by climate; crane, containers and train as scenery.
+8. House types by climate; crane, containers and train as scenery (done).
 
 Steps 4 to 6 change the balance, so the AI match surveys need running again after them.
