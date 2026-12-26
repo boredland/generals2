@@ -209,8 +209,11 @@ The AI plays differently too, whichever side it has:
   used to sit at home for good once the money had run out.
 - It gives the word to whoever doesn't fire unasked and has an enemy in reach. Until it did, its Sunstorm never
   fired, and the APA won 5 of 64 against the GLA.
-- Hard's first wave waits four minutes, as Normal's does. Normal's and Easy's armies are limited by
+- Hard's first wave waits four minutes, as Normal's does. Normal's army is limited by
   price, and that limit grows faster the longer the match lasts, so a bigger economy pays.
+- Easy plays by the original's scripts in a skirmish: a few units of fixed kinds (`opponent.toml`), sent out at
+  7:00 and every three and a half minutes, no generals' powers, no second supply center. Two of them can hold each other
+  off for most of an hour. In a mission it still sends waves of five, as the missions were measured with it.
 
 Measure it again after any change to a figure or to the AI; `G2_RULES_DIR` tries figures without
 building (docs/RULES.md):

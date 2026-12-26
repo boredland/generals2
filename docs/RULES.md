@@ -1,6 +1,6 @@
 # Rules files
 
-The game's units, buildings, weapons, armour, abilities, upgrades, generals, sciences and powers are data: eight TOML files in `crates/g2-rules/data/`. They are compiled into every binary (`include_str!`), so a release needs nothing beside it, and parsed once at startup by `crates/g2-rules/src/data.rs` into the `Rules` the simulation reads. The campaign (`crates/g2-rules/src/missions.rs`) and the built-in Crater Ridge map stay Rust.
+The game's units, buildings, weapons, armour, abilities, upgrades, generals, sciences, powers and Easy's teams are data: nine TOML files in `crates/g2-rules/data/`. They are compiled into every binary (`include_str!`), so a release needs nothing beside it, and parsed once at startup by `crates/g2-rules/src/data.rs` into the `Rules` the simulation reads. The campaign (`crates/g2-rules/src/missions.rs`) and the built-in Crater Ridge map stay Rust.
 
 | File | Holds |
 |---|---|
@@ -12,6 +12,7 @@ The game's units, buildings, weapons, armour, abilities, upgrades, generals, sci
 | `powers.toml` | `[[science]]`, `[[support]]` (powers and superweapons), and `ranks`, a player's ranks within a match |
 | `upgrades.toml` | `[[upgrade]]` |
 | `generals.toml` | `[[general]]`: the twelve generals and their own versions of their side's units and buildings |
+| `opponent.toml` | `[[easy]]`: what the Easy computer opponent of each side has in the field |
 
 Comments (`#`) say where a number comes from: `src:` marks one read from Zero Hour 1.04 ([ZERO_HOUR.md](ZERO_HOUR.md) says how), "ours" one that isn't.
 
@@ -72,6 +73,8 @@ change.apa_heavy_tank = { name = "APA Colossus Tank", cost = 1900 }   # a new na
 ```
 
 Whatever names the side's unit counts for theirs as well: a building that needs it, a factory that trains it, an upgrade that improves it. The Generals page writes its lists from these fields.
+
+**Easy's teams** (`[[easy]]`): `faction`, `generals` (none: all of the side's who are named in no other entry), `every` (the time between two attacks; the first comes at the first multiple of it from seven minutes on), and `teams`, a list of `{ from, units = { <id> = count } }`: from that time on it has so many more of them, trained again as they are lost. The ids are the side's; a general gets their own versions.
 
 ## Modding
 
