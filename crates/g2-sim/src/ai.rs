@@ -16,6 +16,7 @@ use crate::map::{AiLevel, Pace};
 use crate::world::{TICKS_PER_SECOND, World};
 
 mod base;
+mod roles;
 
 /// Decisions every second, not every tick: cheaper and closer to a human's pace.
 const THINK_INTERVAL: u32 = TICKS_PER_SECOND;
@@ -49,7 +50,7 @@ pub struct Ai {
     /// 64th every second, so an army out of sight still counts for a while.
     enemy_seen: i64,
     /// By kind, the most of the enemy's armed units seen at once lately, times `SEEN`, fading
-    /// likewise: what it arms against (`Ai::foes`).
+    /// likewise: what it arms against (`Ai::foes`). Things sent count too (`Ai::fought`).
     known: Vec<(DefId, i64)>,
     /// No new wave before this tick: set by a retreat, so the army regroups first.
     regroup_until: u32,
@@ -174,7 +175,7 @@ impl Ai {
         }
         let mut now: Vec<(DefId, i64)> = Vec::new();
         for e in world.entities().filter(|e| world.hostile(self.player, e.owner) && world.sees(self.player, e)) {
-            if strength(world, e) > 0 {
+            if strength(world, e) > 0 || e.sent.is_some() {
                 match now.iter_mut().find(|k| k.0 == e.def) {
                     Some(k) => k.1 += SEEN,
                     None => now.push((e.def, SEEN)),
@@ -259,7 +260,7 @@ impl Ai {
         for g in army {
             let d = rules.def(g.def);
             let Some(w) = d.weapon_for(d.deploy.is_some()) else { continue };
-            if w.shell.is_none() {
+            if w.shell.is_none() && w.sends.is_none() {
                 continue;
             }
             let gap = |e: &Entity| e.pos.distance(g.pos) - rules.def(e.def).radius;
@@ -599,7 +600,18 @@ impl Ai {
         // Four heavy tanks are as good as a dozen riflemen.
         let price = idle.iter().map(|e| rules.def(e.def)).map(|d| d.cost.credits / d.batch.max(1) as i64).sum::<i64>();
         let heads = idle.len().max((price / base::FIGHTER) as usize);
-        let strong = heads >= size && ready * 2 >= self.enemy_seen * 3;
+        // Word of an outage: whose army flies over the link waits for its end, whose enemy's does
+        // makes do with less of an edge.
+        let cut = world.outage().is_some() && true;
+        let cost = |d: DefId| rules.def(d).cost.credits / rules.def(d).batch.max(1) as i64;
+        let link = idle.iter().filter(|e| rules.def(e.def).linked && !world.wired(e)).map(|e| cost(e.def)).sum::<i64>();
+        if cut && link * 4 >= price {
+            return;
+        }
+        let theirs =
+            |of: &dyn Fn(DefId) -> bool| self.known.iter().filter(|k| of(k.0)).map(|&(d, n)| n * cost(d)).sum::<i64>();
+        let hung = cut && theirs(&|d| rules.def(d).linked) * 4 >= theirs(&|_| true).max(1);
+        let strong = heads >= size && ready * 2 >= self.enemy_seen * if hung { 2 } else { 3 };
         if (strong || (broke && !idle.is_empty()))
             && let Some(target) = self.enemy_base(world, home)
         {

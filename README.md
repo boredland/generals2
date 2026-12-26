@@ -17,10 +17,12 @@ what does another job than in Zero Hour, unit by unit.
 
 - **Economy and tech tree**: supply piles and docks emptied by collectors, a power grid a side,
   buildings that need others first, and late income from drop zones, hacked networks and black markets.
-- **Three sides**, each with every unit and building of its Zero Hour counterpart: the EU (after the USA),
-  the APA (after China) and the GLA. Infantry, vehicles, agents, planes that live on an airfield,
+- **Four sides**. Three have every unit and building of their Zero Hour counterpart: the EU (after the USA),
+  the APA (after China) and the GLA. The fourth is ours: the **AntiOrcCoalition** ([docs/AOC.md](docs/AOC.md)),
+  who fight with cheap drones, spies and pink cruise missiles, all of which can be shot down, jammed or cut off when
+  their satellite link goes. Infantry, vehicles, agents, planes that live on an airfield,
   turrets, garrisons and tunnels, stealth and detectors, demo traps, three superweapons.
-- **Nine generals**, three a side: a player picks a whole side or one of them. Each has their own
+- **Nine generals**, three for each of the first three sides: a player picks a whole side or one of them. Each has their own
   versions of some units, buildings, powers and research, pays more or less for others, and does without a
   few. The Generals page in the main menu lists what each does otherwise.
 

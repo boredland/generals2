@@ -497,8 +497,7 @@ fn load_sim(args: &Args) -> Result<Sim, String> {
             return Err(format!("{} has {} starts for {} players", args.map, map.spawns.len(), teams.len()));
         }
         for i in 2..teams.len() {
-            let faction =
-                g2_sim::Faction::OFFERED[(args.factions[1] as usize + i - 1) % g2_sim::Faction::OFFERED.len()];
+            let faction = g2_sim::Faction::ALL[(args.factions[1] as usize + i - 1) % g2_sim::Faction::ALL.len()];
             players.push(PlayerSetup {
                 faction,
                 starting_credits: g2_sim::defs::START_CREDITS,

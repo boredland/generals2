@@ -25,7 +25,7 @@ pub(crate) const SLACK: Fx = Fx::from_int(1);
 /// Armed units notice enemies this far beyond their weapon range (idle guard, attack-move).
 pub(crate) const ACQUIRE: Fx = Fx::from_int(15);
 /// The same for what has to fly into its target (`Weapon::rams`). Ours.
-const RAM_ACQUIRE: Fx = Fx::from_int(60);
+pub(crate) const RAM_ACQUIRE: Fx = Fx::from_int(60);
 /// Who guards something goes for enemies this much further from it than their weapon reaches, and
 /// follows them for `GUARD_CHASE` more. Ours, as the next two.
 const GUARD: Fx = Fx::from_int(40);

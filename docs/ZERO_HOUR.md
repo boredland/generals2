@@ -157,6 +157,8 @@ barracks went on training. The trucks are as they were, 10 damage a shot; the AI
 $11,200 of Warlords beat as much of Gun Trucks with two thirds of them left, Red Guards don't scratch them.
 One sum of money alone can be off by 10 points either way.
 
+The AntiOrcCoalition's three pairings are in [AOC.md](AOC.md), section 8.
+
 Before turrets had to turn, shells to fly and hulls to keep apart, the EU won 67% (Hard) and 51% (Normal) against
 the GLA, and the APA 56 and 58%.
 

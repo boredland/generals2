@@ -135,17 +135,14 @@ fn survey(args: &[String]) -> Result<(), String> {
     let seeds: u64 = flag(args, "--seeds", 1u64)?;
     let side =
         args.iter().any(|a| a == "--side").then(|| faction(&flag(args, "--side", String::new())?)).transpose()?;
-    // Without `--side`, the sides that can be picked.
-    let sides: Vec<Faction> =
-        Faction::ALL.into_iter().filter(|f| Faction::OFFERED.contains(f) || side.is_some()).collect();
     let (mut wins, mut undecided, mut lengths) = ([0u32; 2], Vec::new(), Vec::new());
     let mut pairs = std::collections::BTreeMap::new();
     for seed in 1..=seeds {
-        for &fa in &sides {
+        for fa in Faction::ALL {
             if side.is_some_and(|s| s != fa) {
                 continue;
             }
-            for &fb in &sides {
+            for fb in Faction::ALL {
                 for &swap in swaps {
                     let slots = if swap { [(fb, b), (fa, a)] } else { [(fa, a), (fb, b)] };
                     let players = slots
@@ -218,7 +215,7 @@ fn generals(args: &[String]) -> Result<(), String> {
     let play = |i: usize, g: &g2_sim::General| {
         let mut score = [0; 3];
         for map in maps {
-            for enemy in Faction::OFFERED {
+            for enemy in Faction::ALL {
                 for swap in [false, true] {
                     let player = |faction, general| PlayerSetup {
                         faction,
@@ -502,8 +499,8 @@ fn artillery(args: &[String]) -> Result<(), String> {
         d.weapon_for(d.deploy.is_some()).is_some_and(|w| w.shell.is_some())
     };
     let (mut behind, mut samples, mut built, mut left, mut lost, mut wins) = (Vec::new(), 0u32, 0, 0, 0, 0);
-    for fa in Faction::OFFERED {
-        for fb in Faction::OFFERED {
+    for fa in Faction::ALL {
+        for fb in Faction::ALL {
             for seat in 0..2u8 {
                 let me = PlayerId(seat);
                 let mut players = vec![
@@ -946,8 +943,8 @@ fn movement_play(names: &[String]) -> Result<(), String> {
 fn movement_play_map(map: &g2_sim::MapDef) -> [u64; 6] {
     let r = rules();
     let mut out = [0u64; 6];
-    for fa in Faction::OFFERED {
-        for fb in Faction::OFFERED {
+    for fa in Faction::ALL {
+        for fb in Faction::ALL {
             for swap in [false, true] {
                 let player = |faction| PlayerSetup {
                     faction,

@@ -1,7 +1,7 @@
 # The AntiOrcCoalition: plan
 
-The fourth side. **Built so far:** steps 0 to 2 of section 8, and the voices. It plays whole matches, but isn't in the
-menus: `g2-client --faction aoc`.
+The fourth side. **Built so far:** steps 0 to 4 of section 8, and the voices. It is in the menus, with an AI that
+plays it.
 
 Every figure is that of the Zero Hour unit named beside it, under our names (`ZERO_HOUR.md`). **Ours**
 marks what has no such source; those are first guesses for the prototype to settle.
@@ -219,11 +219,13 @@ Found by holding the approved list against what the other three sides can do.
 
 ## 6. The AI
 
-Most of it works from the figures: a weapon that `sends` has damage and range, so the AI rates and uses it. It has to learn:
+Most of it works from the figures: a weapon that `sends` has damage and range, so the AI rates and uses it. What it had to learn, as planned;
+what became of it is in section 8, step 4:
 
 1. Gamers stay behind the army and out of sight, near something that sees for them.
 2. Swatters are built only against what flies, and kept at home until it comes.
-3. Torpedoes go at buildings and slow tanks, the Special Delivery at harvesters and artillery (the new `ai/raid.rs`).
+3. Torpedoes go at buildings and slow tanks, the Special Delivery at harvesters and artillery. *(The vans march with the army, in
+   disguise; raids of their own aren't built.)*
 4. The Neighbour bugs the tech lab or war factory; the Tractor fetches empty vehicles nearby.
 5. Outages (1.3); volleys at the dearest cluster.
 6. **The other three** against drones: count them as aircraft when arming (`Ai::known` remembers units, and things sent are none), and
@@ -245,7 +247,7 @@ Each step ends with all tests green and something to play.
 
 0. **Done.** Balance merged; this branch brought up to it; models checked against the new sizes; `shade.bin` baked.
 1. **Done. The side exists:** fourth faction in simulation, replay, network and client; section 3 and the units that are data alone.
-   Hidden from the menus until step 4 (`Faction::OFFERED`).
+   Hidden from the menus until step 4.
 2. **Built. Prototype:** things sent, Gamer, jamming, Fibre Optics, outages. Tests: a drone shot down does nothing; a jammed one falls, a fibre one doesn't;
    an outage repeats exactly from a replay. Then AI matches against all three sides. **Stop here and decide whether it is fun.**
    First matches, 36 Hard against Hard on three maps (`ai_balance.rs`, `drones`): 8 won, 27 lost, 1 open. Four drones in
@@ -253,7 +255,23 @@ Each step ends with all tests green and something to play.
 3. **Built. The rest of sections 1 to 4**, with tests of each rule (`aoc.rs`, `support_powers.rs`). The Hard AI builds nearly all of it as it
    is and fires the volleys; it has no use yet for the Swatter, the Neighbour, towing, mines and the disguise. The same 36 matches now: 17 won, 18 lost,
    1 open (EU 5-6-1, APA 8-4, GLA 4-8); things sent do about half of the harm.
-4. AI for both ends, balance over six pairings, then into the menus. Also: on a mined-out map small waves keep dying to one dug-in gun
-   (1 of 16 two-on-two matches never ends).
+4. **Done. AI for both ends, balance over six pairings, and into the menus.**
+   *The AI* (`ai/roles.rs`): Gamers and Budget Cruises step back behind their line; Swatters wait at home for aircraft; Torpedoes
+   go with the army at the dearest thing near; the Neighbour bugs labs and factories nobody guards; Tractors fetch empty vehicles;
+   vans go in disguise; Babushkas drop mines where they fight; an Eavesdropper covers the base, as the Pitchfork finds nobody who
+   hides. Word of an outage holds back an army of drones, and brings on their enemy's sooner. The APA builds a Shadow Tank for
+   every four drones it sees. Dropped, as only the GLA won more by it: arming against each drone on top of who sends them.
+   *Balance* (`ai_balance.rs`, `balance`, both starts of all 33 two-player maps, won-lost, the rest undecided); no figure was changed for it:
+
+   | | AOC-EU | AOC-APA | AOC-GLA | AOC in all |
+   |---|---|---|---|---|
+   | Hard | 30-28 | 39-24 | 33-29 | 55% |
+   | Normal | 27-31 | 36-25 | 31-28 | 52% |
+
+   In the same matches the GLA won 58% (Hard), the EU 46%, the APA 39%.
+   *Menus:* the side is in every list, plays co-op's waves when nobody else does, and brings the setting **Skylink outages** to the
+   skirmish page and the lobby. Not in the challenge, campaign or training: those go by generals and by hand.
+   The two-on-two that never ended now does, and so do all 32 tried; in one-on-ones 15 of 198 of the side's Hard matches are
+   still open after 30 minutes, 14 of 198 among the others.
 5. Effects, music, texts.
 6. Boats, Torpedo Run, the harbour mission; after that the three generals.

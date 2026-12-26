@@ -1,4 +1,4 @@
-//! The AI's levels against each other, what they get to, and the three sides' balance.
+//! The AI's levels against each other, what they get to, and the four sides' balance.
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -114,14 +114,13 @@ fn line(w: &World, id: PlayerId) -> String {
 }
 
 /// Each level against the one below, every pairing of sides from both starts on one map: the
-/// stronger wins clearly (measured, with Alpine Assault and Winding River: Hard against Normal
-/// 34 of 54 with 1 undecided; Normal against Easy 50 of 54).
+/// stronger wins clearly (measured: Hard against Normal 23 of 32, Normal against Easy 29).
 #[test]
 fn each_level_beats_the_one_below() {
-    for (strong, weak, least) in [(AiLevel::Hard, AiLevel::Normal, 10), (AiLevel::Normal, AiLevel::Easy, 13)] {
+    for (strong, weak, least) in [(AiLevel::Hard, AiLevel::Normal, 18), (AiLevel::Normal, AiLevel::Easy, 23)] {
         let mut jobs = Vec::new();
-        for f in Faction::OFFERED {
-            for g in Faction::OFFERED {
+        for f in Faction::ALL {
+            for g in Faction::ALL {
                 jobs.push(([(f, strong), (g, weak)], PlayerId(0)));
                 jobs.push(([(f, weak), (g, strong)], PlayerId(1)));
             }
@@ -141,12 +140,13 @@ fn each_level_beats_the_one_below() {
 /// Against a player who builds nothing, Easy and Normal hold their first attack until their
 /// pace allows it, and Easy keeps its army small: measured on Crater Ridge, nothing has come from
 /// Easy after six minutes, the first hit lands at 276-302 s from Normal as from Hard, and at 6:00
-/// Easy has 6-11 armed units, Normal 21-28 and Hard, whose waves are at it, 22-28.
+/// Easy has 6-11 armed units, Normal 21-28 and Hard, whose waves are at it, 22-28 (the
+/// AntiOrcCoalition, with fewer and dearer ones, 17).
 #[test]
 fn easy_and_normal_give_a_new_player_time() {
     let r = rules();
     for level in [AiLevel::Easy, AiLevel::Normal, AiLevel::Hard] {
-        for f in Faction::OFFERED {
+        for f in Faction::ALL {
             let s = MatchSetup {
                 map: g2_rules::crater_ridge(),
                 seed: 1,
@@ -178,7 +178,7 @@ fn easy_and_normal_give_a_new_player_time() {
             match level {
                 AiLevel::Easy => assert!(army <= 15, "{f:?} Easy has {army} armed units at 6:00"),
                 AiLevel::Normal => assert!(army <= 32, "{f:?} Normal has {army} armed units at 6:00"),
-                _ => assert!(army >= 19 && first_hit.is_some(), "{f:?} Hard: {army} units, first hit {first_hit:?}"),
+                _ => assert!(army >= 15 && first_hit.is_some(), "{f:?} Hard: {army} units, first hit {first_hit:?}"),
             }
         }
     }
@@ -191,7 +191,7 @@ fn hard_hides_and_finds_what_hides() {
     let r = rules();
     let mirage = g2_sim::defs::GeneralId(r.generals.iter().position(|g| g.name == "Mirage").unwrap() as u16);
     let netting = r.upgrades.iter().position(|u| u.name == "Camouflage Netting").unwrap() as u16;
-    let seen = share(&Faction::OFFERED, |&f| {
+    let seen = share(&Faction::ALL, |&f| {
         // Far enough apart that it gets that old.
         let mut s = setup(MAPS[2], [(Faction::Gla, AiLevel::Hard), (f, AiLevel::Hard)]);
         s.players[0].general = Some(mirage);
@@ -214,10 +214,10 @@ fn hard_hides_and_finds_what_hides() {
 }
 
 /// The Onslaught's waves are a real threat that can be held: a Hard AI of every side against
-/// every side's waves (measured: 6 of 9 held here, 37 of 54 over six maps).
+/// every side's waves (measured: 13 of 16 held).
 #[test]
 fn hard_holds_some_onslaughts() {
-    let pairs: Vec<_> = Faction::OFFERED.iter().flat_map(|&f| Faction::OFFERED.map(|g| (f, g))).collect();
+    let pairs: Vec<_> = Faction::ALL.iter().flat_map(|&f| Faction::ALL.map(|g| (f, g))).collect();
     let held = share(&pairs, |&(f, g)| {
         let mut w = game("zh:Winter Wolf", [(f, AiLevel::Hard), (g, AiLevel::Onslaught)]);
         while w.winner().is_none() && w.tick() < 30 * 60 * S {
@@ -226,7 +226,7 @@ fn hard_holds_some_onslaughts() {
         w.winner().expect("a match without end") == PlayerId(0)
     });
     let held = held.iter().filter(|&&h| h).count();
-    assert!((2..=8).contains(&held), "held {held} of 9");
+    assert!((4..=14).contains(&held), "held {held} of 16");
 }
 
 /// Two Hard AIs of each side on three maps: between them they get to every building they are after,
@@ -236,7 +236,7 @@ fn hard_holds_some_onslaughts() {
 fn hard_plays_the_whole_game() {
     // A long way apart: the matches last until a superweapon is charged.
     let maps = ["zh:Killing Fields", "gen:Heartland Shield", "zh:Winding River"];
-    let jobs: Vec<_> = Faction::OFFERED.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
+    let jobs: Vec<_> = Faction::ALL.into_iter().flat_map(|f| maps.map(|m| (f, m))).collect();
     let seen = share(&jobs, |&(f, map)| {
         let s = setup(map, [(f, AiLevel::Hard); 2]);
         let mut seen = std::collections::BTreeSet::new();
@@ -260,10 +260,57 @@ fn hard_plays_the_whole_game() {
         assert_eq!(verify_replay(&replay, s.map.clone(), rules()), Ok(end.state_hash()), "{f:?}");
         seen
     });
-    for (f, seen) in Faction::OFFERED.iter().zip(seen.chunks(maps.len())) {
+    for (f, seen) in Faction::ALL.iter().zip(seen.chunks(maps.len())) {
         for what in ["Factory", "Lab", "Defense", "Superweapon", "launch", "science", "power"] {
             assert!(seen.iter().any(|s| s.contains(what)), "{f:?} never got to {what}: {seen:?}");
         }
+    }
+}
+
+/// Hard uses what only the AntiOrcCoalition has, and the APA the Shadow Tank it has against it: a
+/// match on each of three maps against each other side.
+#[test]
+fn hard_plays_the_drones_side() {
+    use g2_rules::ids::*;
+    let others = [Faction::Eu, Faction::Apa, Faction::Gla];
+    let jobs: Vec<_> = others.iter().flat_map(|&f| MAPS.map(|m| (f, m))).collect();
+    let seen = share(&jobs, |&(f, map)| {
+        let mut w = game(map, [(Faction::Aoc, AiLevel::Hard), (f, AiLevel::Hard)]);
+        let me = PlayerId(0);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut abandoned = std::collections::BTreeSet::new();
+        while w.winner().is_none() && w.tick() < 25 * 60 * S {
+            w.step();
+            if !w.bugs().is_empty() {
+                seen.insert("a bug");
+            }
+            for e in w.entities() {
+                if w.crewless(e.id) {
+                    abandoned.insert(e.id);
+                }
+                let what = match e.def {
+                    _ if e.owner == Some(me) && abandoned.contains(&e.id) => "a vehicle towed",
+                    AOC_DELIVERY if e.disguise.is_some() => "a disguise",
+                    AOC_SWATTER if e.order.target().is_some() => "a Swatter sent",
+                    AOC_TORPEDO if matches!(e.order, g2_sim::Order::Attack { .. }) => "a Torpedo sent",
+                    AOC_EAVESDROPPER => "an Eavesdropper",
+                    APA_SHADOW => "a Shadow Tank",
+                    _ => continue,
+                };
+                seen.insert(what);
+            }
+            if w.mines().iter().any(|m| m.owner == me) {
+                seen.insert("mines");
+            }
+        }
+        seen
+    });
+    for ((f, m), s) in jobs.iter().zip(&seen) {
+        println!("{f:?} {m}: {s:?}");
+    }
+    let tricks = ["a bug", "a vehicle towed", "a disguise", "a Swatter sent", "a Torpedo sent", "mines"];
+    for what in tricks.into_iter().chain(["an Eavesdropper", "a Shadow Tank"]) {
+        assert!(seen.iter().any(|s| s.contains(what)), "never {what}: {seen:?}");
     }
 }
 
@@ -313,9 +360,9 @@ fn survey() {
     let detail = std::env::var("DETAIL").is_ok();
     let mut jobs = Vec::new();
     for map in if detail { &MAPS[..1] } else { &MAPS } {
-        for f in Faction::OFFERED {
-            for g in Faction::OFFERED {
-                if !detail || (f as usize + 1) % 3 == g as usize {
+        for f in Faction::ALL {
+            for g in Faction::ALL {
+                if !detail || (f as usize + 1) % Faction::ALL.len() == g as usize {
                     jobs.push((*map, [(f, a), (g, b)]));
                     if !detail && a != b {
                         jobs.push((*map, [(f, b), (g, a)]));
@@ -359,10 +406,10 @@ fn survey() {
     println!("{wins:?}");
 }
 
-/// How even the three sides are (measured, `EVERY=1`, 198 matches, "Balance" in
+/// How even the sides are (measured, `EVERY=1`, 198 matches, "Balance" in
 /// docs/ZERO_HOUR.md): each against each other, equal levels, from both starts of
-/// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `PAIR=Eu-Apa`, `Apa-Gla`
-/// or `Gla-Eu` for just one, `EXTRA=100` for other matches (more money to
+/// many two-player maps. `LEVEL=Hard`, `EVERY=4` for every fourth map, `PAIR=Eu-Apa`, `Apa-Gla`,
+/// `Gla-Eu`, `Aoc-Eu`, `Aoc-Apa` or `Aoc-Gla` for just one, `PAIR=Aoc` for its three, `EXTRA=100` for other matches (more money to
 /// start with; the seed changes next to nothing), `TALLY=1` for what each unit shot away,
 /// `G2_RULES_DIR` for figures to try:
 /// `cargo test -p g2-maps --test ai_balance balance -- --ignored --nocapture`.
@@ -376,9 +423,9 @@ fn balance() {
     let (only, extra) = (var("PAIR", ""), var("EXTRA", "0").parse::<i64>().unwrap());
     let mut jobs = Vec::new();
     for map in &maps {
-        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-            let (a, b) = (Faction::OFFERED[a], Faction::OFFERED[b]);
-            if !only.is_empty() && only != format!("{a:?}-{b:?}") {
+        for (a, b) in [(0, 1), (1, 2), (2, 0), (3, 0), (3, 1), (3, 2)] {
+            let (a, b) = (Faction::ALL[a], Faction::ALL[b]);
+            if !format!("{a:?}-{b:?}").contains(&only) {
                 continue;
             }
             jobs.extend([(map, [a, b]), (map, [b, a])]);
@@ -407,7 +454,7 @@ fn balance() {
     // Over the matches still going: a side's average income and army.
     for minute in 0..6 {
         let mut line = format!("{:>2}:00", minute * 2 + 2);
-        for f in Faction::OFFERED {
+        for f in Faction::ALL {
             let at = |c: usize| {
                 let all = jobs.iter().zip(&out).flat_map(|((_, sides), o)| {
                     (0..2).filter(|&i| sides[i] == f).filter_map(move |i| o.2.get(minute).map(|m| m[i][c]))
@@ -470,7 +517,7 @@ fn balance() {
 fn drones() {
     use g2_rules::ids::{AOC_CRUISE_MISSILE, AOC_FPV};
     let mut jobs = Vec::new();
-    for f in Faction::OFFERED {
+    for f in Faction::ALL.into_iter().filter(|&f| f != Faction::Aoc) {
         for map in MAPS {
             for seed in [2, 3] {
                 jobs.extend([(f, map, seed, 0), (f, map, seed, 1)]);
@@ -513,7 +560,7 @@ fn drones() {
         }
         (w.winner().map(|p| p == me), w.tick() / S, [flown.len(), arrived, down, hung / S as usize, most], [harm, all])
     });
-    for f in Faction::OFFERED {
+    for f in Faction::ALL.into_iter().filter(|&f| f != Faction::Aoc) {
         let of: Vec<_> = jobs.iter().zip(&seen).filter(|(j, _)| j.0 == f).map(|(_, s)| s).collect();
         let sum = |k: usize| of.iter().map(|s| s.2[k]).sum::<usize>();
         let [harm, all] = [0, 1].map(|k| of.iter().map(|s| s.3[k]).sum::<i64>());

@@ -20,6 +20,7 @@ pub fn config() -> SkirmishConfig {
         slots: vec![slot(Faction::Eu, None), slot(Faction::Gla, Some(g2_sim::AiLevel::Easy))],
         credits: 10_000,
         fog: true,
+        outages: true,
         seed: 1,
     }
 }

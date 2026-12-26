@@ -10,9 +10,6 @@ pub enum Faction {
 
 impl Faction {
     pub const ALL: [Faction; 4] = [Faction::Eu, Faction::Apa, Faction::Gla, Faction::Aoc];
-    /// Those a player can pick and co-op's waves are made of: the AntiOrcCoalition is still being
-    /// built (docs/AOC.md) and is had only by naming it on the command line.
-    pub const OFFERED: [Faction; 3] = [Faction::Eu, Faction::Apa, Faction::Gla];
 
     /// The GLA runs without a power grid (its command center supplies 0 power).
     pub fn uses_power(self) -> bool {

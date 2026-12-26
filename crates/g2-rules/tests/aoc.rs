@@ -235,3 +235,65 @@ fn a_neighbour_marks_and_stays_hidden() {
     });
     assert!(!w.sees(P1, w.entity(she).unwrap()));
 }
+
+/// The same scene with Hard playing the AntiOrcCoalition.
+fn played(other: Faction, forces: Vec<Force>) -> Stage {
+    let mut s = scene(other, forces);
+    s.setup.players[0].ai = Some(g2_sim::AiLevel::Hard);
+    s.w = World::with_mission(&s.setup, s.rules, g2_sim::MissionId(0), g2_sim::mission::Difficulty::Normal);
+    s
+}
+
+/// The AI keeps its Swatters at home until something flies in, and sends no more than it takes.
+#[test]
+fn the_ai_sends_swatters_at_aircraft() {
+    let mut forces: Vec<Force> = (0..5).map(|i| Force::new(0, AOC_SWATTER, 6 + 6 * i, 385)).collect();
+    forces.push(Force::new(1, EU_LONGBOW, 95, 330));
+    // Somebody has to see it.
+    forces.push(Force::new(0, AOC_VOLUNTEER, 75, 345));
+    let mut s = played(Faction::Eu, forces);
+    let w = &mut s.w;
+    let plane = first(w, P1, EU_LONGBOW);
+    let ram = rules().def(AOC_SWATTER).weapon().unwrap().damage_to(rules().def(EU_LONGBOW));
+    let takes = (hp(w, plane) as usize).div_ceil(ram as usize);
+    let mut most = 0;
+    until(w, 20 * S, "the end of it", |w| {
+        most = most.max(w.entities().filter(|e| e.def == AOC_SWATTER && e.order.target() == Some(plane)).count());
+        hp(w, plane) == 0
+    });
+    assert!((1..=takes).contains(&most), "{most} sent, {takes} would do");
+    assert!(count(w, P0, AOC_SWATTER) >= 5 - takes);
+    s.replays();
+}
+
+/// Its Neighbour bugs what the enemy works in, its Beekeeper empties a tank that a Tractor then
+/// fetches, and its Torpedo goes for what it is near.
+#[test]
+fn the_ai_spies_tows_and_rams() {
+    let forces = vec![
+        Force::new(0, AOC_NEIGHBOUR, 230, 60),
+        Force::new(0, AOC_BEEKEEPER, 60, 330),
+        Force::new(0, AOC_TRACTOR, 50, 340),
+        Force::new(0, AOC_TRACTOR, 60, 350),
+        Force::new(0, AOC_TRACTOR, 70, 360),
+        Force::new(1, APA_WARLORD, 90, 320),
+        Force::new(1, APA_FACTORY, 260, 60),
+        Force::new(0, AOC_TORPEDO, 340, 200),
+        Force::new(1, APA_POWER, 370, 200),
+    ];
+    let mut s = played(Faction::Apa, forces);
+    let w = &mut s.w;
+    let (tank, plant) = (first(w, P1, APA_WARLORD), first(w, P1, APA_POWER));
+    let (works, full) = (first(w, P1, APA_FACTORY), hp(w, plant));
+    let (mut bug, mut towed, mut rammed) = (false, false, false);
+    until(w, 90 * S, "all three", |w| {
+        bug |= w.bugs().iter().any(|b| b.owner == P0 && b.on == works);
+        towed |= w.entity(tank).is_some_and(|t| t.owner == Some(P0));
+        rammed |= hp(w, plant) < full && count(w, P0, AOC_TORPEDO) == 0;
+        if w.tick() == 89 * S {
+            println!("bug {bug}, towed {towed}, rammed {rammed}");
+        }
+        bug && towed && rammed
+    });
+    s.replays();
+}

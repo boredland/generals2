@@ -80,6 +80,7 @@ pub enum Act {
     OpenOnslaught,
     SetCredits(i64),
     SetFog(bool),
+    SetOutages(bool),
     SetSeed(u64),
     /// Opens a combo cell's list of choices, or closes the open one (`None`). Any other act
     /// closes it too.
@@ -147,6 +148,7 @@ pub enum Act {
     LeaveGame,
     /// Host: versus (`false`) or co-op Onslaught (`true`).
     NetMode(bool),
+    NetOutages(bool),
     /// Host: the map picked from the map list (its place in `MapList`); the list closes.
     NetMap(usize),
     /// The local player's side: a faction, or one of its generals.
@@ -185,6 +187,7 @@ pub enum Combo {
     Team(usize),
     Credits,
     Fog,
+    Outages,
     Seed,
     Option(Opt),
     Difficulty,
@@ -192,6 +195,7 @@ pub enum Combo {
     /// The lobby's and the game options' own side.
     NetSide,
     NetMode,
+    NetOutages,
     /// The host's cells, a row each.
     NetSeat(usize),
     NetRowSide(usize),
@@ -260,6 +264,8 @@ pub struct SkirmishConfig {
     pub slots: Vec<Slot>,
     pub credits: i64,
     pub fog: bool,
+    /// `MatchSetup::outages`.
+    pub outages: bool,
     pub seed: u64,
 }
 
@@ -273,6 +279,7 @@ impl Default for SkirmishConfig {
             ],
             credits: g2_sim::defs::START_CREDITS,
             fog: true,
+            outages: true,
             seed: 1,
         }
     }
@@ -308,7 +315,8 @@ impl SkirmishConfig {
                 team: s.team,
             })
             .collect();
-        let mut sim = Sim::new(map, source, self.seed, players);
+        let setup = g2_sim::MatchSetup { map, seed: self.seed, players, outages: self.outages };
+        let mut sim = Sim::start(setup, source, None);
         sim.fog = self.fog;
         Ok(sim)
     }
@@ -322,6 +330,7 @@ impl SkirmishConfig {
                 .collect(),
             credits: sim.setup.players[0].starting_credits,
             fog: sim.fog,
+            outages: sim.setup.outages,
             seed: sim.setup.seed,
         }
     }
@@ -336,7 +345,7 @@ impl SkirmishConfig {
     }
 
     fn add_slot(&mut self) {
-        let faction = Faction::OFFERED[self.slots.len() % Faction::OFFERED.len()];
+        let faction = Faction::ALL[self.slots.len() % Faction::ALL.len()];
         self.slots.push(Slot { faction, general: None, ai: Some(AiLevel::Normal), team: 0 });
     }
 }
@@ -886,6 +895,7 @@ fn apply_one(world: &mut World, act: Act) {
             }
             Act::SetCredits(c) => world.resource_mut::<Ui>().config.credits = c,
             Act::SetFog(f) => world.resource_mut::<Ui>().config.fog = f,
+            Act::SetOutages(o) => world.resource_mut::<Ui>().config.outages = o,
             Act::SetSeed(s) => world.resource_mut::<Ui>().config.seed = s,
             Act::Combo(d) => {
                 let mut ui = world.resource_mut::<Ui>();
@@ -991,6 +1001,7 @@ fn apply_one(world: &mut World, act: Act) {
             | Act::InviteFriend
             | Act::LeaveGame
             | Act::NetMode(_)
+            | Act::NetOutages(_)
             | Act::NetMap(_)
             | Act::NetSide(..)
             | Act::NetSeat(..)
@@ -1158,7 +1169,7 @@ const SEEDS: u64 = 10;
 fn side_choices(now: (Faction, Option<GeneralId>), act: impl Fn(Faction, Option<GeneralId>) -> Act) -> Vec<Choice> {
     let rules = g2_rules::rules();
     let mut out = Vec::new();
-    for f in Faction::OFFERED {
+    for f in Faction::ALL {
         out.push((faction_name(f).to_owned(), act(f, None), now == (f, None)));
         for (i, g) in rules.generals.iter().enumerate().filter(|(_, g)| g.faction == f) {
             let id = GeneralId(i as u16);
@@ -1371,6 +1382,7 @@ mod tests {
             g2_rules::rules().generals.iter().position(|g| g.faction == Faction::Gla).map(|i| GeneralId(i as u16));
         act(&mut app, Act::SetSide(1, Faction::Gla, first_gla));
         act(&mut app, Act::SetCredits(10_000));
+        act(&mut app, Act::SetOutages(false));
         act(&mut app, Act::Start);
         assert_eq!(screen(&app), Screen::Match);
         let w = app.world();
@@ -1380,6 +1392,7 @@ mod tests {
         assert_eq!((sim.world.players()[1].faction, sim.world.players()[1].general), (Faction::Gla, first_gla));
         assert_eq!(sim.world.player(PlayerId(0)).credits, 10_000, "credits from the setup screen");
         assert_eq!(sim.world.tick(), 0, "a fresh world");
+        assert!(!sim.setup.outages, "no outages, as set");
         assert_eq!(sim.speed, 1);
         assert_eq!(w.resource::<MatchEpoch>().0, 1);
     }
@@ -1464,7 +1477,7 @@ mod tests {
             }
             assert_eq!(*on, (f, g) == (Faction::Apa, None), "{label}");
         }
-        assert_eq!(list.len(), Faction::OFFERED.len() + rules.generals.len());
+        assert_eq!(list.len(), Faction::ALL.len() + rules.generals.len());
     }
 
     /// A many-start map takes more players through its Open seats, the last one closes again
@@ -1941,6 +1954,9 @@ mod tests {
         let mut host = crate::lobby::Host::open("Host".into(), offer).unwrap();
         host.fill(1, crate::lobby::Fill::Computer(AiLevel::Easy)).unwrap();
         host.fill(7, crate::lobby::Fill::Closed).unwrap();
+        // The AntiOrcCoalition's, in both: what goes for it alone shows.
+        host.fill(3, crate::lobby::Fill::Computer(AiLevel::Easy)).unwrap();
+        app.world_mut().resource_mut::<Ui>().config.slots[1].faction = Faction::Aoc;
         app.world_mut().insert_resource(crate::lobby::Net::Hosting(Box::new(host)));
         let mut lists = 0;
         for (screen, paused, map_list) in pages {
@@ -1968,8 +1984,8 @@ mod tests {
             }
         }
         // Skirmish: 2 players' level, side and team for the AI, side and team for the human,
-        // cash, fog, seed; options 9; the difficulty; the lobby's side; a hosted game's
-        // side, mode, 6 seats, the one to add, the computer's side and 7 teams.
-        assert!(lists >= 19 + 17, "only {lists} lists opened");
+        // cash, fog, outages, seed; options 9; the difficulty; the lobby's side; a hosted game's
+        // side, mode, outages, 6 seats, the one to add, two computers' sides and 7 teams.
+        assert!(lists >= 20 + 19, "only {lists} lists opened");
     }
 }
