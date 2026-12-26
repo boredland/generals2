@@ -10,6 +10,7 @@ use bevy::image::{ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
+use super::tones::Fleck;
 use super::{Layout, fbm, hash, mip_chain};
 
 /// Texels per world unit, at which a rail is about one texel wide, and the most texels a map may
@@ -212,18 +213,36 @@ impl Paint {
     /// blocks on ground that has any cost noise.
     fn flecks(&mut self, layout: &Layout) {
         const BLOCK: usize = 4;
-        for bj in 0..self.h.div_ceil(BLOCK) {
-            for bi in 0..self.w.div_ceil(BLOCK) {
-                let at = self.centre(bi * BLOCK + BLOCK / 2, bj * BLOCK + BLOCK / 2);
-                let Some((colour, share, cover)) = layout.fleck(at).look() else { continue };
-                for j in bj * BLOCK..((bj + 1) * BLOCK).min(self.h) {
-                    for i in bi * BLOCK..((bi + 1) * BLOCK).min(self.w) {
-                        let p = self.centre(i, j);
-                        let patch = fbm(p.x * 0.35, p.y * 0.35, 4, 83);
-                        // The noise's middle half lies within about 0.1 of 0.5.
-                        let k = ((patch - 0.5 + (share - 0.5) * 0.45) * 7.0 + 0.5).clamp(0.0, 1.0);
-                        let grain = 0.92 + 0.16 * hash(i as i32, j as i32, 84);
-                        self.lay(j * self.w + i, colour * grain, k * cover);
+        let (cols, rows) = (self.w.div_ceil(BLOCK) + 1, self.h.div_ceil(BLOCK) + 1);
+        for fleck in [Fleck::Frost, Fleck::Leaves, Fleck::Tufts] {
+            let Some((colour, share, cover)) = fleck.look() else { continue };
+            // How much of the ground has it, at the blocks' corners.
+            let much: Vec<f32> = (0..cols * rows)
+                .map(|n| {
+                    layout
+                        .flecked(Vec2::new((n % cols) as f32, (n / cols) as f32) * BLOCK as f32 / self.per_unit, fleck)
+                })
+                .collect();
+            for bj in 0..rows - 1 {
+                for bi in 0..cols - 1 {
+                    let n = bj * cols + bi;
+                    let [a, b, c, d] = [much[n], much[n + 1], much[n + cols], much[n + cols + 1]];
+                    if a + b + c + d == 0.0 {
+                        continue;
+                    }
+                    for j in bj * BLOCK..((bj + 1) * BLOCK).min(self.h) {
+                        for i in bi * BLOCK..((bi + 1) * BLOCK).min(self.w) {
+                            let u = ((i % BLOCK) as f32 + 0.5) / BLOCK as f32;
+                            let v = ((j % BLOCK) as f32 + 0.5) / BLOCK as f32;
+                            let here = a.lerp(b, u).lerp(c.lerp(d, u), v);
+                            let p = self.centre(i, j);
+                            let patch = fbm(p.x * 0.35, p.y * 0.35, 4, 83);
+                            // The noise's middle half lies within about 0.1 of 0.5. Patches shrink
+                            // toward the edge of their ground.
+                            let k = (patch - 0.5 + (share - 0.5) * 0.45 - (1.0 - here) * 0.3) * 7.0 + 0.5;
+                            let grain = 0.92 + 0.16 * hash(i as i32, j as i32, 84);
+                            self.lay(j * self.w + i, colour * grain, k.clamp(0.0, 1.0) * cover);
+                        }
                     }
                 }
             }

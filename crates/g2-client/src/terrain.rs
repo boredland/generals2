@@ -485,13 +485,11 @@ impl<'a> Layout<'a> {
         Some(self.samples(p).map(|q| tones::tone(file.class_at(q.x, q.y).unwrap_or("")).0).iter().sum::<Vec3>() / 4.0)
     }
 
-    /// What lies scattered over the ground at `p`.
-    fn fleck(&self, p: Vec2) -> tones::Fleck {
-        let class = self.source.and_then(|file| {
-            let q = self.samples(p)[0] + 1.5;
-            file.class_at(q.x, q.y)
-        });
-        class.map_or(tones::Fleck::Plain, |c| tones::tone(c).1)
+    /// How much of the ground around `p` has `fleck` scattered over it, 0 to 1.
+    fn flecked(&self, p: Vec2, fleck: tones::Fleck) -> f32 {
+        let Some(file) = self.source else { return 0.0 };
+        let has = |q: &Vec2| file.class_at(q.x, q.y).is_some_and(|c| tones::tone(c).1 == fleck);
+        self.samples(p).iter().filter(|q| has(q)).count() as f32 / 4.0
     }
 
     /// Steepness of the rendered ground at `p` (rise per unit run).
