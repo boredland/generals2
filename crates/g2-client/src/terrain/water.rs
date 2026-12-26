@@ -109,9 +109,9 @@ pub(super) fn mesh(layout: &Layout, w: &g2_maps::Water) -> Option<Mesh> {
     let y = (w.z - file.base_height) / g2_maps::SAGE_PER_WORLD as f32;
     let outline: Vec<Vec2> = w.outline.iter().map(|&(x, z)| Vec2::from(file.to_world(x, z))).collect();
     let cell = cell_size(layout);
-    // From the ground's first corner on.
+    // From the ground's first corner to its last.
     let from = Vec2::splat(-layout.margin());
-    let size = Vec2::new(layout.width, layout.height) - from * 2.0;
+    let size = ((Vec2::new(layout.width, layout.height) - from * 2.0) / cell).floor() * cell;
     let lo = (outline.iter().copied().reduce(Vec2::min)? - SPILL - from).clamp(Vec2::ZERO, size);
     let hi = (outline.iter().copied().reduce(Vec2::max)? + SPILL - from).clamp(Vec2::ZERO, size);
     let (i0, j0) = ((lo.x / cell).floor() as usize, (lo.y / cell).floor() as usize);
