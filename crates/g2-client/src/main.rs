@@ -39,6 +39,7 @@ mod audio;
 mod birds;
 mod camera;
 mod challenge;
+mod crew;
 mod dossier;
 mod feedback;
 mod front;
@@ -770,6 +771,7 @@ mod headless {
             crate::ghost::GhostPlugin,
         ))
         .insert_resource(hits)
+        .insert_resource(fire)
         .insert_resource(alerts)
         .insert_resource(aftermath)
         // Warm-up frames run on wall time; frozen effects survive until the capture.
@@ -962,7 +964,8 @@ mod headless {
         let misplaced = sim
             .entities()
             .filter(|e| {
-                let want = crate::sim::to_world(e.pos);
+                let gun = crate::crew::stands_in(sim, e).map_or(0.0, |c| crate::sim::radians(c.hull.plus(c.turret)));
+                let want = crate::sim::to_world(e.pos) + crate::crew::place(sim, e, gun).unwrap_or(Vec3::ZERO);
                 let hits: Vec<_> = mirrored.iter().filter(|(id, _)| *id == e.id).collect();
                 hits.len() != 1 || Vec2::new(hits[0].1.x - want.x, hits[0].1.z - want.z).length() > 0.01
             })

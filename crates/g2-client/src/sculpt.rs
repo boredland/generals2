@@ -45,6 +45,7 @@ use g2_sim::Faction;
 
 use crate::models::{Limb, Motion, Part, Prim, Slot};
 use crate::surface::{TILE, TREAD_PHASES};
+pub(crate) use eu_buildings::CANNON_WALKWAY;
 
 /// A sculpted model: the def it stands for, the def's radius at which it is drawn as large as it
 /// was shaped (it is scaled to any other), and what shapes it. These set the sizes against each

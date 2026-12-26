@@ -495,15 +495,17 @@ impl Shot {
     pub fn bolt(world: &World, b: &g2_sim::world::Bolt, nth: u32) -> Shot {
         let (now, ticks) = (world.tick(), (b.lands - b.fired).max(1));
         let up = |id| world.entity(id).map_or(0.0, |e| height_of(world, e));
+        let (from, lift) =
+            world.entity(b.shooter).map_or((b.from, 0.0), |s| crate::crew::shoots_from(world, s, b.from));
         Shot::Loosed {
             gun: b.def,
-            from: b.from,
+            from,
             at: b.at,
             target: b.target,
             ticks,
             done: ((now - b.fired) as f32 / ticks as f32).min(0.95),
             flash: now - b.fired < 4,
-            air: (up(b.shooter), b.target.map_or(0.0, up)),
+            air: (up(b.shooter) + lift, b.target.map_or(0.0, up)),
             hull: world.entity(b.shooter).map_or(0.0, facing),
             nth,
         }
@@ -609,7 +611,7 @@ pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
         match *e {
             g2_sim::world::Event::Hit { shooter, target, at, damage, killed, splash, target_def, .. } => {
                 let s = world.entity(shooter);
-                let from = s.map_or(at, |s| s.pos);
+                let (from, up) = s.map_or((at, 0.0), |s| crate::crew::shoots_from(world, s, s.pos));
                 let top = s.filter(|s| crate::fx::hits_from_top(world.rules.def(s.def)));
                 let nth = top.map_or(nth(shooter), |_| fire.1.get(&shooter).map_or(0, |s| s.2));
                 let look = if s
@@ -629,7 +631,7 @@ pub fn collect_shots(world: &g2_sim::World, fire: &Fire, hits: &mut Hits) {
                     tracer: !splash,
                     target: killed.then_some(target_def),
                     look,
-                    air: (s.map_or(0.0, |s| height_of(world, s)), target_up),
+                    air: (s.map_or(0.0, |s| height_of(world, s)) + up, target_up),
                     gun: s.map(|s| s.def),
                     on: Some(target),
                     nth,
